@@ -3574,6 +3574,9 @@ let singlePostListenersBound = false;
 function closeSinglePostModal(): void {
   activeSinglePost = null;
   if (singlePostModal) singlePostModal.style.display = "none";
+  stopActiveVideos({
+    keepHost: document.body.classList.contains("page-open") ? null : document.getElementById("feed-view"),
+  });
 }
 
 function renderSinglePostContent(post: Post): void {
@@ -4022,38 +4025,112 @@ function renderTimeline() {
   }
 }
 
+type ActiveInlineVideo = {
+  video: HTMLVideoElement;
+  cancel: () => void;
+  host: HTMLElement | null;
+  restore?: () => void;
+};
+let activeVideoLightboxClose: (() => void) | null = null;
+const activeInlineVideos = new Set<ActiveInlineVideo>();
+
+/** Silence and abort any video downloads/players outside `keepHost` (or the open lightbox if `keepLightbox`). */
+function stopActiveVideos(opts?: { keepLightbox?: boolean; keepHost?: HTMLElement | null }) {
+  if (!opts?.keepLightbox && activeVideoLightboxClose) {
+    activeVideoLightboxClose();
+  }
+  for (const entry of Array.from(activeInlineVideos)) {
+    if (opts?.keepHost && entry.host === opts.keepHost) continue;
+    entry.cancel();
+    entry.restore?.();
+    activeInlineVideos.delete(entry);
+  }
+  const contentRootIds = ["feed-view", "single-post-body", "communities-modal", "media-modal", "user-profile-modal"];
+  for (const id of contentRootIds) {
+    const root = document.getElementById(id);
+    if (!root || (opts?.keepHost && (opts.keepHost === root || opts.keepHost.contains(root)))) continue;
+    root.querySelectorAll<HTMLVideoElement>("video").forEach((v) => {
+      v.autoplay = false;
+      try {
+        v.pause();
+      } catch {}
+    });
+  }
+}
+
 /**
  * Opens a video in a full-screen lightbox overlay instead of inside a grid tile.
  */
 function playVideoFullscreen(uri: string) {
+  stopActiveVideos();
   const box = document.createElement("div");
   box.className = "lightbox video-lightbox";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "video-lightbox-close";
+  closeBtn.title = "Close video";
+  closeBtn.setAttribute("aria-label", "Close video");
+  closeBtn.textContent = "✕";
   const loading = document.createElement("div");
   loading.className = "lightbox-caption";
   loading.textContent = "Loading video…";
+  box.appendChild(closeBtn);
   box.appendChild(loading);
+  let closed = false;
+  let cancelVideo: () => void = () => {};
   const close = () => {
-    box.querySelectorAll("video").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); });
+    if (closed) return;
+    closed = true;
+    cancelVideo();
+    if (activeVideoLightboxClose === close) activeVideoLightboxClose = null;
+    box.querySelectorAll("video").forEach((v) => {
+      v.autoplay = false;
+      try {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      } catch {}
+    });
     box.remove();
     document.removeEventListener("keydown", onKey);
+    syncBackBridge();
   };
-  const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && close();
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") close();
+  };
   const onClick = (e: MouseEvent) => {
     if (e.target === box) close();
   };
-  const { video, done } = playVideo(uri, (h) => freenet.getMedia(h), (doneN, total, missing) => {
-    loading.textContent = `Loading video… ${doneN}/${total} pieces`;
-  }, (v) => {
-    loading.remove();
-    v.classList.add("lightbox-video");
-    box.appendChild(v);
-  });
+  closeBtn.addEventListener("click", close);
+  const { done, cancel } = playVideo(
+    uri,
+    (h) => freenet.getMedia(h),
+    (doneN, total) => {
+      if (closed || !box.isConnected) return;
+      loading.textContent = `Loading video… ${doneN}/${total} pieces`;
+    },
+    (v) => {
+      if (closed || !box.isConnected) {
+        cancel();
+        return;
+      }
+      loading.remove();
+      v.classList.add("lightbox-video");
+      box.appendChild(v);
+    }
+  );
+  cancelVideo = cancel;
   void done.then((ok) => {
-    if (!ok) { loading.textContent = "Video not found on this node yet. Try again."; }
+    if (closed || !box.isConnected) return;
+    if (!ok) {
+      loading.textContent = "Video not found on this node yet. Try again.";
+    }
   });
+  activeVideoLightboxClose = close;
   box.addEventListener("click", onClick);
   document.addEventListener("keydown", onKey);
   document.body.appendChild(box);
+  syncBackBridge();
 }
 
 /**
@@ -4792,10 +4869,13 @@ function bindPostCardListeners(container: HTMLElement) {
       }
       // Fetched only on click: a video is many MB, and nothing is downloaded the reader did not ask for.
       const btn = el as HTMLButtonElement;
+      const host = btn.closest<HTMLElement>("#feed-view, #single-post-body, #communities-modal, #user-profile-modal");
       btn.disabled = true;
       btn.textContent = "Loading video…";
       let got = { done: 0, total: 0, missing: 0 };
+      let entryCancelled = false;
       const onProgress = (done: number, total: number, missing: number) => {
+        if (entryCancelled || !btn.isConnected) return;
         got = { done, total, missing };
         btn.textContent = `Loading video… ${done}/${total} pieces`;
       };
@@ -4803,13 +4883,36 @@ function bindPostCardListeners(container: HTMLElement) {
         // total 0: not even the list of pieces (the manifest) arrived
         got.total ? `${got.missing} of ${got.total} pieces not found on this node yet. Try again` : "Video not found on this node yet. Try again";
       const poster = btn.parentElement?.querySelector<HTMLImageElement>(".video-poster");
-      const { video, done } = playVideo(btn.dataset.video!, (h) => freenet.getMedia(h), onProgress, (v) => {
+      let entryRef: ActiveInlineVideo | null = null;
+      const { video, done, cancel } = playVideo(btn.dataset.video!, (h) => freenet.getMedia(h), onProgress, (v) => {
+        if (entryCancelled || !btn.isConnected || (host && host.offsetParent === null)) {
+          entryRef?.cancel();
+          if (entryRef) activeInlineVideos.delete(entryRef);
+          return;
+        }
         // shown as soon as it can play: with the first pieces when it streams, else once whole
         v.poster = poster?.src ?? "";
         poster?.remove();
         btn.replaceWith(v);
       });
+      entryRef = {
+        video,
+        host,
+        cancel: () => {
+          entryCancelled = true;
+          cancel();
+        },
+        restore: () => {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = "\u25B6 <span>Play video</span>";
+          }
+        },
+      };
+      activeInlineVideos.add(entryRef);
       void done.then((ok) => {
+        if (entryRef) activeInlineVideos.delete(entryRef);
+        if (entryCancelled) return;
         if (ok) return;
         // shown early but nothing playable came (not streamable, and pieces missing): a greyed player at 0:00 helps
         // nobody, so the Play button comes back with what is missing
@@ -8031,6 +8134,7 @@ const isOpen = (el: HTMLElement) => el.style.display !== "none" && el.style.disp
 // (a background showChat() — sync, notification, resume — used to close Identity or Settings while they were read)
 const isBaseLayer = (el: HTMLElement) => isMessengerApp && el === chatModal;
 function closeRailPages(except?: HTMLElement) {
+  stopActiveVideos({ keepHost: except ?? null });
   if (
     except !== mediaModal &&
     (currentMomentsFilter === "reels" || document.body.classList.contains("reels-fullscreen-mobile"))
@@ -8213,11 +8317,15 @@ document.querySelector(".rail")?.addEventListener(
 );
 for (const [page, btnId] of railPages) {
   new MutationObserver(() => {
-    if (!isOpen(mediaModal) && (document.body.classList.contains("reels-fullscreen-mobile") || currentMomentsFilter === "reels")) {
-      exitReelsToMoments(false);
+    if (!isOpen(mediaModal)) {
+      if (document.body.classList.contains("reels-fullscreen-mobile") || currentMomentsFilter === "reels") {
+        exitReelsToMoments(false);
+      }
+      if (activeVideoLightboxClose) activeVideoLightboxClose();
     }
     const wasOpen = document.body.classList.contains("page-open");
     if (isOpen(page)) {
+      stopActiveVideos({ keepHost: page });
       if (!wasOpen) {
         feedScrollY = window.scrollY;
         if (!(isMessengerApp && page === chatModal)) pushBackStep("page"); // Back (Android gesture) closes the page instead of leaving Radica
@@ -8691,6 +8799,7 @@ const messengerChat = createMessengerChat({
 const rmInfoDrawer = document.getElementById("rm-info-drawer");
 
 function canStepBackInRadica(): boolean {
+  if (activeVideoLightboxClose) return true;
   if (Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).some(isOpen)) return true;
   if (isOpen(chatModal)) {
     if (currentChatLayout() === "messenger" && (messengerChat.isThreadOpenOnMobile() || rmInfoDrawer?.classList.contains("open"))) return true;
@@ -8710,6 +8819,10 @@ function syncBackBridge(): void {
 // Also works when Android's Back gesture exits HTML fullscreen (where browsers suppress popstate) or inside sandboxed iframes.
 function performStepBack(): boolean {
   if (isPickingFile()) return false;
+  if (activeVideoLightboxClose) {
+    activeVideoLightboxClose();
+    return true;
+  }
   const overlays = Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).filter(isOpen);
   const topOverlay = overlays.pop();
   if (topOverlay && closeModal(topOverlay)) return true;
@@ -12679,13 +12792,11 @@ const reelsPlayer = createReelsPlayer({
   mountVideo: (post, onProgress, onReady) => {
     const vref = videoRef(post.media_uri);
     if (vref) {
-      const { video } = playVideo(post.media_uri!, (h) => freenet.getMedia(h), onProgress, onReady);
+      const { video, cancel } = playVideo(post.media_uri!, (h) => freenet.getMedia(h), onProgress, onReady);
       return {
         video,
         cleanup: () => {
-          video.pause();
-          video.removeAttribute("src");
-          video.load();
+          cancel();
         },
       };
     }
@@ -13189,6 +13300,7 @@ function showProfilePage(show: boolean) {
 async function showFeed() {
   const wasPageOpen = document.body.classList.contains("page-open");
   feedScrollY = 0; // returning home via the Radica logo must not restore an older feed scroll offset
+  stopActiveVideos({ keepHost: document.getElementById("feed-view") });
   document.body.classList.remove("panel-open");
   showProfilePage(false);
   // Close open modals / overlays if any

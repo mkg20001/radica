@@ -480,11 +480,21 @@ export function resolveChatMediaUrl(
   item: ChatMediaItem,
   getSealed: (hash: string) => Promise<Uint8Array | null>,
   onProgress?: ChunkProgress,
-  onPart?: (part: Uint8Array, index: number) => void
+  onPart?: (part: Uint8Array, index: number) => void,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   const ck = cacheKeyOf(item.hash, item.keyHex);
   const hit = blobCache.get(ck);
   if (hit) return Promise.resolve(hit);
+  if (signal) {
+    return fetchChatMedia(item.hash, item.keyHex, getSealed, onProgress, onPart, signal)
+      .then((plain) => {
+        if (signal.aborted || !plain) return null;
+        return keepChatMediaUrl(item.hash, item.keyHex, plain, item.kind, item.mime);
+      })
+      .catch(() => null);
+  }
   let p = inflightResolves.get(ck);
   if (!p) {
     p = fetchChatMedia(item.hash, item.keyHex, getSealed, onProgress, onPart)
@@ -671,25 +681,34 @@ async function fetchPieceWithRetry(
   h: string,
   keyHex: string,
   getSealed: (hash: string) => Promise<Uint8Array | null>,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
+  if (signal?.aborted) return null;
   const open = async () => {
+    if (signal?.aborted) return null;
     const c = await getSealed(h).catch(() => null);
+    if (signal?.aborted) return null;
     return c && openChatMedia(c, h, keyHex);
   };
-  return (await open()) ?? (await open());
+  const first = await open();
+  if (first || signal?.aborted) return first;
+  return open();
 }
 
-/** Fetch and open an attachment; a chunk manifest is followed and its chunks joined. Null if any piece is missing. */
+/** Fetch and open an attachment; a chunk manifest is followed and its chunks joined. Null if any piece is missing or cancelled. */
 export async function fetchChatMedia(
   hash: string,
   keyHex: string,
   getSealed: (hash: string) => Promise<Uint8Array | null>,
   onProgress?: ChunkProgress,
-  onPart?: (part: Uint8Array, index: number) => void
+  onPart?: (part: Uint8Array, index: number) => void,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
+  if (signal?.aborted) return null;
   const sealed = await getSealed(hash);
+  if (signal?.aborted) return null;
   const plain = sealed && (await openChatMedia(sealed, hash, keyHex));
-  if (!plain) return null;
+  if (signal?.aborted || !plain) return null;
 
   // 1. Resilient FEC Manifest (freenet-blob)
   const textHead = new TextDecoder().decode(plain.subarray(0, Math.min(plain.byteLength, 32)));
@@ -705,15 +724,18 @@ export async function fetchChatMedia(
       const ready: (Uint8Array | null | undefined)[] = [];
       let next = 0;
       const flush = () => {
-        if (!onPart) return;
+        if (!onPart || signal?.aborted) return;
         while (ready[next] !== undefined && next < k) {
+          if (signal?.aborted) return;
           onPart(ready[next]!, next++);
         }
       };
 
       await Promise.all(
         hashes.map(async (h: string, i: number) => {
-          const part = await fetchPieceWithRetry(h, keyHex, getSealed);
+          if (signal?.aborted) return;
+          const part = await fetchPieceWithRetry(h, keyHex, getSealed, signal);
+          if (signal?.aborted) return;
           if (!part) {
             missing++;
           } else {
@@ -728,22 +750,27 @@ export async function fetchChatMedia(
         })
       );
 
+      if (signal?.aborted) return null;
       if (receivedShards.length < k) {
         console.warn(`[Radica FEC] Too many shards lost (${receivedShards.length}/${k} available).`);
         return null;
       }
 
       const decoded = decodeFEC(receivedShards, { enabled: true, k, m, total, shardSize, originalSize });
+      if (signal?.aborted) return null;
       if (onPart && next < k) {
         for (let i = next; i < k; i++) {
+          if (signal?.aborted) return null;
           const start = i * shardSize;
           const end = Math.min(start + shardSize, originalSize);
           onPart(decoded.subarray(start, end), i);
         }
       }
-      return decoded;
+      return signal?.aborted ? null : decoded;
     } catch (e) {
-      console.error("[Radica FEC] Failed to decode resilient attachment:", e);
+      if (!signal?.aborted) {
+        console.error("[Radica FEC] Failed to decode resilient attachment:", e);
+      }
       return null;
     }
   }
@@ -760,11 +787,13 @@ export async function fetchChatMedia(
   const ready: (Uint8Array | null | undefined)[] = [];
   let next = 0;
   const flush = () => {
-    while (ready[next]) onPart!(ready[next]!, next++);
+    while (!signal?.aborted && ready[next]) onPart!(ready[next]!, next++);
   };
   const parts = await Promise.all(
     hashes.map(async (h, i) => {
-      const part = await fetchPieceWithRetry(h, keyHex, getSealed);
+      if (signal?.aborted) return null;
+      const part = await fetchPieceWithRetry(h, keyHex, getSealed, signal);
+      if (signal?.aborted) return null;
       if (!part) missing++;
       else if (onPart) {
         ready[i] = part;
@@ -774,7 +803,7 @@ export async function fetchChatMedia(
       return part;
     })
   );
-  if (parts.some((part) => !part)) return null;
+  if (signal?.aborted || parts.some((part) => !part)) return null;
   const total = parts.reduce((n, part) => n + part!.byteLength, 0);
   if (total > MAX_CHAT_FILE_BYTES) return null;
   const out = new Uint8Array(total);

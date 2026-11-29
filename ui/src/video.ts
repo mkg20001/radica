@@ -309,33 +309,61 @@ export function videoPosterUrl(uri: string, get: (hash: string) => Promise<Uint8
 /**
  * A <video> for the video a media_uri names. A fragmented MP4 (posted since streaming) starts playing as its pieces
  * arrive, through MediaSource; older videos, or a browser without MediaSource for its codecs, play once whole.
- * `onReady` runs once, when the video can be shown; `done` is false when the video could not be fetched.
+ * `onReady` runs once, when the video can be shown; `done` is false when cancelled or when the video could not be fetched.
  */
 export function playVideo(
   uri: string,
   get: (hash: string) => Promise<Uint8Array | null>,
   onProgress?: ChunkProgress,
   onReady?: (video: HTMLVideoElement) => void
-): { video: HTMLVideoElement; done: Promise<boolean> } {
+): { video: HTMLVideoElement; done: Promise<boolean>; cancel: () => void } {
   const video = document.createElement("video");
   Object.assign(video, { controls: true, autoplay: true, playsInline: true });
+  const controller = new AbortController();
   let shown = false;
-  const show = () => !shown && ((shown = true), onReady?.(video));
+  let cancelled = false;
+  const show = () => {
+    if (cancelled || shown) return;
+    shown = true;
+    onReady?.(video);
+  };
+  const progress: ChunkProgress | undefined = onProgress
+    ? (doneN, totalN, missingN) => {
+        if (!cancelled) onProgress(doneN, totalN, missingN);
+      }
+    : undefined;
   const streamer = createFragmentedMp4Streamer(video, {
     onStreamReady: show,
     onFallback: show,
   });
-  const done = videoUrl(uri, get, onProgress, streamer.onPart).then((url) => streamer.finish(url));
-  return { video, done };
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    controller.abort();
+    streamer.cancel();
+    video.autoplay = false;
+    try {
+      video.pause();
+    } catch {}
+    try {
+      video.removeAttribute("src");
+      video.load?.();
+    } catch {}
+  };
+  const done = videoUrl(uri, get, progress, streamer.onPart, controller.signal).then((url) =>
+    cancelled ? false : streamer.finish(url)
+  );
+  return { video, done, cancel };
 }
 
-/** A blob: URL for the video a media_uri names, or null when it is missing. */
+/** A blob: URL for the video a media_uri names, or null when missing or cancelled. */
 export function videoUrl(
   uri: string,
   get: (hash: string) => Promise<Uint8Array | null>,
   onProgress?: ChunkProgress,
-  onPart?: (part: Uint8Array, index: number) => void
+  onPart?: (part: Uint8Array, index: number) => void,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const ref = videoRef(uri);
-  return ref ? resolveChatMediaUrl(item(ref.hash, ref.keyHex), get, onProgress, onPart) : Promise.resolve(null);
+  return ref ? resolveChatMediaUrl(item(ref.hash, ref.keyHex), get, onProgress, onPart, signal) : Promise.resolve(null);
 }

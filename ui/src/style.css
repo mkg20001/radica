@@ -3639,6 +3639,28 @@ body:has(> .lightbox) {
 .lightbox .carousel-track img { flex: 0 0 100%; width: 100%; max-height: calc(82vh / var(--ui-zoom, 1)); scroll-snap-align: center; }
 
 /* Full-screen video playback in the lightbox (Moments grid, media modal) */
+.video-lightbox-close {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(18, 18, 18, 0.78);
+  color: #fff;
+  font-size: 1.05rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 2;
+  backdrop-filter: blur(6px);
+}
+.video-lightbox-close:hover {
+  background: rgba(40, 40, 40, 0.92);
+}
+
 .video-lightbox video.lightbox-video {
   max-width: calc(96vw / var(--ui-zoom, 1));
   max-height: calc(90vh / var(--ui-zoom, 1));

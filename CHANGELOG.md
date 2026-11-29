@@ -1,6 +1,11 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **FIX** Cancel in-flight video downloads & playback on exit or section switch, TASK-023 (`ui/src/{chatMedia,mediaStream,video,reelsPlayer,main,updates}.ts`, `ui/src/style.css`, `ui/tests/video.test.ts`, `CONTEXT.md`):
+    - Added optional `AbortSignal` propagation across `fetchPieceWithRetry`, `fetchChatMedia`, `resolveChatMediaUrl`, and `videoUrl`, plus `cancel()` on `FragmentedMp4Streamer` and `playVideo()` so aborted video loads halt remaining chunk fetches immediately, never assign `video.src` after cancellation, and silence `autoplay` `<video>` elements.
+    - Guarded `reelsPlayer` async callbacks with `isShown` + monotonic `renderToken` and called `cancel()` inside `mountVideo.cleanup()`.
+    - Added `.video-lightbox-close`, wired Android/in-app Back dismissal (`canStepBackInRadica` / `performStepBack`), and added `stopActiveVideos()` cleanup on Moments lightbox close, inline video cancellation, `closeSinglePostModal`, `closeRailPages`, `railPages` section switches, and `showFeed`.
+
   * **NEW** Live camera QR scanner & comment response threading, TASK-022 (`ui/src/{commentThread,contactCard,caption,messengerChat,main,updates}.ts`, `ui/src/{style,messengerChat}.css`, `ui/index.html`, `ui/tests/{commentThread,contactCard}.test.ts`, `CONTEXT.md`, `README.md`):
     - **Live Camera QR Scan (`#396`)**: added `canLiveQrScan` and `startLiveQrScan` in `ui/src/contactCard.ts` (`BarcodeDetector` with lazy `jsqr` canvas frame fallback and guaranteed stream/track teardown) and wired the inline `#rm-qr-scanner` viewfinder into **Messages → New Conversation** with **Use photo instead**, **Close camera**, and automatic fallback to photo capture inside sandboxed iframes or denied permissions.
     - **Comment Response Threading (`#454`)**: added pure `ui/src/commentThread.ts` (`parseCommentReply`, `withCommentReply`, `buildCommentTree`, `flattenCommentTree`, `MAX_THREAD_DEPTH = 3`) encoding parent links as trailing `radica-reply:<authorHex>:<commentId>` lines in signed `comment.text` (zero contract changes); wired nested indentation, **Reply** banners, thread **Collapse / Expand** toggles, edit-time `replyTo` preservation, and stripped metadata in `renderComment` and `translatableFrom` across Feed, Single Post View, and Communities.

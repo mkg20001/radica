@@ -30,8 +30,8 @@
     "semantic_hash": ""
   },
   "ui/src/main.ts": {
-    "mtime": 1795950314.4070582,
-    "ast_hash": "58fceeee8383294c8002136b85862529",
+    "mtime": 1795951997.9034822,
+    "ast_hash": "4f663ee4377223da40e70f9eb4daa775",
     "semantic_hash": ""
   },
   "ui/src/moderation.ts": {
@@ -70,8 +70,8 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1795950397.240744,
-    "ast_hash": "7dc3f10e7155cea10c77d0a8a939afa2",
+    "mtime": 1795952024.5126264,
+    "ast_hash": "4e71e28fef2ac9905d92a69cb606600c",
     "semantic_hash": ""
   },
   "README.md": {
@@ -165,8 +165,8 @@
     "semantic_hash": ""
   },
   "ui/src/updates.ts": {
-    "mtime": 1795950395.4276762,
-    "ast_hash": "2152d4c7bd32bb3d262c726e2e3dbdd9",
+    "mtime": 1795952018.59567,
+    "ast_hash": "09a92a94be7d8ec08cbb082dcc305d32",
     "semantic_hash": ""
   },
   "ui/public/moderation/model/README.txt": {
@@ -275,8 +275,8 @@
     "semantic_hash": ""
   },
   "ui/src/chatMedia.ts": {
-    "mtime": 1795603908.477797,
-    "ast_hash": "baa0e70df35df2952ec33a6a145d0d73",
+    "mtime": 1795951879.56839,
+    "ast_hash": "b17ec7a79db191a2a6f9555d9e6c2126",
     "semantic_hash": ""
   },
   "ui/src/gifPicker.ts": {
@@ -420,8 +420,8 @@
     "semantic_hash": ""
   },
   "CONTEXT.md": {
-    "mtime": 1795950364.573474,
-    "ast_hash": "91f1e9d63620930697c6d08b0cdff403",
+    "mtime": 1795952021.968861,
+    "ast_hash": "eca4857f4c0d4220fe9e41856328b7cb",
     "semantic_hash": ""
   },
   "ui/public/icon-192.png": {
@@ -580,8 +580,8 @@
     "semantic_hash": ""
   },
   "ui/src/video.ts": {
-    "mtime": 1795910918.719884,
-    "ast_hash": "074bbe0e39a4d482d15739a207366746",
+    "mtime": 1795951884.7181828,
+    "ast_hash": "cd2fbe0bd464bb0d423bdd88911d8640",
     "semantic_hash": ""
   },
   "ui/src/viso.ts": {
@@ -840,8 +840,8 @@
     "semantic_hash": ""
   },
   "ui/tests/video.test.ts": {
-    "mtime": 1795911009.6887188,
-    "ast_hash": "c372971050bde9152dcf186db3684c61",
+    "mtime": 1795952325.6764193,
+    "ast_hash": "c4f06d9ed379dd454027ba7dbadebf06",
     "semantic_hash": ""
   },
   "ui/tests/viso.test.ts": {
@@ -1210,8 +1210,8 @@
     "semantic_hash": ""
   },
   "ISSUES.md": {
-    "mtime": 1795950470.20826,
-    "ast_hash": "e625f15993a822564fced015e86a11cd",
+    "mtime": 1795951844.6923394,
+    "ast_hash": "1bbf1123157c331584c2ba4cc8577751",
     "semantic_hash": ""
   },
   "tasks/001-laptop-responsive-profile-wall.md": {
@@ -1280,8 +1280,8 @@
     "semantic_hash": ""
   },
   "ui/src/reelsPlayer.ts": {
-    "mtime": 1794673999.0410368,
-    "ast_hash": "7784d2c5b034464d8b0b41835a366028",
+    "mtime": 1795951935.4337883,
+    "ast_hash": "be55d6887ca7daa88cf7daaf2e90b782",
     "semantic_hash": ""
   },
   "ui/tests/articles.test.ts": {
@@ -2030,8 +2030,8 @@
     "semantic_hash": ""
   },
   "ui/src/mediaStream.ts": {
-    "mtime": 1795595760.6537583,
-    "ast_hash": "39394c34182fca588df42d885e00b66a",
+    "mtime": 1795951882.169012,
+    "ast_hash": "01db50b3cda092c985e3f074d8c1ba68",
     "semantic_hash": ""
   },
   "ui/tests/mediaStream.test.ts": {
@@ -2287,6 +2287,11 @@
   "tasks/022-live-qr-camera-and-comment-threading.md": {
     "mtime": 1795950468.1250687,
     "ast_hash": "8015e528d0266f49119c21146f8c5ad2",
+    "semantic_hash": ""
+  },
+  "tasks/023-cancel-video-load-on-exit.md": {
+    "mtime": 1795952044.7012398,
+    "ast_hash": "b309e13a93763c7e714dbbc3ad8f24a6",
     "semantic_hash": ""
   }
 }

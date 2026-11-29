@@ -41,13 +41,17 @@ export function createReelsPlayer(deps: ReelsPlayerDeps) {
   let reels: Post[] = [];
   let activeMount: MountedReelVideo | null = null;
   let activeVideoEl: HTMLVideoElement | null = null;
+  let isShown = false;
+  let renderToken = 0;
 
   function unmountActiveVideo() {
+    renderToken++;
     if (activeMount) {
       activeMount.cleanup();
       activeMount = null;
     }
     if (activeVideoEl) {
+      activeVideoEl.autoplay = false;
       activeVideoEl.pause();
       activeVideoEl.removeAttribute("src");
       activeVideoEl.load();
@@ -123,12 +127,13 @@ export function createReelsPlayer(deps: ReelsPlayerDeps) {
     const videoWrap = document.getElementById("reels-video-wrap") as HTMLElement | null;
     const loadingEl = document.getElementById("reels-loading") as HTMLElement | null;
     const targetPost = post;
+    const myToken = ++renderToken;
 
     if (videoWrap) {
       activeMount = deps.mountVideo(
         targetPost,
         (doneN, total, missing) => {
-          if (reels[currentIdx]?.id !== targetPost.id || !loadingEl) return;
+          if (!isShown || myToken !== renderToken || reels[currentIdx]?.id !== targetPost.id || !loadingEl) return;
           if (missing && doneN === 0) {
             loadingEl.textContent = total
               ? `${missing} of ${total} pieces not found on this node yet.`
@@ -138,7 +143,15 @@ export function createReelsPlayer(deps: ReelsPlayerDeps) {
           }
         },
         (vid) => {
-          if (reels[currentIdx]?.id !== targetPost.id || !videoWrap) return;
+          if (!isShown || myToken !== renderToken || reels[currentIdx]?.id !== targetPost.id || !videoWrap) {
+            vid.autoplay = false;
+            try {
+              vid.pause();
+              vid.removeAttribute("src");
+              vid.load();
+            } catch {}
+            return;
+          }
           vid.id = "reels-active-video";
           vid.className = "reels-video";
           vid.controls = true;
@@ -241,12 +254,14 @@ export function createReelsPlayer(deps: ReelsPlayerDeps) {
   return {
     show: () => {
       if (!container) return;
+      isShown = true;
       document.body.classList.add("reels-fullscreen-mobile");
       container.style.display = "";
       renderCurrent();
     },
     hide: () => {
       if (!container) return;
+      isShown = false;
       document.body.classList.remove("reels-fullscreen-mobile");
       unmountActiveVideo();
       container.style.display = "none";

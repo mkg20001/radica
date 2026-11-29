@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_VIDEO_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, scanTimes, videoPlan, videoRef } from "../src/video.ts";
+import { MAX_VIDEO_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, playVideo, scanTimes, videoPlan, videoRef } from "../src/video.ts";
+import { createFragmentedMp4Streamer } from "../src/mediaStream.ts";
+import { fetchChatMedia, sealWithKey } from "../src/chatMedia.ts";
+import { mediaHashOf } from "../src/media.ts";
 
 test("videoRef reads hash and key, rejects anything else", () => {
   const h = "a".repeat(64), k = "b".repeat(64);
@@ -59,4 +62,121 @@ test("canFallbackRawVideo enforces safe MIME, size cap, and duration limit", () 
 test("videoPlan returns even H.264 heights", () => {
   const odd = videoPlan(60, 719)!;
   assert.equal(odd.height % 2, 0);
+});
+
+test("fetchChatMedia stops and returns null when AbortSignal aborts", async () => {
+  const keyHex = "cd".repeat(32);
+  const manifestBytes = new TextEncoder().encode("radica-chunks1\n" + "11".repeat(32) + "\n" + "22".repeat(32));
+  const sealedManifest = await sealWithKey(manifestBytes, keyHex);
+  const manifestHash = mediaHashOf(sealedManifest);
+
+  const ac = new AbortController();
+  const fetchedHashes: string[] = [];
+  const res = await fetchChatMedia(
+    manifestHash,
+    keyHex,
+    async (h) => {
+      fetchedHashes.push(h);
+      if (h === manifestHash) return sealedManifest;
+      ac.abort();
+      return null;
+    },
+    undefined,
+    undefined,
+    ac.signal,
+  );
+  assert.equal(res, null);
+  // Aborted during first chunk wave: second-attempt retry must not run for chunk hashes
+  assert.equal(fetchedHashes.filter((h) => h !== manifestHash).length <= 2, true);
+});
+
+test("createFragmentedMp4Streamer.cancel() blocks fallback src assignment and silences video", async () => {
+  let paused = false;
+  let clearedSrc = false;
+  const fakeVideo = {
+    autoplay: true,
+    src: "",
+    pause() {
+      paused = true;
+    },
+    removeAttribute(attr: string) {
+      if (attr === "src") {
+        clearedSrc = true;
+        this.src = "";
+      }
+    },
+    load() {},
+  } as unknown as HTMLVideoElement;
+
+  let readyCount = 0;
+  let fallbackCount = 0;
+  const streamer = createFragmentedMp4Streamer(fakeVideo, {
+    onStreamReady: () => readyCount++,
+    onFallback: () => fallbackCount++,
+  });
+
+  streamer.cancel();
+  streamer.onPart(new Uint8Array([0, 1, 2, 3]), 0);
+  const ok = await streamer.finish("blob:should-not-attach");
+
+  assert.equal(ok, false);
+  assert.equal(paused, true);
+  assert.equal(clearedSrc, true);
+  assert.equal(fakeVideo.autoplay, false);
+  assert.equal(fakeVideo.src, "");
+  assert.equal(readyCount, 0);
+  assert.equal(fallbackCount, 0);
+});
+
+test("playVideo().cancel() aborts fetch, never fires onReady, and resolves done=false", async () => {
+  const h = "aa".repeat(32);
+  const k = "bb".repeat(32);
+  let paused = false;
+  const fakeVideo = {
+    controls: false,
+    autoplay: true,
+    playsInline: false,
+    src: "",
+    pause() {
+      paused = true;
+    },
+    removeAttribute(attr: string) {
+      if (attr === "src") this.src = "";
+    },
+    load() {},
+  } as unknown as HTMLVideoElement;
+
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { createElement: () => fakeVideo },
+  });
+
+  try {
+    let resolveManifest: (b: Uint8Array | null) => void = () => {};
+    let readyCalls = 0;
+    const { video, done, cancel } = playVideo(
+      `radica-video:${h}:${k}`,
+      () => new Promise<Uint8Array | null>((r) => {
+        resolveManifest = r;
+      }),
+      undefined,
+      () => {
+        readyCalls++;
+      },
+    );
+    assert.equal(video, fakeVideo);
+
+    cancel();
+    resolveManifest(new Uint8Array([1, 2, 3]));
+    const ok = await done;
+
+    assert.equal(ok, false);
+    assert.equal(paused, true);
+    assert.equal(fakeVideo.autoplay, false);
+    assert.equal(readyCalls, 0);
+  } finally {
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else Object.defineProperty(globalThis, "document", { configurable: true, value: prevDoc });
+  }
 });

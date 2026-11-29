@@ -1,6 +1,10 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **NEW** Nostr `nsec1…` isolated key derivation for local identity import, TASK-025 (`ui/src/{nostrImport,whoiam,main,updates}.ts`, `ui/cli/chat.ts`, `ui/index.html`, `ui/tests/nostrImport.test.ts`, `CONTEXT.md`, `README.md`):
+    - Added `ui/src/nostrImport.ts` (`decodeBech32`, `decodeNsec`, `deriveRadicaSeedFromNostr`, `resolveLocalSeedInput`) with BIP-173 Bech32 decoding, secp256k1 scalar validation (`1 <= k < SECP256K1_N`), `HKDF-SHA256` domain-separated derivation (`salt = "radica-nostr-import-v1"`, `info = "radica:identity:ed25519-seed:v1"`), and immediate zeroization of raw/derived byte buffers in RAM.
+    - Wired `resolveLocalSeedInput` into `createLocalIdentity` (`ui/src/whoiam.ts`), Terminal Chat `/import <seed|nsec>` (`ui/cli/chat.ts`), and `#identity-modal` / `importKeyBtn` (`ui/index.html`, `ui/src/main.ts`, clearing the input field and confirming before overwriting an active local identity), plus `#guide-modal` (`🔑 Your identity`) and `ui/src/updates.ts`.
+
   * **IMPROVED** In-app Guide refresh & River UI/launcher cleanup, TASK-024 (`ui/index.html`, `ui/src/{ecosystem,updates}.ts`, `ui/tests/{ecosystem,guide}.test.ts`):
     - Removed retired River contact, group-blocking, and removed River WASM contract references from `#guide-modal` (preserving `🌊 Old River rooms` for read-only archive migration), removed dead `#privroom-public-wrap` markup, and updated `#join-privroom-input` placeholder.
     - Updated `🧩 Contracts Radica uses on Freenet` BLAKE3 hashes (`contract.wasm`, `log.wasm`, `ante-delegate.wasm`, `ghostkey.wasm`), fixed raw Markdown/unescaped `<input capture="user">` in `📻 Push-to-Talk Walkie-Talkie & 🎥 Video Messages`, updated `Identity → …` paths to `Settings`, and documented Viso PoH/Ante badges, Appearance/Cyan theme settings, persistent Activity deletions, and clean video stop-on-exit.

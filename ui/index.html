@@ -1227,9 +1227,12 @@
             <span id="local-create-msg" style="font-size: 0.8rem; color: var(--text-muted);"></span>
           </div>
           <div class="identity-field">
-            <label for="import-key-input">Already have a key? Paste 64 hexadecimal characters:</label>
-            <input type="password" id="import-key-input" placeholder="64 hexadecimal characters" autocomplete="off" spellcheck="false" />
+            <label for="import-key-input">Already have a key? Paste a 64-hex seed or a Nostr <code>nsec1…</code> key:</label>
+            <input type="password" id="import-key-input" placeholder="64 hex characters or nsec1…" autocomplete="off" spellcheck="false" />
           </div>
+          <p class="identity-hint" style="font-size: 0.78rem; color: var(--text-muted); margin: 4px 0 10px;">
+            Nostr <code>nsec1…</code> keys are decoded locally in memory only to derive a separate, isolated Radica Ed25519 key (unlinkable to your <code>npub</code>; your <code>nsec</code> is never stored or sent). Re-entering the same <code>nsec1…</code> on another device recovers the same Radica identity.
+          </p>
           <div class="identity-actions">
             <button type="button" class="btn-primary btn-sm btn-icon-text" id="import-key-btn">
               <svg viewBox="0 0 24 24" class="svg-icon icon-xs"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -1611,6 +1614,7 @@
         <details open><summary>🔑 Your identity</summary>
           <p>You can browse public posts, Communities, Moments, Articles, Music, Greenhouse, Living Tree, and profiles in <b>read-only mode</b> right away—no key needed until you want to post, react, follow, or chat.</p>
           <p>When you are ready to join in, you are a key, not an account: no email, no phone number, no password. Either Radica makes a key on this device, or you sign in with <b>Viso</b>, your Freenet identity for all its apps.</p>
+          <p>You can also paste a Nostr <code>nsec1…</code> private key in <b>Identity &amp; keys</b> to deterministically derive a separate, isolated Radica Ed25519 identity on-device: your <code>nsec</code> is never stored or shared, and your Radica public key stays unlinkable to your Nostr <code>npub</code>.</p>
           <p><b>Back up your key</b> (Identity page). Nobody can reset it for you: lose it and that identity is gone.</p>
         </details>
 

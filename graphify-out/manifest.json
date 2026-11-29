@@ -30,8 +30,8 @@
     "semantic_hash": ""
   },
   "ui/src/main.ts": {
-    "mtime": 1795951997.9034822,
-    "ast_hash": "4f663ee4377223da40e70f9eb4daa775",
+    "mtime": 1795989473.3752055,
+    "ast_hash": "a30e1cd2bf5c13ffe973173a38561462",
     "semantic_hash": ""
   },
   "ui/src/moderation.ts": {
@@ -45,8 +45,8 @@
     "semantic_hash": ""
   },
   "ui/src/whoiam.ts": {
-    "mtime": 1795715140.2376525,
-    "ast_hash": "25fe291b3afa4b4f206d9105a66c156d",
+    "mtime": 1795989441.4458086,
+    "ast_hash": "3dea58397f28c467b32870165ad65642",
     "semantic_hash": ""
   },
   "ui/tsconfig.json": {
@@ -70,18 +70,18 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1795988498.9315243,
-    "ast_hash": "3d41c1fb4c638899ae87918b67c7f4c1",
+    "mtime": 1795989515.9267821,
+    "ast_hash": "e80380e75bafaef6699ef3e90fb3fab8",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795950368.0115817,
-    "ast_hash": "45fc15e88d45235a658a7c93ecbadd28",
+    "mtime": 1795989518.8851051,
+    "ast_hash": "415467c987b6daee89215915e9750702",
     "semantic_hash": ""
   },
   "ui/index.html": {
-    "mtime": 1795988385.377352,
-    "ast_hash": "63b00f545dcdfde6a957aad0824c91fc",
+    "mtime": 1795989470.1048985,
+    "ast_hash": "cd87a21fe6c87c8c26144a040b916152",
     "semantic_hash": ""
   },
   "contract/examples/gen_states.rs": {
@@ -165,8 +165,8 @@
     "semantic_hash": ""
   },
   "ui/src/updates.ts": {
-    "mtime": 1795988395.683934,
-    "ast_hash": "8179d7ab2bc9fb1ebb496f5839fcd3b1",
+    "mtime": 1795989483.3074918,
+    "ast_hash": "14b2bec5aa8fe1026ce43d0d6309196c",
     "semantic_hash": ""
   },
   "ui/public/moderation/model/README.txt": {
@@ -420,8 +420,8 @@
     "semantic_hash": ""
   },
   "CONTEXT.md": {
-    "mtime": 1795952021.968861,
-    "ast_hash": "eca4857f4c0d4220fe9e41856328b7cb",
+    "mtime": 1795989397.7606335,
+    "ast_hash": "ce9851bf2768dcd89df59ec216a94b1c",
     "semantic_hash": ""
   },
   "ui/public/icon-192.png": {
@@ -1210,8 +1210,8 @@
     "semantic_hash": ""
   },
   "ISSUES.md": {
-    "mtime": 1795988332.0685475,
-    "ast_hash": "e7ded06f5c0af5ab47525b22e75de9b1",
+    "mtime": 1795989396.3748734,
+    "ast_hash": "54884b3bff44df460fd8de4d94a98a0d",
     "semantic_hash": ""
   },
   "tasks/001-laptop-responsive-profile-wall.md": {
@@ -1689,8 +1689,8 @@
     "semantic_hash": ""
   },
   "ui/cli/chat.ts": {
-    "mtime": 1795722979.108991,
-    "ast_hash": "70ade8e71635167671a9fe5479ab3dc6",
+    "mtime": 1795989447.841436,
+    "ast_hash": "78e940b182a2744b0fed0d5651a47835",
     "semantic_hash": ""
   },
   "ui/cli/node-bridge.ts": {
@@ -2300,8 +2300,23 @@
     "semantic_hash": ""
   },
   "tasks/024-update-guide-and-clean-river-leftovers.md": {
-    "mtime": 1795988497.6829867,
-    "ast_hash": "b152d06d820f4dc424951421a9ea2c78",
+    "mtime": 1795988756.465896,
+    "ast_hash": "2ccff76585f28357958f1bbe595c1933",
+    "semantic_hash": ""
+  },
+  "ui/src/nostrImport.ts": {
+    "mtime": 1795989423.4150336,
+    "ast_hash": "94ebef96e577a9fe37bb1355ae853f3a",
+    "semantic_hash": ""
+  },
+  "ui/tests/nostrImport.test.ts": {
+    "mtime": 1795989501.2063274,
+    "ast_hash": "5d6a8a7e38b8f92ed8ce717376012dd6",
+    "semantic_hash": ""
+  },
+  "tasks/025-nostr-nsec-isolated-import.md": {
+    "mtime": 1795989513.6829512,
+    "ast_hash": "8e87a8938f2cfab0fc9b33ef1acc3954",
     "semantic_hash": ""
   }
 }

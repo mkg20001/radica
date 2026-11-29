@@ -139,6 +139,7 @@ import {
   certShowsHost,
   restart,
 } from "./whoiam";
+import { resolveLocalSeedInput } from "./nostrImport";
 import { freenet } from "./freenet";
 import { CIRCLE_ONLY_KEY } from "./circleMode.ts";
 import { hasLanMesh } from "./lanMesh.ts";
@@ -15152,11 +15153,19 @@ importKeyBtn.addEventListener("click", async () => {
   try {
     const rawKey = importKeyInput.value.trim();
     if (!rawKey) {
-      localImportMsg.textContent = "Please enter 64 hex characters.";
+      localImportMsg.textContent = "Enter a 64-character hex key or a Nostr nsec1… key.";
       return;
     }
-    localImportMsg.textContent = "Importing...";
-    await createLocalIdentity(rawKey);
+    const { seedHex, source } = resolveLocalSeedInput(rawKey);
+    if (
+      currentIdentity?.type === "local" &&
+      !(await confirmDialog("Replace your current local identity with this imported key? Make sure your current key is backed up first.", { danger: true }))
+    ) {
+      return;
+    }
+    importKeyInput.value = "";
+    localImportMsg.textContent = source === "nostr" ? "Deriving isolated Radica key from Nostr nsec..." : "Importing...";
+    await createLocalIdentity(seedHex);
     restart();
   } catch (err) {
     localImportMsg.textContent = (err as Error).message || "Invalid key format.";

@@ -4279,7 +4279,7 @@ body:has(> .lightbox) {
    and caps its height to the viewport with internal scrolling so bottom buttons like Settings never clip off-screen. */
 @media (min-width: 769px) {
   .rail {
-    top: 20px;
+    top: 28px;
     gap: 4px;
     max-height: calc(calc(100dvh / var(--ui-zoom, 1)) - 36px);
     overflow-y: auto;

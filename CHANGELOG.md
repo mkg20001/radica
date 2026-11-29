@@ -1,6 +1,13 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **IMPROVED** Living Tree center-out balanced canopy layout, TASK-021 (`ui/src/{treeGraph,updates}.ts`, `ui/index.html`, `ui/tests/treeGraph.test.ts`, `CONTEXT.md`): exported `layoutCanopyBoughs` (`BoughSlot`) so the busiest bough (typically **Thoughts**) crowns `-90°` at the center instead of leaning to the far left, while remaining boughs alternate symmetrically left and right with activity-weighted angular clearance, a parabolic dome preventing `84×20` pill overlap, preserved `fallbackBoughId`, and relative-activity bough `stroke-width` scaling in `renderTreeSvg`.
+
+  * **FIX** Scrolled desktop sidebar jump & instant Chat Send response, TASK-020 (`ui/src/{chatSend,freenet,messengerChat,main,updates}.ts`, `ui/src/{style,messengerChat}.css`, `ui/tests/chatSend.test.ts`, `ui/e2e/app.spec.ts`):
+    - **Desktop Sidebar (`#453`)**: aligned desktop sticky `.rail` `top` (`28px`) with `.container` and `body.chat-open`/`body.mail-open` `.rail` `margin-top` (`28px`) so scrolling the Feed before switching to Chat/Mail no longer triggers an 8px vertical jump, and reset `feedScrollY = 0` with `behavior: "auto"` in `showFeed()` so clicking the Radica logo never fights the `MutationObserver` scroll-restore frame.
+    - **Chat Send Latency (`#455`)**: added pure `chatSend.ts` (`shouldRefreshKeys` 60s TTL, `shouldBlockRapidSend` duplicate-only 120ms guard) to deduplicate `keysFresh` per-peer checks in `FreenetClient`, cleared Messenger & Classic chat composers immediately upon acceptance (`onAccepted`, right after `withMentionKeys` resolves), deferred `refreshInbox(true)` off the send frame via coalesced `scheduleChatInboxRefresh`, and added `touch-action: manipulation` on composer action buttons.
+    - **Hotfix**: restored the `sharePrivroomLinkBtn` / `joinPrivroom*` / `invitePrivroom*` listeners in `ui/src/main.ts` that were accidentally truncated in commit `4df0ffdc`.
+
   * **IMPROVED** Persistent Activity deletions, Cyan colour theme & Public Profile Likes tab, TASK-019 (`ui/src/{logfold,freenet,likeHistory,main,updates}.ts`, `ui/src/style.css`, `ui/index.html`, `ui/tests/{likeHistory,logfold}.test.ts`, `CONTEXT.md`):
     - **Activity**: `FreenetClient.dismissNotification` now appends a signed `notif_dismiss` entry to `inbox/<me>` (`STATE_SUBJECT.notif_dismiss`, `foldDismissedNotifs`, pruned in `compactLog`) and flushes `safeStorage` + `durable`, preventing individually deleted notifications from reappearing after app + node restarts.
     - **Colour Theme**: added `Cyan` (`#0e7490` light / `#38d9f0` dark) to `#accent-select` and `style.css`.

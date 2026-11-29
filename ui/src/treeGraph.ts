@@ -255,6 +255,61 @@ function leafSvgPath(s: number): string {
   return `M0 0C${round1(s * 0.22)} ${round1(-s * 0.5)} ${round1(s * 0.74)} ${round1(-s * 0.42)} ${round1(s)} 0C${round1(s * 0.74)} ${round1(s * 0.42)} ${round1(s * 0.22)} ${round1(s * 0.5)} 0 0Z`;
 }
 
+export interface BoughSlot {
+  rank: number;
+  angle: number;
+  centerDev: number;
+}
+
+/** Arrange ranked boughs (0 = busiest) center-out so the main leader crowns -90° and smaller limbs balance left/right. */
+export function layoutCanopyBoughs(postCounts: readonly number[]): BoughSlot[] {
+  const n = postCounts.length;
+  if (n === 0) return [];
+  if (n === 1) return [{ rank: 0, angle: -Math.PI / 2, centerDev: 0 }];
+  if (n === 2) {
+    return [
+      { rank: 0, angle: -Math.PI * 0.54, centerDev: 0.04 / 0.36 },
+      { rank: 1, angle: -Math.PI * 0.33, centerDev: 0.17 / 0.36 },
+    ];
+  }
+
+  const leftRanks: number[] = [];
+  const rightRanks: number[] = [];
+  for (let r = 1; r < n; r++) {
+    if (r % 2 === 1) leftRanks.push(r);
+    else rightRanks.push(r);
+  }
+  leftRanks.reverse();
+
+  const halfSpan = Math.PI * Math.min(0.36, 0.22 + (n - 3) * 0.035);
+  const weightOf = (r: number) => 1 + Math.sqrt(Math.max(0, postCounts[r] ?? 0)) * 0.55;
+  const centerDevOf = (angle: number) => (halfSpan > 0 ? Math.min(1, Math.abs(angle + Math.PI / 2) / halfSpan) : 0);
+
+  const leftSeq = [...leftRanks, 0];
+  const leftGaps = leftRanks.map((_, j) => (weightOf(leftSeq[j]) + weightOf(leftSeq[j + 1])) / 2);
+  const sumL = leftGaps.reduce((s, g) => s + g, 0) || 1;
+  let cumL = 0;
+  const leftSlots: BoughSlot[] = leftRanks.map((rank, j) => {
+    const angle = -Math.PI / 2 - halfSpan * (1 - cumL / sumL);
+    cumL += leftGaps[j];
+    return { rank, angle, centerDev: centerDevOf(angle) };
+  });
+
+  const centerSlot: BoughSlot = { rank: 0, angle: -Math.PI / 2, centerDev: 0 };
+
+  const rightSeq = [0, ...rightRanks];
+  const rightGaps = rightRanks.map((_, j) => (weightOf(rightSeq[j]) + weightOf(rightSeq[j + 1])) / 2);
+  const sumR = rightGaps.reduce((s, g) => s + g, 0) || 1;
+  let cumR = 0;
+  const rightSlots: BoughSlot[] = rightRanks.map((rank, j) => {
+    cumR += rightGaps[j];
+    const angle = -Math.PI / 2 + halfSpan * (cumR / sumR);
+    return { rank, angle, centerDev: centerDevOf(angle) };
+  });
+
+  return [...leftSlots, centerSlot, ...rightSlots];
+}
+
 /** Build the complete spatial model of Radica's Living Tree from current node state. */
 export function buildTreeGraph(input: BuildTreeGraphInput): TreeGraphModel {
   const now = input.now ?? Date.now();
@@ -505,11 +560,13 @@ export function buildTreeGraph(input: BuildTreeGraphInput): TreeGraphModel {
   const boughCtrlMap = new Map<string, { cx: number; cy: number }>();
 
   const boughGrowth = isGrowthActive ? clamp((timeProgress - 0.05) / 0.45, 0.20, 1) : 1;
-  const boughCount = boughEntries.length;
-  boughEntries.forEach(([id, info], idx) => {
-    const t = boughCount === 1 ? 0.5 : idx / (boughCount - 1);
-    const angle = -Math.PI * 0.84 + t * Math.PI * 0.68; // spreads across upper canopy (-151° to -29°)
-    const fullLength = 95 + Math.min(115, info.posts.length * 14 + stage.index * 12);
+  const boughSlots = layoutCanopyBoughs(boughEntries.map(([, info]) => info.posts.length));
+  boughSlots.forEach((slot, idx) => {
+    const [id, info] = boughEntries[slot.rank];
+    const angle = slot.angle;
+    const domeBonus = (1 - Math.pow(slot.centerDev, 0.75)) * 48;
+    const baseLen = 84 + Math.min(64, Math.sqrt(info.posts.length) * 12 + stage.index * 4);
+    const fullLength = baseLen + domeBonus;
     const length = fullLength * boughGrowth;
     const endX = trunkTopX + Math.cos(angle) * length;
     const endY = trunkTopY + Math.sin(angle) * length;
@@ -1003,13 +1060,17 @@ export function renderTreeSvg(
   const boughNodeHtml: string[] = [];
 
   if (mode !== "roots") {
+    const maxBoughPosts = boughs.reduce((m, b) => Math.max(m, b.postCount), 0);
+    const baseBoughWidth = Math.max(2.6, stage.trunkGirth * 0.28);
     for (const b of boughs) {
       const bend = (boughs.indexOf(b) % 2 === 0 ? -1 : 1) * 18;
       const cx = (b.startX + b.x) / 2 - Math.sin(b.angle) * bend;
       const cy = (b.startY + b.y) / 2 + Math.cos(b.angle) * bend;
       const boughSelected = isSelected("bough", b.id);
+      const weightScale = maxBoughPosts > 0 ? 0.72 + 0.48 * Math.sqrt(b.postCount / maxBoughPosts) : 1;
+      const boughWidth = round1(Math.max(2.2, baseBoughWidth * weightScale));
       boughHtml.push(
-        `<path class="tree-bough${boughSelected ? " selected" : ""}" stroke-width="${round1(Math.max(2.6, stage.trunkGirth * 0.28))}" d="M${b.startX} ${b.startY} Q${round1(cx)} ${round1(cy)} ${b.x} ${b.y}"/>`
+        `<path class="tree-bough${boughSelected ? " selected" : ""}" stroke-width="${boughWidth}" d="M${b.startX} ${b.startY} Q${round1(cx)} ${round1(cy)} ${b.x} ${b.y}"/>`
       );
       boughNodeHtml.push(
         `<g class="tree-node tree-bough-node${b.isCommunity ? " community" : ""}${boughSelected ? " selected" : ""}" data-node-type="bough" data-bough-id="${escapeHtml(b.id)}" tabindex="0" role="button" aria-label="Bough ${escapeHtml(b.label)} (${b.postCount} posts)">` +

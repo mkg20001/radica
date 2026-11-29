@@ -1804,6 +1804,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  touch-action: manipulation;
   box-shadow: var(--rm-shadow-sm);
   transition: background 0.14s ease, color 0.14s ease;
 }
@@ -1875,6 +1876,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  touch-action: manipulation;
   box-shadow: var(--rm-shadow-sm);
   transition: background 0.15s ease, transform 0.12s ease;
 }
@@ -3837,6 +3839,7 @@ html[data-app-mode="messenger"] .rail-page > .modal-card {
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  touch-action: manipulation;
   box-shadow: var(--rm-shadow-sm);
   touch-action: none;
   user-select: none;

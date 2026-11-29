@@ -60,6 +60,7 @@ import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBl
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
+import { shouldRefreshKeys } from "./chatSend.ts";
 import { shouldFetch, LIVE_RECHECK_MS, REFRESH_EVERY_MS, type Change } from "./refresh.ts";
 import { lightFeedAsync } from "./feedlight.ts";
 import { parseSite, resolveSiteCode, siteKey, type DeltaSite } from "./delta.ts";
@@ -1838,16 +1839,22 @@ export class FreenetClient {
     return [...deviceKeyTimes(this.logEntries(`devices/${pubkey}`), pubkey)].filter(([, ts]) => ts >= since).map(([k]) => k);
   }
 
+  private keysFreshAt = new Map<string, number>();
+
   /** Every key a direct message to `pubkey` must be readable with: their profile's and their devices'. */
   /** The keys to seal to `pubkey`: someone this device already has a profile of seals at once, with their profile and
    *  device keys refreshed behind; only a first contact waits for the network. shortcut: a key changed in the last
    *  moments misses this one message (the next one has it); wait on the refresh if that ever matters. */
   private async keysFresh(pubkey: string): Promise<void> {
+    const now = Date.now();
+    const needsProfile = pubkey !== this.me && !(await this.getFeed(pubkey)).profile;
+    if (!needsProfile && !shouldRefreshKeys(this.keysFreshAt.get(pubkey), now)) return;
+    this.keysFreshAt.set(pubkey, now);
     const fetched = Promise.all([this.refresh(pubkey, false, true), this.refreshLog(`devices/${pubkey}`)]).then(
       () => {},
       () => {},
     );
-    if (pubkey !== this.me && !(await this.getFeed(pubkey)).profile) await fetched;
+    if (needsProfile) await fetched;
   }
 
   private async encPubsOf(pubkey: string): Promise<string[]> {
@@ -2589,7 +2596,6 @@ export class FreenetClient {
 
     // 1-on-1 direct messages are end-to-end encrypted with X25519 ECDH + AES-256-GCM, to the key the recipient
     // published in their profile (a Viso user's app key) or else to their persona key
-    await Promise.all([this.keysFresh(recipientPubkey), this.keysFresh(identity.pubkey)]);
     const [toEncPub, peerEncs, myEncs] = await Promise.all([
       this.encPubOf(recipientPubkey),
       this.encPubsOf(recipientPubkey),

@@ -553,6 +553,18 @@ test("desktop sidebar (.rail) stays at the same coordinates across Feed, Chat, M
 
   const onFeed = await rectOf();
 
+  // Inject tall content so the feed scrolls, scroll down 400px, and verify sticky .rail keeps the same left & top
+  await page.evaluate(() => {
+    const spacer = document.createElement("div");
+    spacer.id = "e2e-scroll-spacer";
+    spacer.style.height = "2000px";
+    document.getElementById("feed-view")?.appendChild(spacer);
+    window.scrollTo(0, 400);
+  });
+  const onFeedScrolled = await rectOf();
+  expect(Math.abs(onFeedScrolled.left - onFeed.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(onFeedScrolled.top - onFeed.top)).toBeLessThanOrEqual(1);
+
   await page.click("#open-chat-btn");
   await expect(chat(page)).toBeVisible();
   const onChat = await rectOf();
@@ -568,6 +580,9 @@ test("desktop sidebar (.rail) stays at the same coordinates across Feed, Chat, M
   await page.click(".rail-brand");
   await expect(page.locator("#mail-modal")).toBeHidden();
   await expect(page.locator("#post-caption")).toBeVisible();
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  const scrollAfterHome = await page.evaluate(() => window.scrollY);
+  expect(scrollAfterHome).toBe(0);
   const backOnFeed = await rectOf();
   expect(Math.abs(backOnFeed.left - onFeed.left)).toBeLessThanOrEqual(1);
   expect(Math.abs(backOnFeed.top - onFeed.top)).toBeLessThanOrEqual(1);

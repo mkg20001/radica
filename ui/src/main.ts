@@ -127,6 +127,7 @@ import {
   type PreparedChatMedia,
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
+import { shouldBlockRapidSend } from "./chatSend.ts";
 import {
   finishSignIn,
   startSignIn,
@@ -5581,8 +5582,7 @@ const MAX_POSTS_PER_MINUTE = 10; // Maximum 10 posts in 60s sliding window
 let lastCommentTime = 0;
 const COMMENT_COOLDOWN_MS = 1000; // 1s cooldown between comments
 
-let lastChatMessageTime = 0;
-const CHAT_COOLDOWN_MS = 300; // 300ms debounce between chat messages
+let lastChatSend: { time: number; text: string } | null = null;
 
 let cooldownTimer: any = null;
 let activeCooldownDurationMs = POST_COOLDOWN_MS;
@@ -9597,6 +9597,15 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
   return `<div class="chat-bubble ${isMine ? "mine" : "theirs"}${grouped ? " grouped" : ""}" data-msg-id="${escapeHtml(msg.id)}">${face}${head}<div class="rv-bubble">${del}${actions}${quote}${bodyText}${embeddedCards}${mediaCards}</div>${chips ? `<div class="rv-chips">${chips}</div>` : ""}</div>`;
 }
 
+let deferredInboxRefreshTimer: number | null = null;
+function scheduleChatInboxRefresh(skipHydrate = true) {
+  if (deferredInboxRefreshTimer !== null) return;
+  deferredInboxRefreshTimer = window.setTimeout(() => {
+    deferredInboxRefreshTimer = null;
+    void messengerChat.refreshInbox(skipHydrate);
+  }, 0);
+}
+
 /** Append a single message bubble to the chat view without rebuilding the whole message list. */
 function appendChatMessageToView(opts: {
   msg: ChatMessage;
@@ -9629,7 +9638,7 @@ function appendChatMessageToView(opts: {
   shownMessages.push(opts.msg);
   chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
   messengerChat.renderThread(true);
-  void messengerChat.refreshInbox();
+  scheduleChatInboxRefresh(true);
 }
 
 async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScroll = false) {
@@ -9749,7 +9758,7 @@ async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScro
   freenet.warmPeers([...new Set(messages.map((x) => x.sender))]);
 }
 
-async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Promise<boolean> {
+async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAccepted?: () => void): Promise<boolean> {
   if (!currentIdentity) return false;
   const text = rawText.trim();
   if (!text) return false;
@@ -9764,12 +9773,13 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Pro
   if (!(await okToPublish(maskChatMediaTokens(text).masked.replace(/\b@?[0-9a-f]{64}\b/gi, "")))) return false;
 
   const now = Date.now();
-  if (now - lastChatMessageTime < CHAT_COOLDOWN_MS) {
+  if (shouldBlockRapidSend(lastChatSend, { time: now, text })) {
     return false;
   }
-  lastChatMessageTime = now;
+  lastChatSend = { time: now, text };
 
   const finalText = sourceBox ? withMentionKeys(sourceBox, text) : text;
+  onAccepted?.();
 
   const replyTo = replyingTo && replyingTo.room_id === openRoomId() ? replyingTo.id : undefined;
   setReply(null);
@@ -9791,7 +9801,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Pro
       shownMessages = shownMessages.map((m) => (m.id === optId ? { ...sentMsg, text: finalText } : m));
     }
     messengerChat.renderThread();
-    void messengerChat.refreshInbox();
+    scheduleChatInboxRefresh(true);
   };
 
   const rejectOptimistic = (optId: string, roomKey?: string) => {
@@ -9802,7 +9812,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Pro
     chatMessagesList.querySelector(`[data-msg-id="${optId}"]`)?.remove();
     shownMessages = shownMessages.filter((m) => m.id !== optId);
     messengerChat.renderThread();
-    void messengerChat.refreshInbox();
+    scheduleChatInboxRefresh(true);
   };
 
   if (activeChatPrivateRoom) {
@@ -10289,11 +10299,15 @@ chatSendForm.addEventListener("submit", async (e) => {
     }
   }
 
-  const sent = await sendActiveChatText(text, chatMessageInput);
-  if (sent) {
+  let cleared = false;
+  const clearClassicComposer = () => {
+    if (cleared) return;
+    cleared = true;
     chatMessageInput.value = "";
     fitChatInput();
-  }
+  };
+  const sent = await sendActiveChatText(text, chatMessageInput, clearClassicComposer);
+  if (sent) clearClassicComposer();
 });
 
 // Event listeners for Private Rooms & Channels
@@ -10512,6 +10526,112 @@ if (sharePrivroomLinkBtn && invitePrivroomLinkInput) {
     const link = invitePrivroomLinkInput.value.trim();
     if (!link) return;
     const roomName =
+      activeChatPrivateRoom && currentIdentity
+        ? await freenet.getPrivateRoomDecryptedName(currentIdentity, activeChatPrivateRoom)
+        : "Private Room";
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Join ${roomName} on Radica`,
+          text: `Join encrypted private room "${roomName}" on Radica:`,
+          url: link,
+        });
+      } catch (err: any) {
+        if (err.name !== "AbortError") {
+          console.error("Error sharing invite link:", err);
+        }
+      }
+    }
+  });
+}
+
+if (joinPrivateRoomBtn && joinPrivroomModal) {
+  joinPrivateRoomBtn.addEventListener("click", () => {
+    if (!currentIdentity) {
+      showToast("Please sign in or create an identity first.", "warning");
+      return;
+    }
+    if (joinPrivroomInput) joinPrivroomInput.value = "";
+    joinPrivroomModal.style.display = "flex";
+  });
+}
+
+if (joinPrivroomCloseBtn && joinPrivroomModal) {
+  joinPrivroomCloseBtn.addEventListener("click", () => {
+    joinPrivroomModal.style.display = "none";
+  });
+}
+
+if (joinPrivroomCancelBtn && joinPrivroomModal) {
+  joinPrivroomCancelBtn.addEventListener("click", () => {
+    joinPrivroomModal.style.display = "none";
+  });
+}
+
+if (joinPrivroomSubmitBtn && joinPrivroomModal) {
+  joinPrivroomSubmitBtn.addEventListener("click", async () => {
+    if (!currentIdentity) return;
+    const raw = joinPrivroomInput ? joinPrivroomInput.value.trim() : "";
+    if (!raw) {
+      showToast("Please paste a private room invite link or fragment.", "warning");
+      return;
+    }
+
+    try {
+      if (raw.includes("BEGIN RIVER IDENTITY") || riverCodeIn(raw)) {
+        showToast("River invites no longer work: River rooms are retired. Ask the room owner for its new Radica invite link.", "warning", 6000);
+        return;
+      }
+      let fragment = raw;
+      if (raw.includes("#")) {
+        fragment = raw.split("#")[1];
+      } else if (raw.includes("?")) {
+        fragment = raw.split("?")[1];
+      }
+
+      const invite = inviteFromParams(new URLSearchParams(fragment));
+      if (!invite) {
+        showToast("Invalid invite link format. Missing join_room or valid 64-hex encryption key.", "error");
+        return;
+      }
+      const { name } = invite;
+      const identity = currentIdentity;
+      const room = await withBusy(joinPrivroomSubmitBtn, "Joining…", () => freenet.joinPrivateRoomFromInvite(identity, invite));
+
+      joinPrivroomModal.style.display = "none";
+      await selectPrivateRoom(room);
+      showToast(`Successfully joined private room "${name}"!`, "info");
+    } catch (err: any) {
+      showToast(`Could not join private room: ${err.message || err}`, "error");
+    }
+  });
+}
+
+if (invitePrivroomCloseBtn && invitePrivroomModal) {
+  invitePrivroomCloseBtn.addEventListener("click", () => {
+    invitePrivroomModal.style.display = "none";
+  });
+}
+
+if (invitePrivroomCancelBtn && invitePrivroomModal) {
+  invitePrivroomCancelBtn.addEventListener("click", () => {
+    invitePrivroomModal.style.display = "none";
+  });
+}
+
+if (invitePrivroomSubmitBtn && invitePrivroomModal) {
+  invitePrivroomSubmitBtn.addEventListener("click", async () => {
+    if (!currentIdentity || !activeChatPrivateRoom) return;
+    const key = invitePrivroomKeyInput ? invitePrivroomKeyInput.value.trim() : "";
+    if (!key || key.length !== 64) {
+      showToast("Please enter a valid 64-character hex public key.", "warning");
+      return;
+    }
+
+    try {
+      const [identity, roomId] = [currentIdentity, activeChatPrivateRoom.id];
+      const updated = await withBusy(invitePrivroomSubmitBtn, "Inviting…", () => freenet.inviteMemberToPrivateRoom(identity, roomId, key));
+      invitePrivroomModal.style.display = "none";
       await selectPrivateRoom(updated);
       showToast(`Peer invited! The room key has been encrypted and shared with @${shortenKey(key)}.`, "info");
     } catch (err: any) {
@@ -12961,6 +13081,8 @@ function showProfilePage(show: boolean) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 async function showFeed() {
+  const wasPageOpen = document.body.classList.contains("page-open");
+  feedScrollY = 0; // returning home via the Radica logo must not restore an older feed scroll offset
   document.body.classList.remove("panel-open");
   showProfilePage(false);
   // Close open modals / overlays if any
@@ -12987,7 +13109,7 @@ async function showFeed() {
   // Switch scope to full global explore timeline (my circle in circle-only mode)
   currentFeedScope = freenet.circleOnly ? "following" : "explore";
   updateScopeBtnActive(freenet.circleOnly ? scopeFollowingBtn : scopeExploreBtn);
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: wasPageOpen ? "auto" : "smooth" });
   await reloadPosts();
 }
 document.getElementById("rail-home-btn")!.addEventListener("click", () => void showFeed());

@@ -109,7 +109,7 @@ export interface MessengerDeps {
 
   onSelectPeer: (pubkey: string, isSecret?: boolean) => Promise<void>;
   onSelectPrivateRoom: (room: PrivateRoom) => Promise<void>;
-  onSendMessage: (rawText: string, sourceBox?: HTMLElement) => Promise<boolean>;
+  onSendMessage: (rawText: string, sourceBox?: HTMLElement, onAccepted?: () => void) => Promise<boolean>;
   onEditMessage?: (roomId: string, msgId: string, newText: string) => Promise<void>;
   onPinMessage?: (roomId: string, msgId: string | null) => Promise<void>;
   conversation: ConversationState;
@@ -3982,13 +3982,17 @@ export function createMessengerChat(deps: MessengerDeps) {
       return;
     }
 
-    const sent = await deps.onSendMessage(finalPayload, composerInputEl);
-    if (sent) {
+    let cleared = false;
+    const clearComposer = () => {
+      if (cleared) return;
+      cleared = true;
       composerInputEl.value = "";
       closeMentionPopup();
       fitInput();
       setStagedMedia(null);
-    }
+    };
+    const sent = await deps.onSendMessage(finalPayload, composerInputEl, clearComposer);
+    if (sent) clearComposer();
   };
 
   composerFormEl.addEventListener("submit", (e) => {

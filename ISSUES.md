@@ -27,6 +27,8 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-017` | Fix Android photo & video upload in Moments | 🟢 DONE | High | [`tasks/017-android-moment-photo-video-upload.md`](tasks/017-android-moment-photo-video-upload.md) |
 | `TASK-018` | Fix Android Back gesture losing bottom tab bar in Reels | 🟢 DONE | High | [`tasks/018-android-reels-back-gesture-rail.md`](tasks/018-android-reels-back-gesture-rail.md) |
 | `TASK-019` | Persistent Activity dismissals, Cyan colour theme, and Profile Likes tab | 🟢 DONE | Medium | [`tasks/019-activity-dismiss-cyan-profile-likes.md`](tasks/019-activity-dismiss-cyan-profile-likes.md) |
+| `TASK-020` | Desktop sidebar stability after scroll & instant chat send response | 🟢 DONE | High | [`tasks/020-sidebar-stability-and-chat-send-latency.md`](tasks/020-sidebar-stability-and-chat-send-latency.md) |
+| `TASK-021` | Living Tree — center-out balanced canopy layout | 🟢 DONE | Medium | [`tasks/021-living-tree-centered-canopy.md`](tasks/021-living-tree-centered-canopy.md) |
 
 ---
 

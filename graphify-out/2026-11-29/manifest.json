@@ -70,8 +70,8 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1795949575.6486604,
-    "ast_hash": "220edd22119a600263f599232efd32a0",
+    "mtime": 1795949722.91759,
+    "ast_hash": "08bcf489b6386800e9f5254140240c62",
     "semantic_hash": ""
   },
   "README.md": {
@@ -1210,8 +1210,8 @@
     "semantic_hash": ""
   },
   "ISSUES.md": {
-    "mtime": 1795949583.6194177,
-    "ast_hash": "f828c66cd0ba215c76e161d447956ac2",
+    "mtime": 1795949720.3992178,
+    "ast_hash": "1e01b02200836d66c0129c0898a77438",
     "semantic_hash": ""
   },
   "tasks/001-laptop-responsive-profile-wall.md": {
@@ -2270,8 +2270,8 @@
     "semantic_hash": ""
   },
   "tasks/021-living-tree-centered-canopy.md": {
-    "mtime": 1795949333.9377766,
-    "ast_hash": "e4abc6452d26753005d1dcc4f29825ba",
+    "mtime": 1795949719.17488,
+    "ast_hash": "ceee5e03a5b2261ae5275b22ff81995e",
     "semantic_hash": ""
   }
 }

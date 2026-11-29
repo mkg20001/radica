@@ -1,11 +1,11 @@
 # Graph Report - radica  (2026-11-29)
 
 ## Corpus Check
-- 388 files · ~1,020,573 words
+- 388 files · ~1,020,634 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 4886 nodes · 12897 edges · 286 communities (167 shown, 119 thin omitted)
+- 4886 nodes · 12897 edges · 283 communities (164 shown, 119 thin omitted)
 - Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 249 edges (avg confidence: 0.73)
 - Token cost: 0 input · 0 output
 
@@ -143,7 +143,6 @@
 - [[_COMMUNITY_wormhole.ts|wormhole.ts]]
 - [[_COMMUNITY_sound.ts|sound.ts]]
 - [[_COMMUNITY_compilerOptions|compilerOptions]]
-- [[_COMMUNITY_NativeVoiceController|NativeVoiceController]]
 - [[_COMMUNITY_🌟 Key Features|🌟 Key Features]]
 - [[_COMMUNITY_savedPosts.ts|savedPosts.ts]]
 - [[_COMMUNITY_DelegationProofV1|DelegationProofV1]]
@@ -156,7 +155,6 @@
 - [[_COMMUNITY_vite.config.ts|vite.config.ts]]
 - [[_COMMUNITY_rootsfx.ts|rootsfx.ts]]
 - [[_COMMUNITY_ref_node_path|ref_node_path]]
-- [[_COMMUNITY_.shouldOverrideUrlLoading|.shouldOverrideUrlLoading]]
 - [[_COMMUNITY_anchorElementInViewport|anchorElementInViewport]]
 - [[_COMMUNITY_ghostkey.ts|ghostkey.ts]]
 - [[_COMMUNITY_super|super]]
@@ -256,7 +254,6 @@
 - [[_COMMUNITY_write|write]]
 - [[_COMMUNITY_cli.test.ts|cli.test.ts]]
 - [[_COMMUNITY_visoSeal.ts|visoSeal.ts]]
-- [[_COMMUNITY_roots.ts|roots.ts]]
 - [[_COMMUNITY_rootsfx.ts|rootsfx.ts]]
 - [[_COMMUNITY_postGone.ts|postGone.ts]]
 - [[_COMMUNITY_TASK-004 Long-Form Articles & Decentralized Newsletters (Substack  Medium)|TASK-004: Long-Form Articles & Decentralized Newsletters (Substack / Medium)]]
@@ -313,7 +310,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (286 total, 119 thin omitted)
+## Communities (283 total, 119 thin omitted)
 
 ### Community 0 - "freenetMail.ts"
 Cohesion: 0.14
@@ -392,8 +389,8 @@ Cohesion: 0.05
 Nodes (85): burnAtOf(), activeTimers, cancelMessageBurn(), chainStepsCache, clearSecretChatSession(), dec, decryptSecretMessage(), enc (+77 more)
 
 ### Community 21 - "MainActivity"
-Cohesion: 0.13
-Nodes (9): Client, Override, MainActivity, Node, Bitmap, Bundle, DatagramSocket, MulticastLock (+1 more)
+Cohesion: 0.12
+Nodes (11): Client, Override, MainActivity, Node, Bitmap, Bundle, DatagramSocket, Intent (+3 more)
 
 ### Community 22 - "main.js"
 Cohesion: 0.06
@@ -465,7 +462,7 @@ Nodes (10): createDurable(), durable, DurableNode, DurableStore, isDurable, pack
 
 ### Community 39 - "createMessengerChat"
 Cohesion: 0.05
-Nodes (58): foldHandles(), formatHandle(), isValidHandle(), normalizeHandle(), RESERVED_HANDLES, bodies(), canEditCommunity(), CHAT_REACTIONS (+50 more)
+Nodes (59): foldHandles(), formatHandle(), isValidHandle(), normalizeHandle(), RESERVED_HANDLES, bodies(), canEditCommunity(), CHAT_REACTIONS (+51 more)
 
 ### Community 40 - "Reader"
 Cohesion: 0.14
@@ -488,8 +485,8 @@ Cohesion: 0.15
 Nodes (12): compilerOptions, allowImportingTsExtensions, lib, module, moduleResolution, noEmit, skipLibCheck, strict (+4 more)
 
 ### Community 45 - "icons.ts"
-Cohesion: 0.24
-Nodes (12): cardsKey(), contactCardQrSvg(), contactCardText(), readContactCards(), readQrFromImage(), saveContactCard(), Store, nextTtl() (+4 more)
+Cohesion: 0.17
+Nodes (17): canCaptureVideoNote(), canRecordVoice(), canUseLiveMediaCapture(), hasNativeVoiceBridge(), isTouchMobileDevice(), cardsKey(), contactCardQrSvg(), contactCardText() (+9 more)
 
 ### Community 46 - "handleJoinFromInviteUrl"
 Cohesion: 0.15
@@ -500,8 +497,8 @@ Cohesion: 0.15
 Nodes (20): before, Box, draftTranslatedTo(), draftTranslateHtml(), initDraftTranslate(), noteDraftTranslate(), translateKeeping(), undoDraftTranslate() (+12 more)
 
 ### Community 48 - "chatMedia.ts"
-Cohesion: 0.07
-Nodes (60): analyzeAudioBlob(), AUDIO_EXT, base64ToBytes(), blobCache, canCaptureVideoNote(), canRecordVoice(), canUseLiveMediaCapture(), chatMediaCardsHtml() (+52 more)
+Cohesion: 0.06
+Nodes (70): analyzeAudioBlob(), AUDIO_EXT, base64ToBytes(), blobCache, cacheKeyOf(), chatMediaCardsHtml(), ChatMediaItem, ChatMediaKind (+62 more)
 
 ### Community 49 - "devDependencies"
 Cohesion: 0.12
@@ -520,8 +517,8 @@ Cohesion: 0.06
 Nodes (99): fromBase58(), toBase58(), BIP39_WORDLIST, AFT_TIER_SPEC, AFT_TIERS, aftDayIndexInYear(), AftTier, AftTokenAssignment (+91 more)
 
 ### Community 53 - "MainActivity.java"
-Cohesion: 0.06
-Nodes (35): Activity, activitynotfoundexception, Chrome, base64, build, bytearrayinputstream, bytearrayoutputstream, configuration (+27 more)
+Cohesion: 0.05
+Nodes (37): Activity, activitynotfoundexception, Chrome, base64, build, bytearrayinputstream, bytearrayoutputstream, configuration (+29 more)
 
 ### Community 54 - "Design"
 Cohesion: 0.14
@@ -548,8 +545,8 @@ Cohesion: 0.07
 Nodes (58): a_failed_rewrite_of_a_record_leaves_it_whole(), a_node_answering_ends_the_wait_and_the_directory_goes_when_the_installer_exits(), an_installer_left_open_past_the_deadline_is_reported(), applications_dir(), binary_install_path(), copy_app_from(), copy_tree(), extract_freenet() (+50 more)
 
 ### Community 61 - "ref_node_test"
-Cohesion: 0.06
-Nodes (72): ref_noble_ed25519, ref_node_test, AI_REPORTERS, cborHead(), enc, encodeCborChunks(), logEntryMessage(), logEntryMessage2() (+64 more)
+Cohesion: 0.05
+Nodes (87): ref_noble_ed25519, ref_node_test, AI_REPORTERS, cborHead(), enc, encodeCborChunks(), logEntryMessage(), logEntryMessage2() (+79 more)
 
 ### Community 62 - "loadMailContacts"
 Cohesion: 0.10
@@ -660,8 +657,8 @@ Cohesion: 0.15
 Nodes (12): Context & Goal, CONTEXT.md, `[core]` Pure Greenhouse logic (`ui/src/greenhouse.ts`), Data shape, wire format & compatibility, Plan, Reality check (2026-11-28), Requirements, Status (+4 more)
 
 ### Community 96 - "video.ts"
-Cohesion: 0.10
-Nodes (30): canvasToJpegBlob(), normalizeVideoMime(), prepareChatVideoNote(), probeVideoFallbackMeta(), scanTimes(), videoNotePlan(), ChatVoiceElements, playVideoFullscreen() (+22 more)
+Cohesion: 0.11
+Nodes (28): canvasToJpegBlob(), normalizeVideoMime(), prepareChatVideoNote(), probeVideoFallbackMeta(), scanTimes(), videoNotePlan(), ChatVoiceElements, createFragmentedMp4Streamer() (+20 more)
 
 ### Community 97 - "delta.ts"
 Cohesion: 0.14
@@ -696,7 +693,7 @@ Cohesion: 0.22
 Nodes (9): setUserHidden(), HiddenReason, ModerationActionSink, readHiddenUsers(), readStringList(), reportRecipients(), setHiddenUser(), StorageLike (+1 more)
 
 ### Community 107 - "communitiesPage.ts"
-Cohesion: 0.24
+Cohesion: 0.26
 Nodes (3): mentionsIn(), postIdWithPow(), PoWProof
 
 ### Community 108 - "TASK-001: Responsive 13.3" Laptop Layout for Wall & Profile Modal"
@@ -724,8 +721,8 @@ Cohesion: 0.05
 Nodes (70): CHAT_TOKEN_RE, chatText(), escMd(), extractCommentMedia(), isSafeUrl(), LINK_RE, linkCard(), linkify() (+62 more)
 
 ### Community 114 - "avatar.ts"
-Cohesion: 0.15
-Nodes (14): avatarCache, buildDefaultAvatar(), compressAvatarFile(), compressPostImageFile(), svgToBase64Uri(), measureImageDimensions(), prepareChatDocFile(), prepareChatImageFile() (+6 more)
+Cohesion: 0.14
+Nodes (14): avatarCache, buildDefaultAvatar(), compressAvatarFile(), compressPostImageFile(), svgToBase64Uri(), prepareChatDocFile(), handleClassicDropFiles(), playVideoFullscreen() (+6 more)
 
 ### Community 116 - "TASK-003: Mail Contacts Management (Add & Remove Contacts)"
 Cohesion: 0.22
@@ -787,10 +784,6 @@ Nodes (11): openSettingsModal(), updateNotifsSoundBtn(), getAudioContext(), isSo
 Cohesion: 0.15
 Nodes (12): compilerOptions, allowImportingTsExtensions, lib, module, moduleResolution, noEmit, skipLibCheck, strict (+4 more)
 
-### Community 133 - "NativeVoiceController"
-Cohesion: 0.29
-Nodes (13): cacheKeyOf(), fillChatMedia(), formatMediaDuration(), hydrateVnoteCard(), keepChatMediaUrl(), loadInPlayer(), observeLazyPoster(), pauseAllOtherMedia() (+5 more)
-
 ### Community 134 - "🌟 Key Features"
 Cohesion: 0.04
 Nodes (42): 10. ✉️ Radica Mail & Freenet Mail Interoperability (Post-Quantum), 11. 🌱 Linfa: a Plant on Every Profile, 12. 🔁 Reposts Without a Contract Change, 13. ⚙️ Dedicated Settings, Decluttered Rail & Wall-First Profiles, 13. 🖼️ Moments Gallery (Media Explore), 14. 🌳 Living Tree: Visual Network & Conversation Graph, 15. 🗣️ Reddit-Style Communities (`r/slug`) & Standalone Single Post View, 16. 📅 Events, RSVP & Calendar (+34 more)
@@ -831,10 +824,6 @@ Nodes (11): refreshOpenProfileExtrasUI(), renderMyProfilePageWallets(), renderWa
 Cohesion: 0.25
 Nodes (7): Context & Goal, Plan, Reality check (2026-11-29), Requirements, Status, TASK-019: Persistent Activity Notification Deletions, Cyan Colour Theme & Public Profile Likes Tab, Tasks
 
-### Community 149 - ".shouldOverrideUrlLoading"
-Cohesion: 0.27
-Nodes (4): FileChooserParams, Intent, MediaRecorder, ValueCallback
-
 ### Community 151 - "anchorElementInViewport"
 Cohesion: 0.31
 Nodes (4): buildModerationSets(), buildModerationPolicy(), isGlobalModerator(), ModerationLogSource
@@ -867,17 +856,13 @@ Nodes (8): hex(), INFO, newEpk(), openEsk(), unhex(), hex(), seal(), un()
 Cohesion: 0.22
 Nodes (20): connectMessage(), appPath(), canonicalBase(), certShowsHost(), connectMessage, createLocalIdentity(), enc, finishSignIn() (+12 more)
 
-### Community 254 - "roots.ts"
-Cohesion: 0.15
-Nodes (15): ContactCard, acceptHello(), bridge(), hasLanMesh(), Hello, helloPacket(), helloSigMessage(), meshBroadcast() (+7 more)
-
 ### Community 255 - "rootsfx.ts"
 Cohesion: 0.43
 Nodes (5): SimNode, SimRect, simStep(), node(), settle()
 
 ### Community 258 - "postGone.ts"
-Cohesion: 0.05
-Nodes (35): ArticlesPageDeps, CommentEntry, CommentFilters, giveUpWorker(), isCanonicalPost(), lightFeed, lightFeedAsync(), lightFeedOf() (+27 more)
+Cohesion: 0.06
+Nodes (34): ArticlesPageDeps, CommentEntry, CommentFilters, giveUpWorker(), isCanonicalPost(), lightFeed, lightFeedAsync(), lightFeedOf() (+26 more)
 
 ### Community 259 - "TASK-004: Long-Form Articles & Decentralized Newsletters (Substack / Medium)"
 Cohesion: 0.40
@@ -927,9 +912,9 @@ Nodes (4): Context & Goal, Requirements, Status, TASK-007: Curated Boards & Coll
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Cert` connect `lib.rs` to `postGone.ts`, `lanMesh.ts`, `createMessengerChat`, `signOut`, `supporterPanel.ts`, `visoSeal.ts`, `roots.ts`, `.update_state`?**
+- **Why does `Cert` connect `lib.rs` to `postGone.ts`, `lanMesh.ts`, `createMessengerChat`, `signOut`, `supporterPanel.ts`, `visoSeal.ts`, `ref_node_test`, `.update_state`?**
   _High betweenness centrality (0.199) - this node is a cross-community bridge._
-- **Why does `FreenetClient` connect `FreenetClient` to `postGone.ts`, `tui.ts`, `freenames.ts`, `SafeStorage`, `secretChatTransport.ts`, `orto.ts`, `asocial.ts`, `.update_state`, `nodeOrigin`, `createMessengerChat`, `handleJoinFromInviteUrl`, `chatMedia.ts`, `templateNesting.test.ts`, `secretRatchet.ts`, `ref_node_test`, `lanMesh.ts`, `network.ts`, `contactCard.ts`, `delta.ts`, `communitiesPage.ts`, `freetree.ts`, `roots.ts`?**
+- **Why does `FreenetClient` connect `FreenetClient` to `postGone.ts`, `tui.ts`, `freenames.ts`, `SafeStorage`, `secretChatTransport.ts`, `orto.ts`, `asocial.ts`, `.update_state`, `nodeOrigin`, `createMessengerChat`, `handleJoinFromInviteUrl`, `chatMedia.ts`, `templateNesting.test.ts`, `secretRatchet.ts`, `ref_node_test`, `lanMesh.ts`, `network.ts`, `contactCard.ts`, `delta.ts`, `communitiesPage.ts`, `freetree.ts`?**
   _High betweenness centrality (0.063) - this node is a cross-community bridge._
 - **Why does `UserIdentity` connect `.update_state` to `postGone.ts`, `NotificationItem`, `lanMesh.ts`, `chat.ts`, `lib.rs`, `createMessengerChat`, `FreenetClient`, `communitiesPage.ts`, `secretChatTransport.ts`, `articlesPage.ts`, `messengerChat.ts`, `ref_node_test`?**
   _High betweenness centrality (0.063) - this node is a cross-community bridge._

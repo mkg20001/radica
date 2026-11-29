@@ -29,6 +29,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-019` | Persistent Activity dismissals, Cyan colour theme, and Profile Likes tab | 🟢 DONE | Medium | [`tasks/019-activity-dismiss-cyan-profile-likes.md`](tasks/019-activity-dismiss-cyan-profile-likes.md) |
 | `TASK-020` | Desktop sidebar stability after scroll & instant chat send response | 🟢 DONE | High | [`tasks/020-sidebar-stability-and-chat-send-latency.md`](tasks/020-sidebar-stability-and-chat-send-latency.md) |
 | `TASK-021` | Living Tree — center-out balanced canopy layout | 🟢 DONE | Medium | [`tasks/021-living-tree-centered-canopy.md`](tasks/021-living-tree-centered-canopy.md) |
+| `TASK-022` | Live camera QR scanner & comment response threading | 🟢 DONE | Medium | [`tasks/022-live-qr-camera-and-comment-threading.md`](tasks/022-live-qr-camera-and-comment-threading.md) |
 
 ---
 

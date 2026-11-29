@@ -67,7 +67,7 @@ import { createChatVoiceController } from "./chatVoiceController.ts";
 import { analyzeImageFile } from "./moderation.ts";
 import { freenet } from "./freenet.ts";
 import { hasLanMesh } from "./lanMesh.ts";
-import { contactCardQrSvg, contactCardText, parseContactCard, readQrFromImage } from "./contactCard.ts";
+import { canLiveQrScan, contactCardQrSvg, contactCardText, parseContactCard, readQrFromImage, startLiveQrScan } from "./contactCard.ts";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
 import { formatTtlLabel } from "./secretChat.ts";
 import { drLevel } from "./secretRatchet.ts";
@@ -718,6 +718,17 @@ export function createMessengerChat(deps: MessengerDeps) {
         </div>
         <p style="margin: 0; font-size: 0.74rem; line-height: 1.35; color: var(--rm-text-muted);">Contact card and QR let someone write to you even offline: they paste the card in search or scan the QR. Public keys and name only.</p>
         <div id="rm-my-qr" class="rm-my-qr" hidden></div>
+        <div id="rm-qr-scanner" class="rm-qr-scanner" hidden>
+          <div class="rm-qr-video-wrap">
+            <video id="rm-qr-video" class="rm-qr-video" playsinline muted autoplay></video>
+            <div class="rm-qr-frame" aria-hidden="true"></div>
+          </div>
+          <p class="rm-qr-hint" id="rm-qr-hint">Point your camera at a Radica contact QR code</p>
+          <div class="rm-qr-actions">
+            <button type="button" class="rm-link-btn" id="rm-qr-use-photo">Use photo instead</button>
+            <button type="button" class="rm-link-btn" id="rm-qr-stop">Close camera</button>
+          </div>
+        </div>
         <div id="rm-nearby" class="rm-nearby" hidden>
           <label style="font-size: 0.75rem; font-weight: 700; color: var(--rm-text-muted); text-transform: uppercase;">Nearby (same Wi-Fi or hotspot)</label>
           <label class="rm-nearby-toggle"><input type="checkbox" id="rm-nearby-visible" /> Let people on this Wi-Fi find me</label>
@@ -4527,8 +4538,42 @@ export function createMessengerChat(deps: MessengerDeps) {
       deps.showToast("Could not copy to the clipboard.", "warning");
     }
   });
+  let activeQrScanner: { stop: () => void } | null = null;
+  const qrScannerEl = inModals("#rm-qr-scanner") as HTMLElement | null;
+  const qrVideoEl = inModals("#rm-qr-video") as HTMLVideoElement | null;
+  const myQrBoxEl = inModals("#rm-my-qr") as HTMLElement | null;
+  const stopQrScanner = () => {
+    const cur = activeQrScanner;
+    activeQrScanner = null;
+    try {
+      cur?.stop();
+    } catch {}
+    if (qrScannerEl) qrScannerEl.hidden = true;
+  };
+  new MutationObserver(() => {
+    if (!newChatModalEl.classList.contains("open")) stopQrScanner();
+  }).observe(newChatModalEl, { attributes: true, attributeFilter: ["class"] });
+
+  const applyScannedQrText = (text: string | null, source: "camera" | "photo") => {
+    const card = text ? parseContactCard(text) : null;
+    if (!card) {
+      deps.showToast(
+        source === "camera"
+          ? "That QR code is not a Radica contact card."
+          : "No Radica contact QR found in that photo. Try again closer, with the whole code in view.",
+        "warning",
+      );
+      return;
+    }
+    setNewChatSearch(true);
+    newChatInputEl.value = contactCardText(card);
+    renderContactPickerList();
+    deps.showToast(`Contact ${card.name || "card"} read: choose Open DM or Secret.`, "info");
+  };
+
   inModals("#rm-modal-show-qr")?.addEventListener("click", async () => {
-    const box = inModals("#rm-my-qr") as HTMLElement | null;
+    stopQrScanner();
+    const box = myQrBoxEl;
     const identity = deps.getIdentity();
     if (!box || !identity) return;
     if (!box.hidden) {
@@ -4540,21 +4585,43 @@ export function createMessengerChat(deps: MessengerDeps) {
     box.hidden = false;
   });
   const scanInput = inModals("#rm-scan-qr-input") as HTMLInputElement | null;
-  inModals("#rm-modal-scan-qr")?.addEventListener("click", () => scanInput?.click());
+  inModals("#rm-qr-stop")?.addEventListener("click", () => stopQrScanner());
+  inModals("#rm-qr-use-photo")?.addEventListener("click", () => {
+    stopQrScanner();
+    scanInput?.click();
+  });
+  inModals("#rm-modal-scan-qr")?.addEventListener("click", async () => {
+    if (activeQrScanner) {
+      stopQrScanner();
+      return;
+    }
+    if (!canLiveQrScan() || !qrScannerEl || !qrVideoEl) {
+      scanInput?.click();
+      return;
+    }
+    if (myQrBoxEl) myQrBoxEl.hidden = true;
+    qrScannerEl.hidden = false;
+    try {
+      activeQrScanner = await startLiveQrScan(qrVideoEl, {
+        onCode: (text) => {
+          stopQrScanner();
+          applyScannedQrText(text, "camera");
+        },
+      });
+      // Guard against closing the modal while awaiting getUserMedia permission
+      if (!newChatModalEl.classList.contains("open")) stopQrScanner();
+    } catch {
+      stopQrScanner();
+      deps.showToast("Camera unavailable — choose a QR photo instead.", "info");
+      scanInput?.click();
+    }
+  });
   scanInput?.addEventListener("change", async () => {
     const file = scanInput.files?.[0];
     scanInput.value = "";
     if (!file) return;
     const text = await readQrFromImage(file).catch(() => null);
-    const card = text ? parseContactCard(text) : null;
-    if (!card) {
-      deps.showToast("No Radica contact QR found in that photo. Try again closer, with the whole code in view.", "warning");
-      return;
-    }
-    setNewChatSearch(true);
-    newChatInputEl.value = contactCardText(card);
-    renderContactPickerList();
-    deps.showToast(`Contact ${card.name || "card"} read: choose Open DM or Secret.`, "info");
+    applyScannedQrText(text, "photo");
   });
   inModals("#rm-nearby-visible")?.addEventListener("change", (e) => {
     freenet.setNearbyVisible((e.target as HTMLInputElement).checked);

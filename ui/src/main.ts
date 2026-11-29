@@ -166,6 +166,7 @@ import {
   type ModerationPolicy,
 } from "./moderationPolicy.ts";
 import { commentsBy, type CommentEntry } from "./commentHistory.ts";
+import { buildCommentTree, flattenCommentTree, parseCommentReply, withCommentReply } from "./commentThread.ts";
 import { likesBy, type LikeEntry } from "./likeHistory.ts";
 import { renderIcon, type IconName } from "./icons";
 import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl, syncNativeCanStepBack } from "./platformBridge.ts";
@@ -3256,7 +3257,8 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
   );
   const unproven = isWotModerationEnabled() && !revealedUnproven.has(post.id) ? liveComments.filter((c) => unprovenComment(c, topWot)) : [];
   const commentsArray = liveComments.filter((c) => !unproven.includes(c)).sort((a, b) => a.timestamp - b.timestamp);
-  const shownComments = singleView || expandedComments.has(post.id) ? commentsArray : commentsArray.slice(-COMMENTS_SHOWN);
+  const threadItems = flattenCommentTree(buildCommentTree(commentsArray), collapsedKeysForPost(post.id));
+  const shownItems = singleView || expandedComments.has(post.id) ? threadItems : threadItems.slice(-COMMENTS_SHOWN);
   const authorDisplayName = getAuthorDisplayName(post.author);
   const authorAvatar = getAuthorAvatarUrl(post.author);
   const authorIsMod = !!postComm && (postComm.creator === post.author || postComm.moderators.includes(post.author));
@@ -3282,7 +3284,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
 
   let sig: unknown[] | undefined;
   if (!singleView) {
-    const cheap = [postSig, likesSig, isLiked, isDisliked, dislikeCount, isWotShielded, isModOrOwner, authorIsMod, authorDisplayName, authorAvatar, timeAgo, authorTrust.tier, authorTrust.label, githubPohKeys.has(post.author), edit?.ts ?? 0, postTranslations.get(`${post.author}:${post.id}`), saved, shownComments.length, mod.globalMod, unproven.length, repostCount, isReposted, anteBitsByKey.get(post.author) ?? 0, googlePohKeys.has(post.author), editingCommentsOf(post.id), eventCardSig(post)];
+    const cheap = [postSig, likesSig, isLiked, isDisliked, dislikeCount, isWotShielded, isModOrOwner, authorIsMod, authorDisplayName, authorAvatar, timeAgo, authorTrust.tier, authorTrust.label, githubPohKeys.has(post.author), edit?.ts ?? 0, postTranslations.get(`${post.author}:${post.id}`), saved, shownItems.length, mod.globalMod, unproven.length, repostCount, isReposted, anteBitsByKey.get(post.author) ?? 0, googlePohKeys.has(post.author), editingCommentsOf(post.id), commentThreadStateOf(post.id), eventCardSig(post)];
     const costly = [getCommSig, getMentionSig];
     const hit = cardCache.get(post.id);
     if (hit && cardSigMatches(hit.sig, cheap, costly)) {
@@ -3486,7 +3488,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
         <div class="gram-comments">
           <div class="comments-list" id="${domPrefix}comments-${post.id}">
             ${
-              commentsArray.length > shownComments.length
+              threadItems.length > shownItems.length
                 ? `<button type="button" class="show-all-comments" data-post-id="${escapeHtml(post.id)}">Show all ${commentsArray.length} comments</button>`
                 : ""
             }
@@ -3495,28 +3497,37 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
                 ? `<button type="button" class="show-unproven-comments" data-post-id="${escapeHtml(post.id)}">${unproven.length} comment${unproven.length === 1 ? "" : "s"} from newcomers without the anti-bot proof hidden: show</button>`
                 : ""
             }
-            ${shownComments
-              .map((c) => {
-                const commKey = `${c.author}:${c.id}`;
+            ${shownItems
+              .map((item) => {
+                const c = item.node.comment;
+                const commKey = item.node.key;
+                const cleanBody = item.node.body;
                 const cLikers = freenet.commentLikers(post.author, post.id, commKey);
                 const isCLiked = me ? cLikers.includes(me) : false;
                 const cTooltip = cLikers.length > 0 ? `Liked by ${cLikers.map(getAuthorDisplayName).join(", ")}` : "Like comment";
-                const cFrom = translatableFrom(c.text);
+                const cFrom = translatableFrom(cleanBody);
                 const cTranslated = postTranslations.get(`${post.author}:${post.id}|${commKey}`);
                 const cTranslate = cFrom
                   ? `<button type="button" class="translate-btn comment-translate-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-comment-key="${escapeHtml(commKey)}" data-from="${cFrom}" title="Translate from ${LANGS[cFrom]} on this device">${cTranslated === "" ? "Translating…" : cTranslated ? "Hide translation" : "Translate"}</button>`
                   : "";
+                const replyCls = item.node.depth > 0 ? " is-reply" : "";
+                const replyStyle = item.node.depth > 0 ? ` style="--reply-depth:${item.node.depth};"` : "";
+                const toggleBtn = item.node.descendantCount > 0
+                  ? `<button type="button" class="comment-thread-toggle" data-post-id="${escapeHtml(post.id)}" data-key="${escapeHtml(commKey)}" title="${item.collapsed ? "Expand replies" : "Collapse replies"}">${item.collapsed ? `+ ${item.hiddenReplies} ${item.hiddenReplies === 1 ? "reply" : "replies"}` : "−"}</button>`
+                  : "";
                 return `
-              <div class="comment-item" id="${domPrefix}comment-${escapeHtml(c.id)}">
+              <div class="comment-item${replyCls}"${replyStyle} id="${domPrefix}comment-${escapeHtml(c.id)}"${!c.sig ? ` data-temp-comment="${escapeHtml(c.id)}"` : ""}>
                 <span class="comment-author author-clickable" data-author="${escapeHtml(c.author)}" style="cursor: pointer;" title="Persona: ${c.author}">${escapeHtml(getAuthorDisplayName(c.author))}:</span>
                 ${commentEditorHtml(post, commKey) ?? `<span class="comment-text">${renderComment(c.text, getAuthorDisplayName)}</span>`}
                 <span class="comment-time" title="${escapeHtml(new Date(c.timestamp).toLocaleString())}">${formatTimeAgo(c.timestamp)}</span>
                 <button type="button" class="comment-like-btn${isCLiked ? " liked" : ""}" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-comment-key="${escapeHtml(commKey)}" data-comment-author="${escapeHtml(c.author)}" title="${escapeHtml(cTooltip)}" aria-label="Like comment">
                   <span class="comment-heart">${renderIcon(isCLiked ? "heartFilled" : "heart", { className: "icon-xs", ariaLabel: isCLiked ? "Liked" : "Like" })}</span>${cLikers.length > 0 ? `<span class="comment-like-count">${cLikers.length}</span>` : ""}
                 </button>
+                <button type="button" class="comment-reply-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-reply-to="${escapeHtml(commKey)}" data-reply-author="${escapeHtml(c.author)}" title="Reply to this comment">Reply</button>
+                ${toggleBtn}
                 ${cTranslate}
                 ${mod.globalMod && c.author !== me ? `<button type="button" class="comment-remove-btn" data-comment-author="${escapeHtml(c.author)}" data-comment-id="${escapeHtml(c.id)}" title="Radica moderator: remove this comment for everyone who follows Radica's moderation" aria-label="Remove comment as moderator">${renderIcon("shield", { className: "icon-xs" })}</button>` : ""}
-                ${c.author === me ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>` : ""}
+                ${c.author === me && c.sig ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>` : ""}
                 ${cTranslated ? `<div class="comment-translation">${escapeHtml(cTranslated)}</div>` : ""}
               </div>
             `;
@@ -3525,6 +3536,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
           </div>
 
           <form class="comment-form" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">
+            ${commentReplyBannerHtml(post.id)}
             <div class="comment-form-row">
               <div class="comment-input-wrap">
                 <textarea id="${domPrefix}comment-input-${post.id}" class="comment-input" rows="1" enterkeyhint="send" placeholder="Write a comment..."></textarea>
@@ -4389,7 +4401,7 @@ async function translatePostFromCard(btn: HTMLButtonElement) {
   postTranslations.set(key, ""); // "" = in progress, so a redraw meanwhile keeps saying so
   redrawCard(post.id);
   try {
-    const text = comment ? comment.text : (freenet.postEdit(post.author, post.id)?.caption ?? post.caption);
+    const text = comment ? parseCommentReply(comment.text).text : (freenet.postEdit(post.author, post.id)?.caption ?? post.caption);
     postTranslations.set(key, await translateText(text, from, readerLang()));
   } catch (err: any) {
     postTranslations.delete(key);
@@ -5089,9 +5101,34 @@ async function toggleCommentLikeFromButton(btn: HTMLElement) {
 }
 
 // ---- Editing one of my comments, in place: the draft lives here (not in the DOM), so a redraw of the feed keeps it ----
-const editingComments = new Map<string, { draft: string; picks: Map<string, string> }>(); // `${postId}|${commKey}`
+const editingComments = new Map<string, { draft: string; picks: Map<string, string>; replyTo: string | null }>(); // `${postId}|${commKey}`
+const activeCommentReply = new Map<string, { key: string; author: string; snippet: string }>(); // postId -> parent comment
+const collapsedCommentThreads = new Set<string>(); // `${postId}|${commKey}`
 const editKeyOf = (postId: string, commKey: string) => `${postId}|${commKey}`;
 const editingCommentsOf = (postId: string) => [...editingComments.keys()].filter((k) => k.startsWith(`${postId}|`)).join(",");
+
+function collapsedKeysForPost(postId: string): Set<string> {
+  const prefix = `${postId}|`;
+  const out = new Set<string>();
+  for (const k of collapsedCommentThreads) {
+    if (k.startsWith(prefix)) out.add(k.slice(prefix.length));
+  }
+  return out;
+}
+
+function commentThreadStateOf(postId: string): string {
+  const r = activeCommentReply.get(postId)?.key ?? "";
+  const collapsed = [...collapsedKeysForPost(postId)].sort().join(",");
+  return `${r}|${collapsed}`;
+}
+
+function commentReplyBannerHtml(postId: string): string {
+  const r = activeCommentReply.get(postId);
+  if (!r) return "";
+  const who = escapeHtml(getAuthorDisplayName(r.author));
+  const snip = r.snippet ? `: "${escapeHtml(r.snippet)}"` : "";
+  return `<div class="comment-reply-banner" data-post-id="${escapeHtml(postId)}"><span class="comment-reply-banner-text">Replying to <strong>${who}</strong>${snip}</span><button type="button" class="comment-reply-cancel" data-post-id="${escapeHtml(postId)}" title="Cancel reply" aria-label="Cancel reply">✕</button></div>`;
+}
 
 function commentEditBtnHtml(post: Pick<Post, "id" | "author">, commKey: string): string {
   return `<button type="button" class="comment-edit-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Edit my comment" aria-label="Edit my comment">${renderIcon("edit", { className: "icon-xs" })}</button>`;
@@ -5117,6 +5154,46 @@ document.addEventListener("input", (e) => {
   if (ed) ed.draft = box!.value;
 });
 
+document.addEventListener("click", (e) => {
+  const replyBtn = (e.target as Element).closest<HTMLElement>(".comment-reply-btn");
+  if (replyBtn) {
+    if (!requireIdentity("reply to comments")) return;
+    const postId = replyBtn.dataset.postId;
+    const author = replyBtn.dataset.author;
+    const replyTo = replyBtn.dataset.replyTo;
+    const replyAuthor = replyBtn.dataset.replyAuthor;
+    if (!postId || !replyTo || !replyAuthor) return;
+    const scope = replyBtn.closest(".gram-card, .reddit-post-card");
+    const postObj = timelinePosts.find((p) => p.id === postId && (!author || p.author === author));
+    const raw = postObj?.comments[replyTo]?.text ?? "";
+    const parsed = parseCommentReply(raw).text.replace(/\s+/g, " ").trim();
+    const snippet = parsed.length > 72 ? `${parsed.slice(0, 72)}…` : parsed;
+    activeCommentReply.set(postId, { key: replyTo, author: replyAuthor, snippet });
+    redrawAfterCommentEdit(postId);
+    const updatedScope = (scope && document.contains(scope) ? scope : null)
+      ?? document.querySelector(`.gram-card[data-post-id="${CSS.escape(postId)}"]`)
+      ?? document.querySelector(`.comment-form[data-post-id="${CSS.escape(postId)}"]`);
+    updatedScope?.querySelector<HTMLTextAreaElement>(".comment-input")?.focus();
+    return;
+  }
+  const cancelReply = (e.target as Element).closest<HTMLElement>(".comment-reply-cancel");
+  if (cancelReply) {
+    const postId = cancelReply.dataset.postId;
+    if (postId && activeCommentReply.delete(postId)) redrawAfterCommentEdit(postId);
+    return;
+  }
+  const toggleThread = (e.target as Element).closest<HTMLElement>(".comment-thread-toggle");
+  if (toggleThread) {
+    const postId = toggleThread.dataset.postId;
+    const key = toggleThread.dataset.key;
+    if (!postId || !key) return;
+    const tk = editKeyOf(postId, key);
+    if (collapsedCommentThreads.has(tk)) collapsedCommentThreads.delete(tk);
+    else collapsedCommentThreads.add(tk);
+    redrawAfterCommentEdit(postId);
+  }
+});
+
 document.addEventListener("click", async (e) => {
   const btn = (e.target as Element).closest<HTMLElement>(".comment-edit-btn, .comment-edit-save, .comment-edit-cancel");
   if (!btn || !currentIdentity) return;
@@ -5125,14 +5202,15 @@ document.addEventListener("click", async (e) => {
   if (btn.classList.contains("comment-edit-btn")) {
     const c = timelinePosts.find((p) => p.id === postId && p.author === author)?.comments[key] ?? (await freenet.getFeed(author)).posts[postId]?.comments[key];
     if (!c) return;
-    // mentions are stored as keys: edit them as names, and turn them back into the same keys on save
+    // mentions are stored as keys: edit them as names, and turn them back into the same keys on save; strip reply metadata so edits stay in-thread
     const picks = new Map<string, string>();
-    const draft = c.text.replace(/@([0-9a-f]{64})\b/g, (_, pk: string) => {
+    const parsed = parseCommentReply(c.text);
+    const draft = parsed.text.replace(/@([0-9a-f]{64})\b/g, (_, pk: string) => {
       const name = getAuthorDisplayName(pk);
       picks.set(name, pk);
       return `@${name}`;
     });
-    editingComments.set(ek, { draft, picks });
+    editingComments.set(ek, { draft, picks, replyTo: parsed.replyTo });
     redrawAfterCommentEdit(postId);
     document.querySelector<HTMLTextAreaElement>(`textarea.comment-edit-input[data-post-id="${CSS.escape(postId)}"][data-key="${CSS.escape(key)}"]`)?.focus();
     return;
@@ -5148,7 +5226,8 @@ document.addEventListener("click", async (e) => {
   const text = box.value.trim();
   if (!text) return void showToast("A comment cannot be empty: use ✕ to delete it.", "warning");
   if (!(await okToPublish(text))) return;
-  const finalText = namesToKeys(withMentionKeys(box, text), ed.picks);
+  const editedBody = namesToKeys(withMentionKeys(box, text), ed.picks);
+  const finalText = withCommentReply(editedBody, ed.replyTo);
   try {
     const ok = await withBusy(btn, "Saving…", () => freenet.editComment(currentIdentity!, author, postId, key, finalText));
     if (!ok) return void showToast("Could not edit the comment.", "error");
@@ -5497,6 +5576,12 @@ async function submitCommentFromCard(target: HTMLFormElement) {
   const finalText = textWithKeys
     ? (mediaMarkdown ? `${textWithKeys} ${mediaMarkdown}` : textWithKeys)
     : mediaMarkdown;
+  const replyTarget = activeCommentReply.get(postId);
+  const storedText = withCommentReply(finalText, replyTarget?.key);
+  if (replyTarget) {
+    activeCommentReply.delete(postId);
+    collapsedCommentThreads.delete(editKeyOf(postId, replyTarget.key));
+  }
 
   const idx = timelinePosts.findIndex((p) => p.id === postId);
   const post = idx !== -1 ? timelinePosts[idx] : undefined;
@@ -5509,7 +5594,7 @@ async function submitCommentFromCard(target: HTMLFormElement) {
       id: tempCommentId,
       post_id: postId,
       author: identity.pubkey,
-      text: finalText,
+      text: storedText,
       timestamp: now,
       sig: "",
     };
@@ -5517,55 +5602,67 @@ async function submitCommentFromCard(target: HTMLFormElement) {
     optimisticPost = { ...post, comments: { ...(post.comments || {}), [tempKey]: optimisticComment } };
     timelinePosts[idx] = optimisticPost;
 
-    const cards = Array.from(document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"]`));
-    if (cards.length > 0) {
-      const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
-      const commentHtml = `<div class="comment-item" data-temp-comment="${escapeHtml(tempCommentId)}">
+    if (replyTarget) {
+      redrawAfterCommentEdit(postId);
+    } else {
+      const cards = Array.from(document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"]`));
+      if (cards.length > 0) {
+        const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
+        const commentHtml = `<div class="comment-item" data-temp-comment="${escapeHtml(tempCommentId)}">
           <span class="comment-author author-clickable" data-author="${escapeHtml(identity.pubkey)}" style="cursor: pointer;" title="Persona: ${identity.pubkey}">${escapeHtml(getAuthorDisplayName(identity.pubkey))}:</span>
-          <span class="comment-text">${renderComment(finalText, getAuthorDisplayName)}</span>
+          <span class="comment-text">${renderComment(storedText, getAuthorDisplayName)}</span>
           <span class="comment-time" title="${escapeHtml(new Date(now).toLocaleString())}">${formatTimeAgo(now)}</span>
         </div>`;
-      for (const card of cards) {
-        const list = card.querySelector<HTMLElement>(".comments-list");
-        if (list) {
-          list.insertAdjacentHTML("beforeend", commentHtml);
-          showMedia(list);
+        for (const card of cards) {
+          const list = card.querySelector<HTMLElement>(".comments-list");
+          if (list) {
+            list.insertAdjacentHTML("beforeend", commentHtml);
+            showMedia(list);
+          }
+          const countBtn = card.querySelector(".comment-count-btn");
+          if (countBtn) countBtn.innerHTML = countHtml;
         }
-        const countBtn = card.querySelector(".comment-count-btn");
-        if (countBtn) countBtn.innerHTML = countHtml;
+      } else {
+        renderTimeline();
       }
-    } else {
-      renderTimeline();
+      if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
     }
     updateNotificationsBadge();
-    if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
   }
 
-  freenet.addComment(identity, author, postId, finalText, !vouchedForAll).then((realComment) => {
+  freenet.addComment(identity, author, postId, storedText, !vouchedForAll).then((realComment) => {
     if (optimisticPost) {
       const realKey = `${realComment.author}:${realComment.id}`;
       delete optimisticPost.comments[tempKey];
       optimisticPost.comments[realKey] = realComment;
-      document.querySelectorAll<HTMLElement>(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => {
-        el.removeAttribute("data-temp-comment");
-        el.insertAdjacentHTML(
-          "beforeend",
-          `${commentEditBtnHtml({ id: postId, author }, realKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(postId)}" data-author="${escapeHtml(author)}" data-key="${escapeHtml(realKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>`
-        );
-      });
-      if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      if (replyTarget) {
+        redrawAfterCommentEdit(postId);
+      } else {
+        document.querySelectorAll<HTMLElement>(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => {
+          el.removeAttribute("data-temp-comment");
+          el.insertAdjacentHTML(
+            "beforeend",
+            `<button type="button" class="comment-reply-btn" data-post-id="${escapeHtml(postId)}" data-author="${escapeHtml(author)}" data-reply-to="${escapeHtml(realKey)}" data-reply-author="${escapeHtml(realComment.author)}" title="Reply to this comment">Reply</button>${commentEditBtnHtml({ id: postId, author }, realKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(postId)}" data-author="${escapeHtml(author)}" data-key="${escapeHtml(realKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>`
+          );
+        });
+        if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      }
     }
   }).catch((err) => {
     console.error("Failed to add comment:", err);
     showToast("Could not post comment to Freenet.", "error");
     if (optimisticPost) {
       delete optimisticPost.comments[tempKey];
-      document.querySelectorAll(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => el.remove());
-      const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
-      document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"] .comment-count-btn`).forEach((countBtn) => {
-        countBtn.innerHTML = countHtml;
-      });
-      if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      if (replyTarget) {
+        redrawAfterCommentEdit(postId);
+      } else {
+        document.querySelectorAll(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => el.remove());
+        const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
+        document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"] .comment-count-btn`).forEach((countBtn) => {
+          countBtn.innerHTML = countHtml;
+        });
+        if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      }
     }
   });
 }
@@ -12239,6 +12336,7 @@ function renderCommunitiesPage() {
                 ? `
               <div class="reddit-comments-section">
                 <form class="comment-form reddit-comment-form" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">
+                  ${commentReplyBannerHtml(post.id)}
                   <div class="reddit-comment-form-row">
                     <textarea class="comment-input" rows="1" placeholder="Add a comment to this thread…"></textarea>
                     <button type="submit" class="btn-primary btn-sm">Reply</button>
@@ -12248,13 +12346,19 @@ function renderCommunitiesPage() {
                   ${
                     visibleComments.length === 0
                       ? `<div class="reddit-no-comments">No comments yet. Be the first to reply!</div>`
-                      : visibleComments
-                          .map((c) => {
-                            const commKey = `${c.author}:${c.id}`;
+                      : flattenCommentTree(buildCommentTree(visibleComments), collapsedKeysForPost(post.id))
+                          .map((item) => {
+                            const c = item.node.comment;
+                            const commKey = item.node.key;
                             const cLikers = freenet.commentLikers(post.author, post.id, commKey);
                             const isCLiked = !!me && cLikers.includes(me);
+                            const replyCls = item.node.depth > 0 ? " is-reply" : "";
+                            const replyStyle = item.node.depth > 0 ? ` style="--reply-depth:${item.node.depth};"` : "";
+                            const toggleBtn = item.node.descendantCount > 0
+                              ? `<button type="button" class="comment-thread-toggle" data-post-id="${escapeHtml(post.id)}" data-key="${escapeHtml(commKey)}" title="${item.collapsed ? "Expand replies" : "Collapse replies"}">${item.collapsed ? `+ ${item.hiddenReplies} ${item.hiddenReplies === 1 ? "reply" : "replies"}` : "−"}</button>`
+                              : "";
                             return `
-                            <div class="reddit-comment-item">
+                            <div class="reddit-comment-item${replyCls}"${replyStyle}>
                               <div class="reddit-comment-head">
                                 <img src="${safeUrl(getAuthorAvatarUrl(c.author))}" alt="" loading="lazy" decoding="async" class="reddit-comment-avatar" onerror="this.onerror=null; this.src='${generateDefaultAvatar(c.author)}'" />
                                 <span class="author-clickable reddit-comment-author" data-author="${escapeHtml(c.author)}">${escapeHtml(getAuthorDisplayName(c.author))}</span>
@@ -12262,7 +12366,9 @@ function renderCommunitiesPage() {
                                 <button type="button" class="comment-like-btn${isCLiked ? " liked" : ""}" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-comment-key="${escapeHtml(commKey)}" data-comment-author="${escapeHtml(c.author)}" title="Like comment">
                                   <span class="comment-heart">${renderIcon(isCLiked ? "heartFilled" : "heart", { className: "icon-xs", ariaLabel: isCLiked ? "Liked" : "Like" })}</span>${cLikers.length > 0 ? `<span class="comment-like-count">${cLikers.length}</span>` : ""}
                                 </button>
-                                ${c.author === me ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete comment">✕</button>` : ""}
+                                <button type="button" class="comment-reply-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-reply-to="${escapeHtml(commKey)}" data-reply-author="${escapeHtml(c.author)}" title="Reply to this comment">Reply</button>
+                                ${toggleBtn}
+                                ${c.author === me && c.sig ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete comment">✕</button>` : ""}
                               </div>
                               ${commentEditorHtml(post, commKey) ?? `<div class="reddit-comment-body">${renderComment(c.text, getAuthorDisplayName)}</div>`}
                             </div>

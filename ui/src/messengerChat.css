@@ -4245,6 +4245,54 @@ progress.cm-vnote-ring {
   border-radius: 8px;
 }
 
+#chat-modal .rm-qr-scanner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--rm-border, var(--border));
+  background: var(--rm-bg-subtle, rgba(0, 0, 0, 0.04));
+}
+#chat-modal .rm-qr-scanner[hidden] {
+  display: none;
+}
+#chat-modal .rm-qr-video-wrap {
+  position: relative;
+  width: min(280px, 72vw);
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+}
+#chat-modal .rm-qr-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+#chat-modal .rm-qr-frame {
+  position: absolute;
+  inset: 16%;
+  border: 2px solid rgba(255, 255, 255, 0.82);
+  border-radius: 10px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+#chat-modal .rm-qr-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--rm-text-muted);
+  text-align: center;
+}
+#chat-modal .rm-qr-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
 /* Nearby: Radica users on this Wi-Fi (lanMesh.ts hellos) */
 #chat-modal .rm-nearby {
   display: flex;

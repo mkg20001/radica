@@ -220,7 +220,7 @@
       "source_location": "L123",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_cameracaptureprovider_cameracaptureprovider_delete",
-      "community": 149,
+      "community": 21,
       "norm_label": ".delete()"
     },
     {
@@ -300,7 +300,7 @@
       "source_location": "",
       "_origin": "ast",
       "id": "valuecallback",
-      "community": 149,
+      "community": 53,
       "norm_label": "valuecallback"
     },
     {
@@ -320,7 +320,7 @@
       "source_location": "",
       "_origin": "ast",
       "id": "intent",
-      "community": 149,
+      "community": 21,
       "norm_label": "intent"
     },
     {
@@ -340,7 +340,7 @@
       "source_location": "",
       "_origin": "ast",
       "id": "mediarecorder",
-      "community": 149,
+      "community": 21,
       "norm_label": "mediarecorder"
     },
     {
@@ -710,7 +710,7 @@
       "source_location": "L525",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_mainactivity_mainactivity_dispatchnativevoiceevent",
-      "community": 149,
+      "community": 21,
       "norm_label": ".dispatchnativevoiceevent()"
     },
     {
@@ -740,7 +740,7 @@
       "source_location": "L573",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_mainactivity_mainactivity_beginnativevoicerecording",
-      "community": 149,
+      "community": 21,
       "norm_label": ".beginnativevoicerecording()"
     },
     {
@@ -750,7 +750,7 @@
       "source_location": "L612",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_mainactivity_mainactivity_finishnativevoicerecording",
-      "community": 149,
+      "community": 21,
       "norm_label": ".finishnativevoicerecording()"
     },
     {
@@ -1060,7 +1060,7 @@
       "source_location": "L1157",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_mainactivity_chrome_onshowfilechooser",
-      "community": 149,
+      "community": 53,
       "norm_label": ".onshowfilechooser()"
     },
     {
@@ -1070,7 +1070,7 @@
       "source_location": "",
       "_origin": "ast",
       "id": "filechooserparams",
-      "community": 149,
+      "community": 53,
       "norm_label": "filechooserparams"
     },
     {
@@ -1090,7 +1090,7 @@
       "source_location": "L1274",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_mainactivity_mainactivity_onactivityresult",
-      "community": 149,
+      "community": 21,
       "norm_label": ".onactivityresult()"
     },
     {
@@ -1100,7 +1100,7 @@
       "source_location": "L1317",
       "_origin": "ast",
       "id": "apps_android_src_main_java_org_freenet_radica_mainactivity_mainactivity_onrequestpermissionsresult",
-      "community": 149,
+      "community": 21,
       "norm_label": ".onrequestpermissionsresult()"
     },
     {
@@ -13872,7 +13872,7 @@
       "source_location": "L147",
       "_origin": "ast",
       "id": "ui_src_chatmedia_formatmediaduration",
-      "community": 133,
+      "community": 48,
       "norm_label": "formatmediaduration()"
     },
     {
@@ -14022,7 +14022,7 @@
       "source_location": "L445",
       "_origin": "ast",
       "id": "ui_src_chatmedia_cachekeyof",
-      "community": 133,
+      "community": 48,
       "norm_label": "cachekeyof()"
     },
     {
@@ -14042,7 +14042,7 @@
       "source_location": "L456",
       "_origin": "ast",
       "id": "ui_src_chatmedia_keepchatmediaurl",
-      "community": 133,
+      "community": 48,
       "norm_label": "keepchatmediaurl()"
     },
     {
@@ -14052,7 +14052,7 @@
       "source_location": "L479",
       "_origin": "ast",
       "id": "ui_src_chatmedia_resolvechatmediaurl",
-      "community": 133,
+      "community": 48,
       "norm_label": "resolvechatmediaurl()"
     },
     {
@@ -14162,7 +14162,7 @@
       "source_location": "L789",
       "_origin": "ast",
       "id": "ui_src_chatmedia_measureimagedimensions",
-      "community": 114,
+      "community": 48,
       "norm_label": "measureimagedimensions()"
     },
     {
@@ -14172,7 +14172,7 @@
       "source_location": "L798",
       "_origin": "ast",
       "id": "ui_src_chatmedia_preparechatimagefile",
-      "community": 114,
+      "community": 48,
       "norm_label": "preparechatimagefile()"
     },
     {
@@ -14262,7 +14262,7 @@
       "source_location": "L1007",
       "_origin": "ast",
       "id": "ui_src_chatmedia_hasnativevoicebridge",
-      "community": 48,
+      "community": 45,
       "norm_label": "hasnativevoicebridge()"
     },
     {
@@ -14272,7 +14272,7 @@
       "source_location": "L1012",
       "_origin": "ast",
       "id": "ui_src_chatmedia_istouchmobiledevice",
-      "community": 48,
+      "community": 45,
       "norm_label": "istouchmobiledevice()"
     },
     {
@@ -14282,7 +14282,7 @@
       "source_location": "L1020",
       "_origin": "ast",
       "id": "ui_src_chatmedia_canuselivemediacapture",
-      "community": 48,
+      "community": 45,
       "norm_label": "canuselivemediacapture()"
     },
     {
@@ -14292,7 +14292,7 @@
       "source_location": "L1030",
       "_origin": "ast",
       "id": "ui_src_chatmedia_canrecordvoice",
-      "community": 48,
+      "community": 45,
       "norm_label": "canrecordvoice()"
     },
     {
@@ -14302,7 +14302,7 @@
       "source_location": "L1035",
       "_origin": "ast",
       "id": "ui_src_chatmedia_cancapturevideonote",
-      "community": 48,
+      "community": 45,
       "norm_label": "cancapturevideonote()"
     },
     {
@@ -14412,7 +14412,7 @@
       "source_location": "L1823",
       "_origin": "ast",
       "id": "ui_src_chatmedia_pauseallothermedia",
-      "community": 133,
+      "community": 48,
       "norm_label": "pauseallothermedia()"
     },
     {
@@ -14482,7 +14482,7 @@
       "source_location": "L1868",
       "_origin": "ast",
       "id": "ui_src_chatmedia_syncminiplayerslot",
-      "community": 133,
+      "community": 48,
       "norm_label": "syncminiplayerslot()"
     },
     {
@@ -14492,7 +14492,7 @@
       "source_location": "L1904",
       "_origin": "ast",
       "id": "ui_src_chatmedia_sharedaudio",
-      "community": 133,
+      "community": 48,
       "norm_label": "sharedaudio()"
     },
     {
@@ -14502,7 +14502,7 @@
       "source_location": "L1970",
       "_origin": "ast",
       "id": "ui_src_chatmedia_loadinplayer",
-      "community": 133,
+      "community": 48,
       "norm_label": "loadinplayer()"
     },
     {
@@ -14512,7 +14512,7 @@
       "source_location": "L1984",
       "_origin": "ast",
       "id": "ui_src_chatmedia_wiredownload",
-      "community": 133,
+      "community": 48,
       "norm_label": "wiredownload()"
     },
     {
@@ -14552,7 +14552,7 @@
       "source_location": "L2035",
       "_origin": "ast",
       "id": "ui_src_chatmedia_observelazyposter",
-      "community": 133,
+      "community": 48,
       "norm_label": "observelazyposter()"
     },
     {
@@ -14562,7 +14562,7 @@
       "source_location": "L2058",
       "_origin": "ast",
       "id": "ui_src_chatmedia_syncvnotering",
-      "community": 133,
+      "community": 48,
       "norm_label": "syncvnotering()"
     },
     {
@@ -14572,7 +14572,7 @@
       "source_location": "L2067",
       "_origin": "ast",
       "id": "ui_src_chatmedia_hydratevnotecard",
-      "community": 133,
+      "community": 48,
       "norm_label": "hydratevnotecard()"
     },
     {
@@ -14582,7 +14582,7 @@
       "source_location": "L2221",
       "_origin": "ast",
       "id": "ui_src_chatmedia_fillchatmedia",
-      "community": 133,
+      "community": 48,
       "norm_label": "fillchatmedia()"
     },
     {
@@ -15172,7 +15172,7 @@
       "source_location": "L5",
       "_origin": "ast",
       "id": "ui_src_contactcard_contactcard",
-      "community": 254,
+      "community": 61,
       "norm_label": "contactcard"
     },
     {
@@ -18092,7 +18092,7 @@
       "source_location": "L645",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_nearbypeers",
-      "community": 254,
+      "community": 61,
       "norm_label": ".nearbypeers()"
     },
     {
@@ -18112,7 +18112,7 @@
       "source_location": "L655",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_setnearbyvisible",
-      "community": 254,
+      "community": 61,
       "norm_label": ".setnearbyvisible()"
     },
     {
@@ -18122,7 +18122,7 @@
       "source_location": "L671",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_contactcard",
-      "community": 254,
+      "community": 10,
       "norm_label": ".contactcard()"
     },
     {
@@ -18132,7 +18132,7 @@
       "source_location": "L675",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_savecontactcard",
-      "community": 254,
+      "community": 61,
       "norm_label": ".savecontactcard()"
     },
     {
@@ -18172,7 +18172,7 @@
       "source_location": "L730",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_peerposts",
-      "community": 258,
+      "community": 39,
       "norm_label": ".peerposts()"
     },
     {
@@ -19162,7 +19162,7 @@
       "source_location": "L1809",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_encpubof",
-      "community": 61,
+      "community": 10,
       "norm_label": ".encpubof()"
     },
     {
@@ -19502,7 +19502,7 @@
       "source_location": "L2319",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_editcomment",
-      "community": 107,
+      "community": 61,
       "norm_label": ".editcomment()"
     },
     {
@@ -19522,7 +19522,7 @@
       "source_location": "L2345",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_togglelike",
-      "community": 107,
+      "community": 61,
       "norm_label": ".togglelike()"
     },
     {
@@ -19542,7 +19542,7 @@
       "source_location": "L2397",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_gettimeline",
-      "community": 258,
+      "community": 39,
       "norm_label": ".gettimeline()"
     },
     {
@@ -19622,7 +19622,7 @@
       "source_location": "L2587",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_sendchatmessage",
-      "community": 61,
+      "community": 10,
       "norm_label": ".sendchatmessage()"
     },
     {
@@ -20262,7 +20262,7 @@
       "source_location": "L3428",
       "_origin": "ast",
       "id": "ui_src_freenet_freenetclient_getcommunityfeed",
-      "community": 258,
+      "community": 39,
       "norm_label": ".getcommunityfeed()"
     },
     {
@@ -22652,7 +22652,7 @@
       "source_location": "L1",
       "_origin": "ast",
       "id": "ui_src_lanmesh",
-      "community": 254,
+      "community": 61,
       "norm_label": "lanmesh.ts"
     },
     {
@@ -22662,7 +22662,7 @@
       "source_location": "L20",
       "_origin": "ast",
       "id": "ui_src_lanmesh_bridge",
-      "community": 254,
+      "community": 61,
       "norm_label": "bridge()"
     },
     {
@@ -22672,7 +22672,7 @@
       "source_location": "L23",
       "_origin": "ast",
       "id": "ui_src_lanmesh_haslanmesh",
-      "community": 254,
+      "community": 61,
       "norm_label": "haslanmesh()"
     },
     {
@@ -22682,7 +22682,7 @@
       "source_location": "L25",
       "_origin": "ast",
       "id": "ui_src_lanmesh_meshpacket",
-      "community": 254,
+      "community": 61,
       "norm_label": "meshpacket()"
     },
     {
@@ -22702,7 +22702,7 @@
       "source_location": "L51",
       "_origin": "ast",
       "id": "ui_src_lanmesh_outbox",
-      "community": 254,
+      "community": 61,
       "norm_label": "outbox"
     },
     {
@@ -22712,7 +22712,7 @@
       "source_location": "L54",
       "_origin": "ast",
       "id": "ui_src_lanmesh_resend",
-      "community": 254,
+      "community": 61,
       "norm_label": "resend()"
     },
     {
@@ -22722,7 +22722,7 @@
       "source_location": "L67",
       "_origin": "ast",
       "id": "ui_src_lanmesh_meshsend",
-      "community": 254,
+      "community": 61,
       "norm_label": "meshsend()"
     },
     {
@@ -22732,7 +22732,7 @@
       "source_location": "L80",
       "_origin": "ast",
       "id": "ui_src_lanmesh_onmeshpacket",
-      "community": 254,
+      "community": 61,
       "norm_label": "onmeshpacket()"
     },
     {
@@ -22742,7 +22742,7 @@
       "source_location": "L96",
       "_origin": "ast",
       "id": "ui_src_lanmesh_hello",
-      "community": 254,
+      "community": 61,
       "norm_label": "hello"
     },
     {
@@ -22752,7 +22752,7 @@
       "source_location": "L100",
       "_origin": "ast",
       "id": "ui_src_lanmesh_hellosigmessage",
-      "community": 254,
+      "community": 61,
       "norm_label": "hellosigmessage()"
     },
     {
@@ -22762,7 +22762,7 @@
       "source_location": "L102",
       "_origin": "ast",
       "id": "ui_src_lanmesh_hellopacket",
-      "community": 254,
+      "community": 61,
       "norm_label": "hellopacket()"
     },
     {
@@ -22772,7 +22772,7 @@
       "source_location": "L107",
       "_origin": "ast",
       "id": "ui_src_lanmesh_accepthello",
-      "community": 254,
+      "community": 61,
       "norm_label": "accepthello()"
     },
     {
@@ -22782,7 +22782,7 @@
       "source_location": "L126",
       "_origin": "ast",
       "id": "ui_src_lanmesh_meshbroadcast",
-      "community": 254,
+      "community": 61,
       "norm_label": "meshbroadcast()"
     },
     {
@@ -23442,7 +23442,7 @@
       "source_location": "L67",
       "_origin": "ast",
       "id": "ui_src_logfold_ispostdeletedincommunity",
-      "community": 258,
+      "community": 39,
       "norm_label": "ispostdeletedincommunity()"
     },
     {
@@ -29962,7 +29962,7 @@
       "source_location": "L4016",
       "_origin": "ast",
       "id": "ui_src_main_playvideofullscreen",
-      "community": 96,
+      "community": 114,
       "norm_label": "playvideofullscreen()"
     },
     {
@@ -42092,7 +42092,7 @@
       "source_location": "L25",
       "_origin": "ast",
       "id": "ui_tests_freenames_test_h",
-      "community": 96,
+      "community": 114,
       "norm_label": "h()"
     },
     {
@@ -42442,7 +42442,7 @@
       "source_location": "L1",
       "_origin": "ast",
       "id": "ui_tests_lanmesh_test",
-      "community": 254,
+      "community": 61,
       "norm_label": "lanmesh.test.ts"
     },
     {
@@ -42452,7 +42452,7 @@
       "source_location": "L9",
       "_origin": "ast",
       "id": "ui_tests_lanmesh_test_person",
-      "community": 254,
+      "community": 61,
       "norm_label": "person()"
     },
     {
@@ -42462,7 +42462,7 @@
       "source_location": "L14",
       "_origin": "ast",
       "id": "ui_tests_lanmesh_test_signed",
-      "community": 254,
+      "community": 61,
       "norm_label": "signed()"
     },
     {
@@ -42472,7 +42472,7 @@
       "source_location": "L20",
       "_origin": "ast",
       "id": "ui_tests_lanmesh_test_none",
-      "community": 254,
+      "community": 61,
       "norm_label": "none()"
     },
     {
@@ -42482,7 +42482,7 @@
       "source_location": "L46",
       "_origin": "ast",
       "id": "ui_tests_lanmesh_test_hello",
-      "community": 254,
+      "community": 61,
       "norm_label": "hello()"
     },
     {
@@ -184123,7 +184123,7 @@
       "relation": "references",
       "confidence": "EXTRACTED",
       "source_file": "CHANGELOG.md",
-      "source_location": "L564",
+      "source_location": "L566",
       "weight": 1.0,
       "source": "changelog",
       "target": "readme",

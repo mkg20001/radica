@@ -1,6 +1,10 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **NEW** Live camera QR scanner & comment response threading, TASK-022 (`ui/src/{commentThread,contactCard,caption,messengerChat,main,updates}.ts`, `ui/src/{style,messengerChat}.css`, `ui/index.html`, `ui/tests/{commentThread,contactCard}.test.ts`, `CONTEXT.md`, `README.md`):
+    - **Live Camera QR Scan (`#396`)**: added `canLiveQrScan` and `startLiveQrScan` in `ui/src/contactCard.ts` (`BarcodeDetector` with lazy `jsqr` canvas frame fallback and guaranteed stream/track teardown) and wired the inline `#rm-qr-scanner` viewfinder into **Messages → New Conversation** with **Use photo instead**, **Close camera**, and automatic fallback to photo capture inside sandboxed iframes or denied permissions.
+    - **Comment Response Threading (`#454`)**: added pure `ui/src/commentThread.ts` (`parseCommentReply`, `withCommentReply`, `buildCommentTree`, `flattenCommentTree`, `MAX_THREAD_DEPTH = 3`) encoding parent links as trailing `radica-reply:<authorHex>:<commentId>` lines in signed `comment.text` (zero contract changes); wired nested indentation, **Reply** banners, thread **Collapse / Expand** toggles, edit-time `replyTo` preservation, and stripped metadata in `renderComment` and `translatableFrom` across Feed, Single Post View, and Communities.
+
   * **IMPROVED** Living Tree center-out balanced canopy layout, TASK-021 (`ui/src/{treeGraph,updates}.ts`, `ui/index.html`, `ui/tests/treeGraph.test.ts`, `CONTEXT.md`): exported `layoutCanopyBoughs` (`BoughSlot`) so the busiest bough (typically **Thoughts**) crowns `-90°` at the center instead of leaning to the far left, while remaining boughs alternate symmetrically left and right with activity-weighted angular clearance, a parabolic dome preventing `84×20` pill overlap, preserved `fallbackBoughId`, and relative-activity bough `stroke-width` scaling in `renderTreeSvg`.
 
   * **FIX** Scrolled desktop sidebar jump & instant Chat Send response, TASK-020 (`ui/src/{chatSend,freenet,messengerChat,main,updates}.ts`, `ui/src/{style,messengerChat}.css`, `ui/tests/chatSend.test.ts`, `ui/e2e/app.spec.ts`):

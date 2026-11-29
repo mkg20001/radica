@@ -5,6 +5,7 @@ import { heavyUrl } from "./heavyAssets.ts";
 import { maskProfanity } from "./moderation.ts";
 import { parseFreenameUri, getResolvedFreename, nameHref } from "./freenames.ts";
 import { parseEventLine } from "./events.ts";
+import { parseCommentReply } from "./commentThread.ts";
 
 // hashtags are found in the raw text: after escaping, "&#60;" would look like the tag "#60"
 const TAG_RE = /#([a-zA-Z0-9_\u00C0-\u017F]+)/g;
@@ -299,7 +300,7 @@ export function extractCommentMedia(text: string): { cleanText: string; media: {
 
 /** A comment: escaped, with mentions, Markdown, and embedded image/GIF support. */
 export function renderComment(text: string, nameOf: NameOf = keyName): string {
-  const { cleanText, media } = extractCommentMedia(text);
+  const { cleanText, media } = extractCommentMedia(parseCommentReply(text).text);
   const textHtml = cleanText ? withTags(nameOf)(cleanText) : "";
 
   const mediaHtml = media

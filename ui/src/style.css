@@ -2492,6 +2492,21 @@ body.chat-fullscreen .rail {
   display: block;
 }
 
+.moments-preview-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 14, 11, 0.76);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
 .moments-preview-remove {
   position: absolute;
   top: 8px;

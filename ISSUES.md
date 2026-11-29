@@ -24,6 +24,8 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-014` | Messenger composer: newline on phones, lighter input | 🟢 DONE | High | [`tasks/014-composer-newline-and-tools.md`](tasks/014-composer-newline-and-tools.md) |
 | `TASK-015` | Read-only guest browse mode before creating a profile | 🟢 DONE | High | [`tasks/015-read-only-guest-mode.md`](tasks/015-read-only-guest-mode.md) |
 | `TASK-016` | Fix jumping web sidebar, Reels lower bar loss, and Android resume stutter | 🟢 DONE | High | [`tasks/016-greenhouse-bugfixes-sidebar-reels-stutter.md`](tasks/016-greenhouse-bugfixes-sidebar-reels-stutter.md) |
+| `TASK-017` | Fix Android photo & video upload in Moments | 🟢 DONE | High | [`tasks/017-android-moment-photo-video-upload.md`](tasks/017-android-moment-photo-video-upload.md) |
+| `TASK-018` | Fix Android Back gesture losing bottom tab bar in Reels | 🟢 DONE | High | [`tasks/018-android-reels-back-gesture-rail.md`](tasks/018-android-reels-back-gesture-rail.md) |
 
 ---
 

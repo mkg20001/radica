@@ -122,6 +122,20 @@ test("on a phone, Back out of Reels restores the bottom rail", async ({ page }) 
   await expect(page.locator(".rail")).toBeHidden();
 
   await page.goBack();
+  await expect(page.locator("#media-modal")).toBeVisible();
   await expect(page.locator("body")).not.toHaveClass(/\breels-fullscreen-mobile\b/);
+  await expect(page.locator(".rail")).toBeVisible();
+
+  await page.locator('.moments-filter-btn[data-mfilter="reels"]').click();
+  await expect(page.locator("body")).toHaveClass(/\breels-fullscreen-mobile\b/);
+  await expect(page.locator(".rail")).toBeHidden();
+
+  await page.goBack();
+  await expect(page.locator("#media-modal")).toBeVisible();
+  await expect(page.locator("body")).not.toHaveClass(/\breels-fullscreen-mobile\b/);
+  await expect(page.locator(".rail")).toBeVisible();
+
+  await page.goBack();
+  await expect(page.locator("#media-modal")).toBeHidden();
   await expect(page.locator(".rail")).toBeVisible();
 });

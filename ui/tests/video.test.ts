@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_VIDEO_SEC, isFragmentedMp4, scanTimes, videoPlan, videoRef } from "../src/video.ts";
+import { MAX_VIDEO_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, scanTimes, videoPlan, videoRef } from "../src/video.ts";
 
 test("videoRef reads hash and key, rejects anything else", () => {
   const h = "a".repeat(64), k = "b".repeat(64);
@@ -33,4 +33,30 @@ test("isFragmentedMp4 spots the mvex box of a streamable MP4", () => {
   const join = (...a: Uint8Array[]) => Uint8Array.from(a.flatMap((x) => [...x]));
   assert.equal(isFragmentedMp4(join(box("ftyp"), box("moov"), box("mvex"))), true);
   assert.equal(isFragmentedMp4(join(box("ftyp"), box("moov"), box("mdat"))), false);
+});
+
+test("classifyMomentFile handles empty or generic MIME types using file extensions", () => {
+  assert.equal(classifyMomentFile({ type: "image/jpeg", name: "photo.jpg" }), "image");
+  assert.equal(classifyMomentFile({ type: "video/mp4", name: "clip.mp4" }), "video");
+  assert.equal(classifyMomentFile({ type: "", name: "VID_20261129.mp4" }), "video");
+  assert.equal(classifyMomentFile({ type: "application/octet-stream", name: "IMG_001.HEIC" }), "image");
+  assert.equal(classifyMomentFile({ type: "", name: "clip.mov" }), "video");
+  assert.equal(classifyMomentFile({ type: "", name: "clip.webm" }), "video");
+  assert.equal(classifyMomentFile({ type: "", name: "pic.webp" }), "image");
+  assert.equal(classifyMomentFile({ type: "application/pdf", name: "notes.pdf" }), null);
+});
+
+test("canFallbackRawVideo enforces safe MIME, size cap, and duration limit", () => {
+  assert.deepEqual(canFallbackRawVideo("video/mp4", "a.mp4", 1024, 15), { ok: true, mime: "video/mp4" });
+  assert.deepEqual(canFallbackRawVideo("", "a.mov", 2048, 10), { ok: true, mime: "video/mp4" });
+  assert.deepEqual(canFallbackRawVideo("video/webm", "a.webm", 1024, 10), { ok: true, mime: "video/webm" });
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 0, 5).ok, false);
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 26 * 1024 * 1024, 5).ok, false);
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 1024, MAX_VIDEO_SEC + 10).ok, false);
+  assert.equal(canFallbackRawVideo("video/x-msvideo", "a.avi", 1024, 5).ok, false);
+});
+
+test("videoPlan returns even H.264 heights", () => {
+  const odd = videoPlan(60, 719)!;
+  assert.equal(odd.height % 2, 0);
 });

@@ -3,6 +3,7 @@ package org.freenet.radica;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -18,6 +19,7 @@ import android.os.Message;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -42,7 +44,9 @@ import java.net.InetSocketAddress;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
@@ -86,11 +90,16 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
     private volatile String currentTopUrl = "";
+    private volatile boolean pageCanStepBack = false;
+    private volatile boolean pageBackBridgeReady = false;
+    private Object backInvokedCallback;
     private boolean opened;
     private Node shown;
     private ValueCallback<Uri[]> pendingFiles;
     private Intent pendingCameraChooserIntent;
     private Intent pendingFallbackFileIntent;
+    private Uri pendingCameraPhotoUri;
+    private File pendingCameraPhotoFile;
     private PermissionRequest pendingMic;
     private String[] pendingMediaResources;
     private MediaRecorder nativeRecorder;
@@ -160,13 +169,22 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
+        // Required so Blink/WebView can read content:// URIs returned by onShowFileChooser; navigation to content:// stays blocked.
+        s.setAllowContentAccess(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setSupportMultipleWindows(true);
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         web.addJavascriptInterface(new NativeStorage(isMessengerApp()), "__radicaNative");
         setContentView(fitted(web));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.window.OnBackInvokedCallback cb = this::handleBackNavigation;
+            backInvokedCallback = cb;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    cb
+            );
+        }
         startMesh();
         if (saved != null && web.restoreState(saved) != null) {
             opened = true;
@@ -192,6 +210,14 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (android.window.OnBackInvokedCallback) backInvokedCallback
+                );
+            } catch (Exception ignored) {}
+            backInvokedCallback = null;
+        }
         if (nativeRecorder != null) finishNativeVoiceRecording(true);
         stopMesh();
         storageExecutor.shutdown();
@@ -204,10 +230,32 @@ public class MainActivity extends Activity {
         if (opened) web.saveState(out);
     }
 
+    private void handleBackNavigation() {
+        if (opened && web != null && isRadicaUrl(currentTopUrl)) {
+            if (pageBackBridgeReady) {
+                if (pageCanStepBack) {
+                    dispatchNativeVoiceEvent("{\"type\":\"radica_native_back\"}");
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) finish();
+                else super.onBackPressed();
+                return;
+            }
+            if (web.canGoBack()) {
+                web.goBack();
+                return;
+            }
+        } else if (opened && web != null && web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) finish();
+        else super.onBackPressed();
+    }
+
     @Override
     public void onBackPressed() {
-        if (opened && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        handleBackNavigation();
     }
 
     /**
@@ -663,6 +711,9 @@ public class MainActivity extends Activity {
                     + "}"
                     + "if(typeof window.__radicaNative.meshSend!=='function'){"
                     + "window.__radicaNative.meshSend=function(j){try{window.parent.postMessage({type:'radica_native_voice_cmd',cmd:'mesh',data:String(j)},'*');}catch(e){}};"
+                    + "}"
+                    + "if(typeof window.__radicaNative.setCanStepBack!=='function'){"
+                    + "window.__radicaNative.setCanStepBack=function(c){try{window.parent.postMessage({type:'radica_native_voice_cmd',cmd:'can_back',can:!!c},'*');}catch(e){}};"
                     + "}";
             String script = "<script>" +
                     "try{" +
@@ -884,13 +935,24 @@ public class MainActivity extends Activity {
             if (!isRadicaUrl(currentTopUrl)) return;
             main.post(() -> finishNativeVoiceRecording(true));
         }
+
+        @JavascriptInterface
+        public void setCanStepBack(boolean can) {
+            if (!isRadicaUrl(currentTopUrl)) return;
+            pageBackBridgeReady = true;
+            pageCanStepBack = can;
+        }
     }
 
     private class Client extends WebViewClient {
         @Override
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
             super.onPageStarted(view, url, favicon);
-            if (url != null && !"radica://status".equals(url) && !"about:blank".equals(url)) currentTopUrl = url;
+            if (url != null && !"radica://status".equals(url) && !"about:blank".equals(url)) {
+                currentTopUrl = url;
+                pageCanStepBack = false;
+                pageBackBridgeReady = false;
+            }
         }
 
         @Override
@@ -909,6 +971,7 @@ public class MainActivity extends Activity {
                         "  else if(d.cmd==='stop'&&window.__radicaNative.stopVoiceRec)window.__radicaNative.stopVoiceRec();" +
                         "  else if(d.cmd==='cancel'&&window.__radicaNative.cancelVoiceRec)window.__radicaNative.cancelVoiceRec();" +
                         "  else if(d.cmd==='mesh'&&typeof d.data==='string'&&window.__radicaNative.meshSend)window.__radicaNative.meshSend(d.data);" +
+                        "  else if(d.cmd==='can_back'&&window.__radicaNative.setCanStepBack)window.__radicaNative.setCanStepBack(!!d.can);" +
                         "});" +
                         "})();",
                         null
@@ -1048,23 +1111,83 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        private List<String> normalizeAcceptMimeTypes(String[] rawAccepts) {
+            LinkedHashSet<String> out = new LinkedHashSet<>();
+            if (rawAccepts == null) return new ArrayList<>();
+            MimeTypeMap map = MimeTypeMap.getSingleton();
+            for (String entry : rawAccepts) {
+                if (entry == null) continue;
+                for (String token : entry.split(",")) {
+                    String t = token.trim().toLowerCase(java.util.Locale.ROOT);
+                    if (t.isEmpty()) continue;
+                    if (t.startsWith(".")) {
+                        String ext = t.substring(1);
+                        String mapped = map != null ? map.getMimeTypeFromExtension(ext) : null;
+                        if (mapped == null || mapped.isEmpty()) {
+                            switch (ext) {
+                                case "mp4": case "m4v": mapped = "video/mp4"; break;
+                                case "mov": mapped = "video/quicktime"; break;
+                                case "webm": mapped = "video/webm"; break;
+                                case "mkv": mapped = "video/x-matroska"; break;
+                                case "3gp": case "3gpp": mapped = "video/3gpp"; break;
+                                case "jpg": case "jpeg": mapped = "image/jpeg"; break;
+                                case "png": mapped = "image/png"; break;
+                                case "webp": mapped = "image/webp"; break;
+                                case "gif": mapped = "image/gif"; break;
+                                case "heic": case "heif": mapped = "image/heic"; break;
+                                case "mp3": mapped = "audio/mpeg"; break;
+                                case "m4a": mapped = "audio/mp4"; break;
+                                case "ogg": mapped = "audio/ogg"; break;
+                                case "opus": mapped = "audio/opus"; break;
+                                case "wav": mapped = "audio/wav"; break;
+                                case "aac": mapped = "audio/aac"; break;
+                                default: break;
+                            }
+                        }
+                        if (mapped != null && !mapped.isEmpty()) out.add(mapped);
+                    } else if (t.contains("/")) {
+                        out.add(t);
+                    }
+                }
+            }
+            return new ArrayList<>(out);
+        }
+
         /** Attachments: the system picker. */
         @Override
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (pendingFiles != null) pendingFiles.onReceiveValue(null);
+            if (pendingCameraPhotoFile != null && pendingCameraPhotoFile.exists() && pendingCameraPhotoFile.length() == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                pendingCameraPhotoFile.delete();
+            }
+            pendingCameraPhotoUri = null;
+            pendingCameraPhotoFile = null;
             pendingFiles = callback;
             try {
-                Intent base = params.createIntent();
+                List<String> mimes = normalizeAcceptMimeTypes(params.getAcceptTypes());
                 boolean wantsVideo = false;
-                String[] accepts = params.getAcceptTypes();
-                if (accepts != null) {
-                    for (String t : accepts) {
-                        if (t != null && t.toLowerCase().contains("video")) {
-                            wantsVideo = true;
-                            break;
-                        }
-                    }
+                boolean wantsImage = false;
+                for (String m : mimes) {
+                    if (m.startsWith("video/")) wantsVideo = true;
+                    if (m.startsWith("image/")) wantsImage = true;
                 }
+
+                Intent base = new Intent(Intent.ACTION_GET_CONTENT);
+                base.addCategory(Intent.CATEGORY_OPENABLE);
+                base.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (mimes.isEmpty()) {
+                    base.setType("*/*");
+                } else if (mimes.size() == 1) {
+                    base.setType(mimes.get(0));
+                } else {
+                    base.setType("*/*");
+                    base.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+                }
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    base.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+
                 if (wantsVideo && params.isCaptureEnabled()) {
                     Intent cam = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
                     cam.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 60);
@@ -1078,11 +1201,36 @@ public class MainActivity extends Activity {
                     } else {
                         startActivityForResult(chooser, PICK_FILES);
                     }
+                } else if (wantsImage && !wantsVideo && params.isCaptureEnabled()) {
+                    Intent chooser = base;
+                    try {
+                        CameraCaptureProvider.CaptureTarget target = CameraCaptureProvider.createCaptureTarget(MainActivity.this);
+                        pendingCameraPhotoFile = target.file;
+                        pendingCameraPhotoUri = target.uri;
+                        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        cam.putExtra(MediaStore.EXTRA_OUTPUT, target.uri);
+                        cam.setClipData(ClipData.newRawUri("", target.uri));
+                        cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        chooser = Intent.createChooser(base, "Take or pick photo");
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{ cam });
+                    } catch (Exception ignored) {
+                        pendingCameraPhotoFile = null;
+                        pendingCameraPhotoUri = null;
+                    }
+                    if (chooser != base && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        pendingCameraChooserIntent = chooser;
+                        pendingFallbackFileIntent = base;
+                        requestPermissions(new String[]{ Manifest.permission.CAMERA }, CAMERA_CHOOSER);
+                    } else {
+                        startActivityForResult(chooser, PICK_FILES);
+                    }
                 } else {
                     startActivityForResult(base, PICK_FILES);
                 }
             } catch (ActivityNotFoundException e) {
                 pendingFiles = null;
+                pendingCameraPhotoUri = null;
+                pendingCameraPhotoFile = null;
                 return false;
             }
             return true;
@@ -1127,12 +1275,42 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PICK_FILES && pendingFiles != null) {
-            Uri[] parsed = WebChromeClient.FileChooserParams.parseResult(result, data);
-            if ((parsed == null || parsed.length == 0) && result == RESULT_OK && data != null && data.getData() != null) {
-                parsed = new Uri[]{ data.getData() };
+            Uri[] parsed = null;
+            if (result == RESULT_OK) {
+                if (data != null && data.getClipData() != null) {
+                    ClipData clip = data.getClipData();
+                    ArrayList<Uri> uris = new ArrayList<>(clip.getItemCount());
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri u = clip.getItemAt(i).getUri();
+                        if (u != null) uris.add(u);
+                    }
+                    if (!uris.isEmpty()) parsed = uris.toArray(new Uri[0]);
+                }
+                if ((parsed == null || parsed.length == 0) && data != null && data.getData() != null) {
+                    parsed = new Uri[]{ data.getData() };
+                }
+                if (parsed == null || parsed.length == 0) {
+                    parsed = WebChromeClient.FileChooserParams.parseResult(result, data);
+                }
+                if ((parsed == null || parsed.length == 0)
+                        && pendingCameraPhotoUri != null
+                        && pendingCameraPhotoFile != null
+                        && pendingCameraPhotoFile.isFile()
+                        && pendingCameraPhotoFile.length() > 0) {
+                    parsed = new Uri[]{ pendingCameraPhotoUri };
+                }
+            }
+            if ((parsed == null || parsed.length == 0)
+                    && pendingCameraPhotoFile != null
+                    && pendingCameraPhotoFile.exists()
+                    && pendingCameraPhotoFile.length() == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                pendingCameraPhotoFile.delete();
             }
             pendingFiles.onReceiveValue(parsed);
             pendingFiles = null;
+            pendingCameraPhotoUri = null;
+            pendingCameraPhotoFile = null;
         }
     }
 
@@ -1143,9 +1321,14 @@ public class MainActivity extends Activity {
             Intent fallback = pendingFallbackFileIntent;
             pendingCameraChooserIntent = null;
             pendingFallbackFileIntent = null;
-            Intent target = (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED && chooser != null)
-                    ? chooser
-                    : fallback;
+            boolean cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+            if (!cameraGranted && pendingCameraPhotoFile != null && pendingCameraPhotoFile.exists() && pendingCameraPhotoFile.length() == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                pendingCameraPhotoFile.delete();
+                pendingCameraPhotoFile = null;
+                pendingCameraPhotoUri = null;
+            }
+            Intent target = (cameraGranted && chooser != null) ? chooser : fallback;
             if (target != null) {
                 try {
                     startActivityForResult(target, PICK_FILES);
@@ -1156,6 +1339,8 @@ public class MainActivity extends Activity {
                 pendingFiles.onReceiveValue(null);
                 pendingFiles = null;
             }
+            pendingCameraPhotoFile = null;
+            pendingCameraPhotoUri = null;
             return;
         }
         if (request == MIC_NATIVE) {

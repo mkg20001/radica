@@ -31,7 +31,7 @@ import {
 } from "./communitiesPage.ts";
 import { parseArticleCaption, renderArticleFeedCardHtml } from "./articles.ts";
 import { createReelsPlayer } from "./reelsPlayer.ts";
-import { isVideoReelPost, parseBlobVideoRef } from "./reels.ts";
+import { isVideoReelPost, parseBlobVideoRef, resolveMomentsBackAction } from "./reels.ts";
 import {
   addItemToBoard,
   boardPermalink,
@@ -166,7 +166,7 @@ import {
 } from "./moderationPolicy.ts";
 import { commentsBy, type CommentEntry } from "./commentHistory.ts";
 import { renderIcon, type IconName } from "./icons";
-import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl } from "./platformBridge.ts";
+import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl, syncNativeCanStepBack } from "./platformBridge.ts";
 import { safeStorage } from "./storage";
 import { FEED_BUDGET, FEED_SHOW, FEED_TARGET, feedBytes, formatBytes, oldestToFree } from "./feedsize";
 import { generateDefaultAvatar, compressAvatarFile, compressPostImageFile } from "./avatar";
@@ -240,7 +240,7 @@ import type { TreePeerInput } from "./treeGraph.ts";
 import { fillFreetunes, freetunesCard, freetunesProfileCard, fillFreetunesProfile, localFreetunesArtist, localFreetunesReleases, releaseTreePosts, FT_TREE_PREFIX, type FtReleaseItem } from "./freetunes.ts";
 import { createPoll, fillFreepolls, freepollsCard, freepollsLink, type PollNet } from "./freepolls.ts";
 import { keepMedia, dataUrlBytes, mediaRef, mediaUrl, mediaUris, MEDIA_PREFIX } from "./media.ts";
-import { playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
+import { classifyMomentFile, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
 import { LANGS, READER_LANG_KEY, availableLangs, readerLang, translatableFrom, translateText } from "./translate.ts";
 import { openGifPicker } from "./gifPicker.ts";
 import { cleanWallets, validateWalletForSave, WALLET_KINDS, walletUri, type Wallets } from "./wallets.ts";
@@ -1372,7 +1372,11 @@ document.addEventListener(
   (e) => {
     const t = e.target as HTMLElement | null;
     if (!t) return;
-    if (t.matches('input[type="file"]') || t.closest('input[type="file"], [data-attach="image"], [data-attach="audio"], [data-attach="file"]')) {
+    if (
+      t.matches('input[type="file"]') ||
+      t.closest('input[type="file"], #media-gallery-btn, #media-camera-btn, [data-attach="image"], [data-attach="audio"], [data-attach="file"]') ||
+      !!t.closest("label")?.querySelector('input[type="file"]')
+    ) {
       markPickingFile(45000);
     }
   },
@@ -1472,26 +1476,38 @@ function exitReelsToMoments(rerender = false) {
     b.classList.toggle("active", b.dataset.mfilter === "all")
   );
   if (rerender) renderMediaGrid();
+  syncBackBridge();
 }
 document.getElementById("moments-toolbar")?.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".moments-filter-btn");
   if (!btn) return;
   const f = (btn.dataset.mfilter as typeof currentMomentsFilter) || "all";
   if (f === currentMomentsFilter) return;
+  const prev = currentMomentsFilter;
   currentMomentsFilter = f;
   document.querySelectorAll("#moments-toolbar .moments-filter-btn").forEach((b) =>
     b.classList.toggle("active", b === btn)
   );
+  if (f === "reels") {
+    if (history.state?.radica !== "reels") pushBackStep("reels");
+  } else if (prev === "reels" && history.state?.radica === "reels") {
+    try {
+      history.replaceState({ radica: "page" }, "");
+    } catch {}
+  }
   renderMediaGrid();
+  syncBackBridge();
 });
 document.getElementById("open-media-btn")!.addEventListener("click", () => {
   mediaModal.style.display = "flex";
   showQuickPost();
   renderMediaGrid();
+  syncBackBridge();
 });
 document.getElementById("media-close-btn")!.addEventListener("click", () => {
   exitReelsToMoments(false);
   mediaModal.style.display = "none";
+  syncBackBridge();
 });
 
 // --- Moments quick post bar ---
@@ -1505,34 +1521,55 @@ const mediaCaptionCount = document.getElementById("media-caption-count") as HTML
 const mediaPublishBtn = document.getElementById("media-publish-btn") as HTMLButtonElement;
 const mediaPreviewArea = document.getElementById("media-preview-area") as HTMLElement;
 const mediaPreviewImg = document.getElementById("media-preview-img") as HTMLImageElement;
+const mediaPreviewBadge = document.getElementById("media-preview-badge") as HTMLElement | null;
 const mediaRemovePreview = document.getElementById("media-remove-preview") as HTMLButtonElement;
 const mediaUploadProgress = document.getElementById("media-upload-progress") as HTMLElement;
 
 let mediaStagedFile: File | null = null;
 let mediaStagedBlobUrl: string | null = null;
+let mediaStagedCompressedDataUrl: string | null = null;
+let mediaStagedVideo: Uint8Array | null = null;
+let mediaStagedVideoPoster: Blob | null = null;
+let mediaQuickScanning = false;
+let mediaQuickUnverified = false;
+let mediaQuickStageSeq = 0;
 
-function showQuickPost() {
-  mediaQuickPost.style.display = "block";
-}
-function hideQuickPost() {
-  mediaQuickPost.style.display = "none";
+function clearQuickStagedMedia() {
+  mediaQuickStageSeq++;
   mediaStagedFile = null;
-  if (mediaStagedBlobUrl) { URL.revokeObjectURL(mediaStagedBlobUrl); mediaStagedBlobUrl = null; }
+  mediaStagedCompressedDataUrl = null;
+  mediaStagedVideo = null;
+  mediaStagedVideoPoster = null;
+  mediaQuickScanning = false;
+  mediaQuickUnverified = false;
+  if (mediaStagedBlobUrl) {
+    URL.revokeObjectURL(mediaStagedBlobUrl);
+    mediaStagedBlobUrl = null;
+  }
   mediaPreviewArea.style.display = "none";
+  if (mediaPreviewBadge) mediaPreviewBadge.style.display = "none";
   mediaPreviewImg.src = "";
-  mediaCaptionInput.value = "";
-  mediaCaptionCount.textContent = "";
-  mediaPublishBtn.disabled = true;
   mediaUploadProgress.style.display = "none";
   mediaUploadProgress.textContent = "";
   currentMediaNsfw = false;
   currentMediaNsfwScore = 0;
 }
 
+function showQuickPost() {
+  mediaQuickPost.style.display = "block";
+}
+function hideQuickPost() {
+  mediaQuickPost.style.display = "none";
+  clearQuickStagedMedia();
+  mediaCaptionInput.value = "";
+  mediaCaptionCount.textContent = "";
+  mediaPublishBtn.disabled = true;
+}
+
 function updatePublishState() {
   const hasCaption = mediaCaptionInput.value.trim().length > 0;
-  const hasFile = mediaStagedFile !== null;
-  mediaPublishBtn.disabled = !(hasCaption && hasFile);
+  const hasReadyMedia = mediaStagedCompressedDataUrl !== null || mediaStagedVideo !== null;
+  mediaPublishBtn.disabled = !(hasCaption && hasReadyMedia && !mediaQuickScanning && !mediaQuickUnverified && !currentMediaNsfw);
   mediaCaptionCount.textContent = `${mediaCaptionInput.value.length}/400`;
 }
 
@@ -1545,6 +1582,7 @@ function isMobileCameraPreferred(): boolean {
 
 function triggerNativeCameraCapture(): boolean {
   if (mediaCameraInput) {
+    mediaCameraInput.value = "";
     mediaCameraInput.click();
     return true;
   }
@@ -1553,8 +1591,8 @@ function triggerNativeCameraCapture(): boolean {
 
 mediaCameraInput?.addEventListener("change", () => {
   const f = mediaCameraInput.files?.[0];
-  if (f) stageMediaFile(f);
   mediaCameraInput.value = "";
+  if (f) void stageMediaFile(f);
 });
 
 mediaCameraBtn.addEventListener("click", async () => {
@@ -1588,7 +1626,7 @@ mediaCameraBtn.addEventListener("click", async () => {
       (blob) => {
         if (!blob) return;
         const file = new File([blob], "camera.jpg", { type: "image/jpeg" });
-        stageMediaFile(file);
+        void stageMediaFile(file);
       },
       "image/jpeg",
       0.85,
@@ -1609,53 +1647,116 @@ mediaCameraBtn.addEventListener("click", async () => {
   }
 });
 
-mediaGalleryBtn.addEventListener("click", () => mediaFileInput.click());
+mediaGalleryBtn.addEventListener("click", () => {
+  mediaFileInput.value = "";
+  mediaFileInput.click();
+});
 
 mediaFileInput.addEventListener("change", () => {
   const f = mediaFileInput.files?.[0];
-  if (f) stageMediaFile(f);
   mediaFileInput.value = "";
+  if (f) void stageMediaFile(f);
 });
 
-function stageMediaFile(file: File) {
-  if (!file.type.startsWith("image/")) return showToast("Solo immagini", "warning");
+async function stageMediaFile(file: File) {
+  const kind = classifyMomentFile(file);
+  if (!kind) {
+    showToast("Please choose a photo or video.", "warning");
+    return;
+  }
+
+  clearQuickStagedMedia();
+  const token = mediaQuickStageSeq;
   mediaStagedFile = file;
-  if (mediaStagedBlobUrl) URL.revokeObjectURL(mediaStagedBlobUrl);
-  mediaStagedBlobUrl = URL.createObjectURL(file);
-  mediaPreviewImg.src = mediaStagedBlobUrl;
-  mediaPreviewArea.style.display = "block";
+  mediaQuickScanning = true;
   updatePublishState();
-  // NSFW scan, same gate as the main composer
-  currentMediaNsfwScore = 0;
-  currentMediaNsfw = false;
-  void analyzeImageFile(file).then((res) => {
-    if (!mediaStagedFile) return; // user removed it meanwhile
-    if (res.score >= NSFW_BLOCK) {
-      currentMediaNsfw = true;
-      mediaPublishBtn.disabled = true;
-      showToast("Media blocked: explicit content (" + Math.round(res.score * 100) + "% confidence).", "error");
+
+  try {
+    if (kind === "video") {
+      mediaUploadProgress.style.display = "block";
+      mediaUploadProgress.textContent = "Scanning video frames…";
+      const { worst, poster, bytes, audioDropped } = await prepareVideo(file, analyzeImageFile, NSFW_BLOCK, (stage, p) => {
+        if (token !== mediaQuickStageSeq) return;
+        mediaUploadProgress.style.display = "block";
+        mediaUploadProgress.textContent =
+          stage === "scan" ? `Scanning video frames… ${Math.round(p * 100)}%` : `Encoding video… ${Math.round(p * 100)}%`;
+      });
+      if (token !== mediaQuickStageSeq) return;
+      if (poster) {
+        mediaStagedBlobUrl = URL.createObjectURL(poster);
+        mediaPreviewImg.src = mediaStagedBlobUrl;
+        mediaPreviewArea.style.display = "block";
+      }
+      if (mediaPreviewBadge) mediaPreviewBadge.style.display = "inline-flex";
+      if (worst.unverified) {
+        mediaQuickUnverified = true;
+        showToast("The on-device scanner is unavailable, so this video cannot be verified.", "warning");
+      } else if (worst.score >= NSFW_BLOCK) {
+        currentMediaNsfw = true;
+        showToast("Media blocked: explicit content (" + Math.round(worst.score * 100) + "% confidence).", "error");
+      } else {
+        mediaStagedVideo = bytes ?? null;
+        mediaStagedVideoPoster = poster;
+        currentMediaNsfwScore = worst.score;
+        if (audioDropped) showToast("This browser could not encode the sound: the video will be posted without audio.", "warning");
+      }
     } else {
-      currentMediaNsfwScore = res.score;
+      mediaUploadProgress.style.display = "block";
+      mediaUploadProgress.textContent = "Optimizing & scanning photo…";
+      const compressed = await compressPostImageFile(file);
+      if (token !== mediaQuickStageSeq) return;
+      mediaStagedCompressedDataUrl = compressed;
+      mediaPreviewImg.src = compressed;
+      if (mediaPreviewBadge) mediaPreviewBadge.style.display = "none";
+      mediaPreviewArea.style.display = "block";
+
+      const res = await analyzeImageFile(file);
+      if (token !== mediaQuickStageSeq) return;
+      if (res.unverified) {
+        mediaQuickUnverified = true;
+        showToast("The on-device scanner is unavailable, so this image cannot be verified.", "warning");
+      } else if (res.score >= NSFW_BLOCK) {
+        currentMediaNsfw = true;
+        showToast("Media blocked: explicit content (" + Math.round(res.score * 100) + "% confidence).", "error");
+      } else {
+        currentMediaNsfwScore = res.score;
+      }
+    }
+  } catch (err: any) {
+    if (token !== mediaQuickStageSeq) return;
+    clearQuickStagedMedia();
+    showToast(err?.message || String(err), "error");
+  } finally {
+    if (token === mediaQuickStageSeq) {
+      mediaQuickScanning = false;
+      mediaUploadProgress.style.display = "none";
+      mediaUploadProgress.textContent = "";
       updatePublishState();
     }
-  }).catch((e) => console.warn("image scan failed:", e));
+  }
 }
 
 mediaRemovePreview.addEventListener("click", () => {
-  if (mediaStagedBlobUrl) { URL.revokeObjectURL(mediaStagedBlobUrl); mediaStagedBlobUrl = null; }
-  mediaStagedFile = null;
-  mediaPreviewArea.style.display = "none";
+  clearQuickStagedMedia();
   updatePublishState();
 });
 
 mediaCaptionInput.addEventListener("input", updatePublishState);
 
 mediaPublishBtn.addEventListener("click", async () => {
-  if (!currentIdentity || !mediaStagedFile) return;
+  if (!currentIdentity || (!mediaStagedCompressedDataUrl && !mediaStagedVideo)) return;
   const ownWords = mediaCaptionInput.value.trim();
   if (!ownWords) return;
 
-  // Moderation: same checks as the main composer
+  // Moderation: same checks as the main composer (fail closed on unverified or blocked media)
+  if (mediaQuickScanning) {
+    showToast("Moderation scan in progress…", "info");
+    return;
+  }
+  if (mediaQuickUnverified) {
+    showToast("The on-device scanner is unavailable, so this media cannot be verified.", "warning");
+    return;
+  }
   if (currentMediaNsfw || currentMediaNsfwScore >= NSFW_BLOCK) {
     showToast("Publishing Prohibited: Media contains explicit or adult content.", "error");
     return;
@@ -1686,17 +1787,22 @@ mediaPublishBtn.addEventListener("click", async () => {
   mediaUploadProgress.style.display = "block";
   mediaUploadProgress.textContent = "Publishing on Freenet…";
   try {
-    // Read the file and upload to media contract
-    const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as ArrayBuffer);
-      reader.onerror = reject;
-      reader.readAsArrayBuffer(mediaStagedFile!);
-    });
-    const bytes = new Uint8Array(await arrayBuffer);
-    const hash = await freenet.putMedia(bytes);
-    // Publish post with the image hash (must carry the radica-media: prefix)
-    const mediaUri = MEDIA_PREFIX + hash;
+    let mediaUri: string;
+    if (mediaStagedVideo) {
+      mediaUri = await publishVideo(
+        mediaStagedVideo,
+        (b) => freenet.putMedia(b),
+        (done, total) => {
+          mediaUploadProgress.textContent = `Uploading video ${done}/${total}…`;
+        },
+        mediaStagedVideoPoster,
+      );
+    } else {
+      const bytes = dataUrlBytes(mediaStagedCompressedDataUrl!) ?? new Uint8Array(await mediaStagedFile!.arrayBuffer());
+      const hash = await freenet.putMedia(bytes);
+      keepMedia(hash, bytes);
+      mediaUri = MEDIA_PREFIX + hash;
+    }
 
     // Proof-of-Work for newcomers
     let powProof: PoWProof | undefined;
@@ -1705,7 +1811,8 @@ mediaPublishBtn.addEventListener("click", async () => {
     }
 
     const finalCaption = withMentionKeys(mediaCaptionInput, ownWords);
-    const post = await freenet.publishPost(currentIdentity, "moment", finalCaption, mediaUri, undefined, undefined, undefined, false, 0, powProof);
+    const isNsfw = currentMediaNsfwScore >= NSFW_SENSITIVE;
+    const post = await freenet.publishPost(currentIdentity, "moment", finalCaption, mediaUri, undefined, undefined, undefined, isNsfw, currentMediaNsfwScore, powProof);
     timelinePosts.unshift(post); // show it at once, no wait for a reload
     lastPostTime = now;
     recentPostTimestamps.push(now);
@@ -1717,9 +1824,10 @@ mediaPublishBtn.addEventListener("click", async () => {
     renderMediaGrid();
   } catch (err: any) {
     showToast("Errore: " + (err?.message || String(err)), "error");
-    mediaPublishBtn.disabled = false;
+    updatePublishState();
   }
   mediaUploadProgress.style.display = "none";
+  mediaUploadProgress.textContent = "";
 });
 
 // showQuickPost() is called from the open-media-btn handler above
@@ -4621,7 +4729,7 @@ document.addEventListener(
 const CATEGORY_ICON: Record<string, IconName> = { thought: "messageCircle", moment: "camera", event: "calendar" };
 
 /** One step for Back to undo. A browser that refuses history entries in the sandboxed page must not break what opened. */
-function pushBackStep(step: "page" | "thread" | "drawer") {
+function pushBackStep(step: "page" | "thread" | "drawer" | "reels") {
   try {
     history.pushState({ radica: step }, "");
   } catch {}
@@ -5619,10 +5727,17 @@ postFilePicker.addEventListener("change", async (e) => {
 
   setPublishBtnScanning();
   setExtraMedia([]);
-  const video = files.find((f) => f.type.startsWith("video/"));
+  const video = files.find((f) => classifyMomentFile(f) === "video");
   if (video) return void stageVideo(video);
-  if (files.length > MAX_CAROUSEL) showToast(`Up to ${MAX_CAROUSEL} photos per post: the first ${MAX_CAROUSEL} are kept.`, "warning");
-  const picked = files.slice(0, MAX_CAROUSEL);
+  const images = files.filter((f) => classifyMomentFile(f) === "image");
+  if (!images.length) {
+    showToast("Please choose a photo or video.", "warning");
+    postFilePicker.value = "";
+    resetPublishBtnState();
+    return;
+  }
+  if (images.length > MAX_CAROUSEL) showToast(`Up to ${MAX_CAROUSEL} photos per post: the first ${MAX_CAROUSEL} are kept.`, "warning");
+  const picked = images.slice(0, MAX_CAROUSEL);
 
   try {
     // Compress and downscale Moment images to lightweight web format (~2-4 KB)
@@ -5638,6 +5753,8 @@ postFilePicker.addEventListener("change", async (e) => {
     showScanResult(scans.find((s) => s.unverified) ?? scans.reduce((a, b) => (b.score > a.score ? b : a)));
   } catch (err) {
     console.error("Failed to process image for Moment:", err);
+    showToast("Failed to process image: " + ((err as Error)?.message || String(err)), "error");
+    postFilePicker.value = "";
     resetPublishBtnState();
   }
 });
@@ -7747,6 +7864,12 @@ const isOpen = (el: HTMLElement) => el.style.display !== "none" && el.style.disp
 // (a background showChat() — sync, notification, resume — used to close Identity or Settings while they were read)
 const isBaseLayer = (el: HTMLElement) => isMessengerApp && el === chatModal;
 function closeRailPages(except?: HTMLElement) {
+  if (
+    except !== mediaModal &&
+    (currentMomentsFilter === "reels" || document.body.classList.contains("reels-fullscreen-mobile"))
+  ) {
+    exitReelsToMoments(false);
+  }
   for (const [el] of railPages) if (el !== except && isOpen(el) && !isBaseLayer(el)) el.style.display = "none";
 }
 
@@ -7939,6 +8062,7 @@ for (const [page, btnId] of railPages) {
     if (!open && isMessengerApp && currentIdentity) {
       if (chatModal.dataset.messengerReady) chatModal.style.display = "flex";
       else openChatBtn.click();
+      syncBackBridge();
       return;
     }
     const chatOpen = isOpen(chatModal);
@@ -7953,6 +8077,7 @@ for (const [page, btnId] of railPages) {
     const moreSelector = isMobileRail ? "#rail-more-group .rail-btn" : "#rail-utility-group .rail-btn";
     const moreIds = Array.from(document.querySelectorAll(moreSelector), (b) => b.id);
     railMoreBtn?.classList.toggle("active", railPages.some(([el, id]) => moreIds.includes(id) && isOpen(el)));
+    syncBackBridge();
   }).observe(page, { attributes: true, attributeFilter: ["style"] });
 }
 
@@ -8396,9 +8521,27 @@ const messengerChat = createMessengerChat({
   showToast: (msg, type = "info") => showToast(msg, type),
 });
 
+const rmInfoDrawer = document.getElementById("rm-info-drawer");
+
+function canStepBackInRadica(): boolean {
+  if (Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).some(isOpen)) return true;
+  if (isOpen(chatModal)) {
+    if (currentChatLayout() === "messenger" && (messengerChat.isThreadOpenOnMobile() || rmInfoDrawer?.classList.contains("open"))) return true;
+    if (currentChatLayout() === "classic" && chatBody?.classList.contains("show-rooms")) return true;
+    if (!isMessengerApp) return true;
+  }
+  if (isOpen(mailModal)) return true;
+  if (isOpen(mediaModal) || document.body.classList.contains("reels-fullscreen-mobile")) return true;
+  return railPages.some(([el]) => isOpen(el) && !isBaseLayer(el));
+}
+
+function syncBackBridge(): void {
+  syncNativeCanStepBack(canStepBackInRadica());
+}
+
 // Back, one step at a time: popup -> chat drawer/thread -> chat/rail page -> feed.
 // Also works when Android's Back gesture exits HTML fullscreen (where browsers suppress popstate) or inside sandboxed iframes.
-function stepBackInRadica(): boolean {
+function performStepBack(): boolean {
   if (isPickingFile()) return false;
   const overlays = Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).filter(isOpen);
   const topOverlay = overlays.pop();
@@ -8414,30 +8557,59 @@ function stepBackInRadica(): boolean {
   if (isOpen(mailModal) && mailBodyContainer?.classList.contains("in-detail")) {
     mailBodyContainer.classList.remove("in-detail");
     if (mailContactsView) mailContactsView.style.display = "none";
-  if (mailReadView) mailReadView.style.display = "none";
+    if (mailReadView) mailReadView.style.display = "none";
     if (mailComposeView) mailComposeView.style.display = "none";
     if (mailEmptyView) mailEmptyView.style.display = "flex";
     return true;
   }
-  if (isOpen(mediaModal) && currentMomentsFilter === "reels") {
+  const momentsBack = resolveMomentsBackAction({
+    mediaOpen: isOpen(mediaModal),
+    filter: currentMomentsFilter,
+    bodyHasReelsClass: document.body.classList.contains("reels-fullscreen-mobile"),
+  });
+  if (momentsBack === "exit-reels") {
     exitReelsToMoments(true);
+    if (history.state?.radica === "reels") {
+      try {
+        history.replaceState({ radica: "page" }, "");
+      } catch {}
+    }
     return true;
   }
-  if (railPages.some(([el]) => isOpen(el))) {
+  if (momentsBack === "clear-stale-reels") {
+    exitReelsToMoments(false);
+  }
+  if (railPages.some(([el]) => isOpen(el) && !isBaseLayer(el))) {
     closeRailPages();
     return true;
   }
   return false;
 }
+function stepBackInRadica(): boolean {
+  const handled = performStepBack();
+  syncBackBridge();
+  return handled;
+}
 new MutationObserver(() => {
   if (messengerChat.isThreadOpenOnMobile() && history.state?.radica !== "thread") pushBackStep("thread");
+  syncBackBridge();
 }).observe(document.getElementById("rm-workspace")!, { attributes: true, attributeFilter: ["class"] });
-const rmInfoDrawer = document.getElementById("rm-info-drawer");
 if (rmInfoDrawer) {
   new MutationObserver(() => {
     if (rmInfoDrawer.classList.contains("open") && history.state?.radica !== "drawer") pushBackStep("drawer");
+    syncBackBridge();
   }).observe(rmInfoDrawer, { attributes: true, attributeFilter: ["class"] });
 }
+if (chatBody) {
+  new MutationObserver(() => syncBackBridge()).observe(chatBody, { attributes: true, attributeFilter: ["class"] });
+}
+document.querySelectorAll<HTMLElement>(".modal-overlay").forEach((overlay) => {
+  new MutationObserver(() => syncBackBridge()).observe(overlay, {
+    attributes: true,
+    attributeFilter: ["style", "hidden", "class"],
+  });
+});
+syncBackBridge();
 let pendingFullscreenBack = false;
 handleFullscreenBackExit = () => {
   if (isPickingFile()) return;
@@ -8458,6 +8630,13 @@ window.addEventListener("popstate", () => {
   if (isPickingFile()) return;
   pendingFullscreenBack = false;
   stepBackInRadica();
+});
+window.addEventListener("message", (ev) => {
+  if (ev.data?.type === "radica_native_back") {
+    if (isPickingFile()) return;
+    pendingFullscreenBack = false;
+    stepBackInRadica();
+  }
 });
 
 // Keep #chat-modal sized to the visible area above the soft keyboard on phones via visualViewport / virtualKeyboard.
@@ -12372,7 +12551,7 @@ const reelsPlayer = createReelsPlayer({
     }
   },
   openComments: (postId, author) => {
-    reelsPlayer.hide();
+    exitReelsToMoments(false);
     mediaModal.style.display = "none";
     void showMyPost(postId, author);
   },
@@ -12387,7 +12566,12 @@ const reelsPlayer = createReelsPlayer({
   hideAuthor: (author) => hideAuthorWithToast(author),
   showToast: (msg, isError) => showToast(msg, isError ? "error" : "info"),
   onExit: () => {
-    document.querySelector<HTMLButtonElement>('.moments-filter-btn[data-mfilter="all"]')?.click();
+    exitReelsToMoments(true);
+    if (history.state?.radica === "reels") {
+      try {
+        history.replaceState({ radica: "page" }, "");
+      } catch {}
+    }
   },
 });
 

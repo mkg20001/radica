@@ -1859,7 +1859,7 @@
           <p><b>Single Post View</b>: Click any thread title or <b>Open</b> button in <b>Communities</b>, or click a post's timestamp / <b>Open post</b> menu item in the Feed, to read and reply to that post on its own distraction-free surface with full moderation controls and an optional <b>View in feed</b> jump button.</p>
           <p><b>Markdown Profile Bio</b>: Your bio supports Markdown links, bold/italic formatting, headings, <code>@mentions</code>, <code>#hashtags</code>, and multi-line spacing across your sidebar, Profile page, and public Wall.</p>
           <p><b>Music Bough &amp; Moments Carousel</b>: posts sharing a FreeTunes release or artist grow on their own <b>Music</b> bough of the Living Tree, along with the newest releases published on FreeTunes (tap one, then <b>Play in Music</b>). In Moments, a post with several photos opens as a carousel (swipe, arrows or ←/→).</p>
-          <p><b>Moments Mobile Camera &amp; Smooth Living Tree</b>: On mobile, tapping <b>Camera</b> in Moments opens your native camera capture directly without requiring HTTPS origin camera permissions, and panning/pinching the Living Tree uses GPU-composited transforms for smooth 60 FPS interaction.</p>
+          <p><b>Moments Mobile Camera &amp; Video Upload</b>: On mobile and in the Android app, tapping <b>Photo / Video</b> or <b>Camera</b> in Moments lets you pick or capture photos (auto-compressed) and short videos (scanned on-device before publishing), and panning/pinching the Living Tree uses GPU-composited transforms for smooth 60 FPS interaction.</p>
         </details>
 
         <details><summary>💬 Radica Messenger (Standalone Desktop &amp; Android Apps)</summary>
@@ -2048,17 +2048,18 @@
         </div>
         <!-- Quick post composer card -->
         <div id="media-quick-post" class="moments-composer" style="display:none;">
-          <input type="file" id="media-file-input" accept="image/*" style="display:none;" />
+          <input type="file" id="media-file-input" accept="image/*,video/*" style="display:none;" />
           <input type="file" id="media-camera-input" accept="image/*" capture="environment" style="display:none;" />
           <div id="media-preview-area" class="moments-preview-area" style="display:none;">
             <img id="media-preview-img" class="moments-preview-img" alt="Preview" />
-            <button type="button" id="media-remove-preview" class="moments-preview-remove" title="Remove photo">✕</button>
+            <span id="media-preview-badge" class="moments-preview-badge" style="display:none;">VIDEO</span>
+            <button type="button" id="media-remove-preview" class="moments-preview-remove" title="Remove media">✕</button>
           </div>
           <div class="moments-composer-row">
             <div class="moments-picker-btns">
-              <button type="button" class="btn-secondary btn-sm btn-icon-text" id="media-gallery-btn" title="Choose photo from device">
+              <button type="button" class="btn-secondary btn-sm btn-icon-text" id="media-gallery-btn" title="Choose photo or video from device">
                 <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                <span>Choose Photo</span>
+                <span>Photo / Video</span>
               </button>
               <button type="button" class="btn-secondary btn-sm btn-icon-text" id="media-camera-btn" title="Take a photo with camera">
                 <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>

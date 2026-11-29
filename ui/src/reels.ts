@@ -78,3 +78,18 @@ export function stepReelIndex(current: number, delta: number, total: number): nu
   if (total <= 0) return 0;
   return Math.max(0, Math.min(total - 1, current + delta));
 }
+
+export type MomentsBackAction = "exit-reels" | "close-moments" | "clear-stale-reels" | "none";
+
+/** Decide what Back should do for Moments/Reels given current modal, filter, and body class state. */
+export function resolveMomentsBackAction(state: {
+  mediaOpen: boolean;
+  filter: string;
+  bodyHasReelsClass: boolean;
+}): MomentsBackAction {
+  const inReels = state.filter === "reels" || state.bodyHasReelsClass;
+  if (state.mediaOpen && inReels) return "exit-reels";
+  if (!state.mediaOpen && inReels) return "clear-stale-reels";
+  if (state.mediaOpen) return "close-moments";
+  return "none";
+}

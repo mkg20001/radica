@@ -1,6 +1,11 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **IMPROVED** Persistent Activity deletions, Cyan colour theme & Public Profile Likes tab, TASK-019 (`ui/src/{logfold,freenet,likeHistory,main,updates}.ts`, `ui/src/style.css`, `ui/index.html`, `ui/tests/{likeHistory,logfold}.test.ts`, `CONTEXT.md`):
+    - **Activity**: `FreenetClient.dismissNotification` now appends a signed `notif_dismiss` entry to `inbox/<me>` (`STATE_SUBJECT.notif_dismiss`, `foldDismissedNotifs`, pruned in `compactLog`) and flushes `safeStorage` + `durable`, preventing individually deleted notifications from reappearing after app + node restarts.
+    - **Colour Theme**: added `Cyan` (`#0e7490` light / `#38d9f0` dark) to `#accent-select` and `style.css`.
+    - **Profile Likes**: added pure `likesBy` (`likeHistory.ts`) and the public `♥ Likes` tab in `#uview-tabs` with Layer 1 (`maskProfanity`), Layer 2 (`isPostHidden`), and Layer 3 (**Report** / **Hide author**) moderation.
+
   * **RELEASE** Desktop & Android apps v1.1.2 (`package.json`, `apps/Cargo.toml`, `apps/Cargo.lock`, `ui/index.html`, `ui/src/versionCheck.ts`): ships TASK-013..018 fixes and improvements merged after v1.1.1 — steady desktop sidebar across Feed/Chat/Mail, smoother Android resume (`radica_storage.json`), Moments photo & video upload on Android (WebView `content://` picker, camera photo capture, video fallback), and Android Back gesture support in Moments → Reels. Tag `v1.1.2`.
 
   * **FIX** Android Back gesture in Moments → Reels, TASK-018 (`apps/android/src/main/{AndroidManifest.xml,java/org/freenet/radica/MainActivity.java}`, `ui/src/{platformBridge,reels,main,updates}.ts`, `ui/tests/{reels,moments}.test.ts`, `ui/e2e/mobile.spec.ts`, `CONTEXT.md`): registered Android 13+ `OnBackInvokedCallback` (`android:enableOnBackInvokedCallback="true"`), added `setCanStepBack(boolean)` on `NativeStorage` (including the sandboxed iframe relay) and `radica_native_back` event dispatch so native Back gestures step through Radica's in-app back stack (`performStepBack` / `syncBackBridge`) rather than drifting in `WebView.goBack()`. Pushed a dedicated `"reels"` back step on entering Reels, unified `exitReelsToMoments` cleanup across `closeRailPages`, `openComments`, `onExit`, and `stepBackInRadica` via `resolveMomentsBackAction`, so swiping Back from Reels reliably returns to Moments with `.rail` visible.

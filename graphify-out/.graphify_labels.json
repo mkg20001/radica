@@ -163,7 +163,6 @@
   "161": "authorizedconfigurationv1",
   "162": "authorizedmemberinfo",
   "163": "authorizedmessagev1",
-  "164": ".onShowFileChooser",
   "165": "authorizedsecretversionrecord",
   "166": "authorizeduserban",
   "167": "collect",
@@ -276,9 +275,6 @@
   "275": "subprocess",
   "276": "tomllib",
   "277": "urllib_request",
-  "278": "formatMediaDuration",
   "279": "orto.ts",
-  "280": "caption.test.ts",
-  "282": "cli.test.ts",
   "283": "TASK-007: Curated Boards & Collections (Pinterest / Are.na)"
 }

@@ -165,6 +165,7 @@ import {
   type ModerationPolicy,
 } from "./moderationPolicy.ts";
 import { commentsBy, type CommentEntry } from "./commentHistory.ts";
+import { likesBy, type LikeEntry } from "./likeHistory.ts";
 import { renderIcon, type IconName } from "./icons";
 import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl, syncNativeCanStepBack } from "./platformBridge.ts";
 import { safeStorage } from "./storage";
@@ -7006,7 +7007,7 @@ async function openAuthorWallInFeed(pubkey: string) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" | "moments" | "videos" | "boards" | "comments" = "posts") {
+async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" | "moments" | "videos" | "boards" | "comments" | "likes" = "posts") {
   markSeen((n) => n.type === "follow" && n.from === pubkey);
   const isSelf = pubkey === currentIdentity?.pubkey;
   const uviewNameHtml = (displayName: string) => {
@@ -7208,22 +7209,28 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     boards: authorBoards,
     articles: articlePosts,
     comments: [] as CommentEntry[], // filled by loadComments(): they live in other people's feeds, so they come later
+    likes: [] as LikeEntry[], // filled by loadLikes(): likes live on target posts
   };
   let shownTab: Parameters<typeof drawUviewPosts>[0] = initialTab;
   let commentsLoaded = false;
-  let commentsLoading: Promise<void> | null = null;
-  const loadComments = () =>
-    (commentsLoading ??= (async () => {
+  let likesLoaded = false;
+  let profileActivityLoading: Promise<void> | null = null;
+  const loadProfileActivity = () =>
+    (profileActivityLoading ??= (async () => {
       const seen = await freenet.getExploreTimeline(currentIdentity).catch(() => [] as Post[]);
       const wot = getWebOfTrust();
-      const allPostsForComments = [...seen, ...timelinePosts, ...rawAuthorPosts];
-      const commentPolicy = getModerationPolicy(allPostsForComments);
-      byTab.comments = commentsBy(allPostsForComments, pubkey, {
+      const allPostsForActivity = [...seen, ...timelinePosts, ...rawAuthorPosts];
+      const activityPolicy = getModerationPolicy(allPostsForActivity);
+      byTab.comments = commentsBy(allPostsForActivity, pubkey, {
         // what the feed hides stays hidden here: a profile is no way around a blocklist, a report or an AI hold
-        hidePost: (p) => commentPolicy.isPostHidden(p) !== null,
-        hideComment: (c) => commentPolicy.isCommentHidden(c) || (c.author !== mePk && isWotModerationEnabled() && unprovenComment(c, wot)),
+        hidePost: (p) => activityPolicy.isPostHidden(p) !== null,
+        hideComment: (c) => activityPolicy.isCommentHidden(c) || (c.author !== mePk && isWotModerationEnabled() && unprovenComment(c, wot)),
+      });
+      byTab.likes = likesBy(allPostsForActivity, pubkey, {
+        hidePost: (p) => activityPolicy.isPostHidden(p) !== null,
       });
       commentsLoaded = true;
+      likesLoaded = true;
       if (uviewKey.textContent === pubkey) drawUviewPosts(shownTab);
     })());
   drawUviewPosts = (tab) => {
@@ -7238,6 +7245,10 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
       }
       if (t === "comments") {
         b.textContent = commentsLoaded ? `💬 Comments (${byTab.comments.length})` : "💬 Comments";
+        return;
+      }
+      if (t === "likes") {
+        b.textContent = likesLoaded ? `♥ Likes (${byTab.likes.length})` : "♥ Likes";
         return;
       }
       const label =
@@ -7260,7 +7271,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     if (tab === "comments") {
       if (!commentsLoaded) {
         uviewPostsGallery.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted);">Loading…</div>`;
-        void loadComments();
+        void loadProfileActivity();
         return;
       }
       if (byTab.comments.length === 0) {
@@ -7283,6 +7294,46 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
           </div>`;
         })
         .join("");
+      return;
+    }
+
+    if (tab === "likes") {
+      if (!likesLoaded) {
+        uviewPostsGallery.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted);">Loading…</div>`;
+        void loadProfileActivity();
+        return;
+      }
+      if (byTab.likes.length === 0) {
+        uviewPostsGallery.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted);">No liked posts seen on this device yet. Likes live on the posts they target, so only the ones this device holds are listed.</div>`;
+        return;
+      }
+      uviewPostsGallery.innerHTML = byTab.likes
+        .map(({ post, ts }) => {
+          const rawCap = freenet.postEdit(post.author, post.id)?.caption ?? post.caption;
+          const cap = shouldMask ? maskProfanity(rawCap) : rawCap;
+          const art = parseArticleCaption(cap);
+          const likes = Object.values(post.likes ?? {}).filter((l) => l.liked).length;
+          const comments = Object.values(post.comments ?? {}).filter((c) => c.text !== "").length;
+          const modActions =
+            post.author !== mePk
+              ? `<button type="button" class="btn-secondary btn-xs" data-uview-act="report" aria-label="Report post">🚩 Report</button><button type="button" class="btn-secondary btn-xs" data-uview-act="hide" aria-label="Hide author">Hide author</button>`
+              : "";
+          return `<div class="uview-post" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" role="button" tabindex="0" title="Open this post">
+            <div class="uview-post-head">
+              <div><span class="uview-post-author">${escapeHtml(getAuthorDisplayName(post.author))}</span> <span class="uview-post-time">· liked ${formatTimeAgo(ts)}</span></div>
+            </div>
+            <div class="uview-post-body">
+              ${art ? renderArticleFeedCardHtml(post, art) : cap ? `<div class="uview-post-text">${renderCaption(cap, getAuthorDisplayName)}</div>` : ""}
+              ${post.media_uri && !videoRef(post.media_uri) ? `<div class="uview-post-thumb"><img ${mediaAttr(mediaUris(post.media_uri)[0])} alt="Post" loading="lazy" decoding="async" /></div>` : ""}
+              <div class="uview-post-meta">
+                <span>♥ ${likes} · 💬 ${comments}</span>
+                <span class="uview-post-actions">${modActions}<span class="uview-post-open">Open post →</span></span>
+              </div>
+            </div>
+          </div>`;
+        })
+        .join("");
+      showMedia(uviewPostsGallery);
       return;
     }
 
@@ -7502,7 +7553,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     fillReposts(uviewPostsGallery);
   };
   drawUviewPosts(initialTab);
-  void loadComments(); // the tab shows its count once this node has looked
+  void loadProfileActivity(); // tabs show their counts once this node has looked
 
   userProfileModal.style.display = "flex";
 }
@@ -7557,6 +7608,25 @@ userProfileModal.addEventListener("click", (e) => {
 // a post in the profile opens in the feed; its links, mentions and picture keep their own click
 const openProfilePost = (e: Event) => {
   const t = e.target as HTMLElement;
+  const actBtn = t.closest<HTMLElement>("[data-uview-act]");
+  if (actBtn) {
+    e.stopPropagation();
+    const row = actBtn.closest<HTMLElement>(".uview-post");
+    const pid = row?.dataset.postId;
+    const auth = row?.dataset.author;
+    const act = actBtn.dataset.uviewAct;
+    if (act === "report" && pid && auth) {
+      void reportContentTarget(auth, pid).then(() => {
+        const pk = uviewKey.textContent?.trim();
+        if (pk) void openUserProfile(pk, "likes");
+      });
+    } else if (act === "hide" && auth) {
+      hideAuthorWithToast(auth);
+      const pk = uviewKey.textContent?.trim();
+      if (pk) void openUserProfile(pk, "likes");
+    }
+    return;
+  }
   const row = t.closest<HTMLElement>(".uview-post");
   if (!row) return;
   if (t.closest("a.post-link")) return openPostLink.call(t.closest("a.post-link") as HTMLAnchorElement, e);
@@ -7569,11 +7639,11 @@ const openProfilePost = (e: Event) => {
 };
 uviewPostsGallery.addEventListener("click", openProfilePost);
 /** Draw one tab of the open profile (set by openUserProfile, which knows whose posts they are). */
-let drawUviewPosts: (tab: "posts" | "reposts" | "moments" | "videos" | "boards" | "articles" | "comments" | "connections") => void = () => {};
+let drawUviewPosts: (tab: "posts" | "reposts" | "moments" | "videos" | "boards" | "articles" | "comments" | "likes" | "connections") => void = () => {};
 const uviewTabs = document.getElementById("uview-tabs") as HTMLElement;
 uviewTabs.addEventListener("click", (e) => {
   const tab = (e.target as Element).closest<HTMLElement>("button")?.dataset.tab;
-  if (tab === "posts" || tab === "reposts" || tab === "moments" || tab === "videos" || tab === "boards" || tab === "articles" || tab === "comments" || tab === "connections")
+  if (tab === "posts" || tab === "reposts" || tab === "moments" || tab === "videos" || tab === "boards" || tab === "articles" || tab === "comments" || tab === "likes" || tab === "connections")
     drawUviewPosts(tab);
 });
 
@@ -10442,112 +10512,6 @@ if (sharePrivroomLinkBtn && invitePrivroomLinkInput) {
     const link = invitePrivroomLinkInput.value.trim();
     if (!link) return;
     const roomName =
-      activeChatPrivateRoom && currentIdentity
-        ? await freenet.getPrivateRoomDecryptedName(currentIdentity, activeChatPrivateRoom)
-        : "Private Room";
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `Join ${roomName} on Radica`,
-          text: `Join encrypted private room "${roomName}" on Radica:`,
-          url: link,
-        });
-      } catch (err: any) {
-        if (err.name !== "AbortError") {
-          console.error("Error sharing invite link:", err);
-        }
-      }
-    }
-  });
-}
-
-if (joinPrivateRoomBtn && joinPrivroomModal) {
-  joinPrivateRoomBtn.addEventListener("click", () => {
-    if (!currentIdentity) {
-      showToast("Please sign in or create an identity first.", "warning");
-      return;
-    }
-    if (joinPrivroomInput) joinPrivroomInput.value = "";
-    joinPrivroomModal.style.display = "flex";
-  });
-}
-
-if (joinPrivroomCloseBtn && joinPrivroomModal) {
-  joinPrivroomCloseBtn.addEventListener("click", () => {
-    joinPrivroomModal.style.display = "none";
-  });
-}
-
-if (joinPrivroomCancelBtn && joinPrivroomModal) {
-  joinPrivroomCancelBtn.addEventListener("click", () => {
-    joinPrivroomModal.style.display = "none";
-  });
-}
-
-if (joinPrivroomSubmitBtn && joinPrivroomModal) {
-  joinPrivroomSubmitBtn.addEventListener("click", async () => {
-    if (!currentIdentity) return;
-    const raw = joinPrivroomInput ? joinPrivroomInput.value.trim() : "";
-    if (!raw) {
-      showToast("Please paste a private room invite link or fragment.", "warning");
-      return;
-    }
-
-    try {
-      if (raw.includes("BEGIN RIVER IDENTITY") || riverCodeIn(raw)) {
-        showToast("River invites no longer work: River rooms are retired. Ask the room owner for its new Radica invite link.", "warning", 6000);
-        return;
-      }
-      let fragment = raw;
-      if (raw.includes("#")) {
-        fragment = raw.split("#")[1];
-      } else if (raw.includes("?")) {
-        fragment = raw.split("?")[1];
-      }
-
-      const invite = inviteFromParams(new URLSearchParams(fragment));
-      if (!invite) {
-        showToast("Invalid invite link format. Missing join_room or valid 64-hex encryption key.", "error");
-        return;
-      }
-      const { name } = invite;
-      const identity = currentIdentity;
-      const room = await withBusy(joinPrivroomSubmitBtn, "Joining…", () => freenet.joinPrivateRoomFromInvite(identity, invite));
-
-      joinPrivroomModal.style.display = "none";
-      await selectPrivateRoom(room);
-      showToast(`Successfully joined private room "${name}"!`, "info");
-    } catch (err: any) {
-      showToast(`Could not join private room: ${err.message || err}`, "error");
-    }
-  });
-}
-
-if (invitePrivroomCloseBtn && invitePrivroomModal) {
-  invitePrivroomCloseBtn.addEventListener("click", () => {
-    invitePrivroomModal.style.display = "none";
-  });
-}
-
-if (invitePrivroomCancelBtn && invitePrivroomModal) {
-  invitePrivroomCancelBtn.addEventListener("click", () => {
-    invitePrivroomModal.style.display = "none";
-  });
-}
-
-if (invitePrivroomSubmitBtn && invitePrivroomModal) {
-  invitePrivroomSubmitBtn.addEventListener("click", async () => {
-    if (!currentIdentity || !activeChatPrivateRoom) return;
-    const key = invitePrivroomKeyInput ? invitePrivroomKeyInput.value.trim() : "";
-    if (!key || key.length !== 64) {
-      showToast("Please enter a valid 64-character hex public key.", "warning");
-      return;
-    }
-
-    try {
-      const [identity, roomId] = [currentIdentity, activeChatPrivateRoom.id];
-      const updated = await withBusy(invitePrivroomSubmitBtn, "Inviting…", () => freenet.inviteMemberToPrivateRoom(identity, roomId, key));
-      invitePrivroomModal.style.display = "none";
       await selectPrivateRoom(updated);
       showToast(`Peer invited! The room key has been encrypted and shared with @${shortenKey(key)}.`, "info");
     } catch (err: any) {
@@ -10963,6 +10927,7 @@ notifsList.addEventListener("click", (e) => {
   }
   if (act === "delete") {
     freenet.dismissNotification(currentIdentity, n.id);
+    void durable.flush();
     shownNotifs = shownNotifs.filter((x) => x.id !== n.id);
   }
   void renderNotifs(shownNotifs);

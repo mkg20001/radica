@@ -56,7 +56,7 @@ import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
-import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
+import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
@@ -1667,6 +1667,29 @@ export class FreenetClient {
     if (name === `inbox/${this.me}`) {
       this.readUpTo = this.foldReadUpTo(); // before storing: notifications older than "mark all read" are stored read
       this.clearUpTo = this.foldInboxUpTo("notif_clear"); // and those older than "clear all" are not stored
+      const dismissed = foldDismissedNotifs(entries, this.me);
+      this.dismissedInInbox = dismissed;
+      if (dismissed.size > 0) {
+        const localDismissed = this.dismissedNotifications(this.me);
+        const merged = [...localDismissed];
+        let changed = false;
+        for (const id of dismissed) {
+          if (!merged.includes(id)) {
+            merged.push(id);
+            changed = true;
+          }
+        }
+        if (changed) localStorage.setItem(`freenet_notifs_dismissed_${this.me}`, JSON.stringify(merged.slice(-500)));
+        const nKey = `freenet_notifs_${this.me}`;
+        const curRaw = localStorage.getItem(nKey);
+        if (curRaw) {
+          try {
+            const cur: NotificationItem[] = JSON.parse(curRaw);
+            const pruned = cur.filter((n) => !dismissed.has(n.id) && n.timestamp > (this.clearUpTo ?? 0));
+            if (pruned.length !== cur.length) localStorage.setItem(nKey, JSON.stringify(pruned));
+          } catch {}
+        }
+      }
       // my clears and removals first: a message newer than a removal, below, brings the conversation back
       const hides = foldChatHides(entries, this.me);
       const atLeast = (key: string, upto: number) => upto > Number(localStorage.getItem(key) ?? 0) && localStorage.setItem(key, String(upto));
@@ -3056,7 +3079,7 @@ export class FreenetClient {
     const key = `freenet_notifs_${identity.pubkey}`;
     const raw = localStorage.getItem(key);
     // filtered here too: the dismissed list and "clear all" can come back from the node after the inbox was stored
-    const dismissed = new Set(this.dismissedNotifications(identity.pubkey));
+    const dismissed = this.allDismissedNotifications(identity.pubkey);
     const cleared = identity.pubkey === this.me ? (this.clearUpTo ??= this.foldInboxUpTo("notif_clear")) : 0;
     const list: NotificationItem[] = raw ? JSON.parse(raw) : [];
     return list.filter((n) => !dismissed.has(n.id) && n.timestamp > cleared).sort((a, b) => b.timestamp - a.timestamp);
@@ -3099,6 +3122,7 @@ export class FreenetClient {
   private foldReadUpTo = () => this.foldInboxUpTo("notif_read");
   private readUpTo?: number;
   private clearUpTo?: number;
+  private dismissedInInbox?: Set<string>;
 
   /** Store a local notification on this device (e.g. for post-quantum mail or direct app notices). */
   public recordLocalNotification(owner: string, item: NotificationItem): void {
@@ -3106,7 +3130,7 @@ export class FreenetClient {
   }
 
   private storeNotification(owner: string, item: NotificationItem): void {
-    if (this.dismissedNotifications(owner).includes(item.id)) return; // the log would bring it back otherwise
+    if (this.allDismissedNotifications(owner).has(item.id)) return; // the log would bring it back otherwise
     if (owner === this.me && item.timestamp <= (this.clearUpTo ??= this.foldInboxUpTo("notif_clear"))) return;
     // a notification made after the inbox was read still honours "mark all read"
     if (owner === this.me && item.timestamp <= (this.readUpTo ??= this.foldReadUpTo())) item = { ...item, read: true };
@@ -3121,13 +3145,32 @@ export class FreenetClient {
     return JSON.parse(localStorage.getItem(`freenet_notifs_dismissed_${owner}`) || "[]");
   }
 
-  /** Delete one notification for good (on this device): a later read of the inbox log does not bring it back. */
+  private allDismissedNotifications(owner: string): Set<string> {
+    const out = new Set(this.dismissedNotifications(owner));
+    if (owner === this.me) {
+      for (const id of (this.dismissedInInbox ??= foldDismissedNotifs(this.logEntries(`inbox/${this.me}`), this.me))) {
+        out.add(id);
+      }
+    }
+    return out;
+  }
+
+  /** Delete one notification for good (across restarts and devices via signed inbox `notif_dismiss`). */
   public dismissNotification(identity: UserIdentity, id: string): void {
     const dismissed = this.dismissedNotifications(identity.pubkey);
     if (!dismissed.includes(id)) localStorage.setItem(`freenet_notifs_dismissed_${identity.pubkey}`, JSON.stringify([...dismissed, id].slice(-500)));
+    if (identity.pubkey === this.me) {
+      (this.dismissedInInbox ??= new Set()).add(id);
+    }
     const key = `freenet_notifs_${identity.pubkey}`;
     const list: NotificationItem[] = JSON.parse(localStorage.getItem(key) || "[]");
     localStorage.setItem(key, JSON.stringify(list.filter((n) => n.id !== id)));
+    safeStorage.flush();
+    if (identity.pubkey === this.me) {
+      void this.logAppend(`inbox/${identity.pubkey}`, { type: "notif_dismiss", id }).catch((e) =>
+        console.warn("[Freenet] notif_dismiss:", e)
+      );
+    }
   }
 
   /** Mark one notification read (on this device); it stays in the list. */

@@ -270,7 +270,6 @@
   "268": "json",
   "269": "formatMediaDuration",
   "270": "storage_path",
-  "271": "ghostkey.ts",
   "272": "compactLog",
   "273": "pathlib",
   "274": "re",
@@ -280,7 +279,6 @@
   "278": "formatMediaDuration",
   "279": "orto.ts",
   "280": "caption.test.ts",
-  "281": "probeVideoFallbackMeta",
   "282": "cli.test.ts",
   "283": "TASK-007: Curated Boards & Collections (Pinterest / Are.na)"
 }

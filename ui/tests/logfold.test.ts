@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AI_REPORTERS, RADICA_MAINTAINER } from "../src/types.ts";
-import { deviceKeyTimes, revokedDeviceKeys, foldHiddenCommunities, directoryWeights, laneSample, foldBlocklist, foldReports, foldReportedMedia, foldReportQueue, foldHandledReports, foldDismissed, foldAiHolds, foldChatRead, foldChat, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, roomJoiners, roomJoinProofs, keepNewest, foldChatHides, foldCommentLikes, foldPostDislikes, foldPostEdits, foldEventRsvps, compactLog, stateSlot, stateSlotFor, type LogEntry } from "../src/logfold.ts";
+import { deviceKeyTimes, revokedDeviceKeys, foldHiddenCommunities, directoryWeights, laneSample, foldBlocklist, foldReports, foldReportedMedia, foldReportQueue, foldHandledReports, foldDismissed, foldDismissedNotifs, foldAiHolds, foldChatRead, foldChat, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, roomJoiners, roomJoinProofs, keepNewest, foldChatHides, foldCommentLikes, foldPostDislikes, foldPostEdits, foldEventRsvps, compactLog, stateSlot, stateSlotFor, type LogEntry } from "../src/logfold.ts";
 
 let n = 0;
 const entry = (author: string, ts: number, body: object): LogEntry => ({ author, id: `e${n++}`, ts, body: JSON.stringify(body), sig: "" });
@@ -856,4 +856,24 @@ test("logfold: an event RSVP has one state slot per event post", () => {
   assert.equal(a, stateSlot("event_rsvp", "p1"));
   assert.equal(stateSlotFor({ type: "event_rsvp", postId: "p1", status: "not_going", ts: 9 }), a);
   assert.notEqual(stateSlotFor({ type: "event_rsvp", postId: "p2", status: "going", ts: 1 }), a);
+});
+
+test("logfold: foldDismissedNotifs honors only owner's notif_dismiss and compactLog prunes dismissed notifs", () => {
+  const notif1 = { author: user, id: "e_n1", ts: 10, body: JSON.stringify({ type: "notif", notif: { from: user, text: "hi" } }), sig: "" };
+  const notif2 = { author: user, id: "e_n2", ts: 20, body: JSON.stringify({ type: "notif", notif: { from: user, text: "keep" } }), sig: "" };
+  const d1 = { author: owner, id: "s1", ts: 30, body: JSON.stringify({ type: "notif_dismiss", id: `n_${user}:e_n1` }), sig: "" };
+  const dSpoof = { author: mallory, id: "s2", ts: 40, body: JSON.stringify({ type: "notif_dismiss", id: `n_${user}:e_n2` }), sig: "" };
+  const dismissed = foldDismissedNotifs([notif1, notif2, d1, dSpoof], owner);
+  assert.deepEqual([...dismissed], [`n_${user}:e_n1`]);
+
+  const compacted = compactLog(`inbox/${owner}`, {
+    k1: notif1,
+    k2: notif2,
+    k3: d1,
+    k4: dSpoof,
+  });
+  assert.equal("k1" in compacted, false);
+  assert.equal("k2" in compacted, true);
+  assert.equal("k3" in compacted, true);
+  assert.notEqual(stateSlotFor({ type: "notif_dismiss", id: "a" }), stateSlotFor({ type: "notif_dismiss", id: "b" }));
 });

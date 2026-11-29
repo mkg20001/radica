@@ -52,13 +52,13 @@ export interface EcosystemApp {
   builtInBtn?: string;
   /** User-added custom Freenet site */
   custom?: boolean;
-  /** Generic, function-first heading shown ONLY in the Apps launcher grid (e.g. "Chat" for River), with `name`
+  /** Generic, function-first heading shown ONLY in the Apps launcher grid (e.g. "Mail" for Freenet Mail), with `name`
    *  (the actual product) shown underneath it there. Everywhere else (search, footer, tests) still uses `name`. */
   launcherLabel?: string;
 }
 
 export const ECOSYSTEM: EcosystemApp[] = [
-  { name: "River", launcherLabel: "Chat", what: "group chat", key: "raAqMhMG7KUpXBU2SxgCQ3Vh4PYjttxdSWd9ftV7RLv", repo: "https://github.com/freenet/river", author: "Freenet core", category: "integrated", group: "communication", icon: "messageSquare", builtInBtn: "open-chat-btn" },
+  { name: "River", what: "standalone Freenet group chat app", key: "raAqMhMG7KUpXBU2SxgCQ3Vh4PYjttxdSWd9ftV7RLv", repo: "https://github.com/freenet/river", author: "Freenet core", category: "affiliated", group: "communication", icon: "messageSquare" },
   { name: "Freenet Mail", launcherLabel: "Mail", what: "decentralized post-quantum encrypted email", key: FREENET_MAIL_CONTAINER_KEY, repo: "https://github.com/freenet/mail", author: "Freenet core", category: "integrated", group: "communication", icon: "messageCircle", builtInBtn: "open-mail-btn" },
   { name: "Viso", launcherLabel: "Identity", what: "identity and sign-in", key: VISO_KEY, repo: "https://github.com/scobru/viso", author: "by @scobru", category: "integrated", group: "identity", icon: "shield" },
   { name: "FreeTunes", launcherLabel: "Music", what: "music releases, played inside posts", key: FREETUNES_SITE, repo: "https://github.com/scobru/freetunes", author: "by @scobru", category: "integrated", group: "media", icon: "music", builtInBtn: "open-music-btn" },
@@ -106,6 +106,16 @@ export const RADICA_BUILTIN_APPS: EcosystemApp[] = [
     group: "media",
     icon: "fileText",
     builtInBtn: "open-articles-btn",
+  },
+  {
+    name: "Chat",
+    what: "end-to-end encrypted DMs, Secret Chats, native private groups & broadcast channels",
+    repo: "https://github.com/scobru/radica",
+    author: "Radica built-in",
+    category: "integrated",
+    group: "communication",
+    icon: "messageSquare",
+    builtInBtn: "open-chat-btn",
   },
 ];
 

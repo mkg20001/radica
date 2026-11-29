@@ -282,9 +282,16 @@
   "280": "gifPicker.ts",
   "281": "anchorElementInViewport",
   "282": "cardSig.ts",
+  "283": "DelegationProofV1",
   "284": "run.mjs",
+  "285": "fillFreetunes",
+  "286": "savedPosts.ts",
+  "287": "TASK-024: Update In-App Guide (`#guide-modal`) & Clean Up Retired River UI/Launcher Leftovers",
   "288": "media.ts",
   "289": "TASK-022: Live Camera QR Scanner & Comment Response Threading",
+  "290": "prepareChatImageFile",
   "291": "TASK-008: Social Audio, Podcasts & Persistent Player (Spotify / FreeTunes)",
-  "292": "chatSend.ts"
+  "292": "chatSend.ts",
+  "293": "mentionPicker.ts",
+  "294": "storage.test.ts"
 }

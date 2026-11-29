@@ -1,6 +1,11 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **IMPROVED** In-app Guide refresh & River UI/launcher cleanup, TASK-024 (`ui/index.html`, `ui/src/{ecosystem,updates}.ts`, `ui/tests/{ecosystem,guide}.test.ts`):
+    - Removed retired River contact, group-blocking, and removed River WASM contract references from `#guide-modal` (preserving `🌊 Old River rooms` for read-only archive migration), removed dead `#privroom-public-wrap` markup, and updated `#join-privroom-input` placeholder.
+    - Updated `🧩 Contracts Radica uses on Freenet` BLAKE3 hashes (`contract.wasm`, `log.wasm`, `ante-delegate.wasm`, `ghostkey.wasm`), fixed raw Markdown/unescaped `<input capture="user">` in `📻 Push-to-Talk Walkie-Talkie & 🎥 Video Messages`, updated `Identity → …` paths to `Settings`, and documented Viso PoH/Ante badges, Appearance/Cyan theme settings, persistent Activity deletions, and clean video stop-on-exit.
+    - Moved built-in **Chat** into `RADICA_BUILTIN_APPS` and reclassified **River** in `ECOSYSTEM` as an external `affiliated` Freenet app.
+
   * **FIX** Cancel in-flight video downloads & playback on exit or section switch, TASK-023 (`ui/src/{chatMedia,mediaStream,video,reelsPlayer,main,updates}.ts`, `ui/src/style.css`, `ui/tests/video.test.ts`, `CONTEXT.md`):
     - Added optional `AbortSignal` propagation across `fetchPieceWithRetry`, `fetchChatMedia`, `resolveChatMediaUrl`, and `videoUrl`, plus `cancel()` on `FragmentedMp4Streamer` and `playVideo()` so aborted video loads halt remaining chunk fetches immediately, never assign `video.src` after cancellation, and silence `autoplay` `<video>` elements.
     - Guarded `reelsPlayer` async callbacks with `isShown` + monotonic `renderToken` and called `cancel()` inside `mountVideo.cleanup()`.

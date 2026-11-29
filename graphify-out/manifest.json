@@ -70,8 +70,8 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1795952024.5126264,
-    "ast_hash": "4e71e28fef2ac9905d92a69cb606600c",
+    "mtime": 1795988498.9315243,
+    "ast_hash": "3d41c1fb4c638899ae87918b67c7f4c1",
     "semantic_hash": ""
   },
   "README.md": {
@@ -80,8 +80,8 @@
     "semantic_hash": ""
   },
   "ui/index.html": {
-    "mtime": 1795950362.7949133,
-    "ast_hash": "e41b7c796edbfda2971c3fc261c833b0",
+    "mtime": 1795988385.377352,
+    "ast_hash": "63b00f545dcdfde6a957aad0824c91fc",
     "semantic_hash": ""
   },
   "contract/examples/gen_states.rs": {
@@ -165,8 +165,8 @@
     "semantic_hash": ""
   },
   "ui/src/updates.ts": {
-    "mtime": 1795952018.59567,
-    "ast_hash": "09a92a94be7d8ec08cbb082dcc305d32",
+    "mtime": 1795988395.683934,
+    "ast_hash": "8179d7ab2bc9fb1ebb496f5839fcd3b1",
     "semantic_hash": ""
   },
   "ui/public/moderation/model/README.txt": {
@@ -270,8 +270,8 @@
     "semantic_hash": ""
   },
   "ui/src/ecosystem.ts": {
-    "mtime": 1795715140.0486317,
-    "ast_hash": "05cdae55207a206351c179e8c6186f44",
+    "mtime": 1795988341.7052095,
+    "ast_hash": "fe8ad90716c74c8ed4003d653e8b8753",
     "semantic_hash": ""
   },
   "ui/src/chatMedia.ts": {
@@ -680,8 +680,8 @@
     "semantic_hash": ""
   },
   "ui/tests/ecosystem.test.ts": {
-    "mtime": 1794830692.5318131,
-    "ast_hash": "e2fc539054152179648bb5dbb5114122",
+    "mtime": 1795988411.536209,
+    "ast_hash": "f09fa42cec13cb56049b3d671f30d91a",
     "semantic_hash": ""
   },
   "ui/tests/feedlight.test.ts": {
@@ -1210,8 +1210,8 @@
     "semantic_hash": ""
   },
   "ISSUES.md": {
-    "mtime": 1795951844.6923394,
-    "ast_hash": "1bbf1123157c331584c2ba4cc8577751",
+    "mtime": 1795988332.0685475,
+    "ast_hash": "e7ded06f5c0af5ab47525b22e75de9b1",
     "semantic_hash": ""
   },
   "tasks/001-laptop-responsive-profile-wall.md": {
@@ -2290,8 +2290,18 @@
     "semantic_hash": ""
   },
   "tasks/023-cancel-video-load-on-exit.md": {
-    "mtime": 1795952044.7012398,
-    "ast_hash": "b309e13a93763c7e714dbbc3ad8f24a6",
+    "mtime": 1795952471.1135814,
+    "ast_hash": "b5265128b3647fb2c8fdd2c15dc59a68",
+    "semantic_hash": ""
+  },
+  "ui/tests/guide.test.ts": {
+    "mtime": 1795988484.237954,
+    "ast_hash": "b226ef8636c0a213ced18e53a4c1c080",
+    "semantic_hash": ""
+  },
+  "tasks/024-update-guide-and-clean-river-leftovers.md": {
+    "mtime": 1795988497.6829867,
+    "ast_hash": "b152d06d820f4dc424951421a9ea2c78",
     "semantic_hash": ""
   }
 }

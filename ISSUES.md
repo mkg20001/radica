@@ -31,6 +31,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-021` | Living Tree — center-out balanced canopy layout | 🟢 DONE | Medium | [`tasks/021-living-tree-centered-canopy.md`](tasks/021-living-tree-centered-canopy.md) |
 | `TASK-022` | Live camera QR scanner & comment response threading | 🟢 DONE | Medium | [`tasks/022-live-qr-camera-and-comment-threading.md`](tasks/022-live-qr-camera-and-comment-threading.md) |
 | `TASK-023` | Cancel in-flight video loading & playback on exit or section switch | 🟢 DONE | High | [`tasks/023-cancel-video-load-on-exit.md`](tasks/023-cancel-video-load-on-exit.md) |
+| `TASK-024` | Update In-App Guide (`#guide-modal`) & Clean Up Retired River UI/Launcher Leftovers | 🟢 DONE | Medium | [`tasks/024-update-guide-and-clean-river-leftovers.md`](tasks/024-update-guide-and-clean-river-leftovers.md) |
 
 ---
 

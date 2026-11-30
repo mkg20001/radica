@@ -22,8 +22,9 @@ export const backoffMs = (attempt) => Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 
 /** How long a 429 asks us to wait: body `retry_after_ms` (older spec), else `Retry-After` seconds (spec v1.10+), else backoff. */
 export function retryAfterMs(body, headers, attempt) {
   if (Number.isFinite(body?.retry_after_ms)) return Math.max(0, body.retry_after_ms);
-  const secs = Number(headers?.get?.("retry-after"));
-  return Number.isFinite(secs) && secs >= 0 ? secs * 1000 : backoffMs(attempt);
+  const h = headers?.get?.("retry-after");
+  const secs = h ? Number(h) : NaN; // missing header is null, and Number(null) === 0 would hot-loop
+  return Number.isFinite(secs) && secs > 0 ? secs * 1000 : backoffMs(attempt);
 }
 
 /**

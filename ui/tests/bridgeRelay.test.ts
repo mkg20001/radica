@@ -107,8 +107,8 @@ describe("matrixToRadica", () => {
     assert.equal(matrixToRadica(msg({ msgtype: "m.text", body: "> <@b:hs> q\n\nanswer" }), BOT), "[Matrix] alice: answer");
   });
   it("media becomes a placeholder, emote gets a star", () => {
-    for (const [t, k] of [["m.image", "image"], ["m.file", "file"], ["m.video", "video"], ["m.audio", "audio"]]) {
-      assert.equal(matrixToRadica(msg({ msgtype: t, body: "x.png", url: "mxc://a/b" }), BOT), `[Matrix] alice: sent a ${k} (not bridged)`);
+    for (const [t, k] of [["m.image", "an image"], ["m.file", "a file"], ["m.video", "a video"], ["m.audio", "an audio"]]) {
+      assert.equal(matrixToRadica(msg({ msgtype: t, body: "x.png", url: "mxc://a/b" }), BOT), `[Matrix] alice: sent ${k} (not bridged)`);
     }
     assert.equal(matrixToRadica(msg({ msgtype: "m.emote", body: "waves" }), BOT), "[Matrix] alice: * waves");
   });

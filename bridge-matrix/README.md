@@ -67,7 +67,7 @@ encrypt portals; v1 of this bridge refuses those).
 
 ## Limits (v1)
 
-- Text only. Media becomes a placeholder: `sent a image (not bridged)` towards Radica, `[media, open in Radica]` towards
+- Text only. Media becomes a placeholder: `sent an image (not bridged)` towards Radica, `[media, open in Radica]` towards
   Matrix.
 - Matrix messages appear in Radica as `[Matrix] Name: text`, posted by the bridge member; Radica readers can Report or
   Hide the bridge, not single Matrix senders.

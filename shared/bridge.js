@@ -66,7 +66,7 @@ export function mxidLocalpart(mxid) {
 /**
  * Matrix timeline event -> Radica relay plaintext, or null when it must not be relayed:
  * not `m.room.message`, sent by the bot itself, carrying `org.radica.bridge` (loop guard),
- * `m.notice`, an edit, redacted/empty. Non-text msgtypes become a "sent a <kind> (not bridged)" line.
+ * `m.notice`, an edit, redacted/empty. Non-text msgtypes become a "sent a/an <kind> (not bridged)" line.
  */
 export function matrixToRadica(event, botMxid, displayName) {
   if (!event || event.type !== "m.room.message") return null;
@@ -76,7 +76,7 @@ export function matrixToRadica(event, botMxid, displayName) {
   if (c["m.relates_to"]?.rel_type === "m.replace" || c["m.new_content"]) return null;
   const name = cleanName(displayName) || cleanName(mxidLocalpart(event.sender)) || "unknown";
   const kind = MEDIA_KIND[c.msgtype];
-  if (kind) return relayText(name, `sent a ${kind} (not bridged)`);
+  if (kind) return relayText(name, `sent ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} (not bridged)`);
   if (c.msgtype !== "m.text" && c.msgtype !== "m.emote") return null; // m.notice, unknown types
   if (typeof c.body !== "string") return null;
   const body = stripReplyFallback(c.body).trim();

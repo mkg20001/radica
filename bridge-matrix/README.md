@@ -78,6 +78,12 @@ encrypt portals; v1 of this bridge refuses those).
 - Polling (`POLL_MS`) and rate limits (`MATRIX_MAX_PER_MIN`, `RADICA_MAX_PER_MIN`): bursts are queued, not dropped.
 - One Matrix room per Radica group.
 
+## Testing
+
+Unit tests: see Development below. The manual end-to-end checklist (local homeserver + Freenet node: consent, both
+directions, no echo, moderation, rate limits, encrypted room refused, removal) is in
+[`tasks/026-matrix-bridge.md`](../tasks/026-matrix-bridge.md#manual-integration-checklist-real-homeserver--node).
+
 ## Development
 
 ```bash

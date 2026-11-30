@@ -48,6 +48,8 @@ Settings (environment): `FREENET_WS`, `RADICA_APP` (Radica's app path), `RPC_URL
 
 The same app can also run the Matrix bridge (opt-in, off by default): see
 [`bridge-matrix/README.md`](../bridge-matrix/README.md#run-on-caprover-same-container-as-the-attester).
+Pick the services with `RADICA_SERVICES` (`attester`, `bridge` or `attester,bridge`; unset = attester, plus the bridge
+if `MATRIX_*` is set). `RADICA_SERVICES=bridge` runs the node and the bridge only.
 
 ## AI moderation helper
 

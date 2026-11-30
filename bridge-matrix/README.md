@@ -1,0 +1,87 @@
+# Radica <-> Matrix bridge
+
+A relay bot you run yourself. It copies text between one native Radica group (`privroom_…`) and one Matrix room, both
+ways. Matrix then reaches further: with a [mautrix](https://docs.mau.fi/bridges/) bridge on your homeserver, the same
+messages reach Telegram, WhatsApp, Signal, Discord and more.
+
+There is no central Radica bridge: whoever wants a bridge runs it, with their own Matrix account and their own Radica
+bridge key.
+
+## Privacy warning
+
+**A bridged group is no longer end-to-end encrypted beyond the bridge.** The bridge is a member of the group: it holds
+the group key, reads every message in clear and posts it to the Matrix room, where the homeserver and every network
+bridged to that room (Telegram, WhatsApp…) see it too. Radica shows a "Bridged to Matrix" badge and posts an
+announcement in the group when the bridge joins, so members know. Only bridge groups whose members accept this.
+
+## Setup
+
+1. **Matrix bot account.** Register a dedicated account for the bot on your homeserver (not your own account) and get
+   its access token (Element: Settings -> Help & About -> Access Token, then log out of Element *without* signing out
+   that session, or use a `/login` call). The token is a password: keep it out of git and logs.
+2. **Matrix room.** Create an **unencrypted** room (v1 refuses encrypted rooms) and invite the bot, or note an
+   existing room's id (`!id:server`) or alias (`#alias:server`). The bot joins it itself.
+3. **Configure.** From the repository root:
+   ```bash
+   cp bridge-matrix/.env.example bridge-matrix/.env
+   ```
+   Fill `MATRIX_HOMESERVER` and `MATRIX_ACCESS_TOKEN`. Leave `BRIDGE_ROOMS` empty for now.
+4. **Run.**
+   ```bash
+   docker compose -f bridge-matrix/docker-compose.yml up -d --build
+   docker compose -f bridge-matrix/docker-compose.yml logs -f bridge
+   ```
+   The log prints `Radica bridge key (…): <64 hex chars>`. That key is public; give it to the group owner.
+   The secret half is `/data/bridge.key` in the `bridge-data` volume: back it up, never share it.
+5. **Add the bridge in Radica.** The group owner or a moderator opens the group -> **Info** -> **Add Matrix bridge**
+   and pastes the bridge key. The bridge log then shows `invited to privroom_… by …`.
+6. **Map the room.** Add the pair to `.env`, then restart:
+   ```
+   BRIDGE_ROOMS=privroom_xxxx=!roomid:matrix.example.org
+   ```
+   ```bash
+   docker compose -f bridge-matrix/docker-compose.yml up -d
+   ```
+   Several groups: comma separated, one Matrix room per group.
+
+Both are needed (two-party consent): the group must have added this bridge key **and** the operator must list the
+room in `BRIDGE_ROOMS`. Nothing from before the bridge started is copied (no backfill).
+
+**Stop bridging:** in Radica, the owner or a moderator presses **Remove** on the bridge's member tile (Info). That kicks it and rotates the group
+key, so the bridge can no longer read new messages. Or remove the room from `BRIDGE_ROOMS` on the bridge side.
+
+Already running a Freenet node in Docker? Drop the `freenet` service from `docker-compose.yml` and set
+`network_mode: "container:<node container>"` on `bridge`. Every setting is described in `.env.example`.
+
+## Telegram, WhatsApp, Signal… through mautrix
+
+1. Install the mautrix bridge for that network on your homeserver and log it into **your own** account there
+   (see the [mautrix docs](https://docs.mau.fi/bridges/)).
+2. Open the portal room it creates for the chat you want, invite the Radica bridge bot into it, and turn on
+   **relay mode** for that portal, so the bot's messages go out through your account with the sender's name as prefix.
+3. Put that portal room in `BRIDGE_ROOMS`.
+
+The relay-mode command and its config differ between mautrix bridges and versions: **check your bridge version's
+docs** instead of copying commands from elsewhere. The portal room must be unencrypted (mautrix can be configured to
+encrypt portals; v1 of this bridge refuses those).
+
+## Limits (v1)
+
+- Text only. Media becomes a placeholder: `sent a image (not bridged)` towards Radica, `[media, open in Radica]` towards
+  Matrix.
+- Matrix messages appear in Radica as `[Matrix] Name: text`, posted by the bridge member; Radica readers can Report or
+  Hide the bridge, not single Matrix senders.
+- Deleting a message on Matrix (redaction) deletes the relayed copy in Radica. Edits, and deletes made in Radica, are
+  not mirrored.
+- Native Radica groups only: no channels, no River rooms.
+- Unencrypted Matrix rooms only; the bridge logs an error and skips an encrypted room.
+- Polling (`POLL_MS`) and rate limits (`MATRIX_MAX_PER_MIN`, `RADICA_MAX_PER_MIN`): bursts are queued, not dropped.
+- One Matrix room per Radica group.
+
+## Development
+
+```bash
+cd attester && npm ci && cd ../bridge-matrix && npm test
+```
+
+The bridge has no dependencies of its own; it reuses `attester/` (and its `node_modules`) and `shared/`.

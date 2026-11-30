@@ -1,0 +1,35 @@
+# Freenet node + Radica <-> Matrix bridge. From the repository root:
+#   cp bridge-matrix/.env.example bridge-matrix/.env   # then fill it in
+#   docker compose -f bridge-matrix/docker-compose.yml up -d --build
+#   docker compose -f bridge-matrix/docker-compose.yml logs -f bridge
+# Already running a node in Docker (e.g. attester/docker-compose.yml)? Drop the freenet service and set
+# network_mode: "container:<that node's container name>" on the bridge instead.
+services:
+  freenet:
+    build:
+      context: ..
+      dockerfile: attester/Dockerfile.freenet
+    restart: unless-stopped
+    volumes:
+      - freenet-bin:/root/.local/bin
+      - freenet-data:/root/.local/share/freenet
+      - freenet-config:/root/.config/freenet
+
+  bridge:
+    build:
+      context: ..
+      dockerfile: bridge-matrix/Dockerfile
+    restart: unless-stopped
+    depends_on: [freenet]
+    network_mode: "service:freenet" # shares the node's localhost, where its WebSocket API listens (127.0.0.1:7509)
+    env_file: .env # MATRIX_ACCESS_TOKEN lives here: never commit it
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - bridge-data:/data # bridge.key lives here: back it up, never share it
+
+volumes:
+  freenet-bin:
+  freenet-data:
+  freenet-config:
+  bridge-data:

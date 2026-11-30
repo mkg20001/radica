@@ -144,3 +144,8 @@ Not automated in v1 (Open question 8). Run before a release that touches `bridge
 6. History: no backfill either way (default).
 7. Encrypted Matrix rooms: refused in v1 (default); v2 with Rust crypto.
 8. CI homeserver integration test: no (default); manual checklist only.
+
+## Distribution decision (2026-11-30, maintainer)
+- `bridge-matrix/` stays in the Radica monorepo while v1 is untested on a real homeserver: it imports `shared/`, `attester/src/{freenetLog,roomCrypto,core}.js`, `donate-app/src/{lib,config}.js` and `ui/src/wasm/*.wasm`, and the `room_bridge` protocol may still change.
+- Not started by the CapRover `captain-definition` (that image runs only the attester); run it with `docker compose -f bridge-matrix/docker-compose.yml`.
+- Later (follow-up spec, after the manual checklist passes on a real homeserver): publish a prebuilt image from CI and/or move the bridge to its own repo, with the shared code published as a package.

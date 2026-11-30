@@ -12,6 +12,9 @@ COPY ui/src/legacy.ts ui/src/
 COPY attester/package.json attester/package-lock.json attester/
 RUN cd attester && npm ci --omit=dev
 COPY attester/src attester/src
+# Matrix bridge (opt-in in start.sh); its deps resolve from attester/node_modules
+COPY bridge-matrix/package.json bridge-matrix/
+COPY bridge-matrix/src bridge-matrix/src
 COPY attester/start.sh /start.sh
 WORKDIR /app/attester
 ENV DATA_DIR=/data

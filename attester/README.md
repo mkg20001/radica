@@ -46,6 +46,9 @@ No port needs to be exposed. Freenet comes from its official installer (prebuilt
 Settings (environment): `FREENET_WS`, `RADICA_APP` (Radica's app path), `RPC_URLS` (comma separated), `POLL_MS`,
 `DATA_DIR`. Chain addresses come from `donate-app/src/config.js`.
 
+The same app can also run the Matrix bridge (opt-in, off by default): see
+[`bridge-matrix/README.md`](../bridge-matrix/README.md#run-on-caprover-same-container-as-the-attester).
+
 ## AI moderation helper
 
 Optional, off by default. With `OPENROUTER_API_KEY` set, the same process also reads the public posts written in the last week, and edited ones again after each edit,

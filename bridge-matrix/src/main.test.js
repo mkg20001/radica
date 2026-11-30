@@ -1,0 +1,188 @@
+// Dry run of createBridge with a fake Matrix client and a fake in-memory log API (no Freenet node, no homeserver).
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, stat, writeFile, chmod } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBridge, loadKey, publicKeyOf } from "./main.js";
+import * as R from "./relay.js";
+import { encryptRoomKeyForPeer, encryptWithSymmetricKey, decryptWithSymmetricKey } from "../../attester/src/roomCrypto.js";
+// Bare imports only resolve under attester/ (see core-8 note), so noble is imported by path.
+import * as ed from "../../attester/node_modules/@noble/ed25519/index.js";
+
+const RID = "privroom_t1";
+const MX = "!m:hs";
+
+/** One isolated world: creator, bridge key, room log, fake Matrix. */
+async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "br-"));
+  const sk = await loadKey(join(dir, "bridge.key"));
+  const me = publicKeyOf(sk);
+  const cSk = crypto.getRandomValues(new Uint8Array(32));
+  const creator = Buffer.from(await ed.getPublicKeyAsync(cSk)).toString("hex");
+  const roomKey = crypto.getRandomValues(new Uint8Array(32));
+  const log = [];
+  let n = 0;
+  const add = (author, body, ts = Date.now()) => log.push({ author, id: `e${n++}`, ts, body: JSON.stringify(body) });
+  add(creator, { type: "private_room", room: { id: RID, creator, members: [creator], encrypted_keys: {} } }, 1);
+  const w = {
+    me, creator, roomKey, log, sent: [], syncQ: [], failSend: 0, saves: 0, msgs: [],
+    bodies: () => log.map((e) => JSON.parse(e.body)),
+    addBridge: async () => add(creator, { type: "room_bridge", roomId: RID, on: true, target: me, encrypted_key: await encryptRoomKeyForPeer(cSk, me, roomKey), inviter_enc_pub: creator, net: "matrix" }, 2),
+    chat: async (sender, text, ts = Date.now()) => add(sender, { type: "chat", message: { id: `msg_${n}`, room_id: RID, sender, text: await encryptWithSymmetricKey(roomKey, text), timestamp: ts } }, ts),
+    mine: () => log.filter((e) => e.author === me && JSON.parse(e.body).type === "chat").map((e) => JSON.parse(e.body).message),
+  };
+  const matrix = {
+    whoami: async () => ({ user_id: "@bot:hs" }),
+    join: async () => MX,
+    isEncrypted: async () => encrypted,
+    sync: async () => w.syncQ.shift() ?? { next_batch: `s${n}` },
+    // A real homeserver dedupes by txnId: model it so a retry returns the same event without a second post.
+    sendText: async (room, txn, body, extra) => {
+      if (w.failSend > 0) { w.failSend--; throw Object.assign(new Error("boom"), { status: 502 }); }
+      if (!w.sent.some((s) => s.txn === txn)) w.sent.push({ room, txn, body, extra });
+      return `$${txn}`;
+    },
+  };
+  const logs = {
+    getEntries: async (_a, name) => (name === `room/${RID}` ? Object.fromEntries(log.map((e) => [`${e.author}:${e.id}`, e])) : {}),
+    append: async (_a, _n, e) => { log.push(e); },
+    getFeed: async () => "",
+  };
+  w.state = R.normalizeState(null);
+  w.msgs = [];
+  w.bridge = createBridge({
+    config: { app: "/app/", rooms, pollMs: 1, matrixMaxPerMin: 30, radicaMaxPerMin: 20 },
+    sk, matrix, logs, state: w.state,
+    save: async () => { w.saves++; },
+    log: (...a) => w.msgs.push(a.join(" ")),
+  });
+  return w;
+}
+const inbound = (events, next = `z${Math.random()}`, state = []) => ({ next_batch: next, rooms: { join: { [MX]: { timeline: { events }, state: { events: state } } } } });
+const mtext = (id, sender, body, extra = {}) => ({ type: "m.room.message", event_id: id, sender, origin_server_ts: Date.now() + 5, content: { msgtype: "m.text", body, ...extra } });
+
+describe("bridge key file", () => {
+  it("is created with mode 600, re-read stable, permissions fixed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bk-"));
+    const f = join(dir, "sub", "bridge.key");
+    const a = await loadKey(f);
+    assert.equal((await stat(f)).mode & 0o777, 0o600);
+    assert.deepEqual(await loadKey(f), a);
+    await chmod(f, 0o644);
+    await loadKey(f);
+    assert.equal((await stat(f)).mode & 0o777, 0o600);
+    const bad = join(dir, "bad.key");
+    await writeFile(bad, "nothex", { mode: 0o600 });
+    await assert.rejects(loadKey(bad), /64-hex/);
+  });
+  it("publicKeyOf matches noble ed25519", async () => {
+    const sk = crypto.getRandomValues(new Uint8Array(32));
+    assert.equal(publicKeyOf(sk), Buffer.from(await ed.getPublicKeyAsync(sk)).toString("hex"));
+  });
+});
+
+describe("createBridge dry run", () => {
+  it("consent, no backfill, no echo, retry without double post, inbound guards, redaction -> chat_delete, encryption stop", async () => {
+    const w = await world();
+    await w.chat(w.creator, "old message before bridge", Date.now() - 1000);
+    await w.bridge.startup({});
+    assert.ok(w.state.since, "first sync position stored");
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.get(RID).status, "off", "no room_bridge -> no owner consent");
+    assert.equal(w.mine().length, 0, "no announcement without consent");
+
+    await w.addBridge();
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.get(RID).status, "on");
+    assert.ok(w.bodies().some((x) => x.type === "room_join" && /^[0-9a-f]{64}$/.test(x.key_proof)));
+    assert.equal(w.mine().length, 1);
+    assert.equal(await decryptWithSymmetricKey(w.roomKey, w.mine()[0].text), R.ANNOUNCEMENT);
+    assert.equal(w.sent.length, 0, "no backfill, announcement not echoed");
+    await w.bridge.tick({});
+    assert.equal(w.mine().length, 1, "announced once");
+    assert.equal(w.bodies().filter((x) => x.type === "room_join").length, 1, "one key_proof per key");
+
+    await new Promise((r) => setTimeout(r, 2));
+    await w.chat(w.creator, "hello matrix");
+    const cursor = w.state.rooms[RID].cursor;
+    w.failSend = 1;
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 0);
+    assert.equal(w.state.rooms[RID].cursor, cursor, "cursor not advanced on failure");
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 1);
+    assert.match(w.sent[0].body, /^[0-9a-f]{8}: hello matrix$/);
+    assert.equal(w.sent[0].room, MX);
+    assert.deepEqual(w.sent[0].extra["org.radica.bridge"], { room: RID, msg_id: w.sent[0].txn });
+    assert.ok(w.state.rooms[RID].cursor > cursor);
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 1, "not resent");
+
+    w.syncQ.push(inbound(
+      [
+        mtext("$a", "@alice:hs", "hi radica"),
+        mtext("$b", "@bot:hs", "echo"),
+        mtext("$c", "@bob:hs", "x: y", { "org.radica.bridge": {} }),
+        { ...mtext("$old", "@bob:hs", "ancient"), origin_server_ts: 5 },
+      ],
+      "z1",
+      [{ type: "m.room.member", state_key: "@alice:hs", content: { displayname: "Alice A" } }],
+    ));
+    await new Promise((r) => setTimeout(r, 10));
+    await w.bridge.tick({});
+    const mine = w.mine();
+    assert.equal(mine.length, 2);
+    assert.equal(await decryptWithSymmetricKey(w.roomKey, mine[1].text), "[Matrix] Alice A: hi radica");
+    assert.equal(w.state.rooms[RID].mx2rad.$a, mine[1].id);
+    assert.equal(w.state.queue.length, 0);
+    assert.equal(w.state.since, "z1");
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 1, "relayed Matrix message not sent back");
+
+    w.syncQ.push(inbound([{ type: "m.room.redaction", event_id: "$r", sender: "@alice:hs", origin_server_ts: Date.now(), redacts: "$a", content: {} }]));
+    await w.bridge.tick({});
+    assert.ok(w.bodies().some((x) => x.type === "chat_delete" && x.messageId === mine[1].id && x.roomId === RID));
+
+    w.syncQ.push(inbound([{ type: "m.room.encryption", event_id: "$e", state_key: "", content: {} }]));
+    await w.bridge.tick({});
+    assert.ok(w.bridge.stopped.has(RID));
+    await w.chat(w.creator, "after stop");
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 1);
+  });
+
+  it("room not in BRIDGE_ROOMS is never bridged even with bridges[me]", async () => {
+    const w = await world({ rooms: {} });
+    await w.addBridge();
+    await w.bridge.startup({});
+    await w.chat(w.creator, "hi");
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.size, 0);
+    assert.equal(w.mine().length, 0);
+    assert.equal(w.sent.length, 0);
+    assert.ok(!w.bodies().some((x) => x.type === "room_join"));
+  });
+
+  it("encrypted Matrix room is refused at join", async () => {
+    const w = await world({ encrypted: true });
+    await w.addBridge();
+    await w.bridge.startup({});
+    await w.bridge.tick({});
+    assert.ok(w.bridge.stopped.has(RID));
+    assert.match(w.bridge.stopped.get(RID), /encrypted/);
+    await w.chat(w.creator, "hi");
+    await w.bridge.tick({});
+    assert.equal(w.mine().length, 0, "no announcement into a refused room");
+    assert.equal(w.sent.length, 0);
+  });
+
+  it("inbound Matrix messages are not queued while the room lacks owner consent", async () => {
+    const w = await world();
+    await w.bridge.startup({});
+    w.syncQ.push(inbound([mtext("$a", "@alice:hs", "early")]));
+    await w.bridge.tick({});
+    assert.equal(w.state.queue.length, 0);
+    assert.equal(w.mine().length, 0);
+  });
+});

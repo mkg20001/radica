@@ -33,7 +33,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-023` | Cancel in-flight video loading & playback on exit or section switch | 🟢 DONE | High | [`tasks/023-cancel-video-load-on-exit.md`](tasks/023-cancel-video-load-on-exit.md) |
 | `TASK-024` | Update In-App Guide (`#guide-modal`) & Clean Up Retired River UI/Launcher Leftovers | 🟢 DONE | Medium | [`tasks/024-update-guide-and-clean-river-leftovers.md`](tasks/024-update-guide-and-clean-river-leftovers.md) |
 | `TASK-025` | Nostr (`nsec1…`) Isolated Key Derivation for Local Identity Import | 🟢 DONE | Medium | [`tasks/025-nostr-nsec-isolated-import.md`](tasks/025-nostr-nsec-isolated-import.md) |
-| `TASK-026` | Radica ↔ Matrix bridge (self-hosted, per user) | ⚪ TODO | High | [`tasks/026-matrix-bridge.md`](tasks/026-matrix-bridge.md) |
+| `TASK-026` | Radica ↔ Matrix bridge (self-hosted, per user) | 🟡 IN_PROGRESS | High | [`tasks/026-matrix-bridge.md`](tasks/026-matrix-bridge.md) |
 
 ---
 

@@ -22,7 +22,7 @@ Goal: creator and moderators can set/edit/clear a short group description; every
 7. Tests: fold tests in `ui/tests/` (or shared tests) for authorization, cap, clear, last-wins, non-member/non-mod ignored, sealed round-trip if sealed; `npm test`, `npm run build`.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-11-30)
 
 ## Plan
 Reuse: `room_avatar` branch of `foldRoom` (`shared/roomFold.js`), `setRoomAvatar` / `getPrivateRoomDecryptedName` / kick re-seal of `name_encrypted` (`ui/src/privateRooms.ts`), `encryptWithSymmetricKey` / `decryptWithSymmetricKey`, `isRoomMessageHidden` (`ui/src/bridge.ts`) for layer 2, `deps.onReportMessage` (`reportChatMessage` -> `freenet.reportPost`, target `<author>:<id>`) for layer 3, `deps.onHideAuthor`, `maskProfanity` + `deps.maskBadWords`, `renderChatText` (`ui/src/caption.ts`, escaped + safe links) for display.
@@ -64,6 +64,7 @@ room_kick gains: description_encrypted?: "sym:..." (re-sealed with the new key, 
 - [x] [ui] ui-1 `ui/src/messengerChat.ts` + `ui/src/messengerChat.css`: description block in the Info drawer, inline editor (owner/mod), Report / Hide author (non-author), `maskProfanity`, `analyzeTextContent` warning, new dep `isRoomContentHidden`. (after: core-2, uses its facades only)
 - [x] [ui] ui-2 `ui/src/main.ts`: wire `isRoomContentHidden` with `isRoomMessageHidden`. (same agent as ui-1)
 - [x] [ui] ui-3 `ui/src/updates.ts` entry (2026-11-30) + `ui/index.html` `#guide-modal`: group description in Info, members-only, creator/moderators edit. (after: ui-1)
-- [ ] [test] test-1 `ui/tests/roomInfo.test.ts`: `foldRoom` with `room_info` - creator and moderator set, plain member / non-member ignored, last wins, `""` clears, >4096 / non-`sym:` ignored, republished descriptor does not set or clear it, valid kick with `description_encrypted` replaces `enc` keeps `id`, kick without it drops it. (after: core-1)
-- [ ] [test] test-2 extend `ui/tests/privateRooms.test.ts`: `setRoomDescription` -> `getRoomDescription` round trip (sealed: log body holds no plaintext), >500 throws, non-mod throws, description still readable after a kick (re-seal). (after: core-2)
-- [ ] [test] test-3 `npm test`, `npm run build`, `graphify update .`; check the 3 moderation layers in the UI, `CONTEXT.md` term, `CHANGELOG.md` entry, `README.md` (no change expected), close the spec and its `ISSUES.md` row. (after: all)
+- [x] [test] test-1 `ui/tests/roomInfo.test.ts`: `foldRoom` with `room_info` - creator and moderator set, plain member / non-member ignored, last wins, `""` clears, >4096 / non-`sym:` ignored, republished descriptor does not set or clear it, valid kick with `description_encrypted` replaces `enc` keeps `id`, kick without it drops it. (after: core-1)
+- [x] [test] test-2 extend `ui/tests/privateRooms.test.ts`: `setRoomDescription` -> `getRoomDescription` round trip (sealed: log body holds no plaintext), >500 throws, non-mod throws, description still readable after a kick (re-seal). (after: core-2)
+- [x] [test] test-3 `npm test`, `npm run build`, `graphify update .`; check the 3 moderation layers in the UI, `CONTEXT.md` term, `CHANGELOG.md` entry, `README.md` (no change expected), close the spec and its `ISSUES.md` row. (after: all)
+  > tester: `ui/tests/roomInfo.test.ts` (10) + `privateRooms.test.ts` round trip; ui `npm test` 740/740 (includes them), `npm run build` ok, attester `start.test.js` 9/9, bridge-matrix 50/50; 3 moderation layers verified in `messengerChat.ts` / `main.ts`; CONTEXT term present; CHANGELOG entry added; README unchanged (per plan); `graphify` not installed, skipped.

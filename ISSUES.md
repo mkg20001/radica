@@ -39,7 +39,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-029` | Choose which services the CapRover container runs (`RADICA_SERVICES`) | 🟢 DONE | High | [`tasks/029-choose-container-services.md`](tasks/029-choose-container-services.md) |
 | `TASK-030` | Bridge setup visibility: rescan invites, clearer logs, tolerant BRIDGE_ROOMS, Group ID in Info | 🟢 DONE (2026-11-30) | High | [`tasks/030-bridge-invite-visibility.md`](tasks/030-bridge-invite-visibility.md) |
 | `TASK-031` | Bridged sender names must not open a Radica profile | 🟢 DONE (2026-11-30) | Medium | [`tasks/031-bridge-sender-no-profile.md`](tasks/031-bridge-sender-no-profile.md) |
-| `TASK-032` | Group description ("info") in the group Info page | 🟡 IN_PROGRESS | Medium | [`tasks/032-group-description.md`](tasks/032-group-description.md) |
+| `TASK-032` | Group description ("info") in the group Info page | 🟢 DONE (2026-11-30) | Medium | [`tasks/032-group-description.md`](tasks/032-group-description.md) |
 | `TASK-033` | Unpin does not stick; classic layout shows raw bridge relay lines | 🟡 IN_PROGRESS | High | [`tasks/033-unpin-and-classic-bridge-view.md`](tasks/033-unpin-and-classic-bridge-view.md) |
 
 ---

@@ -38,6 +38,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-028` | Run the Matrix bridge in the CapRover container (opt-in) | 🟢 DONE | High | [`tasks/028-caprover-bridge-opt-in.md`](tasks/028-caprover-bridge-opt-in.md) |
 | `TASK-029` | Choose which services the CapRover container runs (`RADICA_SERVICES`) | 🟢 DONE | High | [`tasks/029-choose-container-services.md`](tasks/029-choose-container-services.md) |
 | `TASK-030` | Bridge setup visibility: rescan invites, clearer logs, tolerant BRIDGE_ROOMS, Group ID in Info | 🟢 DONE (2026-11-30) | High | [`tasks/030-bridge-invite-visibility.md`](tasks/030-bridge-invite-visibility.md) |
+| `TASK-031` | Bridged sender names must not open a Radica profile | 🔵 TODO | Medium | [`tasks/031-bridge-sender-no-profile.md`](tasks/031-bridge-sender-no-profile.md) |
 
 ---
 

@@ -32,7 +32,7 @@ Consequences for the bridge:
 8. Docs: README (Ecosystem section), CONTEXT.md (Bridge terms), `updates.ts`, `#guide-modal` (how a room owner enables a bridge), CHANGELOG.
 
 ## Status
-🟡 **IN_PROGRESS** (2026-11-30): planned by the architect, v1 tasks open.
+🟢 DONE (2026-11-30)
 
 ## Plan
 
@@ -116,8 +116,9 @@ Matrix bridge, Bridge key, `room_bridge`, Relay line, Loop guard, Two-party cons
 - [x] [test] test-2: `ui/tests/bridgeRelay.test.ts`: `shared/bridge.js` round trips, name sanitizing, reply fallback, media placeholder, loop guards (own mxid, `org.radica.bridge`, `m.notice`, bridge senders), `parseRelay` ignored for non-bridge senders, `isRoomMessageHidden` cases. (after: core-2, core-5)
 - [x] [test] test-3: `bridge-matrix/src/*.test.js` (stubbed `fetch` and fake log API): no backfill on first run, relayed message not relayed back, txnId retry does not double-post, 429 waits, cursor only advances on success, redaction -> `chat_delete`, room skipped without `bridges[me]` or without config, encrypted Matrix room refused; `attester/src/roomCrypto.test.js` case for the `bridges` candidate; attester `npm test` still green after the extraction. (after: core-7)
   > done: `bridge-matrix/src/{relay,config,matrix,main}.test.js` (43 tests, 42 pass; 1 fails on core-6 bug above), `attester/src/roomCrypto.test.js` bridges case (attester `npm test` 42/43, the 1 failure is the pre-existing missing donate-app `ethers`).
-- [ ] [test] test-4: `npm test`, `npm run build`, `graphify update .`; check the 3 moderation layers and AGENTS docs (`CHANGELOG.md`, `README.md` Ecosystem); write a manual integration checklist in `bridge-matrix/README.md`'s Testing section (local Synapse or conduwuit container + Radica room, both directions, kick -> bridge stops); close the spec. (after: all)
+- [x] [test] test-4: `npm test`, `npm run build`, `graphify update .`; check the 3 moderation layers and AGENTS docs (`CHANGELOG.md`, `README.md` Ecosystem); write a manual integration checklist in `bridge-matrix/README.md`'s Testing section (local Synapse or conduwuit container + Radica room, both directions, kick -> bridge stops); close the spec. (after: all)
   > note (test-4, 2026-11-30): ui `npm test` 720/720, `npm run build` OK, bridge-matrix 43/43, attester 42/43 (pre-existing: missing `donate-app` `ethers`), `graphify` not installed here. CHANGELOG, README Ecosystem line, manual checklist (below) added. Blocked only by ui-2: rerun test-4 after it.
+  > note (test-4 rerun, 2026-11-30): ui-2 fix verified. Classic `renderChatMessage` name/body/reply quote and `setReply` all go through `chatRelayOf` -> `maskedRelay` (masked per MASK_BAD_WORDS_KEY), all output escaped (`escapeHtml` / `textContent` / `renderChatText`), no XSS. Classic bridged bubbles: Report (`.rv-report-bridged-btn` -> `reportChatMessage` -> `freenet.reportPost`) and Hide bridge (`.rv-hide-bridge-btn` -> `hideChatAuthor`), the same handlers as Messenger deps. Messenger `relayOf` unchanged in behaviour via `maskedRelay`. Classic is currently unreachable (`currentChatLayout()` always returns "messenger"), so the Classic path was reviewed in code only. ui `npm test` 721/721, `npm run build` OK, bridge-matrix 43/43, attester 42/43 (pre-existing: missing `donate-app` `ethers`), `graphify` not installed.
   > note (test-4, low, not reopened, core-1): a creator-signed `private_room` descriptor whose `bridges` map lists an existing human member makes that member a bridge (`shared/roomFold.js` descriptor branch accepts any listed member key), unlike `room_bridge`, which refuses member targets. No capability gain (the creator can add a bridge key it controls), and the effect is more labelling, not less; harden in v2 by only re-pointing keys already in `bridges` plus keys the same descriptor adds as new members.
 
 ## Manual integration checklist (real homeserver + node)

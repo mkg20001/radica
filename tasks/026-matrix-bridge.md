@@ -108,7 +108,7 @@ Matrix bridge, Bridge key, `room_bridge`, Relay line, Loop guard, Two-party cons
 - [ ] [test] test-3: `bridge-matrix/src/*.test.js` (stubbed `fetch` and fake log API): no backfill on first run, relayed message not relayed back, txnId retry does not double-post, 429 waits, cursor only advances on success, redaction -> `chat_delete`, room skipped without `bridges[me]` or without config, encrypted Matrix room refused; `attester/src/roomCrypto.test.js` case for the `bridges` candidate; attester `npm test` still green after the extraction. (after: core-7)
 - [ ] [test] test-4: `npm test`, `npm run build`, `graphify update .`; check the 3 moderation layers and AGENTS docs (`CHANGELOG.md`, `README.md` Ecosystem); write a manual integration checklist in `bridge-matrix/README.md`'s Testing section (local Synapse or conduwuit container + Radica room, both directions, kick -> bridge stops); close the spec. (after: all)
 
-## Open questions (defaults apply unless the maintainer says otherwise)
+## Open questions (2026-11-30: maintainer accepted all defaults)
 1. Who may add a bridge: creator and room moderators (default), or the creator only?
 2. Hide on a bridged message: hides the whole bridge (default v1); per-Matrix-sender hide in v2?
 3. Show the Matrix room name/alias in the badge: no, just "Bridged to Matrix" (default); an owner-typed label later.

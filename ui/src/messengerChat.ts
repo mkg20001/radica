@@ -2261,7 +2261,7 @@ export function createMessengerChat(deps: MessengerDeps) {
         if (m.sender === roomCreator) roleBadge = `<span class="rm-role-tag">${renderIcon("crown", { size: 10, className: "icon-xs" })} Founder</span>`;
         else if (roomMods.includes(m.sender)) roleBadge = `<span class="rm-role-tag">${renderIcon("shield", { size: 10, className: "icon-xs" })} Mod</span>`;
       }
-      const canOpenSender = !isMine && m.sender !== "system";
+      const canOpenSender = !isMine && m.sender !== "system" && !fromBridge;
       const senderHtml =
         isGroup && !isMine && !groupedPrev
           ? `<div class="rm-sender-label" ${canOpenSender ? `data-open-profile="${escapeHtml(m.sender)}"` : ""} style="color: ${senderColor(m.sender)};">
@@ -2751,7 +2751,7 @@ export function createMessengerChat(deps: MessengerDeps) {
 
           return `
             <div class="rm-member-row">
-              <img src="${safeUrl(mAvatar) || mFallback}" alt="${escapeHtml(mName)}" ${!isYou ? `data-open-profile="${escapeHtml(mPk)}"` : ""} onerror="this.onerror=null;this.src='${mFallback}'" />
+              <img src="${safeUrl(mAvatar) || mFallback}" alt="${escapeHtml(mName)}" ${!isYou && !isBridgeRow ? `data-open-profile="${escapeHtml(mPk)}"` : ""} onerror="this.onerror=null;this.src='${mFallback}'" />
               <div class="rm-member-meta">
                 <div class="rm-member-name">
                   <span>${escapeHtml(mName)}</span>
@@ -2763,7 +2763,7 @@ export function createMessengerChat(deps: MessengerDeps) {
                 <div class="rm-member-sub">${escapeHtml(peerHandleOrPersona(mPk))}</div>
               </div>
               <div class="rm-member-actions">
-                ${!isYou ? `<button type="button" class="rm-mini-act" data-dm-pk="${escapeHtml(mPk)}" title="Direct Message">${renderIcon("messageCircle", { size: 12 })}</button>` : ""}
+                ${!isYou && !isBridgeRow ? `<button type="button" class="rm-mini-act" data-dm-pk="${escapeHtml(mPk)}" title="Direct Message">${renderIcon("messageCircle", { size: 12 })}</button>` : ""}
                 <button type="button" class="rm-mini-act" data-copy-pk="${escapeHtml(mPk)}" title="Copy public key">${renderIcon("copy", { size: 12 })}</button>
                 ${
                   !isYou

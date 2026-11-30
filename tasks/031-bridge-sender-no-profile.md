@@ -53,7 +53,8 @@ Unchanged:
 
 ## Tasks
 - [core] none: UI-only bug, no logic/data change.
-- [ ] [ui] ui-1: `messengerChat.ts`: `canOpenSender = !isMine && m.sender !== "system" && !fromBridge`; member row img gets `data-open-profile` only when `!isYou && !isBridgeRow`. `messengerChat.css`: `cursor: pointer` only on `[data-open-profile]` for `.rm-sender-label` and `.rm-member-row img`.
+- [x] [ui] ui-1: `messengerChat.ts`: `canOpenSender = !isMine && m.sender !== "system" && !fromBridge`; member row img gets `data-open-profile` only when `!isYou && !isBridgeRow`. `messengerChat.css`: `cursor: pointer` only on `[data-open-profile]` for `.rm-sender-label` and `.rm-member-row img`.
+  - Also (orchestrator decision 2026-11-30): the bridge member row no longer shows the DM button (`data-dm-pk`): `!isYou && !isBridgeRow`. A DM to the bridge is read by nobody.
 - [ ] [test] test-1 (after: ui-1):
   - Check by grep that every `data-open-profile` in `messengerChat.ts` is gated (sender label, avatar, member row) or is in a DM-only view.
   - Manual check: in a bridged group, clicking a relay-line name or avatar and the "Matrix bridge" member avatar does nothing. Normal members still open their profile. Remove / Report / Hide bridge still work.

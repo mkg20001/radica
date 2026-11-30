@@ -1314,6 +1314,9 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+
+#chat-modal .rm-sender-label[data-open-profile] {
   cursor: pointer;
 }
 
@@ -2097,6 +2100,9 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
+}
+
+#chat-modal .rm-member-row img[data-open-profile] {
   cursor: pointer;
 }
 

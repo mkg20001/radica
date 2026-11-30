@@ -37,6 +37,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-027` | Fix duplicate Activity notifications for Private Room & Channel messages | 🟢 DONE | High | [`tasks/027-fix-duplicate-room-activity-notifications.md`](tasks/027-fix-duplicate-room-activity-notifications.md) |
 | `TASK-028` | Run the Matrix bridge in the CapRover container (opt-in) | 🟢 DONE | High | [`tasks/028-caprover-bridge-opt-in.md`](tasks/028-caprover-bridge-opt-in.md) |
 | `TASK-029` | Choose which services the CapRover container runs (`RADICA_SERVICES`) | 🟢 DONE | High | [`tasks/029-choose-container-services.md`](tasks/029-choose-container-services.md) |
+| `TASK-030` | Bridge setup visibility: rescan invites, clearer logs, tolerant BRIDGE_ROOMS, Group ID in Info | 🔵 TODO | High | [`tasks/030-bridge-invite-visibility.md`](tasks/030-bridge-invite-visibility.md) |
 
 ---
 

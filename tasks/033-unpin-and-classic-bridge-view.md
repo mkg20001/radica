@@ -87,8 +87,8 @@ No new user content. The relay name in the pinned bar is already masked (`relayO
 - No `#guide-modal` change, no README change.
 
 ## Tasks
-- [ ] [core] core-1 `shared/roomFold.js`: separate `pin` state in `foldRoom`; the descriptor never sets it, the clone drops `pinned_message_id`, `room_pin` by the creator or a moderator sets it, `""` clears it, and it is applied at the end. (after: TASK-032 merged)
-- [ ] [core] core-2 `ui/src/privateRooms.ts`: `mergeFoldedRoom` takes the pin from the fold; `mergeRemotePrivateRooms` keeps the existing pin and drops the incoming one (a new room too); `setRoomPinnedMessage` writes the pin directly, without the `private_room` broadcast; `getRoomPinnedMessageId` has no `freenet_pin_` fallback for `privroom_`. (after: core-1, TASK-032 merged)
+- [x] [core] core-1 `shared/roomFold.js`: separate `pin` state in `foldRoom`; the descriptor never sets it, the clone drops `pinned_message_id`, `room_pin` by the creator or a moderator sets it, `""` clears it, and it is applied at the end. (after: TASK-032 merged)
+- [x] [core] core-2 `ui/src/privateRooms.ts`: `mergeFoldedRoom` takes the pin from the fold; `mergeRemotePrivateRooms` keeps the existing pin and drops the incoming one (a new room too); `setRoomPinnedMessage` writes the pin directly, without the `private_room` broadcast; `getRoomPinnedMessageId` has no `freenet_pin_` fallback for `privroom_`. (after: core-1, TASK-032 merged)
 - [ ] [ui] ui-1 `ui/src/messengerChat.ts`: `bridgeDisplayName` for the join row names and the pinned-bar author; show the pinned-bar X only when `canPin`. (after: TASK-032 ui-1 merged; does not depend on core)
 - [ ] [ui] ui-2 `ui/src/updates.ts`: 2026-11-30 fix entry (unpin sticks for everyone; the bridge shows as "Matrix bridge" in join lines and the pinned bar). (after: ui-1)
 - [ ] [test] test-1 `ui/tests/roomPin.test.ts`:

@@ -41,6 +41,8 @@ export function foldRoom(entries, roomId, opts = {}) {
   let bridges = {};
   // room_info (sealed group description): kept apart from the descriptor, which never sets or clears it.
   let info = null;
+  // room_pin is the only source of the pin: descriptors carry the creator's local (possibly stale) copy.
+  let pin;
   const sealedOk = (v) => typeof v === "string" && v.startsWith("sym:") && v.length <= 4096;
   const syncBridges = () => {
     bridges = Object.fromEntries(Object.entries(bridges).filter(([k]) => k !== room.creator && room.members.includes(k)));
@@ -54,6 +56,7 @@ export function foldRoom(entries, roomId, opts = {}) {
       room = structuredClone(b.room);
       room.creator = a;
       delete room.description;
+      delete room.pinned_message_id;
       if (typeof room.creator_enc_pub === "string") room.creator_enc_pub = norm(room.creator_enc_pub);
       if (typeof room.keys_enc_pub === "string") room.keys_enc_pub = norm(room.keys_enc_pub);
       if (typeof room.gardener_enc_pub === "string") room.gardener_enc_pub = norm(room.gardener_enc_pub);
@@ -163,13 +166,15 @@ export function foldRoom(entries, roomId, opts = {}) {
       }
     } else if (b.type === "room_pin" && b.roomId === roomId && room) {
       if (a === room.creator || (room.moderators ?? []).includes(a)) {
-        room.pinned_message_id = typeof b.messageId === "string" && b.messageId.trim() ? b.messageId.trim() : undefined;
+        pin = typeof b.messageId === "string" && b.messageId.trim() ? b.messageId.trim() : undefined;
       }
     }
   }
   if (room) {
     if (info) room.description = info;
     else delete room.description;
+    if (pin) room.pinned_message_id = pin;
+    else delete room.pinned_message_id;
   }
   return room;
 }

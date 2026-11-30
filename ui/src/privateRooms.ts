@@ -153,7 +153,7 @@ export class PrivateRoomManager {
       ...existing,
       ...room,
       avatar_url: room.avatar_url !== undefined ? room.avatar_url || undefined : existing?.avatar_url,
-      pinned_message_id: room.pinned_message_id !== undefined ? room.pinned_message_id || undefined : existing?.pinned_message_id,
+      pinned_message_id: room.pinned_message_id, // foldRoom is authoritative (room_pin only)
       gardener_enc_pub: room.gardener_enc_pub,
       bridges: room.bridges, // foldRoom is authoritative: a bridge it dropped must not survive from `existing`
       description: room.description, // foldRoom is authoritative (room_info / room_kick)
@@ -181,7 +181,7 @@ export class PrivateRoomManager {
           ...existing,
           ...room,
           avatar_url: room.avatar_url !== undefined ? room.avatar_url || undefined : existing.avatar_url,
-          pinned_message_id: room.pinned_message_id !== undefined ? room.pinned_message_id || undefined : existing.pinned_message_id,
+          pinned_message_id: existing.pinned_message_id, // broadcasts/invites carry stale pins; only room_pin sets it
           members: mergedMembers,
           encrypted_keys: mergedKeys,
           bridges: existing.bridges, // only foldRoom (mergeFoldedRoom) or our own add/kick set bridges
@@ -189,7 +189,7 @@ export class PrivateRoomManager {
         };
         changed = true;
       } else {
-        const { bridges: _untrusted, description: _untrustedDesc, ...rest } = room;
+        const { bridges: _untrusted, description: _untrustedDesc, pinned_message_id: _untrustedPin, ...rest } = room;
         list.push(rest);
         changed = true;
       }
@@ -338,9 +338,8 @@ export class PrivateRoomManager {
         if (!isOwnerOrMod) {
           throw new Error("Only the room creator or administrators can pin messages");
         }
-        room.pinned_message_id = cleanId;
-        this.mergeRemotePrivateRooms([room]);
-        this.deps.broadcast({ type: "private_room", room });
+        this.writeRooms(this.readRooms().map((r) => (r.id === roomId ? { ...r, pinned_message_id: cleanId } : r)));
+        this.saveRoomsToNode();
         await this.deps
           .logAppend(`room/${roomId}`, {
             type: "room_pin",
@@ -365,7 +364,7 @@ export class PrivateRoomManager {
   public getRoomPinnedMessageId(roomId: string): string | null {
     if (roomId.startsWith("privroom_")) {
       const room = this.readRooms().find((r) => r.id === roomId);
-      if (room?.pinned_message_id) return room.pinned_message_id;
+      return room?.pinned_message_id || null;
     }
     return this.deps.storage.getItem(`freenet_pin_${roomId}`) || null;
   }

@@ -67,7 +67,7 @@ import { createChatVoiceController } from "./chatVoiceController.ts";
 import { analyzeImageFile } from "./moderation.ts";
 import { freenet } from "./freenet.ts";
 import { hasLanMesh } from "./lanMesh.ts";
-import { contactCardQrSvg, contactCardText, parseContactCard, readQrFromImage } from "./contactCard.ts";
+import { canLiveQrScan, contactCardQrSvg, contactCardText, parseContactCard, readQrFromImage, startLiveQrScan } from "./contactCard.ts";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
 import { formatTtlLabel } from "./secretChat.ts";
 import { drLevel } from "./secretRatchet.ts";
@@ -109,7 +109,7 @@ export interface MessengerDeps {
 
   onSelectPeer: (pubkey: string, isSecret?: boolean) => Promise<void>;
   onSelectPrivateRoom: (room: PrivateRoom) => Promise<void>;
-  onSendMessage: (rawText: string, sourceBox?: HTMLElement) => Promise<boolean>;
+  onSendMessage: (rawText: string, sourceBox?: HTMLElement, onAccepted?: () => void) => Promise<boolean>;
   onEditMessage?: (roomId: string, msgId: string, newText: string) => Promise<void>;
   onPinMessage?: (roomId: string, msgId: string | null) => Promise<void>;
   conversation: ConversationState;
@@ -591,12 +591,11 @@ export function createMessengerChat(deps: MessengerDeps) {
               <button type="button" class="rm-attach-item" data-attach="poll">${renderIcon("barChart2", { className: "icon-sm" })}<span>Create FreePolls Poll</span></button>
               <button type="button" class="rm-attach-item" data-attach="room-link" id="rm-attach-room-link">${renderIcon("link", { className: "icon-sm" })}<span>Insert Room Invite Link</span></button>
               <button type="button" class="rm-attach-item" data-attach="my-key">${renderIcon("key", { className: "icon-sm" })}<span>Insert My Public Key</span></button>
-              <label class="rm-attach-item rm-attach-translate" id="rm-attach-translate">${renderIcon("globe", { className: "icon-sm" })}<span>Translate what I wrote</span>${draftTranslateHtml("rm-composer-input")}</label>
-            </div>
-
-            <div class="rm-translate-chip" id="rm-translate-chip" role="status" hidden>
-              ${renderIcon("globe", { size: 12, className: "icon-xs" })}<span id="rm-translate-chip-text"></span>
-              <button type="button" class="rm-translate-chip-undo" id="rm-translate-chip-undo" aria-label="Undo translation">Undo</button>
+              <label class="rm-attach-item rm-attach-translate" id="rm-attach-translate">
+                ${renderIcon("globe", { className: "icon-sm" })}
+                <span>Translate what I wrote</span>
+                ${draftTranslateHtml("rm-composer-input")}
+              </label>
             </div>
 
             <div class="rm-typing-bar" id="rm-typing-bar" style="display: none;">
@@ -630,6 +629,11 @@ export function createMessengerChat(deps: MessengerDeps) {
               </div>
             </div>
 
+            <div class="rm-translate-chip" id="rm-translate-chip" hidden>
+              <span id="rm-translate-chip-text"></span>
+              <button type="button" class="rm-translate-undo" id="rm-translate-undo">Undo</button>
+            </div>
+
             <form class="rm-composer-row" id="rm-composer-form">
               <button type="button" class="rm-plus-btn" id="rm-btn-attach" title="Attachments & Freenet actions">
                 <svg viewBox="0 0 24 24" class="svg-icon icon-md"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -641,6 +645,7 @@ export function createMessengerChat(deps: MessengerDeps) {
                   rows="1"
                   autocomplete="off"
                   enterkeyhint="enter"
+                  aria-label="Message"
                   placeholder="Write a message…"
                 ></textarea>
               </div>
@@ -713,6 +718,17 @@ export function createMessengerChat(deps: MessengerDeps) {
         </div>
         <p style="margin: 0; font-size: 0.74rem; line-height: 1.35; color: var(--rm-text-muted);">Contact card and QR let someone write to you even offline: they paste the card in search or scan the QR. Public keys and name only.</p>
         <div id="rm-my-qr" class="rm-my-qr" hidden></div>
+        <div id="rm-qr-scanner" class="rm-qr-scanner" hidden>
+          <div class="rm-qr-video-wrap">
+            <video id="rm-qr-video" class="rm-qr-video" playsinline muted autoplay></video>
+            <div class="rm-qr-frame" aria-hidden="true"></div>
+          </div>
+          <p class="rm-qr-hint" id="rm-qr-hint">Point your camera at a Radica contact QR code</p>
+          <div class="rm-qr-actions">
+            <button type="button" class="rm-link-btn" id="rm-qr-use-photo">Use photo instead</button>
+            <button type="button" class="rm-link-btn" id="rm-qr-stop">Close camera</button>
+          </div>
+        </div>
         <div id="rm-nearby" class="rm-nearby" hidden>
           <label style="font-size: 0.75rem; font-weight: 700; color: var(--rm-text-muted); text-transform: uppercase;">Nearby (same Wi-Fi or hotspot)</label>
           <label class="rm-nearby-toggle"><input type="checkbox" id="rm-nearby-visible" /> Let people on this Wi-Fi find me</label>
@@ -892,11 +908,14 @@ export function createMessengerChat(deps: MessengerDeps) {
   const fileDocEl = rootEl.querySelector("#rm-file-doc") as HTMLInputElement;
   const attachMenuEl = rootEl.querySelector("#rm-attach-menu") as HTMLElement;
   const attachBtnEl = rootEl.querySelector("#rm-btn-attach") as HTMLButtonElement;
+  const attachTranslateEl = rootEl.querySelector("#rm-attach-translate") as HTMLElement | null;
+  const attachTranslateSel = attachTranslateEl?.querySelector<HTMLSelectElement>("select.draft-translate") ?? null;
+  const translateChipEl = rootEl.querySelector("#rm-translate-chip") as HTMLElement | null;
+  const translateChipTextEl = rootEl.querySelector("#rm-translate-chip-text") as HTMLElement | null;
+  const translateUndoBtn = rootEl.querySelector("#rm-translate-undo") as HTMLButtonElement | null;
   const composerOuterEl = rootEl.querySelector("#rm-composer-outer") as HTMLElement;
   const composerFormEl = rootEl.querySelector("#rm-composer-form") as HTMLFormElement;
   const composerInputEl = rootEl.querySelector("#rm-composer-input") as HTMLTextAreaElement;
-  const translateChipEl = rootEl.querySelector("#rm-translate-chip") as HTMLElement;
-  const translateChipTextEl = rootEl.querySelector("#rm-translate-chip-text") as HTMLElement;
   const sendBtnEl = rootEl.querySelector("#rm-btn-send") as HTMLButtonElement;
   const vnoteBtnEl = rootEl.querySelector("#rm-btn-vnote") as HTMLButtonElement;
   const pttBtnEl = rootEl.querySelector("#rm-btn-ptt") as HTMLButtonElement;
@@ -1003,10 +1022,6 @@ export function createMessengerChat(deps: MessengerDeps) {
     sendBtnEl.hidden = showQuickMedia;
     pttBtnEl.hidden = !showQuickMedia || !canVoice;
     vnoteBtnEl.hidden = !showQuickMedia || !canVnote;
-    // called on every input, send, clear and switch: the chip shows only while Undo can still reverse the translation
-    const to = draftTranslatedTo(composerInputEl);
-    translateChipEl.hidden = !to;
-    if (to) translateChipTextEl.textContent = `Translated to ${LANGS[to] ?? to} ·`;
   }
 
   function resetVnoteUi() {
@@ -1095,11 +1110,23 @@ export function createMessengerChat(deps: MessengerDeps) {
   // an optional call on null fails silently, which left their X, Cancel and Open DM buttons dead)
   const inModals = (sel: string) => rootEl.querySelector(sel) ?? safetyModalEl?.querySelector(sel) ?? newChatModalEl?.querySelector(sel) ?? pollModalEl?.querySelector(sel);
 
+  function syncTranslateChip() {
+    if (!translateChipEl || !translateChipTextEl) return;
+    const to = draftTranslatedTo(composerInputEl);
+    if (to) {
+      translateChipTextEl.textContent = `Translated to ${LANGS[to] ?? to} ·`;
+      translateChipEl.hidden = false;
+    } else {
+      translateChipEl.hidden = true;
+    }
+  }
+
   function fitInput() {
     if (!composerInputEl.value) {
       composerInputEl.style.height = "";
       composerInputEl.style.overflowY = "hidden";
       syncComposerButtons();
+      syncTranslateChip();
       return;
     }
     composerInputEl.style.height = "auto";
@@ -1107,6 +1134,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     composerInputEl.style.height = `${Math.min(132, sh)}px`;
     composerInputEl.style.overflowY = sh > 132 ? "auto" : "hidden";
     syncComposerButtons();
+    syncTranslateChip();
   }
 
   // @mention popup: typing "@" opens a list of the current conversation's members, which narrows as more is typed.
@@ -1729,7 +1757,7 @@ export function createMessengerChat(deps: MessengerDeps) {
         headerTrustBadgeEl.style.color = "var(--rm-danger)";
         headerTrustBadgeEl.innerHTML = `${renderIcon("ban", { size: 11 })} <span>Blocked</span>`;
         headerSubtitleEl.textContent = "Blocked contact · Feed & direct messages disabled";
-        composerInputEl.placeholder = "Blocked";
+        composerInputEl.placeholder = "Contact is blocked";
         composerInputEl.disabled = true;
         sendBtnEl.disabled = true;
         attachBtnEl.disabled = true;
@@ -1746,7 +1774,7 @@ export function createMessengerChat(deps: MessengerDeps) {
           headerTrustBadgeEl.className = "rm-trust-pill secret";
           headerTrustBadgeEl.innerHTML = `${renderIcon("lock", { size: 11 })} <span>Secret Chat · Device Only</span>`;
           setSecretSubtitle(st.peer, ttlLabel);
-          composerInputEl.placeholder = "Secret message";
+          composerInputEl.placeholder = "Secret message…";
           if (ttlBtn) {
             ttlBtn.style.display = "inline-flex";
             ttlBtn.innerHTML = `${renderIcon("clock", { size: 12 })} <span>${escapeHtml(ttlLabel)}</span>`;
@@ -1758,7 +1786,7 @@ export function createMessengerChat(deps: MessengerDeps) {
           headerTrustBadgeEl.innerHTML = isVerified ? `${renderIcon("shield", { size: 11 })} <span>E2EE · Verified</span>` : `${renderIcon("lock", { size: 11 })} <span>E2EE Private</span>`;
           headerSubtitleEl.textContent = `${st.online ? "Node online" : "Local"} · ${peerHandleOrPersona(pk)} · X25519 + AES-256-GCM`;
           headerSubtitleEl.title = "End-to-end encrypted with X25519 + AES-256-GCM on both identity keys: no forward secrecy (a stolen key opens past messages). Use a Secret Chat for the Double Ratchet.";
-          composerInputEl.placeholder = "Message";
+          composerInputEl.placeholder = "Message…";
           if (ttlBtn) ttlBtn.style.display = "none";
         }
         composerInputEl.disabled = false;
@@ -1817,7 +1845,7 @@ export function createMessengerChat(deps: MessengerDeps) {
 
       if (r.river || (isChannel && !isOwnerOrMod)) {
         composerOuterEl.style.display = "none";
-        composerInputEl.placeholder = r.river ? "Read-only archive" : "Read-only channel";
+        composerInputEl.placeholder = r.river ? "This River room is a read-only archive…" : "This broadcast channel is read-only for subscribers…";
         composerInputEl.disabled = true;
         sendBtnEl.disabled = true;
         attachBtnEl.disabled = true;
@@ -1825,7 +1853,7 @@ export function createMessengerChat(deps: MessengerDeps) {
         replyBannerEl.classList.remove("open");
       } else {
         composerOuterEl.style.display = "";
-        composerInputEl.placeholder = isChannel ? "Message subscribers" : "Message";
+        composerInputEl.placeholder = isChannel ? "Broadcast…" : "Message…";
         composerInputEl.disabled = false;
         sendBtnEl.disabled = false;
         attachBtnEl.disabled = false;
@@ -1838,7 +1866,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       headerTitleEl.textContent = "Messages on Freenet";
       headerTrustBadgeEl.style.display = "none";
       headerSubtitleEl.textContent = "Select a contact, E2EE group, or channel";
-      composerInputEl.placeholder = "Pick a chat";
+      composerInputEl.placeholder = "Select a conversation first…";
       composerInputEl.disabled = true;
       sendBtnEl.disabled = true;
       inviteTopBtn.style.display = "none";
@@ -1857,6 +1885,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       ? "Record circular video message (up to 60s)"
       : "Record camera video message (up to 60s)";
     syncComposerButtons();
+    syncTranslateChip();
     voiceCtrl.syncWalkieUi();
   }
 
@@ -3193,7 +3222,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     row.querySelector(".rm-unread-pill")?.remove();
 
     composerInputEl.disabled = false;
-    composerInputEl.placeholder = "Message";
+    composerInputEl.placeholder = "Type a message…";
     composerInputEl.blur(); // no focus on open: on phones it would pop the keyboard over the last messages
 
     // Load & render the selected conversation before switching panes on mobile so the previous chat never flashes.
@@ -3887,6 +3916,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     if (editBannerEl) editBannerEl.style.display = "none";
     showEditMedia([]);
     syncComposerButtons();
+    syncTranslateChip();
   };
 
   editBannerCancelBtn?.addEventListener("click", () => {
@@ -3898,14 +3928,13 @@ export function createMessengerChat(deps: MessengerDeps) {
   // Composer input & submit
   composerInputEl.addEventListener("input", fitInput);
   composerInputEl.addEventListener("keydown", (e) => {
-    // phones: Enter is a new line, the send button sends (read per key: a docked keyboard changes the primary pointer)
-    if (!enterSends(e, matchMedia("(pointer: coarse)").matches)) return;
+    if (!enterSends(e, window.matchMedia("(pointer: coarse)").matches)) return;
     e.preventDefault();
     composerFormEl.requestSubmit();
   });
 
-  rootEl.querySelector("#rm-translate-chip-undo")?.addEventListener("click", () => {
-    undoDraftTranslate(composerInputEl); // fires input: fitInput hides the chip
+  translateUndoBtn?.addEventListener("click", () => {
+    undoDraftTranslate(composerInputEl);
     composerInputEl.focus();
   });
 
@@ -3964,13 +3993,17 @@ export function createMessengerChat(deps: MessengerDeps) {
       return;
     }
 
-    const sent = await deps.onSendMessage(finalPayload, composerInputEl);
-    if (sent) {
+    let cleared = false;
+    const clearComposer = () => {
+      if (cleared) return;
+      cleared = true;
       composerInputEl.value = "";
       closeMentionPopup();
       fitInput();
       setStagedMedia(null);
-    }
+    };
+    const sent = await deps.onSendMessage(finalPayload, composerInputEl, clearComposer);
+    if (sent) clearComposer();
   };
 
   composerFormEl.addEventListener("submit", (e) => {
@@ -4289,16 +4322,20 @@ export function createMessengerChat(deps: MessengerDeps) {
     if (voiceBtn) voiceBtn.style.display = canRecordVoice() ? "flex" : "none";
     const vnoteBtn = attachMenuEl.querySelector<HTMLElement>('[data-attach="vnote"]');
     if (vnoteBtn) vnoteBtn.style.display = canCaptureVideoNote() ? "flex" : "none";
-    const translateRow = attachMenuEl.querySelector<HTMLElement>("#rm-attach-translate");
-    const emptyDraft = !composerInputEl.value.trim();
-    translateRow?.classList.toggle("disabled", emptyDraft);
-    translateRow?.querySelector("select")?.toggleAttribute("disabled", emptyDraft);
+    if (attachTranslateEl) {
+      const hasText = composerInputEl.value.trim().length > 0;
+      attachTranslateEl.classList.toggle("disabled", !hasText);
+      attachTranslateEl.setAttribute("aria-disabled", String(!hasText));
+      if (attachTranslateSel) attachTranslateSel.disabled = !hasText;
+    }
     attachMenuEl.classList.toggle("open");
   });
 
+  attachTranslateSel?.addEventListener("change", () => {
+    attachMenuEl.classList.remove("open");
+  });
+
   document.addEventListener("click", () => attachMenuEl.classList.remove("open"));
-  // the 🌐 select's own document listener (composeTranslate.ts) translates; the menu just closes
-  attachMenuEl.addEventListener("change", () => attachMenuEl.classList.remove("open"));
 
   attachMenuEl.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -4501,8 +4538,42 @@ export function createMessengerChat(deps: MessengerDeps) {
       deps.showToast("Could not copy to the clipboard.", "warning");
     }
   });
+  let activeQrScanner: { stop: () => void } | null = null;
+  const qrScannerEl = inModals("#rm-qr-scanner") as HTMLElement | null;
+  const qrVideoEl = inModals("#rm-qr-video") as HTMLVideoElement | null;
+  const myQrBoxEl = inModals("#rm-my-qr") as HTMLElement | null;
+  const stopQrScanner = () => {
+    const cur = activeQrScanner;
+    activeQrScanner = null;
+    try {
+      cur?.stop();
+    } catch {}
+    if (qrScannerEl) qrScannerEl.hidden = true;
+  };
+  new MutationObserver(() => {
+    if (!newChatModalEl.classList.contains("open")) stopQrScanner();
+  }).observe(newChatModalEl, { attributes: true, attributeFilter: ["class"] });
+
+  const applyScannedQrText = (text: string | null, source: "camera" | "photo") => {
+    const card = text ? parseContactCard(text) : null;
+    if (!card) {
+      deps.showToast(
+        source === "camera"
+          ? "That QR code is not a Radica contact card."
+          : "No Radica contact QR found in that photo. Try again closer, with the whole code in view.",
+        "warning",
+      );
+      return;
+    }
+    setNewChatSearch(true);
+    newChatInputEl.value = contactCardText(card);
+    renderContactPickerList();
+    deps.showToast(`Contact ${card.name || "card"} read: choose Open DM or Secret.`, "info");
+  };
+
   inModals("#rm-modal-show-qr")?.addEventListener("click", async () => {
-    const box = inModals("#rm-my-qr") as HTMLElement | null;
+    stopQrScanner();
+    const box = myQrBoxEl;
     const identity = deps.getIdentity();
     if (!box || !identity) return;
     if (!box.hidden) {
@@ -4514,21 +4585,43 @@ export function createMessengerChat(deps: MessengerDeps) {
     box.hidden = false;
   });
   const scanInput = inModals("#rm-scan-qr-input") as HTMLInputElement | null;
-  inModals("#rm-modal-scan-qr")?.addEventListener("click", () => scanInput?.click());
+  inModals("#rm-qr-stop")?.addEventListener("click", () => stopQrScanner());
+  inModals("#rm-qr-use-photo")?.addEventListener("click", () => {
+    stopQrScanner();
+    scanInput?.click();
+  });
+  inModals("#rm-modal-scan-qr")?.addEventListener("click", async () => {
+    if (activeQrScanner) {
+      stopQrScanner();
+      return;
+    }
+    if (!canLiveQrScan() || !qrScannerEl || !qrVideoEl) {
+      scanInput?.click();
+      return;
+    }
+    if (myQrBoxEl) myQrBoxEl.hidden = true;
+    qrScannerEl.hidden = false;
+    try {
+      activeQrScanner = await startLiveQrScan(qrVideoEl, {
+        onCode: (text) => {
+          stopQrScanner();
+          applyScannedQrText(text, "camera");
+        },
+      });
+      // Guard against closing the modal while awaiting getUserMedia permission
+      if (!newChatModalEl.classList.contains("open")) stopQrScanner();
+    } catch {
+      stopQrScanner();
+      deps.showToast("Camera unavailable — choose a QR photo instead.", "info");
+      scanInput?.click();
+    }
+  });
   scanInput?.addEventListener("change", async () => {
     const file = scanInput.files?.[0];
     scanInput.value = "";
     if (!file) return;
     const text = await readQrFromImage(file).catch(() => null);
-    const card = text ? parseContactCard(text) : null;
-    if (!card) {
-      deps.showToast("No Radica contact QR found in that photo. Try again closer, with the whole code in view.", "warning");
-      return;
-    }
-    setNewChatSearch(true);
-    newChatInputEl.value = contactCardText(card);
-    renderContactPickerList();
-    deps.showToast(`Contact ${card.name || "card"} read: choose Open DM or Secret.`, "info");
+    applyScannedQrText(text, "photo");
   });
   inModals("#rm-nearby-visible")?.addEventListener("change", (e) => {
     freenet.setNearbyVisible((e.target as HTMLInputElement).checked);

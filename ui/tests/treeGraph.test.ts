@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildTreeGraph,
   computeNetworkTreeStage,
+  layoutCanopyBoughs,
   renderTreeInspectorHtml,
   renderTreeSvg,
   type TreePeerInput,
@@ -388,4 +389,140 @@ test("treeGraph: posts on a crowded bough keep a minimum distance and their leav
     const bx = u * u * p.startX + 2 * u * t * p.ctrlX + t * t * p.x;
     assert.ok(Math.abs(p.leaves[0].branchX - bx) < 0.5, `leaf of ${p.id} left its branch`);
   }
+});
+
+function makeCommunity(index: number): Community {
+  return {
+    id: `c_${index}`,
+    name: `Community ${index}`,
+    slug: `comm${index}`,
+    description: "Test community",
+    created_at: NOW - 200 * HOUR,
+    creator: ALICE,
+    moderators: [ALICE],
+    members: [ME, ALICE, BOB],
+    deleted_post_ids: [],
+    sig: "sig",
+  };
+}
+
+test("treeGraph: layoutCanopyBoughs centers busiest rank, balances left/right, and gives busy boughs wider clearance", () => {
+  assert.deepEqual(layoutCanopyBoughs([]), []);
+
+  const one = layoutCanopyBoughs([10]);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].rank, 0);
+  assert.ok(Math.abs(one[0].angle + Math.PI / 2) < 1e-9);
+
+  const two = layoutCanopyBoughs([12, 4]);
+  assert.equal(two.length, 2);
+  assert.ok(two[0].angle < two[1].angle, "angles strictly increase left-to-right");
+  assert.ok(
+    Math.abs(two[0].angle + Math.PI / 2) < Math.abs(two[1].angle + Math.PI / 2),
+    "rank 0 sits closer to vertical crown than rank 1"
+  );
+
+  for (const counts of [
+    [10, 5, 2],
+    [15, 8, 6, 3],
+    [20, 12, 9, 6, 4, 2, 1],
+    [20, 8, 6, 4, 3, 2, 1, 1],
+  ]) {
+    const slots = layoutCanopyBoughs(counts);
+    assert.equal(slots.length, counts.length);
+    for (let i = 1; i < slots.length; i++) {
+      assert.ok(slots[i - 1].angle < slots[i].angle, `angles strictly increasing for n=${counts.length}`);
+    }
+    const center = slots.find((s) => s.rank === 0)!;
+    assert.ok(Math.abs(center.angle + Math.PI / 2) < 1e-9, `rank 0 centered at -90° for n=${counts.length}`);
+  }
+
+  const weighted = layoutCanopyBoughs([20, 8, 6, 4, 3, 2, 1, 1]);
+  const centerIdx = weighted.findIndex((s) => s.rank === 0);
+  const leftGapToCenter = weighted[centerIdx].angle - weighted[centerIdx - 1].angle;
+  const outerLeftGap = weighted[1].angle - weighted[0].angle;
+  const rightGapToCenter = weighted[centerIdx + 1].angle - weighted[centerIdx].angle;
+  const outerRightGap = weighted[weighted.length - 1].angle - weighted[weighted.length - 2].angle;
+  assert.ok(leftGapToCenter > outerLeftGap, "left gap around busiest bough exceeds outer left gap");
+  assert.ok(rightGapToCenter > outerRightGap, "right gap around busiest bough exceeds outer right gap");
+});
+
+test("treeGraph: buildTreeGraph centers Thoughts with balanced left/right boughs, bounded height, and weighted bough strokes", () => {
+  const counts = [8, 6, 4, 3, 2, 1, 1];
+  const comms = counts.map((_, i) => makeCommunity(i));
+  const posts: Post[] = [];
+  let seq = 0;
+  for (let t = 0; t < 20; t++) {
+    posts.push(makePost({ id: `th_${t}`, author: ALICE, timestamp: NOW - seq++ * 1000 }));
+  }
+  counts.forEach((n, ci) => {
+    for (let k = 0; k < n; k++) {
+      posts.push(makePost({ id: `cm_${ci}_${k}`, author: BOB, community_id: comms[ci].id, timestamp: NOW - seq++ * 1000 }));
+    }
+  });
+
+  const model = buildTreeGraph({ posts, communities: comms, peers: PEERS, myPubkey: ME, myName: "You", now: NOW });
+  assert.equal(model.boughs.length, 8);
+
+  const thoughts = model.boughs.find((b) => b.id === "bough:thought");
+  assert.ok(thoughts, "Thoughts bough present");
+  assert.ok(Math.abs(thoughts.x) < 0.5, `Thoughts centered near x=0 (got x=${thoughts.x})`);
+  assert.ok(Math.abs(thoughts.angle + Math.PI / 2) < 1e-6, "Thoughts angled straight up at -90°");
+
+  const leftCount = model.boughs.filter((b) => b.x < -0.5).length;
+  const rightCount = model.boughs.filter((b) => b.x > 0.5).length;
+  assert.ok(leftCount >= 3, `at least 3 boughs on left side (got ${leftCount})`);
+  assert.ok(rightCount >= 3, `at least 3 boughs on right side (got ${rightCount})`);
+
+  for (const b of model.boughs) {
+    assert.ok(b.y >= -340, `bough ${b.label} y=${b.y} stays within canopy top bounds`);
+  }
+
+  const svg = renderTreeSvg(model, { mode: "full" });
+  const widths = [...svg.matchAll(/<path class="tree-bough[^"]*" stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+  assert.equal(widths.length, model.boughs.length);
+  const thoughtsIdx = model.boughs.findIndex((b) => b.id === "bough:thought");
+  const smallIdx = model.boughs.findIndex((b) => b.postCount === 1);
+  assert.ok(widths[thoughtsIdx] > widths[smallIdx], "busiest bough stroke-width is stouter than 1-post bough");
+});
+
+test("treeGraph: 8 equal-weight boughs keep 84x20 label pills separated without overlap", () => {
+  const comms = Array.from({ length: 8 }, (_, i) => makeCommunity(i));
+  const posts: Post[] = [];
+  let seq = 0;
+  comms.forEach((c, ci) => {
+    for (let k = 0; k < 5; k++) {
+      posts.push(makePost({ id: `eq_${ci}_${k}`, author: ALICE, community_id: c.id, timestamp: NOW - seq++ * 1000 }));
+    }
+  });
+
+  const model = buildTreeGraph({ posts, communities: comms, peers: PEERS, myPubkey: ME, myName: "You", now: NOW });
+  assert.equal(model.boughs.length, 8);
+  for (let i = 0; i < model.boughs.length; i++) {
+    for (let j = i + 1; j < model.boughs.length; j++) {
+      const a = model.boughs[i];
+      const b = model.boughs[j];
+      const sep = Math.abs(a.x - b.x) >= 84 || Math.abs(a.y - b.y) >= 20;
+      assert.ok(sep, `bough pills ${a.label} (${a.x},${a.y}) and ${b.label} (${b.x},${b.y}) overlap`);
+    }
+  }
+});
+
+test("treeGraph: posts from overflow communities beyond MAX_BOUGHS fall back to the busiest center bough", () => {
+  const counts = [12, 3, 3, 3, 3, 3, 3, 3, 1, 1];
+  const comms = counts.map((_, i) => makeCommunity(i));
+  const posts: Post[] = [];
+  let seq = 0;
+  counts.forEach((n, ci) => {
+    for (let k = 0; k < n; k++) {
+      posts.push(makePost({ id: `ov_${ci}_${k}`, author: ALICE, community_id: comms[ci].id, timestamp: NOW - seq++ * 1000 }));
+    }
+  });
+
+  const model = buildTreeGraph({ posts, communities: comms, peers: PEERS, myPubkey: ME, myName: "You", now: NOW });
+  assert.equal(model.boughs.length, 8);
+  const dropped1 = model.posts.find((p) => p.id === "ov_8_0");
+  const dropped2 = model.posts.find((p) => p.id === "ov_9_0");
+  assert.equal(dropped1?.boughId, comms[0].id, "9th community post falls back to busiest bough");
+  assert.equal(dropped2?.boughId, comms[0].id, "10th community post falls back to busiest bough");
 });

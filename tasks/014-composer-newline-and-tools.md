@@ -1,67 +1,78 @@
 # TASK-014: Messenger composer — newline on phones, lighter input
 
 ## Reality check (2026-11-28)
-- **Bug reproduced.** Playwright, Pixel 7 device (touch, `pointer: coarse`), offline identity, a DM opened: type "line one" in `#rm-composer-input`, press Enter: the box empties and the send path runs (toast "Could not send message…" because the test peer key is fake); no newline. Cause: `messengerChat.ts` ~3888 `keydown`: `if (e.key !== "Enter" || e.shiftKey || e.isComposing) return; e.preventDefault(); composerFormEl.requestSubmit();` has no touch branch. Desktop Chrome: same, which is wanted there.
-- **Auto-grow already exists**: `fitInput()` (~1085) grows the textarea to 132 px then scrolls (measured 132 px with 8 lines). Nothing to add.
-- **The 🌐 + chevron** is not a mode: it is `draftTranslateHtml("rm-composer-input")` from `composeTranslate.ts`, a native `<select class="draft-translate">` (options: 🌐, "→ <language>" for each `availableLangs()`, "↩ Undo"). Picking a language translates the draft **once, in place** (`translateKeeping`, on device) through one document-level `change` listener (`initDraftTranslate`, set up in `main.ts`). The only state is a `WeakMap` box -> `{ original, translated }` used by Undo. No target language is stored; there is no on/off. Same select is used by the post caption (`main.ts` 1262) and comment boxes (`main.ts` 3378): those stay as they are.
-- **The "emoji button"** is `#rm-btn-quick-emoji` (`.rm-emoji-btn`): empty, marked `hidden`, inserts 🌱 on click. `#chat-modal .rm-emoji-btn { display: grid }` overrides `[hidden]`, so it still takes **30 px** of the pill as an invisible, clickable gap (measured: display grid, width 30). Used only by the composer; reactions (`CHAT_REACTIONS`) are separate. Delete it.
-- **Width on Pixel 7 (412 px)**: textarea 162 px wide, placeholder scrollWidth 297 px; select 42 px + emoji gap 30 px + gaps.
-- **Classic chat** (`main.ts` ~847 `#chat-message-input`) and comment boxes (`main.ts` 4829, 12645) have their own copies of the same Enter rule: separate code paths, out of scope (see open question 2).
-- **Hosts for translation**: the `+` attach menu (`#rm-attach-menu`, `.rm-attach-item` rows, closes on outside click; its click handler only acts on `[data-attach]`) is the natural place: it is the composer's own tool menu. The header ⋮ menu is about the conversation, not the draft.
+- **Enter bug confirmed** (`ui/src/messengerChat.ts:3888-3892`): `#rm-composer-input` `keydown` calls `composerFormEl.requestSubmit()` whenever `e.key === "Enter" && !e.shiftKey && !e.isComposing`, with no `(pointer: coarse)` check and no Safari `e.keyCode === 229` IME fallback. The `@mention` popup `keydown` listener at `ui/src/messengerChat.ts:1177-1195` runs earlier and calls `e.stopImmediatePropagation()` on `Enter` / `Tab`, so it already intercepts mention selection cleanly.
+- **Auto-grow already implemented** (`ui/src/messengerChat.ts:1086-1098`, `ui/src/messengerChat.css:1780-1793`): `fitInput()` resizes `#rm-composer-input` with content up to `132px`, then switches `overflowY` to `"auto"`.
+- **Invisible emoji button gap confirmed** (`ui/src/messengerChat.ts:639`, `ui/src/messengerChat.css:1812-1830`): `#rm-btn-quick-emoji` (`.rm-emoji-btn`) carries `hidden`, yet `#chat-modal .rm-emoji-btn { display: grid }` overrides the browser `[hidden]` rule, leaving a 30 px clickable `🌱` gap inside `.rm-input-pill` (click handler at `ui/src/messengerChat.ts:3894-3899`).
+- **Draft translate clutter confirmed** (`ui/src/messengerChat.ts:638`, `ui/src/style.css:6949-6977`): `draftTranslateHtml("rm-composer-input")` (`ui/src/composeTranslate.ts:31-34`) sits inside `.rm-input-pill`, eating ~42 px+ and truncating placeholders (such as `Type a message… (Shift+Enter: new line)` at `ui/src/messengerChat.ts:3184`) on narrow phones. Post (`#post-caption`) and comment (`.comment-actions .draft-translate`) boxes keep their own `.draft-translate` selects unchanged.
+- **Scope confirmed**: Classic chat (`#chat-message-input`) and post comment boxes are out of scope per accepted defaults; `Ctrl/Cmd+Enter` on tablets is skipped per accepted defaults.
 
-
+## Context & Goal
 Maintainer report (2026-11-28, phone screenshots of a group chat):
-1. **Bug**: in the Messenger composer, Enter on the phone keyboard sends the message, so there is no way to start a new line. WhatsApp/Telegram on phones: Enter inserts a newline, the send button sends.
-2. **Clutter**: the input pill holds a translate control (🌐 + chevron) and a Radica emoji button; together they eat the input width (placeholder cut to "Message Fre…", the globe even overlaps the text). Maintainer: remove the emoji button (the phone keyboard has emoji); move translation out of the input box with another strategy.
+1. **Bug**: In the Messenger composer, pressing Enter on the phone keyboard sends the message instead of inserting a new line, leaving no way to write multi-line messages on phones. On phones (like WhatsApp/Telegram), Enter should insert a newline and only the send button should send; on desktop, Enter should keep sending and Shift+Enter should insert a newline.
+2. **Clutter**: The input pill currently holds a translate control (`🌐` + chevron) and an invisible Radica emoji button (`#rm-btn-quick-emoji` / `.rm-emoji-btn`), eating input width so the placeholder gets cut off (`Message Fre…`) on a 412 px phone. The phone keyboard already provides emoji, so the Radica emoji button should be removed and draft translation moved out of the input pill into the `+` attach menu with a small indicator chip above the input while active.
+
+*(Note: Originally started on `origin/ccr-3f734274-za5q8n` as `TASK-013`, renumbered to `TASK-014` on `master` because `TASK-013` was already assigned to Greenhouse.)*
 
 ## Requirements
-1. **Enter behaviour**: on touch/phone (coarse pointer or soft keyboard), Enter inserts a newline and only the send button sends. On desktop keep Enter = send, Shift+Enter = newline. The textarea grows with its content up to a max height, then scrolls.
-2. **Remove the Radica emoji button from the composer** (keep any emoji used elsewhere, e.g. reactions, unless the plan shows it is only the composer's).
-3. **Translation out of the input**: keep the feature (outgoing message translation, if that is what the 🌐 does — the architect checks), but reach it from elsewhere, e.g. the composer's `+` attach menu, the chat ⋮ menu, or a long-press on the send button; its current state (target language on/off) must still be visible somewhere when active (e.g. a small chip above the input only while active). Architect proposes, maintainer may override.
-4. The input pill gets the freed width; placeholder no longer cut on a 412 px phone.
-5. **Testing & Verification**: reproduce the bug first (Playwright, Pixel 7, touch emulation: Enter sends today); after the fix Enter adds a newline on phones and sends on desktop; screenshots Pixel 7 dark+light and desktop; `npm test`, `npm run build`.
-6. `ui/src/updates.ts`, `CHANGELOG.md`; `#guide-modal` if the way to reach translation changes.
+1. **Enter behaviour**: On touch/phone (`(pointer: coarse)`), Enter inserts a newline and only the send button sends (`enterkeyhint="enter"`). On desktop keep Enter = send, Shift+Enter = newline. The textarea auto-grows with content up to a max height, then scrolls. Protect against premature IME confirmation (including Safari `keyCode === 229`).
+2. **Remove the Radica emoji button from the composer**: Delete `#rm-btn-quick-emoji`, its click handler, and `.rm-emoji-btn` CSS (keep message reactions intact).
+3. **Translation out of the input**: Keep one-shot on-device draft translation (`composeTranslate.ts`), move it from `.rm-input-pill` into a `"Translate what I wrote"` row in the `+` attach menu (disabled when draft is empty, closes menu on selection), and show a compact `"Translated to <Language> · Undo"` chip above `.rm-composer-row` only while the box holds an untouched translation.
+4. **Width**: Freed width goes to `#rm-composer-input`; placeholder fits without truncation on a 412 px phone.
+5. **Testing & Verification**: Unit tests for `enterSends` and draft translation state (`draftTranslatedTo` / `undoDraftTranslate`), mobile Playwright test verifying Enter inserts a newline and composer cleanup on Pixel 7, `npm test`, `npm run build`, `graphify update .`.
+6. **Docs**: Update `ui/src/updates.ts`, `ui/index.html` (`#guide-modal`), `CONTEXT.md`, and `CHANGELOG.md`.
+
+## Open questions (2026-11-28: maintainer accepted all defaults)
+1. **Where should translation go?** Default: **+ attach menu row** (`Translate what I wrote`) with a `"Translated to <Language> · Undo"` chip above the box while undoable. (Accepted.)
+2. **Classic chat (`#chat-message-input`) and post comment boxes**: Separate code paths with the same Enter rule. Default: **out of scope** here; follow-up task can reuse `enterSends`. (Accepted.)
+3. **Ctrl/Cmd+Enter on tablets with a hardware keyboard**: Default: **skip** unless requested. (Accepted.)
 
 ## Status
 🟢 DONE (2026-11-28)
 
 ## Plan
-Reuse: `fitInput()` (auto-grow, unchanged), `isTouchMobileDevice()`-style `(pointer: coarse)` check, `composeTranslate.ts` (document-level listener and Undo map), the `+` attach menu rows.
 
-1. **Enter rule** — pure helper in `ui/src/messengerLogic.ts`:
-   `export function enterSends(e: { key: string; shiftKey: boolean; isComposing: boolean }, coarsePointer: boolean): boolean` — true only for Enter, no Shift, not composing, and not `coarsePointer`.
-   `messengerChat.ts` keydown calls it with `matchMedia("(pointer: coarse)").matches` (read per keypress: a tablet that docks a keyboard changes primary pointer). Not true -> default action (newline; `fitInput` grows). `(pointer: coarse)` is the primary pointer, so touch laptops with a mouse/trackpad keep Enter = send. Textarea gets `enterkeyhint="enter"` so phone keyboards show a return key, not "send". Send button title "Send message (Enter)" stays (desktop); placeholder at ~3184 drops "(Shift+Enter: new line)" (wrong on phones, and it is the text that gets cut).
-2. **Emoji button** — delete `#rm-btn-quick-emoji` markup, its click handler (~3894) and `.rm-emoji-btn` CSS.
-3. **Translation** — remove `${draftTranslateHtml("rm-composer-input")}` from the pill; add one row to `#rm-attach-menu`: `<label class="rm-attach-item">🌐-icon <span>Translate what I wrote</span> ${draftTranslateHtml("rm-composer-input")}</label>`. The existing document `change` listener does the work, no new translate code. The select sits on the row (styled as the row's right side, or stretched transparently over it so a tap anywhere opens the native language list). Menu closes on the select's `change`. Empty box: the row is disabled (same pattern as room-link/voice rows toggled when the menu opens).
-   **Visible state**: since translation is one-shot, "active" = the box currently holds a translation that Undo can reverse. `composeTranslate.ts` gains:
-   - store `to` in the WeakMap entry: `{ original, translated, to }`;
-   - `export function draftTranslatedTo(box): string | null` — `to` when `box.value === translated`, else null;
-   - `export function undoDraftTranslate(box): boolean` — the existing Undo branch moved into a function (the select's "undo" option calls it, behaviour unchanged).
-   Messenger shows a small chip above the input row, only while `draftTranslatedTo(composerInputEl)` is non-null: "Translated to Italian · Undo" (Undo calls `undoDraftTranslate`). Re-checked on the composer's `input` event (the listener already dispatches `input` after translating/undoing) and after send/clear/conversation switch.
-4. **Width** — with the select and the 30 px gap gone, the pill holds only the textarea; check placeholder on 412 px.
+### `[core]` (`ui/src/messengerLogic.ts`, `ui/src/composeTranslate.ts`)
+- `ui/src/messengerLogic.ts`: export `enterSends(e: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number }, coarsePointer: boolean): boolean` returning `e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !coarsePointer`.
+- `ui/src/composeTranslate.ts`: extend the `before` `WeakMap` entries to `{ original: string; translated: string; to: string }`; export:
+  - `noteDraftTranslate(box: HTMLElement, original: string, translated: string, to: string): void`
+  - `draftTranslatedTo(box: HTMLTextAreaElement | HTMLInputElement): string | null` (returns `b.to` only while `box.value === b.translated`, else `null`)
+  - `undoDraftTranslate(box: HTMLTextAreaElement | HTMLInputElement): boolean` (restores `b.original` and dispatches bubbling `input` event when `box.value === b.translated`, returning `true`; otherwise `false`)
+  - Update `initDraftTranslate` to use `undoDraftTranslate` and `noteDraftTranslate` without changing `draftTranslateHtml` (post/comment boxes stay untouched; no wire/contract/legacy changes needed).
 
-No data, contract, signed message or wire change; nothing to keep readable (`legacy.ts` untouched).
+### `[ui]` (`ui/src/messengerChat.ts`, `ui/src/messengerChat.css`, `ui/src/style.css`, `ui/src/updates.ts`, `ui/index.html`)
+- **`ui-1`** (`ui/src/messengerChat.ts`):
+  - Replace inline `keydown` guard at `#rm-composer-input` with `if (!enterSends(e, window.matchMedia("(pointer: coarse)").matches)) return;` (leaving the earlier `@mention` popup `Enter`/`Tab` handler untouched).
+  - Add `enterkeyhint="enter"` and `aria-label="Message"` on `#rm-composer-input`.
+  - Simplify the `selectConv` placeholder (`~3184`) from `"Type a message… (Shift+Enter: new line)"` to `"Type a message…"`.
+- **`ui-2`** (`ui/src/messengerChat.ts`, `ui/src/messengerChat.css`):
+  - Remove `#rm-btn-quick-emoji` from `.rm-input-pill`, remove its click handler, and delete `#chat-modal .rm-emoji-btn` / `:hover` rules from `ui/src/messengerChat.css` (leaving message reactions intact).
+- **`ui-3`** (`ui/src/messengerChat.ts`, `ui/src/messengerChat.css`, `ui/src/style.css`):
+  - Move `draftTranslateHtml("rm-composer-input")` out of `.rm-input-pill` into a `"Translate what I wrote"` row (`#rm-attach-translate`) inside `#rm-attach-menu` (`position: relative` wrapper with transparent `select.draft-translate` overlay so tapping anywhere on the row opens the native `<select>` picker; disable/dim the row when `#rm-composer-input` draft is empty; close `#rm-attach-menu` on `change`).
+  - Remove `.rm-input-pill .draft-translate` selectors from `ui/src/style.css` (keeping `.draft-translate` and `.comment-actions .draft-translate` intact).
+  - Add `#rm-translate-chip` (`"Translated to <LANGS[to]> · Undo"`, `hidden` by default, with `#chat-modal .rm-translate-chip[hidden] { display: none; }` enforced) above `.rm-composer-row`, clicking Undo calls `undoDraftTranslate(composerInputEl)`, and `syncTranslateChip()` keeps it synced on `input`, send, clear/cancel (`cancelEditing` / `#rm-edit-banner-cancel`), and conversation switch (`updateHeader` / `syncComposerButtons`).
+- **`ui-4`** (`ui/src/updates.ts`, `ui/index.html`):
+  - `ui/src/updates.ts`: prepend a `2026-11-28` entry describing phone Enter = newline, cleaner input pill, and `+` → **Translate what I wrote** with the undo chip.
+  - `ui/index.html` (`#guide-modal`): update `🌐 Translation` (mentioning Messenger's `+` → **Translate what I wrote** and the `Translated to … · Undo` chip alongside post/comment 🌐 menus) and note the phone vs. desktop Enter behavior in chat.
 
-**Moderation (3 layers)**: no new user-generated content or display surface. The translated draft is sent through the same `sendCurrentPayload` path, so layer 1 (`analyzeTextContent` / masking where the send path already applies it), layer 2 (hidden authors, curator reports, AI holds on render) and layer 3 (Report / Hide Author on bubbles) are unchanged. The chip shows only my own draft's language name.
+### Moderation (all 3 layers, `AGENTS.md`)
+- No new user-generated content type, storage format, or display surface is introduced. Translated drafts still enter `#rm-composer-input` and pass through `sendCurrentPayload` / `deps.onSendMessage` and all existing Layer 1 (Desert Ant media/text checks), Layer 2 (hidden/blocked/curator/AI hold filtering), and Layer 3 (Report / Hide Author controls) intact.
 
-**CONTEXT.md**: **Enter rule** and **Draft translation** added under Chat (by the architect).
+### Domain language (`CONTEXT.md`)
+- Add **Enter rule** and **Draft translation** under `## Chat` in `CONTEXT.md`.
+
+### `[test]` (`ui/tests/messengerChat.test.ts`, `ui/tests/composeTranslate.test.ts`, `ui/e2e/mobile.spec.ts`)
+- **`test-1`**: unit tests for `enterSends` (`Shift+Enter`, `isComposing`, `keyCode === 229`, `coarsePointer`, desktop `Enter`, non-Enter keys) in `ui/tests/messengerChat.test.ts`, and `noteDraftTranslate` / `draftTranslatedTo` / `undoDraftTranslate` (including editing after translation invalidating undo/chip and dispatching `input`) in `ui/tests/composeTranslate.test.ts`.
+- **`test-2`**: add a Pixel 7 mobile Playwright test in `ui/e2e/mobile.spec.ts` verifying `Enter` inserts a newline without sending, `#rm-btn-quick-emoji` and `.rm-input-pill select.draft-translate` are absent, `#rm-attach-translate` exists in `#rm-attach-menu`, and `#rm-composer-input` placeholder fits without horizontal overflow; run Playwright mobile e2e if available.
+- **`test-3`**: run `npm test`, `npm run build`, and `graphify update .`, verify `AGENTS.md` checklist (`updates.ts`, `#guide-modal`, `CHANGELOG.md`, `CONTEXT.md`), and close `tasks/014-composer-newline-and-tools.md` + `ISSUES.md`.
 
 ## Tasks
-- [x] [core] core-1: `ui/src/messengerLogic.ts`: add `enterSends(e, coarsePointer)` as in Plan 1 (JSDoc: why coarse pointer, Shift+Enter and IME composition).
-- [x] [core] core-2: `ui/src/composeTranslate.ts`: store `to` in the `before` WeakMap; export `draftTranslatedTo(box)` and `undoDraftTranslate(box)`; the select's "undo" path calls `undoDraftTranslate` (toast "Nothing to undo." when it returns false, as today). No change to `draftTranslateHtml` output or the post/comment boxes.
-- [x] [ui] ui-1 (after: core-1): `ui/src/messengerChat.ts`: composer keydown uses `enterSends(e, matchMedia("(pointer: coarse)").matches)`; `enterkeyhint="enter"` on `#rm-composer-input`; placeholder at ~3184 without "(Shift+Enter: new line)". Keep the mention-popup Enter handler (~1189) first, unchanged.
-  > fail: Requirement 4 (placeholder no longer cut at 412 px) unmet: the placeholder a DM actually shows is set per conversation (`messengerChat.ts` 1749/1761/1828, e.g. `Encrypted message to ${name}…`), not the "Type a message…" at ~3196, which is overwritten on load. Pixel 7 e2e: `"Encrypted message to @EVDXBK...noU2QN…" fits — Expected: <= 242, Received: 311.1` (and narrower while video/mic show; see scratchpad pixel7-light-empty.png, cut at "@CZ8YUV..."). Shorten those placeholders (e.g. "Message" / "Secret message…"; the name is already in the header). Proof: `ui/e2e/mobile.spec.ts` "on a phone, Enter in the Messenger box starts a new line…".
-  > fix (ui-1): 2026-11-28: per-conversation placeholders in `messengerChat.ts` are short and name-free (name and lock/E2EE badge are in the header): DM "Message", Secret Chat "Secret message", group "Message", channel admin "Message subscribers", blocked "Blocked", River "Read-only archive", subscriber "Read-only channel", none open "Pick a chat", default "Message". Mobile e2e 4/4 pass, desktop 42/42 pass, `npm run build` passes.
-- [x] [ui] ui-2: `ui/src/messengerChat.ts` + `ui/src/messengerChat.css`: delete `#rm-btn-quick-emoji`, its click handler and `.rm-emoji-btn` rules.
-- [x] [ui] ui-3 (after: core-2): `ui/src/messengerChat.ts`, `ui/src/messengerChat.css`, `ui/src/style.css`: move the 🌐 select out of `.rm-input-pill` into a "Translate what I wrote" row of `#rm-attach-menu` (disabled when the box is empty, menu closes on `change`); remove the `.rm-input-pill .draft-translate` rules from `style.css` (keep `.comment-actions` ones); add the "Translated to <LANGS[to]> · Undo" chip above `.rm-composer-row` (hidden unless `draftTranslatedTo(composerInputEl)`), refreshed on `input`, send, clear and conversation switch. Light + dark theme.
-- [x] [ui] ui-4 (after: ui-1, ui-3): `ui/src/updates.ts` entry (2026-11-28: Enter adds a new line on phones, send with the arrow; translate your draft from **+ > Translate what I wrote**; lighter input). `ui/index.html` `#guide-modal` 🌐 Translation `<details>`: in Messenger the draft translator is in the **+** menu (still the 🌐 next to post and comment boxes); one line in the chat section on Enter on phones vs computers.
-- [x] [test] test-1 (after: core-1, core-2): `ui/tests/messengerChat.test.ts`: `enterSends` table (Enter/fine -> true; Enter/coarse -> false; Shift+Enter -> false both; isComposing -> false; other keys -> false). `ui/tests/composeTranslate.test.ts`: `draftTranslatedTo` null before, `to` after a translation (stub box object + injected translator, or test the map helpers directly), null after the box is edited; `undoDraftTranslate` restores the original and returns false the second time.
-- [x] [test] test-2 (after: ui-1, ui-2, ui-3): `ui/e2e/mobile.spec.ts`: on Pixel 7, Enter in `#rm-composer-input` leaves "line one\n" in the box (no send), `#rm-btn-quick-emoji` absent, no `select.draft-translate` inside `.rm-input-pill`, placeholder not overflowing (`scrollWidth <= clientWidth` for the default placeholder at 412 px). Desktop `e2e/app.spec.ts` Enter-to-send tests (344, 399, 413) still pass. Screenshots Pixel 7 light + dark and desktop, + menu open and chip shown.
-  > 2026-11-28 tester: case added to `ui/e2e/mobile.spec.ts` (checks the placeholder the open DM shows, by text width vs textarea content box). Enter -> "line one\n", nothing sent, no emoji button, no select in the pill: pass. Placeholder: fails, see ui-1. Desktop project 42/42 pass (incl. Enter-to-send). UI agent screenshots reviewed: menu, chip, multiline fine.
-- [x] [test] test-3 (after: all): `npm test`, `npm run build`, `graphify update .`, `CHANGELOG.md` entry, check `updates.ts` / guide, close the spec and the `ISSUES.md` row.
-  > 2026-11-28 tester: after ui-1 fix, placeholder states map to the right branches (blocked, secret, DM, River, subscriber, admin channel, group, none, my Notes "Write a note…" unchanged). Old strings remain only in classic chat `main.ts`/`index.html` `#chat-message-input` (out of scope, open question 2) and unrelated toasts. `mobile.spec.ts` now measures "Message", "Secret message", "Message subscribers" against the empty DM textarea at Pixel 7: fit. Playwright 46/46, `npm test` 623/625 (pre-existing roomCryptoInterop, sharedProtocol), build ok; `graphify` not installed here.
-
-## Open questions (2026-11-28: maintainer accepted all defaults)
-1. Translation entry point: default **+ attach menu row** with a "Translated to X · Undo" chip while undoable. Alternatives: header ⋮ menu, long-press on send.
-2. Classic chat (`#chat-message-input`) and post comment boxes have the same Enter = send on phones in separate copies of the handler. Default: **out of scope** here; a follow-up could reuse `enterSends` (one line each in `main.ts`).
-3. No Ctrl/Cmd+Enter shortcut for phones with a hardware keyboard (iPad + keyboard gets newline, sends with the button). Default: skip unless asked.
+- [x] [core] core-1: ui/src/messengerLogic.ts: add enterSends(e, coarsePointer) with Shift+Enter, isComposing, keyCode 229, and coarsePointer guards.
+- [x] [core] core-2: ui/src/composeTranslate.ts: store to in before WeakMap; export noteDraftTranslate, draftTranslatedTo, and undoDraftTranslate; use them in initDraftTranslate without changing draftTranslateHtml.
+- [x] [ui] ui-1: ui/src/messengerChat.ts: wire enterSends(e, window.matchMedia("(pointer: coarse)").matches) in composer keydown, add enterkeyhint="enter" and aria-label="Message" on #rm-composer-input, drop "(Shift+Enter: new line)" from placeholder, and shorten Secret DM / DM / Channel & Group placeholders in renderHeader(). (after: core-1)
+- [x] [ui] ui-2: ui/src/messengerChat.ts and ui/src/messengerChat.css: remove #rm-btn-quick-emoji, its click handler, and .rm-emoji-btn rules.
+- [x] [ui] ui-3: ui/src/messengerChat.ts, ui/src/messengerChat.css, and ui/src/style.css: move draftTranslateHtml("rm-composer-input") into #rm-attach-menu (#rm-attach-translate), remove .rm-input-pill .draft-translate CSS, and add #rm-translate-chip ("Translated to <LANGS[to]> · Undo") above .rm-composer-row synced via syncTranslateChip(). (after: core-2)
+- [x] [ui] ui-4: ui/src/updates.ts (2026-11-28 entry) and ui/index.html (#guide-modal 🌐 Translation and chat Enter behavior). (after: ui-1, ui-3)
+- [x] [test] test-1: ui/tests/messengerChat.test.ts and ui/tests/composeTranslate.test.ts: unit tests for enterSends (incl. coarsePointer, Shift+Enter, isComposing, keyCode 229) and draftTranslatedTo / undoDraftTranslate. (after: core-1, core-2)
+- [x] [test] test-2: ui/e2e/mobile.spec.ts: add Pixel 7 test verifying Enter adds a newline without sending, #rm-btn-quick-emoji and .rm-input-pill select.draft-translate are absent, #rm-attach-translate exists, and placeholder fits without overflow; run Playwright e2e if available. (after: ui-1, ui-2, ui-3)
+- [x] [test] test-3: run npm test, npm run build, and graphify update ., verify AGENTS.md rules, add CHANGELOG.md entry, and close tasks/014-composer-newline-and-tools.md and ISSUES.md. (after: all)

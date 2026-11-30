@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { draftTranslatedTo, noteDraftTranslate, translateKeeping, undoDraftTranslate } from "../src/composeTranslate.ts";
+import { draftTranslatedTo, noteDraftTranslate, translateKeeping, undoDraftTranslate, type Box } from "../src/composeTranslate.ts";
 
 const upper = async (t: string) => t.toUpperCase();
 
@@ -19,29 +19,40 @@ test("pieces with no letters are not sent to the translator", async () => {
   assert.equal(calls, 0);
 });
 
-test("draftTranslatedTo: null before, the language while the translation is untouched, null once edited", () => {
-  const box = { value: "ciao" };
-  assert.equal(draftTranslatedTo(box), null);
-  noteDraftTranslate(box, "ciao", "hello", "en");
-  box.value = "hello";
-  assert.equal(draftTranslatedTo(box), "en");
-  box.value = "hello!";
-  assert.equal(draftTranslatedTo(box), null);
-});
-
-test("undoDraftTranslate: restores the original, fires input, false the second time and after an edit", () => {
+test("draftTranslatedTo and undoDraftTranslate track unedited translations, restore original, and invalidate on edit", () => {
   const events: string[] = [];
-  const box = { value: "hello", dispatchEvent: (e: Event) => (events.push(e.type), true) };
-  assert.equal(undoDraftTranslate(box), false);
-  noteDraftTranslate(box, "ciao", "hello", "en");
-  assert.equal(undoDraftTranslate(box), true);
-  assert.equal(box.value, "ciao");
-  assert.deepEqual(events, ["input"]);
+  const box: Box = {
+    value: "ciao mondo",
+    dispatchEvent(e: Event) {
+      events.push(`${e.type}:${e.bubbles}`);
+      return true;
+    },
+  };
+
+  assert.equal(draftTranslatedTo(box), null);
+
+  noteDraftTranslate(box, "ciao mondo", "hello world", "en");
+  box.value = "hello world";
+  assert.equal(draftTranslatedTo(box), "en");
+
+  // Manual edit invalidates undo and does not overwrite edited text
+  box.value = "hello world!";
   assert.equal(draftTranslatedTo(box), null);
   assert.equal(undoDraftTranslate(box), false);
-  const edited = { value: "hello" };
-  noteDraftTranslate(edited, "ciao", "hello", "en");
-  edited.value = "hello world";
-  assert.equal(undoDraftTranslate(edited), false);
-  assert.equal(edited.value, "hello world");
+  assert.equal(box.value, "hello world!");
+  assert.deepEqual(events, []);
+
+  // Re-record / match translated text and undo
+  noteDraftTranslate(box, "ciao mondo", "hello world", "en");
+  box.value = "hello world";
+  assert.equal(draftTranslatedTo(box), "en");
+  assert.equal(undoDraftTranslate(box), true);
+  assert.equal(box.value, "ciao mondo");
+  assert.deepEqual(events, ["input:true"]);
+  assert.equal(draftTranslatedTo(box), null);
+
+  // Second undo call returns false without dispatching again
+  assert.equal(undoDraftTranslate(box), false);
+  assert.equal(box.value, "ciao mondo");
+  assert.deepEqual(events, ["input:true"]);
 });

@@ -149,6 +149,10 @@
           <button type="button" class="head-avatar-btn" id="head-profile-btn" title="My profile" aria-label="My profile"><img class="avatar" id="head-avatar" alt="" /></button>
           <div class="user-badge" id="my-pubkey-badge" title="View My Posts" hidden></div>
         </div>
+        <div id="guest-banner" class="guest-banner" role="region" aria-label="Read-only mode" hidden>
+          <span class="guest-banner-text"><b>Read-only mode</b> — browsing public Freenet posts. Sign in or create a key to post, like, comment &amp; chat.</span>
+          <button type="button" class="btn-primary btn-sm" id="guest-signin-btn">Sign in / Create key</button>
+        </div>
         <!-- Feed Scope Switcher -->
         <div class="feed-scope-nav">
           <button class="scope-btn active btn-icon-text" id="scope-explore-btn" data-scope="explore">
@@ -725,6 +729,7 @@
               <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="boards" aria-selected="false">📌 Boards</button>
               <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="articles" aria-selected="false">📰 Articles</button>
               <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="comments" aria-selected="false">💬 Comments</button>
+              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="likes" aria-selected="false">♥ Likes</button>
               <button type="button" class="btn-secondary btn-sm uview-tab-connections" role="tab" data-tab="connections" aria-selected="false">🔗 Connections</button>
             </div>
             <div id="uview-posts-gallery" class="uview-posts"></div>
@@ -1002,7 +1007,10 @@
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M21 2l-2 2m-1.5 1.5L14 9l-1.5-1.5-2 2 1.5 1.5L9 14l-3-3a5.5 5.5 0 1 0 7.78 7.78l8.22-8.22V2h-3z"/></svg>
             <span>Identity & Key Management</span>
           </h3>
-          <button class="btn-secondary btn-sm" id="identity-close-btn">✕</button>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button type="button" class="btn-secondary btn-sm" id="id-browse-readonly-btn" hidden>Browse read-only</button>
+            <button class="btn-secondary btn-sm" id="identity-close-btn">✕</button>
+          </div>
         </div>
 
         <!-- Active Identity Card -->
@@ -1219,9 +1227,12 @@
             <span id="local-create-msg" style="font-size: 0.8rem; color: var(--text-muted);"></span>
           </div>
           <div class="identity-field">
-            <label for="import-key-input">Already have a key? Paste 64 hexadecimal characters:</label>
-            <input type="password" id="import-key-input" placeholder="64 hexadecimal characters" autocomplete="off" spellcheck="false" />
+            <label for="import-key-input">Already have a key? Paste a 64-hex seed or a Nostr <code>nsec1…</code> key:</label>
+            <input type="password" id="import-key-input" placeholder="64 hex characters or nsec1…" autocomplete="off" spellcheck="false" />
           </div>
+          <p class="identity-hint" style="font-size: 0.78rem; color: var(--text-muted); margin: 4px 0 10px;">
+            Nostr <code>nsec1…</code> keys are decoded locally in memory only to derive a separate, isolated Radica Ed25519 key (unlinkable to your <code>npub</code>; your <code>nsec</code> is never stored or sent). Re-entering the same <code>nsec1…</code> on another device recovers the same Radica identity.
+          </p>
           <div class="identity-actions">
             <button type="button" class="btn-primary btn-sm btn-icon-text" id="import-key-btn">
               <svg viewBox="0 0 24 24" class="svg-icon icon-xs"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -1465,6 +1476,7 @@
               <option value="">Radici (green)</option>
               <option value="ocean">Ocean (blue)</option>
               <option value="plum">Plum (purple)</option>
+              <option value="cyan">Cyan</option>
               <option value="slate">Slate (grey)</option>
             </select>
           </div>
@@ -1534,7 +1546,7 @@
         <div class="identity-section" id="settings-app-update-section" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <div>
             <h4 style="margin: 0 0 4px;">App Version &amp; Updates</h4>
-            <p style="font-size: 0.85rem; color: var(--text-muted); margin: 0;">Installed version: <span id="settings-app-version-label" style="font-weight: 600;">v1.1.1</span> · Check for native release updates.</p>
+            <p style="font-size: 0.85rem; color: var(--text-muted); margin: 0;">Installed version: <span id="settings-app-version-label" style="font-weight: 600;">v1.1.2</span> · Check for native release updates.</p>
           </div>
           <button type="button" class="btn-secondary btn-sm btn-icon-text" id="settings-check-update-btn">
             <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
@@ -1600,7 +1612,9 @@
         <p class="guide-intro">Radica has no company and no central moderators. Everything is signed by its author and stored on Freenet, and what you see is decided on your own device: by who you follow, whose blocklists you trust, and a few checks that run on your computer.</p>
 
         <details open><summary>🔑 Your identity</summary>
-          <p>You are a key, not an account: no email, no phone number, no password. Either Radica makes a key on this device, or you sign in with <b>Viso</b>, your Freenet identity for all its apps.</p>
+          <p>You can browse public posts, Communities, Moments, Articles, Music, Greenhouse, Living Tree, and profiles in <b>read-only mode</b> right away—no key needed until you want to post, react, follow, or chat.</p>
+          <p>When you are ready to join in, you are a key, not an account: no email, no phone number, no password. Either Radica makes a key on this device, or you sign in with <b>Viso</b>, your Freenet identity for all its apps.</p>
+          <p>You can also paste a Nostr <code>nsec1…</code> private key in <b>Identity &amp; keys</b> to deterministically derive a separate, isolated Radica Ed25519 identity on-device: your <code>nsec</code> is never stored or shared, and your Radica public key stays unlinkable to your Nostr <code>npub</code>.</p>
           <p><b>Back up your key</b> (Identity page). Nobody can reset it for you: lose it and that identity is gone.</p>
         </details>
 
@@ -1616,7 +1630,6 @@
         <details><summary>👀 Who sees what</summary>
           <p><b>Public:</b> your profile, posts, comments, likes, who you follow, and communities. Anyone on Freenet can read them.</p>
           <p><b>Private:</b> direct messages, private groups and <b>Broadcast Channels</b> (one-to-many channels where admins post and subscribers read, optionally linked to a discussion group) are end-to-end encrypted: only the people in them can read them. A <b>Secret Chat</b> uses the Double Ratchet (as in Signal): every message key is used once and then deleted, and every reply moves to a new key, so a key stolen later cannot open what was already read. From the first reply on it is also post-quantum (ML-KEM-768 mixed into every new key), against traffic stored today and decrypted later. Each device of a person opens its own sealed copy, up to 4 devices (for example Radica Messenger and the terminal chat): nothing is synced between devices: what you send from one device is also sealed for your other devices (up to 4 copies for them and 4 for the other person), each with its own keys. Two devices that share one identity key (the same seed imported twice) cannot each keep their own keys, so only one of them reads. A device you have not opened for 30 days stops receiving Secret Chat copies until you open it again, and <b>Identity &amp; keys &gt; Devices</b> lists your devices with a <b>Revoke</b> button to cut one off for good. Disappearing message timers are supported.</p>
-          <p><b>River contacts</b> (marked "River") are people using River, Freenet's chat app. You can message them, but River's direct messages carry text only: no reactions, reply quotes or edits.</p>
         </details>
 
         <details><summary>🕓 ✓ ✓✓ What the marks on your messages mean</summary>
@@ -1633,11 +1646,12 @@
         </details>
         <details><summary>@ Mentioning someone in chat</summary>
           <p>Type <code>@</code> in a chat message to open a popup of that conversation's people (the other person in a DM or everyone in a private group/channel), which narrows as you keep typing their name. Pick one with the mouse, the Arrow keys + Enter/Tab, or press Escape to close it.</p>
-          <p>On a phone, swipe someone's chat message to the right, or a post in the feed to the left, to mention its author: in the chat box or in that post's comment box.</p>
+          <p>On a phone, Enter adds a new line and the send button sends; on a computer, Enter sends and Shift+Enter adds a new line. Swipe someone's chat message to the right, or a post in the feed to the left, to mention its author: in the chat box or in that post's comment box.</p>
         </details>
 
-        <details><summary>🧭 Customizing your main rail shortcuts</summary>
-          <p>Only 3 places always show in the rail (and the bottom bar on phones) — Chat, Mail and Activity by default. Everything else is one tap behind <b>More</b>. Pick your own 3 from Settings → Main Rail Shortcuts: swap any of them for Moments, Tree, Communities, Articles, Music, Greenhouse or Apps. Text too small (or too big)? Settings → Text Size scales the whole interface, on this device.</p>
+        <details><summary>🧭 Customizing appearance &amp; shortcuts</summary>
+          <p>Only 3 places always show in the rail (and the bottom bar on phones) — Chat, Mail and Activity by default. Everything else is one tap behind <b>More</b>. Pick your own 3 from <b>Settings → Main Rail Shortcuts</b>: swap any of them for Moments, Tree, Communities, Articles, Music, Greenhouse or Apps.</p>
+          <p>In <b>Settings</b> you can also switch <b>Appearance</b> (Light or Dark), choose a <b>Colour Theme</b> (Radici green, Ocean, Plum, <b>Cyan</b>, or Slate), toggle <b>Interface Width</b> (Standard 1280 px or Full width), and scale <b>Text Size</b> across the whole interface on this device.</p>
         </details>
 
         <details><summary>🌱 Linfa and reposts</summary>
@@ -1656,10 +1670,13 @@
           <ul>
             <li><b>🌿 Rooted</b>: you follow them, or they are a curator you trust. Most of the people you see are, so next to posts it is left out; their profile still shows it.</li>
             <li><b>🌱 Trusted</b>: someone you follow follows them (a friend of a friend).</li>
+            <li><b>🛡️ Verified Human (GitHub / Google)</b>: anonymous Proof-of-Personhood from <b>Viso</b> verified locally. Lifts newcomer PoW limits and grants 1 Greenhouse vote.</li>
+            <li><b>⚡ Ante (Seeded / Forged / Veteran)</b>: Viso commitment tier verified locally from mined proof-of-work slots.</li>
             <li><b>✨ Supporter</b>: a verified donor to Radica on the public supporters wall. Counts as trusted, and shows even on people you follow.</li>
             <li><b>👻 GhostKey</b>: their identity is vouched for by a Freenet GhostKey (an anonymous key Freenet gives its donors). Counts as trusted, like a supporter.</li>
             <li><b>✨ New</b>: outside your network. Nothing wrong with that: follow people to grow it.</li>
           </ul>
+          <p>If you hold a local Radica key, <b>Identity → Viso Persona Delegation</b> lets you link a dual-signed proof from an active Viso persona to carry its Proof-of-Personhood and Ante badges here.</p>
           <p>A green <b>mod</b> next to a name means they moderate the community the post is in.</p>
         </details>
 
@@ -1672,13 +1689,13 @@
         <details><summary>🚫 Hide, block and report</summary>
           <ul>
             <li><b>Hide user</b> (on their profile, or in a post's ⋯ menu): you stop seeing them. Private: only you know.</li>
-            <li><b>Block</b>: goes on your <b>public blocklist</b>. You stop seeing them and chatting with them, and so does everyone who trusts your blocklist. In River groups their messages are hidden for you too; banning them from the room itself is up to its owner and moderators.</li>
+            <li><b>Block</b>: goes on your <b>public blocklist</b>. You stop seeing them and chatting with them, and so does everyone who trusts your blocklist. In private groups their messages are hidden for you too; removing them from the room itself is up to its owner and moderators.</li>
             <li><b>Unblock</b>: open <b>Blocklists</b> (or in Radica Messenger, the inbox <code>⋮</code> menu → <b>Blocked contacts</b>) and click <b>Remove</b> next to any blocked contact. In Messenger, you can also search or enter their @handle/key in <b>New message</b> to unblock them directly and start chatting.</li>
             <li><b>Report</b> a post (in its ⋯ menu): also on your public blocklist, with your reason. The post is hidden for you and for whoever trusts your list, and so is its picture or video wherever it is shared again; Radica's maintainer and moderators are notified (and in a community, its creator and moderators too).</li>
           </ul>
           <p>The same rules apply everywhere: Feed, Communities, Moments and Reels, Articles, Music, reposts and profiles. Hidden and blocked authors, posts your trusted lists reported or removed, and posts held by the AI helper stay out of all of them; you still see your own. FreeTunes releases in <b>Music</b> have their own <b>🚩 Report</b> button. In a community, a sensitive picture or video is blurred and opens with a click, instead of hiding the whole thread.</p>
           <p>In <b>Blocklists</b> you choose whose lists to follow. Radica's maintainer's list is followed by default; you can stop following it at any time.</p>
-          <p><b>Activity</b> shows first what comes from your network. Notifications from strangers wait under <b>Others</b> and do not count as unread, so nobody can fill your bell; one that points to a real comment on your post counts as normal.</p>
+          <p><b>Activity</b> shows first what comes from your network. Notifications from strangers wait under <b>Others</b> and do not count as unread, so nobody can fill your bell; one that points to a real comment on your post counts as normal. Deleting an individual notification in <b>Activity</b> is saved persistently so dismissed items stay gone across restarts.</p>
           <p><b>Radica's moderators</b>, named by the maintainer, keep the public timeline clean in an emergency: their 🛡️ <b>Remove</b> on a post or a comment hides it for everyone who follows the maintainer's list. They show under Blocklists; stop following the maintainer's list and their removals no longer apply to you. Communities keep their own moderators and rules.</p>
         </details>
 
@@ -1712,13 +1729,13 @@
           <p>In <b>Edit Profile</b>, add a <b>Lightning address</b> (Spark, Breez, Alby…), a privacy-preserving <b>Monero</b> subaddress (<code>8…</code>; primary <code>4…</code> addresses are rejected on save), a <b>Bitcoin</b> address (including <b>Silent Payments</b> <code>sp1…</code> BIP-352 or <code>bc1…</code>) or an <b>Ethereum/EVM</b> address. They appear as chips under your bio: tap to copy, <b>↗</b> to open a wallet app. Each is checked by format, so a wrong or tampered entry is never shown.</p>
         </details>
 
-        <details><summary>📌 Curated Boards &amp; Profile Tabs (🖼️ Moments / 📺 Videos / 📰 Articles / 💬 Comments)</summary>
-          <p>Save any post or Moment to a <b>Curated Board</b> from the post menu (<code>📌 Board</code>) with optional personal notes and public (<code>#board=…</code>) or private visibility. Open any <b>User Profile</b> to filter their <b>🖼️ Moments</b>, browse their <b>📺 Videos</b> channel grid, read everything they've published as a <b>📰 Article</b> (same preview cards as the Feed), read their <b>💬 Comments</b> (the ones your device holds; click one to open the post), or manage your <b>📌 Boards</b> (create, edit title/description/visibility, remove items, or delete).</p>
+        <details><summary>📌 Curated Boards &amp; Profile Tabs (🖼️ Moments / 📺 Videos / 📰 Articles / 💬 Comments / ♥ Likes)</summary>
+          <p>Save any post or Moment to a <b>Curated Board</b> from the post menu (<code>📌 Board</code>) with optional personal notes and public (<code>#board=…</code>) or private visibility. Open any <b>User Profile</b> to filter their <b>🖼️ Moments</b>, browse their <b>📺 Videos</b> channel grid, read everything they've published as a <b>📰 Article</b> (same preview cards as the Feed), read their <b>💬 Comments</b> or see posts they've liked in <b>♥ Likes</b> (the ones your device holds; click one to open the post), or manage your <b>📌 Boards</b> (create, edit title/description/visibility, remove items, or delete).</p>
         </details>
 
         <details><summary>🌐 Translation</summary>
-          <p>Posts, comments and messages in another language show <b>Translate</b>: the text is translated on your computer, into the language you pick on the Identity page. Nothing leaves your device; the first time downloads the language model (about 22 MB).</p>
-          <p>You can also translate <b>what you write</b> before publishing it: the 🌐 menu next to the post and comment boxes, and in Messenger <b>+ → Translate what I wrote</b>. Links, @mentions, #tags and code stay as you wrote them, and <b>↩ Undo</b> (in Messenger, <b>Undo</b> on the "Translated to …" chip above the box) brings your words back.</p>
+          <p>Posts, comments and messages in another language show <b>Translate</b>: the text is translated on your computer, into the language you pick in <b>Settings → Translate Posts Into</b>. Nothing leaves your device; the first time downloads the language model (about 22 MB).</p>
+          <p>You can also translate <b>what you write</b> before publishing it: in post and comment boxes use the 🌐 menu beside the box; in Messenger open <b>+ → Translate what I wrote</b> (a <b>"Translated to … · Undo"</b> indicator appears above the box while active). Links, @mentions, #tags and code stay as you wrote them, and <b>Undo</b> brings your words back.</p>
         </details>
 
         <details><summary>🔗 Other Freenet apps in Radica</summary>
@@ -1736,15 +1753,13 @@
         <details><summary>🧩 Contracts Radica uses on Freenet</summary>
           <p><b>Radica's own</b> (this repo): each contract's code hash is the BLAKE3 of its compiled WASM, so it changes whenever that contract is rebuilt — these are the current ones (<code>ui/src/wasm/</code>):</p>
           <ul>
-            <li><b>Social</b> (posts, profiles, comments, follows), one per persona &mdash; <code>6eed3cbf…50d5b6</code></li>
-            <li><b>Media</b> (images &amp; video chunks), one per file hash &mdash; <code>393faa96…25d0762</code></li>
-            <li><b>Log</b> (named append-only logs: Greenhouse, supporter claims/receipts, chats) &mdash; <code>004279a5…d5acb6e</code></li>
-            <li><b>Proof-of-work delegate</b> (post/FreePolls challenges) &mdash; <code>f10f40a3…c78925f</code></li>
-            <li><b>GhostKey delegate</b> (verifies a Freenet GhostKey proof) &mdash; <code>2d88583f…be770c7b</code></li>
-            <li><b>River bridge delegate</b> &mdash; <code>a52e1654…230c07289ca3</code></li>
-            <li><b>River room contract</b> (bundled rooms) &mdash; <code>bc9b4066…99b354471aef5</code></li>
+            <li><b>Social</b> (posts, profiles, comments, follows), one per persona &mdash; <code>e2809fda…17a53367</code></li>
+            <li><b>Media</b> (images &amp; video chunks), one per file hash &mdash; <code>393faa96…125d0762</code></li>
+            <li><b>Log</b> (named append-only logs: Greenhouse, supporter claims/receipts, chats) &mdash; <code>1435c72b…563e956f</code></li>
+            <li><b>Proof-of-work delegate</b> (post/FreePolls challenges) &mdash; <code>f10f40a3…ce78925f</code></li>
+            <li><b>GhostKey delegate</b> (verifies a Freenet GhostKey proof) &mdash; <code>1912d99e…5c526dc2</code></li>
           </ul>
-          <p><b>Other Freenet apps it reads or writes</b>: Viso (identity), FreeNames (name registry &amp; zone sites), Fisherman's Horizon (bookmark lists), FreeTunes (release directory), FreePolls (polls &amp; its ante/proof-of-work delegate), Asocial (games site &amp; records), Freetree (link hubs), Delta (pages, pointer &amp; bundled sites), Orto (blog vault), River (chat rooms, pointer &amp; bundled rooms), and the native Freenet Mail inbox contract (v1/v2).</p>
+          <p><b>Other Freenet apps it reads or writes</b>: Viso (identity), FreeNames (name registry &amp; zone sites), Fisherman's Horizon (bookmark lists), FreeTunes (release directory), FreePolls (polls &amp; its ante/proof-of-work delegate), Asocial (games site &amp; records), Freetree (link hubs), Delta (pages, pointer &amp; bundled sites), Orto (blog vault), and the native Freenet Mail inbox contract (v1/v2).</p>
         </details>
 
         <details><summary>🧩 Apps Launcher (Freenet Ecosystem)</summary>
@@ -1759,7 +1774,7 @@
           <ul>
             <li><b>Images and videos</b> are scanned on your computer before you post (for videos, a frame every 2 seconds). Clearly explicit: posting is blocked. Possibly sensitive: posted blurred until clicked, and you can untick that if the scanner is wrong. If the scanner can't run, media can't be posted.</li>
             <li><b>Personal data</b>: a phone number, email, card number, IBAN or tax ID in what you write asks before it is published. You choose: publish as written, or go back and edit.</li>
-            <li><b>Offensive words</b>: what you write is published as you wrote it. Each reader chooses whether offensive words show as asterisks (Identity → Offensive Words, on by default).</li>
+            <li><b>Offensive words</b>: what you write is published as you wrote it. Each reader chooses whether offensive words show as asterisks (<b>Settings → Offensive Words</b>, on by default).</li>
             <li><b>Limits</b>: a short pause between posts, at most 10 posts a minute, and no duplicate of your last 5 posts.</li>
           </ul>
         </details>
@@ -1838,26 +1853,25 @@
         </details>
 
         <details><summary>📻 Push-to-Talk Walkie-Talkie &amp; 🎥 Video Messages</summary>
-          <p>Radica Chat supports 100% Freenet-native async voice and video messaging with zero WebRTC, zero peer IP exposure, and zero NAT/STUN/TURN dependencies — encrypted end-to-end through Freenet's chunked `media-contract`:</p>
+          <p>Radica Chat supports 100% Freenet-native async voice and video messaging with zero WebRTC, zero peer IP exposure, and zero NAT/STUN/TURN dependencies — encrypted end-to-end through Freenet's chunked <code>media-contract</code>:</p>
           <ul>
             <li><b>Push-to-Talk (🎙️)</b>: When the text field is empty, hold <b>🎙️</b> to record an instant 2–10s voice burst (release to send automatically), or tap briefly (&lt;450 ms) to lock hands-free recording up to 60s. Voice notes in a thread also advance sequentially once one finishes playing.</li>
             <li><b>Walkie-Talkie Mode (📻)</b>: Toggle <b>📻</b> in the conversation header so new incoming voice notes chime softly and auto-play in order while the chat is open (persisted in durable storage via <code>radica_walkie_talkie</code>).</li>
-            <li><b>Circular Video Messages (🎥)</b>: Tap <b>🎥</b> (or <b>📎 → Video message</b>) to record or attach up to 60s circular 1:1 video bubbles. Frames are scanned on your device by <b>Desert Ant</b> before AES-GCM encryption, cropped/transcoded to fragmented MP4 via WebCodecs (`mediabunny`), and decrypted progressively on playback.</li>
-            <li><b>Native Apps &amp; Sandboxed Browsers</b>: Freenet's web gateway (`shell.html`) sandboxes web contracts in an opaque-origin iframe without `allow="microphone; camera"`. Radica's native **Desktop** (`radica`, `radica-messenger`, via Rust `cpal`) and **Android** (`org.freenet.radica`, via native `MediaRecorder` + camera video capture) wrappers bridge real mic &amp; camera recording through `window.__radicaNative` directly inside the sandbox, and mobile browsers use native `<input capture="user">` camera capture. On plain desktop browsers inside the Freenet sandbox, redundant capture buttons are hidden automatically while **📻 Walkie-Talkie** auto-play and circular video playback stay enabled.</li>
+            <li><b>Circular Video Messages (🎥)</b>: Tap <b>🎥</b> (or <b>📎 → Video message</b>) to record or attach up to 60s circular 1:1 video bubbles. Frames are scanned on your device by <b>Desert Ant</b> before AES-GCM encryption, cropped/transcoded to fragmented MP4 via WebCodecs (<code>mediabunny</code>), and decrypted progressively on playback.</li>
+            <li><b>Native Apps &amp; Sandboxed Browsers</b>: Freenet's web gateway (<code>shell.html</code>) sandboxes web contracts in an opaque-origin iframe without <code>allow="microphone; camera"</code>. Radica's native <b>Desktop</b> (<code>radica</code>, <code>radica-messenger</code>, via Rust <code>cpal</code>) and <b>Android</b> (<code>org.freenet.radica</code>, via native <code>MediaRecorder</code> + camera video capture) wrappers bridge real mic &amp; camera recording through <code>window.__radicaNative</code> directly inside the sandbox, and mobile browsers use native <code>&lt;input capture="user"&gt;</code> camera capture. On plain desktop browsers inside the Freenet sandbox, redundant capture buttons are hidden automatically while <b>📻 Walkie-Talkie</b> auto-play and circular video playback stay enabled.</li>
           </ul>
         </details>
 
-        <details><summary>Standalone Single Post View &amp; Markdown Profile Bio</summary>
-          <p><b>Single Post View</b>: Click any thread title or <b>Open</b> button in <b>Communities</b>, or click a post's timestamp / <b>Open post</b> menu item in the Feed, to read and reply to that post on its own distraction-free surface with full moderation controls and an optional <b>View in feed</b> jump button.</p>
+        <details><summary>📄 Single Post View, Threaded Comments &amp; Media</summary>
+          <p><b>Single Post View &amp; Threaded Comments</b>: Click any thread title or <b>Open</b> button in <b>Communities</b>, or click a post's timestamp / <b>Open post</b> menu item in the Feed, to read and reply to that post on its own distraction-free surface with full moderation controls and an optional <b>View in feed</b> jump button. In Feed, Single Post View, and Communities, click <b>Reply</b> on any comment to nest a response directly beneath it (and toggle <b>−</b> / <b>+ N replies</b> to collapse or expand branches).</p>
           <p><b>Markdown Profile Bio</b>: Your bio supports Markdown links, bold/italic formatting, headings, <code>@mentions</code>, <code>#hashtags</code>, and multi-line spacing across your sidebar, Profile page, and public Wall.</p>
-          <p><b>Music Bough &amp; Moments Carousel</b>: posts sharing a FreeTunes release or artist grow on their own <b>Music</b> bough of the Living Tree, along with the newest releases published on FreeTunes (tap one, then <b>Play in Music</b>). In Moments, a post with several photos opens as a carousel (swipe, arrows or ←/→).</p>
-          <p><b>Moments Mobile Camera &amp; Smooth Living Tree</b>: On mobile, tapping <b>Camera</b> in Moments opens your native camera capture directly without requiring HTTPS origin camera permissions, and panning/pinching the Living Tree uses GPU-composited transforms for smooth 60 FPS interaction.</p>
+          <p><b>Music Bough &amp; Moments Carousel</b>: posts sharing a FreeTunes release or artist grow on their own <b>Music</b> bough of the Living Tree, along with the newest releases published on FreeTunes (tap one, then <b>Play in Music</b>). The Living Tree places the busiest bough (such as <b>Thoughts</b>) at the center crown of the canopy with communities and other categories balanced outward on both sides. In Moments, a post with several photos opens as a carousel (swipe, arrows or ←/→).</p>
+          <p><b>Moments Mobile Camera, Video Upload &amp; Clean Exit</b>: On mobile and in the Android app, tapping <b>Photo / Video</b> or <b>Camera</b> in Moments lets you pick or capture photos (auto-compressed) and short videos (scanned on-device before publishing). Closing a video in Moments (including the ✕ button or Back gesture), leaving Reels, closing a single post view, or switching sections immediately stops pending video downloads and silences playback. Panning/pinching the Living Tree uses GPU-composited transforms for smooth 60 FPS interaction.</p>
         </details>
 
         <details><summary>💬 Radica Messenger (Standalone Desktop &amp; Android Apps)</summary>
           <p>Alongside the full Radica Desktop and Android apps, <b>Radica Messenger</b> (<code>radica-messenger</code> on desktop, <code>org.freenet.radica.messenger</code> installable side-by-side on Android) opens directly into full-screen encrypted Messaging (DMs, Double Ratchet Secret Chats, E2EE Private Groups, and Broadcast Channels) powered by your same local Freenet node and identity, with a streamlined <b>Radica</b> inbox header.</p>
           <p>Open the inbox <b>⋮</b> menu at any time to copy/back up your keys or manage your <code>@handle</code> in <b>Identity &amp; keys</b>, update your photo, display name, handle, and bio in <b>Edit profile</b>, manage <b>Blocked contacts</b>, or adjust theme/text size/translation/sound/palette in <b>Settings</b> — closing any of them returns straight to your chats.</p>
-          <p>Writing a message: on a phone, <b>Enter</b> starts a new line and the arrow button sends; on a computer, Enter sends and Shift+Enter starts a new line.</p>
           <p>On a phone, <b>New message</b> is a page: tap the 🔍 in its header to search your contacts, listed under <b>Contacts on Radica</b>, or paste a key or @handle. When you open a chat with new messages, an <b>N unread messages</b> marker shows where you left off. New group, New channel, Join with invite code, Invite members and Edit profile also open as full pages, with Back (‹) at the top left.</p>
         </details>
 
@@ -1875,7 +1889,7 @@
           <p>If your Freenet node is off or will not start, the Desktop and Android apps offer <b>Open without Freenet</b> on their startup screen: Radica opens from inside the app with your identity and chats, for talking to people on the same network.</p>
           <p><b>Nearby</b> in New Conversation lists Radica users on the same Wi-Fi who turned on <b>Let people on this Wi-Fi find me</b>; tap one to chat. The switch is off by default, since anyone on that network then sees you use Radica. Names there are not verified: a QR scanned in person is.</p>
           <p>Prefer a terminal? <code>npm run chat</code> in Radica's source folder opens a full-screen terminal app with the same identity, end-to-end encryption, DMs, Secret Chats, Nearby, and local network support. It also includes text-only feed browsing and posting (<code>/feed</code>, <code>/post</code>), and device management (<code>/devices</code>, <code>/revoke</code>), with data stored in <code>~/.radica</code>.</p>
-          <p>With no network you cannot look someone up by @handle. Instead, in <b>New Conversation</b> tap <b>My QR</b> and let them use <b>Scan a QR</b> (a photo of the code; on Android it opens the camera), or tap <b>Copy my contact card</b> and hand that line over; they can write to you at once. Swap cards in person: whoever gives you a card decides which key your messages go to.</p>
+          <p>With no network you cannot look someone up by @handle. Instead, in <b>New Conversation</b> tap <b>My QR</b> and let them use <b>Scan a QR</b> (opens a live camera scanner where permitted, with a <b>Use photo instead</b> option and automatic photo fallback in sandboxed views), or tap <b>Copy my contact card</b> and hand that line over; they can write to you at once. Swap cards in person: whoever gives you a card decides which key your messages go to.</p>
         </details>
 
         <details><summary>⌨️ Keyboard shortcuts</summary>
@@ -2041,17 +2055,18 @@
         </div>
         <!-- Quick post composer card -->
         <div id="media-quick-post" class="moments-composer" style="display:none;">
-          <input type="file" id="media-file-input" accept="image/*" style="display:none;" />
+          <input type="file" id="media-file-input" accept="image/*,video/*" style="display:none;" />
           <input type="file" id="media-camera-input" accept="image/*" capture="environment" style="display:none;" />
           <div id="media-preview-area" class="moments-preview-area" style="display:none;">
             <img id="media-preview-img" class="moments-preview-img" alt="Preview" />
-            <button type="button" id="media-remove-preview" class="moments-preview-remove" title="Remove photo">✕</button>
+            <span id="media-preview-badge" class="moments-preview-badge" style="display:none;">VIDEO</span>
+            <button type="button" id="media-remove-preview" class="moments-preview-remove" title="Remove media">✕</button>
           </div>
           <div class="moments-composer-row">
             <div class="moments-picker-btns">
-              <button type="button" class="btn-secondary btn-sm btn-icon-text" id="media-gallery-btn" title="Choose photo from device">
+              <button type="button" class="btn-secondary btn-sm btn-icon-text" id="media-gallery-btn" title="Choose photo or video from device">
                 <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                <span>Choose Photo</span>
+                <span>Photo / Video</span>
               </button>
               <button type="button" class="btn-secondary btn-sm btn-icon-text" id="media-camera-btn" title="Take a photo with camera">
                 <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -2604,15 +2619,6 @@
           <p style="font-size: 0.72rem; color: var(--text-muted); margin: 0;">
             Subscribers can tap "Comments" on channel posts to discuss in a linked group room.
           </p>
-          <div id="privroom-public-wrap" style="display: none;">
-            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer; margin: 10px 0 4px; color: var(--text-main);">
-              <input type="checkbox" id="privroom-public-check" style="accent-color: var(--primary);" />
-              <span>🌐 Public River channel: one invite link for everyone</span>
-            </label>
-            <p style="font-size: 0.72rem; color: var(--text-muted); margin: 0;">
-              Not encrypted: anyone with the link can read it and subscribe. Each person still joins with their own key.
-            </p>
-          </div>
         </div>
         <!-- River rooms retired (2026-11-26): new rooms are native only -->
 
@@ -2719,7 +2725,7 @@
         </p>
 
         <label style="font-size: 0.85rem; font-weight: 600; display: block; margin-bottom: 4px;">Invite Link or Fragment</label>
-        <textarea id="join-privroom-input" class="comment-input" style="width: 100%; min-height: 80px; font-family: monospace; font-size: 0.8rem; margin-bottom: 14px;" placeholder="Paste an invite link, a River portable invite code, or a River identity (-----BEGIN RIVER IDENTITY-----)"></textarea>
+        <textarea id="join-privroom-input" class="comment-input" style="width: 100%; min-height: 80px; font-family: monospace; font-size: 0.8rem; margin-bottom: 14px;" placeholder="Paste a Radica room invite link (#join_room=...) or invite fragment"></textarea>
 
         <div style="display: flex; justify-content: flex-end; gap: 8px;">
           <button class="btn-secondary" id="join-privroom-cancel-btn">Cancel</button>

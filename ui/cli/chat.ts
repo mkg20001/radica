@@ -9,6 +9,7 @@ import { getIdentity, personaName } from "../src/crypto.ts";
 import { safeStorage } from "../src/storage.ts";
 import { contactCardText, parseContactCard } from "../src/contactCard.ts";
 import { fromBase58 } from "../src/base58.ts";
+import { resolveLocalSeedInput } from "../src/nostrImport.ts";
 import { maskProfanity, personalDataIn } from "../src/moderation.ts";
 import { buildModerationPolicy, resolveModerationCurators, setHiddenUser } from "../src/moderationPolicy.ts";
 import { solvePoW, POST_POW_BITS } from "../src/pow.ts";
@@ -20,7 +21,7 @@ import { postDetail, postItem, postLine, visiblePosts, type FeedFilter } from ".
 const HELP = `Commands:
   /me                      your key, contact card and QR code
   /new                     create a new identity on this computer
-  /import <seed>           use an existing local identity (64-hex seed)
+  /import <seed|nsec>      use an existing local identity (64-hex seed or Nostr nsec1…)
   /list                    your conversations
   /open <who>              open a DM          (who: number from /list, @handle, key or contact card)
   /secret <who>            open a Secret Chat
@@ -316,8 +317,20 @@ async function command(line: string): Promise<void> {
     case "/new":
     case "/import": {
       if (me) return say("This computer already has an identity.");
-      const seed = cmd === "/new" ? randomBytes(32).toString("hex") : arg.toLowerCase();
-      if (!/^[0-9a-f]{64}$/.test(seed)) return say("A seed is 64 hex characters.");
+      let seed: string;
+      if (cmd === "/new") {
+        seed = randomBytes(32).toString("hex");
+      } else {
+        try {
+          const resolved = resolveLocalSeedInput(arg);
+          seed = resolved.seedHex;
+          if (resolved.source === "nostr") {
+            say("Derived isolated Radica identity from Nostr nsec (your nsec was not stored).");
+          }
+        } catch (err) {
+          return say((err as Error).message || "A seed is 64 hex characters or a Nostr nsec1… key.");
+        }
+      }
       safeStorage.setItem("radica_ed25519_seed", seed);
       if (cmd === "/new") say(`New identity. Back up this seed somewhere safe, it is the only way to recover it:\n  ${seed}`);
       return signIn();

@@ -12,6 +12,7 @@ export interface RadicaNativeBridge {
   startVoiceRec?: (maxSec: number) => void;
   stopVoiceRec?: () => void;
   cancelVoiceRec?: () => void;
+  setCanStepBack?: (can: boolean) => void;
 }
 
 export type NativeVoiceBridge = RadicaNativeBridge & {
@@ -61,6 +62,13 @@ export function getNativeVoiceBridge(): NativeVoiceBridge | null {
   if (typeof nb.startVoiceRec !== "function" || typeof nb.stopVoiceRec !== "function") return null;
   if (typeof nb.canRecordVoice === "function" && !nb.canRecordVoice()) return null;
   return nb as NativeVoiceBridge;
+}
+
+/** Inform the Android native wrapper whether an in-app Back step is currently available. */
+export function syncNativeCanStepBack(can: boolean): void {
+  try {
+    getNativeBridge()?.setCanStepBack?.(Boolean(can));
+  } catch {}
 }
 
 /** Open an external http(s)/spore:radio URL through the native wrapper (or `window.open` when `fallbackWindowOpen` is set). */

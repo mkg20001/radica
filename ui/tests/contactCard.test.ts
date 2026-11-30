@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { contactCardText, parseContactCard, readContactCards, saveContactCard } from "../src/contactCard.ts";
+import { canLiveQrScan, contactCardText, parseContactCard, readContactCards, saveContactCard } from "../src/contactCard.ts";
 
 const pk = "a".repeat(64);
 const enc = "b".repeat(64);
@@ -43,4 +43,33 @@ test("contactCard: a card QR (as rendered) reads back with jsQR", async () => {
     for (let x = 0; x < size; x++)
       if (data[Math.floor(y / px)][Math.floor(x / px)]) rgba.fill(0, (y * size + x) * 4, (y * size + x) * 4 + 3);
   assert.deepEqual(parseContactCard(jsQR(rgba, size, size)?.data ?? ""), card);
+});
+
+test("contactCard: canLiveQrScan checks secure non-opaque origin and getUserMedia", () => {
+  assert.equal(canLiveQrScan(), false); // no window/navigator in plain Node
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevNavigator = (globalThis as { navigator?: unknown }).navigator;
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: async () => ({}) } },
+    });
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { isSecureContext: true, origin: "null" },
+    });
+    assert.equal(canLiveQrScan(), false); // sandboxed opaque iframe origin
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { isSecureContext: true, origin: "http://127.0.0.1:7509" },
+    });
+    assert.equal(canLiveQrScan(), true);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
+    if (prevNavigator === undefined) delete (globalThis as { navigator?: unknown }).navigator;
+    else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNavigator });
+  }
 });

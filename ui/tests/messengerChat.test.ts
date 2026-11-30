@@ -473,12 +473,19 @@ test("messengerLogic: unreadSeparatorAt finds the first unread from others and c
   assert.equal(unreadSeparatorAt([{ sender: me, timestamp: 99 }], me, 0), null); // only mine
 });
 
-test("enterSends: Enter sends only on a fine pointer, without Shift and outside IME composition", () => {
-  const k = (key: string, shiftKey = false, isComposing = false) => ({ key, shiftKey, isComposing });
-  assert.equal(enterSends(k("Enter"), false), true);
-  assert.equal(enterSends(k("Enter"), true), false);
-  assert.equal(enterSends(k("Enter", true), false), false);
-  assert.equal(enterSends(k("Enter", true), true), false);
-  assert.equal(enterSends(k("Enter", false, true), false), false);
-  for (const key of ["a", " ", "Tab", "NumpadEnter", "Escape"]) assert.equal(enterSends(k(key), false), false);
+test("enterSends: desktop Enter sends; coarse pointer, Shift+Enter, IME composing, Safari 229, and non-Enter keys do not", () => {
+  assert.equal(enterSends({ key: "Enter", shiftKey: false, isComposing: false }, false), true);
+  assert.equal(enterSends({ key: "Enter", shiftKey: false, isComposing: false, keyCode: 13 }, false), true);
+  assert.equal(enterSends({ key: "Enter", shiftKey: false, isComposing: false }, true), false);
+
+  assert.equal(enterSends({ key: "Enter", shiftKey: true, isComposing: false }, false), false);
+  assert.equal(enterSends({ key: "Enter", shiftKey: true, isComposing: false }, true), false);
+
+  assert.equal(enterSends({ key: "Enter", shiftKey: false, isComposing: true }, false), false);
+  assert.equal(enterSends({ key: "Enter", shiftKey: false, isComposing: false, keyCode: 229 }, false), false);
+
+  for (const key of ["a", " ", "Tab", "NumpadEnter", "Escape"]) {
+    assert.equal(enterSends({ key, shiftKey: false, isComposing: false }, false), false);
+    assert.equal(enterSends({ key, shiftKey: false, isComposing: false }, true), false);
+  }
 });

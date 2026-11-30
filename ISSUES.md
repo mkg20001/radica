@@ -22,6 +22,17 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-012` | Replace native confirm / alert / prompt with in-app dialogs | 🟢 DONE | Medium | [`tasks/012-in-app-dialogs.md`](tasks/012-in-app-dialogs.md) |
 | `TASK-013` | Greenhouse: Separate Done vs Planned & Usability Improvements | 🟢 DONE | Medium | [`tasks/013-greenhouse-tabs-and-usability.md`](tasks/013-greenhouse-tabs-and-usability.md) |
 | `TASK-014` | Messenger composer: newline on phones, lighter input | 🟢 DONE | High | [`tasks/014-composer-newline-and-tools.md`](tasks/014-composer-newline-and-tools.md) |
+| `TASK-015` | Read-only guest browse mode before creating a profile | 🟢 DONE | High | [`tasks/015-read-only-guest-mode.md`](tasks/015-read-only-guest-mode.md) |
+| `TASK-016` | Fix jumping web sidebar, Reels lower bar loss, and Android resume stutter | 🟢 DONE | High | [`tasks/016-greenhouse-bugfixes-sidebar-reels-stutter.md`](tasks/016-greenhouse-bugfixes-sidebar-reels-stutter.md) |
+| `TASK-017` | Fix Android photo & video upload in Moments | 🟢 DONE | High | [`tasks/017-android-moment-photo-video-upload.md`](tasks/017-android-moment-photo-video-upload.md) |
+| `TASK-018` | Fix Android Back gesture losing bottom tab bar in Reels | 🟢 DONE | High | [`tasks/018-android-reels-back-gesture-rail.md`](tasks/018-android-reels-back-gesture-rail.md) |
+| `TASK-019` | Persistent Activity dismissals, Cyan colour theme, and Profile Likes tab | 🟢 DONE | Medium | [`tasks/019-activity-dismiss-cyan-profile-likes.md`](tasks/019-activity-dismiss-cyan-profile-likes.md) |
+| `TASK-020` | Desktop sidebar stability after scroll & instant chat send response | 🟢 DONE | High | [`tasks/020-sidebar-stability-and-chat-send-latency.md`](tasks/020-sidebar-stability-and-chat-send-latency.md) |
+| `TASK-021` | Living Tree — center-out balanced canopy layout | 🟢 DONE | Medium | [`tasks/021-living-tree-centered-canopy.md`](tasks/021-living-tree-centered-canopy.md) |
+| `TASK-022` | Live camera QR scanner & comment response threading | 🟢 DONE | Medium | [`tasks/022-live-qr-camera-and-comment-threading.md`](tasks/022-live-qr-camera-and-comment-threading.md) |
+| `TASK-023` | Cancel in-flight video loading & playback on exit or section switch | 🟢 DONE | High | [`tasks/023-cancel-video-load-on-exit.md`](tasks/023-cancel-video-load-on-exit.md) |
+| `TASK-024` | Update In-App Guide (`#guide-modal`) & Clean Up Retired River UI/Launcher Leftovers | 🟢 DONE | Medium | [`tasks/024-update-guide-and-clean-river-leftovers.md`](tasks/024-update-guide-and-clean-river-leftovers.md) |
+| `TASK-025` | Nostr (`nsec1…`) Isolated Key Derivation for Local Identity Import | 🟢 DONE | Medium | [`tasks/025-nostr-nsec-isolated-import.md`](tasks/025-nostr-nsec-isolated-import.md) |
 
 ---
 

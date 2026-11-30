@@ -5,6 +5,7 @@ import {
   formatBlobVideoCaption,
   isVideoReelPost,
   parseBlobVideoRef,
+  resolveMomentsBackAction,
   stepReelIndex,
 } from "../src/reels.ts";
 import type { Post } from "../src/types.ts";
@@ -78,4 +79,13 @@ test("reels: stepReelIndex clamps safely", () => {
   assert.equal(stepReelIndex(0, 1, 3), 1);
   assert.equal(stepReelIndex(2, 1, 3), 2);
   assert.equal(stepReelIndex(0, 1, 0), 0);
+});
+
+test("reels: resolveMomentsBackAction covers exit-reels, clear-stale-reels, close-moments, and none", () => {
+  assert.equal(resolveMomentsBackAction({ mediaOpen: true, filter: "reels", bodyHasReelsClass: true }), "exit-reels");
+  assert.equal(resolveMomentsBackAction({ mediaOpen: true, filter: "all", bodyHasReelsClass: true }), "exit-reels");
+  assert.equal(resolveMomentsBackAction({ mediaOpen: false, filter: "reels", bodyHasReelsClass: false }), "clear-stale-reels");
+  assert.equal(resolveMomentsBackAction({ mediaOpen: false, filter: "all", bodyHasReelsClass: true }), "clear-stale-reels");
+  assert.equal(resolveMomentsBackAction({ mediaOpen: true, filter: "all", bodyHasReelsClass: false }), "close-moments");
+  assert.equal(resolveMomentsBackAction({ mediaOpen: false, filter: "all", bodyHasReelsClass: false }), "none");
 });

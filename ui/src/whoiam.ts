@@ -1,6 +1,7 @@
 import * as ed from "@noble/ed25519";
 import { sha512 } from "@noble/hashes/sha2.js";
 import { fromBase58, toBase58 } from "./base58.ts";
+import { resolveLocalSeedInput } from "./nostrImport.ts";
 import { connectMessage as sharedConnectMessage } from "../../shared/protocol.js";
 
 // Ensure noble ed25519 uses sha512
@@ -285,12 +286,9 @@ export async function finishSignIn(q: URLSearchParams): Promise<{ persona: strin
   return { persona, replayed: false };
 }
 
-/** Create or import an Ed25519 local keypair */
-export async function createLocalIdentity(secretHex?: string): Promise<string> {
-  const sk = secretHex?.replace(/\s/g, "").toLowerCase() || hex(ed.utils.randomPrivateKey());
-  if (!/^[0-9a-f]{64}$/.test(sk)) {
-    throw new Error("The private key must be exactly 64 hexadecimal characters.");
-  }
+/** Create or import an Ed25519 local keypair (64-hex seed or Nostr `nsec1…` isolated derivation) */
+export async function createLocalIdentity(secretInput?: string): Promise<string> {
+  const sk = secretInput !== undefined ? resolveLocalSeedInput(secretInput).seedHex : hex(ed.utils.randomPrivateKey());
 
   const persona = hex(await ed.getPublicKeyAsync(unhex(sk)));
   const appKeyHex = await getAppKeyPubkey();

@@ -56,10 +56,11 @@ import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
-import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
+import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
+import { shouldRefreshKeys } from "./chatSend.ts";
 import { shouldFetch, LIVE_RECHECK_MS, REFRESH_EVERY_MS, type Change } from "./refresh.ts";
 import { lightFeedAsync } from "./feedlight.ts";
 import { parseSite, resolveSiteCode, siteKey, type DeltaSite } from "./delta.ts";
@@ -613,7 +614,7 @@ export class FreenetClient {
   /** The social logs the feed needs and chat does not (the terminal chat loads them when a feed is opened). */
   public connectSocial(): Promise<unknown> {
     return Promise.allSettled(
-      ["communities", "directory", "supporters", "ghostkeys", "poh", "delegations", "supporter-receipts", "post-edits"].map((l) => this.refreshLog(l, true)) // directory: learn who else is on the network, and publish my own entry
+      ["communities", "directory", "supporters", "ghostkeys", "poh", "delegations", "supporter-receipts", "post-edits", "reports"].map((l) => this.refreshLog(l, true)) // directory: learn who else is on the network, and publish my own entry; reports: fetch AI holds & moderation reports even in guest mode
     );
   }
 
@@ -1667,6 +1668,29 @@ export class FreenetClient {
     if (name === `inbox/${this.me}`) {
       this.readUpTo = this.foldReadUpTo(); // before storing: notifications older than "mark all read" are stored read
       this.clearUpTo = this.foldInboxUpTo("notif_clear"); // and those older than "clear all" are not stored
+      const dismissed = foldDismissedNotifs(entries, this.me);
+      this.dismissedInInbox = dismissed;
+      if (dismissed.size > 0) {
+        const localDismissed = this.dismissedNotifications(this.me);
+        const merged = [...localDismissed];
+        let changed = false;
+        for (const id of dismissed) {
+          if (!merged.includes(id)) {
+            merged.push(id);
+            changed = true;
+          }
+        }
+        if (changed) localStorage.setItem(`freenet_notifs_dismissed_${this.me}`, JSON.stringify(merged.slice(-500)));
+        const nKey = `freenet_notifs_${this.me}`;
+        const curRaw = localStorage.getItem(nKey);
+        if (curRaw) {
+          try {
+            const cur: NotificationItem[] = JSON.parse(curRaw);
+            const pruned = cur.filter((n) => !dismissed.has(n.id) && n.timestamp > (this.clearUpTo ?? 0));
+            if (pruned.length !== cur.length) localStorage.setItem(nKey, JSON.stringify(pruned));
+          } catch {}
+        }
+      }
       // my clears and removals first: a message newer than a removal, below, brings the conversation back
       const hides = foldChatHides(entries, this.me);
       const atLeast = (key: string, upto: number) => upto > Number(localStorage.getItem(key) ?? 0) && localStorage.setItem(key, String(upto));
@@ -1815,16 +1839,22 @@ export class FreenetClient {
     return [...deviceKeyTimes(this.logEntries(`devices/${pubkey}`), pubkey)].filter(([, ts]) => ts >= since).map(([k]) => k);
   }
 
+  private keysFreshAt = new Map<string, number>();
+
   /** Every key a direct message to `pubkey` must be readable with: their profile's and their devices'. */
   /** The keys to seal to `pubkey`: someone this device already has a profile of seals at once, with their profile and
    *  device keys refreshed behind; only a first contact waits for the network. shortcut: a key changed in the last
    *  moments misses this one message (the next one has it); wait on the refresh if that ever matters. */
   private async keysFresh(pubkey: string): Promise<void> {
+    const now = Date.now();
+    const needsProfile = pubkey !== this.me && !(await this.getFeed(pubkey)).profile;
+    if (!needsProfile && !shouldRefreshKeys(this.keysFreshAt.get(pubkey), now)) return;
+    this.keysFreshAt.set(pubkey, now);
     const fetched = Promise.all([this.refresh(pubkey, false, true), this.refreshLog(`devices/${pubkey}`)]).then(
       () => {},
       () => {},
     );
-    if (pubkey !== this.me && !(await this.getFeed(pubkey)).profile) await fetched;
+    if (needsProfile) await fetched;
   }
 
   private async encPubsOf(pubkey: string): Promise<string[]> {
@@ -2410,20 +2440,23 @@ export class FreenetClient {
   /** "My circle only" (Settings): Explore fetches and shows only the people I follow. */
   public circleOnly = false;
 
-  public async getExploreTimeline(identity: UserIdentity, opts: { prefer?: string[]; skip?: (pubkey: string) => boolean } = {}): Promise<Post[]> {
-    const myFeed = await this.getFeed(identity.pubkey);
-    const postMap: Record<string, Post> = { ...this.peerCache, ...myFeed.posts }; // feed copies win: a live copy misses later comments
+  public async getExploreTimeline(identity: UserIdentity | null | undefined, opts: { prefer?: string[]; skip?: (pubkey: string) => boolean } = {}): Promise<Post[]> {
+    const myPubkey = identity?.pubkey ?? "";
+    const myFeed = identity ? await this.getFeed(identity.pubkey) : null;
+    const following = myFeed?.following ?? [];
+    const postMap: Record<string, Post> = { ...this.peerCache, ...(myFeed?.posts ?? {}) }; // feed copies win: a live copy misses later comments
+    const circleOnly = Boolean(identity) && this.circleOnly;
 
-    const core = new Set([...myFeed.following, ...(opts.prefer ?? []).slice(0, 40)]);
+    const core = new Set([...following, ...(opts.prefer ?? []).slice(0, 40)]);
     const lane = () => {
-      const pool = Object.keys(this.knownPeers).filter((k) => k !== identity.pubkey && !core.has(k) && /^[0-9a-f]{64}$/.test(k) && !opts.skip?.(k));
+      const pool = Object.keys(this.knownPeers).filter((k) => k !== myPubkey && !core.has(k) && /^[0-9a-f]{64}$/.test(k) && !opts.skip?.(k));
       return laneSample(pool, directoryWeights(this.logEntries("directory")), 30, this.laneSeed); // shortcut: no paging
     };
-    const keys = explorePeerKeys(myFeed.following, opts.prefer ?? [], lane, this.circleOnly);
+    const keys = explorePeerKeys(following, opts.prefer ?? [], lane, circleOnly);
     const peers = await Promise.all(keys.map((k) => this.peerPosts(k)));
     for (const posts of peers) for (const p of posts) postMap[p.id] = p;
-    const mine = new Set([identity.pubkey, ...myFeed.following]);
-    const shown = Object.values(postMap).filter((p) => !this.circleOnly || mine.has(p.author)); // a profile I opened leaves its posts in peerCache
+    const mine = new Set([...(myPubkey ? [myPubkey] : []), ...following]);
+    const shown = Object.values(postMap).filter((p) => !circleOnly || mine.has(p.author)); // a profile I opened leaves its posts in peerCache
 
     return shown.sort((a, b) => b.timestamp - a.timestamp);
   }
@@ -2563,7 +2596,6 @@ export class FreenetClient {
 
     // 1-on-1 direct messages are end-to-end encrypted with X25519 ECDH + AES-256-GCM, to the key the recipient
     // published in their profile (a Viso user's app key) or else to their persona key
-    await Promise.all([this.keysFresh(recipientPubkey), this.keysFresh(identity.pubkey)]);
     const [toEncPub, peerEncs, myEncs] = await Promise.all([
       this.encPubOf(recipientPubkey),
       this.encPubsOf(recipientPubkey),
@@ -3053,7 +3085,7 @@ export class FreenetClient {
     const key = `freenet_notifs_${identity.pubkey}`;
     const raw = localStorage.getItem(key);
     // filtered here too: the dismissed list and "clear all" can come back from the node after the inbox was stored
-    const dismissed = new Set(this.dismissedNotifications(identity.pubkey));
+    const dismissed = this.allDismissedNotifications(identity.pubkey);
     const cleared = identity.pubkey === this.me ? (this.clearUpTo ??= this.foldInboxUpTo("notif_clear")) : 0;
     const list: NotificationItem[] = raw ? JSON.parse(raw) : [];
     return list.filter((n) => !dismissed.has(n.id) && n.timestamp > cleared).sort((a, b) => b.timestamp - a.timestamp);
@@ -3096,6 +3128,7 @@ export class FreenetClient {
   private foldReadUpTo = () => this.foldInboxUpTo("notif_read");
   private readUpTo?: number;
   private clearUpTo?: number;
+  private dismissedInInbox?: Set<string>;
 
   /** Store a local notification on this device (e.g. for post-quantum mail or direct app notices). */
   public recordLocalNotification(owner: string, item: NotificationItem): void {
@@ -3103,7 +3136,7 @@ export class FreenetClient {
   }
 
   private storeNotification(owner: string, item: NotificationItem): void {
-    if (this.dismissedNotifications(owner).includes(item.id)) return; // the log would bring it back otherwise
+    if (this.allDismissedNotifications(owner).has(item.id)) return; // the log would bring it back otherwise
     if (owner === this.me && item.timestamp <= (this.clearUpTo ??= this.foldInboxUpTo("notif_clear"))) return;
     // a notification made after the inbox was read still honours "mark all read"
     if (owner === this.me && item.timestamp <= (this.readUpTo ??= this.foldReadUpTo())) item = { ...item, read: true };
@@ -3118,13 +3151,32 @@ export class FreenetClient {
     return JSON.parse(localStorage.getItem(`freenet_notifs_dismissed_${owner}`) || "[]");
   }
 
-  /** Delete one notification for good (on this device): a later read of the inbox log does not bring it back. */
+  private allDismissedNotifications(owner: string): Set<string> {
+    const out = new Set(this.dismissedNotifications(owner));
+    if (owner === this.me) {
+      for (const id of (this.dismissedInInbox ??= foldDismissedNotifs(this.logEntries(`inbox/${this.me}`), this.me))) {
+        out.add(id);
+      }
+    }
+    return out;
+  }
+
+  /** Delete one notification for good (across restarts and devices via signed inbox `notif_dismiss`). */
   public dismissNotification(identity: UserIdentity, id: string): void {
     const dismissed = this.dismissedNotifications(identity.pubkey);
     if (!dismissed.includes(id)) localStorage.setItem(`freenet_notifs_dismissed_${identity.pubkey}`, JSON.stringify([...dismissed, id].slice(-500)));
+    if (identity.pubkey === this.me) {
+      (this.dismissedInInbox ??= new Set()).add(id);
+    }
     const key = `freenet_notifs_${identity.pubkey}`;
     const list: NotificationItem[] = JSON.parse(localStorage.getItem(key) || "[]");
     localStorage.setItem(key, JSON.stringify(list.filter((n) => n.id !== id)));
+    safeStorage.flush();
+    if (identity.pubkey === this.me) {
+      void this.logAppend(`inbox/${identity.pubkey}`, { type: "notif_dismiss", id }).catch((e) =>
+        console.warn("[Freenet] notif_dismiss:", e)
+      );
+    }
   }
 
   /** Mark one notification read (on this device); it stays in the list. */

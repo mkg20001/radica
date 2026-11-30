@@ -31,7 +31,7 @@ import {
 } from "./communitiesPage.ts";
 import { parseArticleCaption, renderArticleFeedCardHtml } from "./articles.ts";
 import { createReelsPlayer } from "./reelsPlayer.ts";
-import { isVideoReelPost, parseBlobVideoRef } from "./reels.ts";
+import { isVideoReelPost, parseBlobVideoRef, resolveMomentsBackAction } from "./reels.ts";
 import {
   addItemToBoard,
   boardPermalink,
@@ -127,6 +127,7 @@ import {
   type PreparedChatMedia,
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
+import { shouldBlockRapidSend } from "./chatSend.ts";
 import {
   finishSignIn,
   startSignIn,
@@ -138,6 +139,7 @@ import {
   certShowsHost,
   restart,
 } from "./whoiam";
+import { resolveLocalSeedInput } from "./nostrImport";
 import { freenet } from "./freenet";
 import { CIRCLE_ONLY_KEY } from "./circleMode.ts";
 import { hasLanMesh } from "./lanMesh.ts";
@@ -165,8 +167,10 @@ import {
   type ModerationPolicy,
 } from "./moderationPolicy.ts";
 import { commentsBy, type CommentEntry } from "./commentHistory.ts";
+import { buildCommentTree, flattenCommentTree, parseCommentReply, withCommentReply } from "./commentThread.ts";
+import { likesBy, type LikeEntry } from "./likeHistory.ts";
 import { renderIcon, type IconName } from "./icons";
-import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl } from "./platformBridge.ts";
+import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl, syncNativeCanStepBack } from "./platformBridge.ts";
 import { safeStorage } from "./storage";
 import { FEED_BUDGET, FEED_SHOW, FEED_TARGET, feedBytes, formatBytes, oldestToFree } from "./feedsize";
 import { generateDefaultAvatar, compressAvatarFile, compressPostImageFile } from "./avatar";
@@ -240,7 +244,7 @@ import type { TreePeerInput } from "./treeGraph.ts";
 import { fillFreetunes, freetunesCard, freetunesProfileCard, fillFreetunesProfile, localFreetunesArtist, localFreetunesReleases, releaseTreePosts, FT_TREE_PREFIX, type FtReleaseItem } from "./freetunes.ts";
 import { createPoll, fillFreepolls, freepollsCard, freepollsLink, type PollNet } from "./freepolls.ts";
 import { keepMedia, dataUrlBytes, mediaRef, mediaUrl, mediaUris, MEDIA_PREFIX } from "./media.ts";
-import { playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
+import { classifyMomentFile, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
 import { LANGS, READER_LANG_KEY, availableLangs, readerLang, translatableFrom, translateText } from "./translate.ts";
 import { openGifPicker } from "./gifPicker.ts";
 import { cleanWallets, validateWalletForSave, WALLET_KINDS, walletUri, type Wallets } from "./wallets.ts";
@@ -249,8 +253,16 @@ import { draftTranslateHtml, initDraftTranslate } from "./composeTranslate.ts";
 import { yieldToMain } from "./limit.ts";
 import { playPopSound, isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
 import { startVersionCheck, checkNativeAppUpdate, getAppVersion, GITHUB_RELEASES_PAGE } from "./versionCheck.ts";
+import { guestPreferKeys, resolveFeedScope, shouldHideUnjoinedCommunityPost, shouldStartInGuestMode } from "./guestMode.ts";
 
 let currentIdentity: UserIdentity | null = null;
+
+function requireIdentity(action?: string): boolean {
+  if (currentIdentity) return true;
+  showToast(action ? `Sign in or create a key to ${action}.` : "Sign in or create a key first.", "info");
+  openIdentityModal();
+  return false;
+}
 let currentProfile: ProfileInfo | null = null;
 let currentCategory: "all" | "poll" | PostCategory = "all"; // "poll" is a format, not a category: a post whose text links a poll
 let activeComposerType: PostCategory = "thought";
@@ -287,9 +299,12 @@ const widthToggleBtn = document.getElementById("width-toggle-btn") as HTMLButton
 const widthIcon = document.getElementById("width-icon") as HTMLElement | null;
 
 // Identity & Key Management Elements
+const guestBanner = document.getElementById("guest-banner") as HTMLElement | null;
+const guestSigninBtn = document.getElementById("guest-signin-btn") as HTMLButtonElement | null;
 const openIdentityBtn = document.getElementById("open-identity-btn") as HTMLButtonElement | null;
 const identityModal = document.getElementById("identity-modal") as HTMLElement;
 const identityCloseBtn = document.getElementById("identity-close-btn") as HTMLButtonElement;
+const idBrowseReadonlyBtn = document.getElementById("id-browse-readonly-btn") as HTMLButtonElement | null;
 const identityTypeBadge = document.getElementById("identity-type-badge") as HTMLElement;
 const identityPersonaName = document.getElementById("identity-persona-name") as HTMLElement;
 const identityPubkeyVal = document.getElementById("identity-pubkey-val") as HTMLElement;
@@ -1265,8 +1280,10 @@ document.getElementById("poll-toggle-btn")?.insertAdjacentHTML("beforebegin", dr
 const rail = document.querySelector<HTMLElement>(".rail");
 const railMoreBtn = document.getElementById("rail-more-btn");
 const setRailMore = (on: boolean) => {
+  const wasOpen = rail?.classList.contains("more-open");
   rail?.classList.toggle("more-open", on);
   railMoreBtn?.setAttribute("aria-expanded", String(on));
+  if (!on && wasOpen) flushDeferredTimelineRender();
 };
 railMoreBtn?.addEventListener("click", () => setRailMore(!rail?.classList.contains("more-open")));
 document.getElementById("rail-more-group")?.addEventListener("click", (e) => (e.target as HTMLElement).closest(".rail-btn") && setRailMore(false));
@@ -1359,7 +1376,11 @@ document.addEventListener(
   (e) => {
     const t = e.target as HTMLElement | null;
     if (!t) return;
-    if (t.matches('input[type="file"]') || t.closest('input[type="file"], [data-attach="image"], [data-attach="audio"], [data-attach="file"]')) {
+    if (
+      t.matches('input[type="file"]') ||
+      t.closest('input[type="file"], #media-gallery-btn, #media-camera-btn, [data-attach="image"], [data-attach="audio"], [data-attach="file"]') ||
+      !!t.closest("label")?.querySelector('input[type="file"]')
+    ) {
       markPickingFile(45000);
     }
   },
@@ -1452,25 +1473,45 @@ document.getElementById("guide-close-btn")!.addEventListener("click", () => (gui
 
 const mediaModal = document.getElementById("media-modal") as HTMLElement;
 let currentMomentsFilter: "all" | "photos" | "videos" | "reels" | "following" = "all";
+function exitReelsToMoments(rerender = false) {
+  reelsPlayer.hide();
+  currentMomentsFilter = "all";
+  document.querySelectorAll<HTMLButtonElement>("#moments-toolbar .moments-filter-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.mfilter === "all")
+  );
+  if (rerender) renderMediaGrid();
+  syncBackBridge();
+}
 document.getElementById("moments-toolbar")?.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".moments-filter-btn");
   if (!btn) return;
   const f = (btn.dataset.mfilter as typeof currentMomentsFilter) || "all";
   if (f === currentMomentsFilter) return;
+  const prev = currentMomentsFilter;
   currentMomentsFilter = f;
   document.querySelectorAll("#moments-toolbar .moments-filter-btn").forEach((b) =>
     b.classList.toggle("active", b === btn)
   );
+  if (f === "reels") {
+    if (history.state?.radica !== "reels") pushBackStep("reels");
+  } else if (prev === "reels" && history.state?.radica === "reels") {
+    try {
+      history.replaceState({ radica: "page" }, "");
+    } catch {}
+  }
   renderMediaGrid();
+  syncBackBridge();
 });
 document.getElementById("open-media-btn")!.addEventListener("click", () => {
   mediaModal.style.display = "flex";
   showQuickPost();
   renderMediaGrid();
+  syncBackBridge();
 });
 document.getElementById("media-close-btn")!.addEventListener("click", () => {
-  reelsPlayer.hide();
+  exitReelsToMoments(false);
   mediaModal.style.display = "none";
+  syncBackBridge();
 });
 
 // --- Moments quick post bar ---
@@ -1484,34 +1525,55 @@ const mediaCaptionCount = document.getElementById("media-caption-count") as HTML
 const mediaPublishBtn = document.getElementById("media-publish-btn") as HTMLButtonElement;
 const mediaPreviewArea = document.getElementById("media-preview-area") as HTMLElement;
 const mediaPreviewImg = document.getElementById("media-preview-img") as HTMLImageElement;
+const mediaPreviewBadge = document.getElementById("media-preview-badge") as HTMLElement | null;
 const mediaRemovePreview = document.getElementById("media-remove-preview") as HTMLButtonElement;
 const mediaUploadProgress = document.getElementById("media-upload-progress") as HTMLElement;
 
 let mediaStagedFile: File | null = null;
 let mediaStagedBlobUrl: string | null = null;
+let mediaStagedCompressedDataUrl: string | null = null;
+let mediaStagedVideo: Uint8Array | null = null;
+let mediaStagedVideoPoster: Blob | null = null;
+let mediaQuickScanning = false;
+let mediaQuickUnverified = false;
+let mediaQuickStageSeq = 0;
 
-function showQuickPost() {
-  mediaQuickPost.style.display = "block";
-}
-function hideQuickPost() {
-  mediaQuickPost.style.display = "none";
+function clearQuickStagedMedia() {
+  mediaQuickStageSeq++;
   mediaStagedFile = null;
-  if (mediaStagedBlobUrl) { URL.revokeObjectURL(mediaStagedBlobUrl); mediaStagedBlobUrl = null; }
+  mediaStagedCompressedDataUrl = null;
+  mediaStagedVideo = null;
+  mediaStagedVideoPoster = null;
+  mediaQuickScanning = false;
+  mediaQuickUnverified = false;
+  if (mediaStagedBlobUrl) {
+    URL.revokeObjectURL(mediaStagedBlobUrl);
+    mediaStagedBlobUrl = null;
+  }
   mediaPreviewArea.style.display = "none";
+  if (mediaPreviewBadge) mediaPreviewBadge.style.display = "none";
   mediaPreviewImg.src = "";
-  mediaCaptionInput.value = "";
-  mediaCaptionCount.textContent = "";
-  mediaPublishBtn.disabled = true;
   mediaUploadProgress.style.display = "none";
   mediaUploadProgress.textContent = "";
   currentMediaNsfw = false;
   currentMediaNsfwScore = 0;
 }
 
+function showQuickPost() {
+  mediaQuickPost.style.display = "block";
+}
+function hideQuickPost() {
+  mediaQuickPost.style.display = "none";
+  clearQuickStagedMedia();
+  mediaCaptionInput.value = "";
+  mediaCaptionCount.textContent = "";
+  mediaPublishBtn.disabled = true;
+}
+
 function updatePublishState() {
   const hasCaption = mediaCaptionInput.value.trim().length > 0;
-  const hasFile = mediaStagedFile !== null;
-  mediaPublishBtn.disabled = !(hasCaption && hasFile);
+  const hasReadyMedia = mediaStagedCompressedDataUrl !== null || mediaStagedVideo !== null;
+  mediaPublishBtn.disabled = !(hasCaption && hasReadyMedia && !mediaQuickScanning && !mediaQuickUnverified && !currentMediaNsfw);
   mediaCaptionCount.textContent = `${mediaCaptionInput.value.length}/400`;
 }
 
@@ -1524,6 +1586,7 @@ function isMobileCameraPreferred(): boolean {
 
 function triggerNativeCameraCapture(): boolean {
   if (mediaCameraInput) {
+    mediaCameraInput.value = "";
     mediaCameraInput.click();
     return true;
   }
@@ -1532,8 +1595,8 @@ function triggerNativeCameraCapture(): boolean {
 
 mediaCameraInput?.addEventListener("change", () => {
   const f = mediaCameraInput.files?.[0];
-  if (f) stageMediaFile(f);
   mediaCameraInput.value = "";
+  if (f) void stageMediaFile(f);
 });
 
 mediaCameraBtn.addEventListener("click", async () => {
@@ -1567,7 +1630,7 @@ mediaCameraBtn.addEventListener("click", async () => {
       (blob) => {
         if (!blob) return;
         const file = new File([blob], "camera.jpg", { type: "image/jpeg" });
-        stageMediaFile(file);
+        void stageMediaFile(file);
       },
       "image/jpeg",
       0.85,
@@ -1588,53 +1651,116 @@ mediaCameraBtn.addEventListener("click", async () => {
   }
 });
 
-mediaGalleryBtn.addEventListener("click", () => mediaFileInput.click());
+mediaGalleryBtn.addEventListener("click", () => {
+  mediaFileInput.value = "";
+  mediaFileInput.click();
+});
 
 mediaFileInput.addEventListener("change", () => {
   const f = mediaFileInput.files?.[0];
-  if (f) stageMediaFile(f);
   mediaFileInput.value = "";
+  if (f) void stageMediaFile(f);
 });
 
-function stageMediaFile(file: File) {
-  if (!file.type.startsWith("image/")) return showToast("Solo immagini", "warning");
+async function stageMediaFile(file: File) {
+  const kind = classifyMomentFile(file);
+  if (!kind) {
+    showToast("Please choose a photo or video.", "warning");
+    return;
+  }
+
+  clearQuickStagedMedia();
+  const token = mediaQuickStageSeq;
   mediaStagedFile = file;
-  if (mediaStagedBlobUrl) URL.revokeObjectURL(mediaStagedBlobUrl);
-  mediaStagedBlobUrl = URL.createObjectURL(file);
-  mediaPreviewImg.src = mediaStagedBlobUrl;
-  mediaPreviewArea.style.display = "block";
+  mediaQuickScanning = true;
   updatePublishState();
-  // NSFW scan, same gate as the main composer
-  currentMediaNsfwScore = 0;
-  currentMediaNsfw = false;
-  void analyzeImageFile(file).then((res) => {
-    if (!mediaStagedFile) return; // user removed it meanwhile
-    if (res.score >= NSFW_BLOCK) {
-      currentMediaNsfw = true;
-      mediaPublishBtn.disabled = true;
-      showToast("Media blocked: explicit content (" + Math.round(res.score * 100) + "% confidence).", "error");
+
+  try {
+    if (kind === "video") {
+      mediaUploadProgress.style.display = "block";
+      mediaUploadProgress.textContent = "Scanning video frames…";
+      const { worst, poster, bytes, audioDropped } = await prepareVideo(file, analyzeImageFile, NSFW_BLOCK, (stage, p) => {
+        if (token !== mediaQuickStageSeq) return;
+        mediaUploadProgress.style.display = "block";
+        mediaUploadProgress.textContent =
+          stage === "scan" ? `Scanning video frames… ${Math.round(p * 100)}%` : `Encoding video… ${Math.round(p * 100)}%`;
+      });
+      if (token !== mediaQuickStageSeq) return;
+      if (poster) {
+        mediaStagedBlobUrl = URL.createObjectURL(poster);
+        mediaPreviewImg.src = mediaStagedBlobUrl;
+        mediaPreviewArea.style.display = "block";
+      }
+      if (mediaPreviewBadge) mediaPreviewBadge.style.display = "inline-flex";
+      if (worst.unverified) {
+        mediaQuickUnverified = true;
+        showToast("The on-device scanner is unavailable, so this video cannot be verified.", "warning");
+      } else if (worst.score >= NSFW_BLOCK) {
+        currentMediaNsfw = true;
+        showToast("Media blocked: explicit content (" + Math.round(worst.score * 100) + "% confidence).", "error");
+      } else {
+        mediaStagedVideo = bytes ?? null;
+        mediaStagedVideoPoster = poster;
+        currentMediaNsfwScore = worst.score;
+        if (audioDropped) showToast("This browser could not encode the sound: the video will be posted without audio.", "warning");
+      }
     } else {
-      currentMediaNsfwScore = res.score;
+      mediaUploadProgress.style.display = "block";
+      mediaUploadProgress.textContent = "Optimizing & scanning photo…";
+      const compressed = await compressPostImageFile(file);
+      if (token !== mediaQuickStageSeq) return;
+      mediaStagedCompressedDataUrl = compressed;
+      mediaPreviewImg.src = compressed;
+      if (mediaPreviewBadge) mediaPreviewBadge.style.display = "none";
+      mediaPreviewArea.style.display = "block";
+
+      const res = await analyzeImageFile(file);
+      if (token !== mediaQuickStageSeq) return;
+      if (res.unverified) {
+        mediaQuickUnverified = true;
+        showToast("The on-device scanner is unavailable, so this image cannot be verified.", "warning");
+      } else if (res.score >= NSFW_BLOCK) {
+        currentMediaNsfw = true;
+        showToast("Media blocked: explicit content (" + Math.round(res.score * 100) + "% confidence).", "error");
+      } else {
+        currentMediaNsfwScore = res.score;
+      }
+    }
+  } catch (err: any) {
+    if (token !== mediaQuickStageSeq) return;
+    clearQuickStagedMedia();
+    showToast(err?.message || String(err), "error");
+  } finally {
+    if (token === mediaQuickStageSeq) {
+      mediaQuickScanning = false;
+      mediaUploadProgress.style.display = "none";
+      mediaUploadProgress.textContent = "";
       updatePublishState();
     }
-  }).catch((e) => console.warn("image scan failed:", e));
+  }
 }
 
 mediaRemovePreview.addEventListener("click", () => {
-  if (mediaStagedBlobUrl) { URL.revokeObjectURL(mediaStagedBlobUrl); mediaStagedBlobUrl = null; }
-  mediaStagedFile = null;
-  mediaPreviewArea.style.display = "none";
+  clearQuickStagedMedia();
   updatePublishState();
 });
 
 mediaCaptionInput.addEventListener("input", updatePublishState);
 
 mediaPublishBtn.addEventListener("click", async () => {
-  if (!currentIdentity || !mediaStagedFile) return;
+  if (!currentIdentity || (!mediaStagedCompressedDataUrl && !mediaStagedVideo)) return;
   const ownWords = mediaCaptionInput.value.trim();
   if (!ownWords) return;
 
-  // Moderation: same checks as the main composer
+  // Moderation: same checks as the main composer (fail closed on unverified or blocked media)
+  if (mediaQuickScanning) {
+    showToast("Moderation scan in progress…", "info");
+    return;
+  }
+  if (mediaQuickUnverified) {
+    showToast("The on-device scanner is unavailable, so this media cannot be verified.", "warning");
+    return;
+  }
   if (currentMediaNsfw || currentMediaNsfwScore >= NSFW_BLOCK) {
     showToast("Publishing Prohibited: Media contains explicit or adult content.", "error");
     return;
@@ -1665,17 +1791,22 @@ mediaPublishBtn.addEventListener("click", async () => {
   mediaUploadProgress.style.display = "block";
   mediaUploadProgress.textContent = "Publishing on Freenet…";
   try {
-    // Read the file and upload to media contract
-    const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as ArrayBuffer);
-      reader.onerror = reject;
-      reader.readAsArrayBuffer(mediaStagedFile!);
-    });
-    const bytes = new Uint8Array(await arrayBuffer);
-    const hash = await freenet.putMedia(bytes);
-    // Publish post with the image hash (must carry the radica-media: prefix)
-    const mediaUri = MEDIA_PREFIX + hash;
+    let mediaUri: string;
+    if (mediaStagedVideo) {
+      mediaUri = await publishVideo(
+        mediaStagedVideo,
+        (b) => freenet.putMedia(b),
+        (done, total) => {
+          mediaUploadProgress.textContent = `Uploading video ${done}/${total}…`;
+        },
+        mediaStagedVideoPoster,
+      );
+    } else {
+      const bytes = dataUrlBytes(mediaStagedCompressedDataUrl!) ?? new Uint8Array(await mediaStagedFile!.arrayBuffer());
+      const hash = await freenet.putMedia(bytes);
+      keepMedia(hash, bytes);
+      mediaUri = MEDIA_PREFIX + hash;
+    }
 
     // Proof-of-Work for newcomers
     let powProof: PoWProof | undefined;
@@ -1684,7 +1815,8 @@ mediaPublishBtn.addEventListener("click", async () => {
     }
 
     const finalCaption = withMentionKeys(mediaCaptionInput, ownWords);
-    const post = await freenet.publishPost(currentIdentity, "moment", finalCaption, mediaUri, undefined, undefined, undefined, false, 0, powProof);
+    const isNsfw = currentMediaNsfwScore >= NSFW_SENSITIVE;
+    const post = await freenet.publishPost(currentIdentity, "moment", finalCaption, mediaUri, undefined, undefined, undefined, isNsfw, currentMediaNsfwScore, powProof);
     timelinePosts.unshift(post); // show it at once, no wait for a reload
     lastPostTime = now;
     recentPostTimestamps.push(now);
@@ -1696,9 +1828,10 @@ mediaPublishBtn.addEventListener("click", async () => {
     renderMediaGrid();
   } catch (err: any) {
     showToast("Errore: " + (err?.message || String(err)), "error");
-    mediaPublishBtn.disabled = false;
+    updatePublishState();
   }
   mediaUploadProgress.style.display = "none";
+  mediaUploadProgress.textContent = "";
 });
 
 // showQuickPost() is called from the open-media-btn handler above
@@ -2034,7 +2167,7 @@ function renderBlocklists() {
   }
 }
 document.getElementById("blocklists-open-btn")!.addEventListener("click", () => {
-  if (!currentIdentity) return;
+  if (!requireIdentity("manage blocklists")) return;
   paintModButton();
   const hasReports = !isMessengerMode() && amGlobalMod() && freenet.reportQueue().length > 0;
   showBlocklistTab(hasReports ? "moderation" : "blocklists");
@@ -2673,9 +2806,10 @@ function renderFollowers() {
 }
 
 function renderDiscoveredPeers() {
-  if (!discoveredPeersList || !currentIdentity) return;
+  if (!discoveredPeersList) return;
+  const myPubkey = currentIdentity?.pubkey ?? "";
   // only people who chose a name: default "Persona @…" accounts are noise
-  const discoveredAll = freenet.getDiscoveredPeers(currentIdentity.pubkey);
+  const discoveredAll = freenet.getDiscoveredPeers(myPubkey);
   freenet.warmPeers(discoveredAll.map((p) => p.pubkey));
   const peers = discoveredAll.filter(
     (p) =>
@@ -2710,7 +2844,7 @@ function renderDiscoveredPeers() {
   if (painted) discoveredPeersList.querySelectorAll(".toggle-follow-peer-btn").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       const targetPk = (e.currentTarget as HTMLElement).dataset.pubkey!;
-      if (!currentIdentity) return;
+      if (!requireIdentity("follow people") || !currentIdentity) return;
       const isNowFollowing = await freenet.toggleFollow(currentIdentity, targetPk);
       if (isNowFollowing) {
         if (!followingKeys.includes(targetPk)) followingKeys.push(targetPk);
@@ -2733,6 +2867,7 @@ function renderDiscoveredPeers() {
   if (painted) discoveredPeersList.querySelectorAll(".talk-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       const pk = (e.currentTarget as HTMLElement).dataset.author!;
+      if (!requireIdentity("send a direct message")) return;
       openChatWithPeer(pk);
     });
   });
@@ -2795,16 +2930,23 @@ function refreshVisibleReactions(): void {
 }
 
 async function reloadPosts(opts?: { background?: boolean }) {
-  if (!currentIdentity) return;
+  const scope = resolveFeedScope(currentFeedScope, Boolean(currentIdentity), Boolean(feedAuthor));
+  if (scope !== currentFeedScope) {
+    currentFeedScope = scope;
+    updateScopeBtnActive(scopeExploreBtn);
+  }
   refreshTrustedBlocklists();
   refreshVisibleReactions();
-  if (currentFeedScope === "explore") {
+  const prefer = currentIdentity
+    ? [...new Set([...getWebOfTrust().tier2, ...supporterKeys, ...ghostkeyKeys])]
+    : guestPreferKeys(RADICA_MAINTAINER, supporterKeys, ghostkeyKeys);
+  if (scope === "explore") {
     timelinePosts = await freenet.getExploreTimeline(currentIdentity, {
-      prefer: [...new Set([...getWebOfTrust().tier2, ...supporterKeys, ...ghostkeyKeys])],
+      prefer,
       skip: isHiddenAuthor,
     });
     void checkMilestones(timelinePosts);
-  } else if (currentFeedScope === "following") {
+  } else if (scope === "following" && currentIdentity) {
     timelinePosts = await freenet.getTimeline(currentIdentity);
     const wot = getWebOfTrust();
     // Include Tier 2 posts from known peerCache in the Radicato feed
@@ -2816,25 +2958,32 @@ async function reloadPosts(opts?: { background?: boolean }) {
       }
     }
     timelinePosts.sort((a, b) => b.timestamp - a.timestamp);
-  } else if (currentFeedScope === "myposts") {
-    const myFeed = await freenet.getFeed(feedAuthor ?? currentIdentity.pubkey);
-    timelinePosts = Object.values(myFeed.posts || {}).sort((a, b) => b.timestamp - a.timestamp);
-  } else if (currentFeedScope === "saved") {
+  } else if (scope === "myposts") {
+    const wallAuthor = feedAuthor ?? currentIdentity?.pubkey;
+    if (wallAuthor) {
+      const myFeed = await freenet.getFeed(wallAuthor);
+      timelinePosts = Object.values(myFeed.posts || {}).sort((a, b) => b.timestamp - a.timestamp);
+    } else {
+      timelinePosts = [];
+    }
+  } else if (scope === "saved" && currentIdentity) {
     timelinePosts = savedPosts(currentIdentity.pubkey);
-  } else if (currentFeedScope === "media") {
+  } else if (scope === "media") {
     // Instagram-style explore of only media (images/videos)
     timelinePosts = await freenet.getExploreTimeline(currentIdentity, {
-      prefer: [...new Set([...getWebOfTrust().tier2, ...supporterKeys, ...ghostkeyKeys])],
+      prefer,
       skip: isHiddenAuthor,
     });
     void checkMilestones(timelinePosts);
+  } else {
+    timelinePosts = [];
   }
   await yieldToMain(); // gathering the posts and drawing them are separate tasks
   if (opts?.background) scheduleRenderTimeline();
   else renderTimeline();
   renderTrending();
-  updateMyPostsAndScopeCounts();
-  if (currentFeedScope === "explore") treeExplorePosts = timelinePosts;
+  if (currentIdentity) updateMyPostsAndScopeCounts();
+  if (scope === "explore") treeExplorePosts = timelinePosts;
   if (treePageModP) void treePageModP.then((m) => m.refreshTreePageIfOpen());
 }
 
@@ -2962,9 +3111,10 @@ let isFeedTouching = false;
 let isFeedScrolling = false;
 let feedScrollIdleTimer = 0;
 let deferredTimelineRender = false;
+const hasOpenInteractiveMenu = () => Boolean(document.querySelector("details.post-more[open], .rail.more-open"));
 
 function flushDeferredTimelineRender() {
-  if (deferredTimelineRender && !isFeedTouching && !isFeedScrolling) {
+  if (deferredTimelineRender && !isFeedTouching && !isFeedScrolling && !hasOpenInteractiveMenu()) {
     deferredTimelineRender = false;
     scheduleRenderTimeline();
   }
@@ -2979,6 +3129,15 @@ const endFeedTouch = () => {
 };
 window.addEventListener("touchend", endFeedTouch, { passive: true });
 window.addEventListener("touchcancel", endFeedTouch, { passive: true });
+window.addEventListener("blur", () => {
+  isFeedTouching = false;
+});
+document.addEventListener("visibilitychange", () => {
+  isFeedTouching = false;
+  if (!document.hidden && !isFeedScrolling && !hasOpenInteractiveMenu()) {
+    flushDeferredTimelineRender();
+  }
+});
 window.addEventListener(
   "scroll",
   () => {
@@ -3010,7 +3169,10 @@ function restoreScrollAnchor(anchor: { id: string; top: number }) {
 
 let timelineRenderRaf = 0;
 function scheduleRenderTimeline() {
-  if (shouldDeferBackgroundRender({ isTouching: isFeedTouching, isMomentum: isFeedScrolling, forceImmediate: false })) {
+  if (
+    shouldDeferBackgroundRender({ isTouching: isFeedTouching, isMomentum: isFeedScrolling, forceImmediate: false }) ||
+    hasOpenInteractiveMenu()
+  ) {
     deferredTimelineRender = true;
     return;
   }
@@ -3096,7 +3258,8 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
   );
   const unproven = isWotModerationEnabled() && !revealedUnproven.has(post.id) ? liveComments.filter((c) => unprovenComment(c, topWot)) : [];
   const commentsArray = liveComments.filter((c) => !unproven.includes(c)).sort((a, b) => a.timestamp - b.timestamp);
-  const shownComments = singleView || expandedComments.has(post.id) ? commentsArray : commentsArray.slice(-COMMENTS_SHOWN);
+  const threadItems = flattenCommentTree(buildCommentTree(commentsArray), collapsedKeysForPost(post.id));
+  const shownItems = singleView || expandedComments.has(post.id) ? threadItems : threadItems.slice(-COMMENTS_SHOWN);
   const authorDisplayName = getAuthorDisplayName(post.author);
   const authorAvatar = getAuthorAvatarUrl(post.author);
   const authorIsMod = !!postComm && (postComm.creator === post.author || postComm.moderators.includes(post.author));
@@ -3122,7 +3285,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
 
   let sig: unknown[] | undefined;
   if (!singleView) {
-    const cheap = [postSig, likesSig, isLiked, isDisliked, dislikeCount, isWotShielded, isModOrOwner, authorIsMod, authorDisplayName, authorAvatar, timeAgo, authorTrust.tier, authorTrust.label, githubPohKeys.has(post.author), edit?.ts ?? 0, postTranslations.get(`${post.author}:${post.id}`), saved, shownComments.length, mod.globalMod, unproven.length, repostCount, isReposted, anteBitsByKey.get(post.author) ?? 0, googlePohKeys.has(post.author), editingCommentsOf(post.id), eventCardSig(post)];
+    const cheap = [postSig, likesSig, isLiked, isDisliked, dislikeCount, isWotShielded, isModOrOwner, authorIsMod, authorDisplayName, authorAvatar, timeAgo, authorTrust.tier, authorTrust.label, githubPohKeys.has(post.author), edit?.ts ?? 0, postTranslations.get(`${post.author}:${post.id}`), saved, shownItems.length, mod.globalMod, unproven.length, repostCount, isReposted, anteBitsByKey.get(post.author) ?? 0, googlePohKeys.has(post.author), editingCommentsOf(post.id), commentThreadStateOf(post.id), eventCardSig(post)];
     const costly = [getCommSig, getMentionSig];
     const hit = cardCache.get(post.id);
     if (hit && cardSigMatches(hit.sig, cheap, costly)) {
@@ -3326,7 +3489,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
         <div class="gram-comments">
           <div class="comments-list" id="${domPrefix}comments-${post.id}">
             ${
-              commentsArray.length > shownComments.length
+              threadItems.length > shownItems.length
                 ? `<button type="button" class="show-all-comments" data-post-id="${escapeHtml(post.id)}">Show all ${commentsArray.length} comments</button>`
                 : ""
             }
@@ -3335,28 +3498,37 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
                 ? `<button type="button" class="show-unproven-comments" data-post-id="${escapeHtml(post.id)}">${unproven.length} comment${unproven.length === 1 ? "" : "s"} from newcomers without the anti-bot proof hidden: show</button>`
                 : ""
             }
-            ${shownComments
-              .map((c) => {
-                const commKey = `${c.author}:${c.id}`;
+            ${shownItems
+              .map((item) => {
+                const c = item.node.comment;
+                const commKey = item.node.key;
+                const cleanBody = item.node.body;
                 const cLikers = freenet.commentLikers(post.author, post.id, commKey);
                 const isCLiked = me ? cLikers.includes(me) : false;
                 const cTooltip = cLikers.length > 0 ? `Liked by ${cLikers.map(getAuthorDisplayName).join(", ")}` : "Like comment";
-                const cFrom = translatableFrom(c.text);
+                const cFrom = translatableFrom(cleanBody);
                 const cTranslated = postTranslations.get(`${post.author}:${post.id}|${commKey}`);
                 const cTranslate = cFrom
                   ? `<button type="button" class="translate-btn comment-translate-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-comment-key="${escapeHtml(commKey)}" data-from="${cFrom}" title="Translate from ${LANGS[cFrom]} on this device">${cTranslated === "" ? "Translating…" : cTranslated ? "Hide translation" : "Translate"}</button>`
                   : "";
+                const replyCls = item.node.depth > 0 ? " is-reply" : "";
+                const replyStyle = item.node.depth > 0 ? ` style="--reply-depth:${item.node.depth};"` : "";
+                const toggleBtn = item.node.descendantCount > 0
+                  ? `<button type="button" class="comment-thread-toggle" data-post-id="${escapeHtml(post.id)}" data-key="${escapeHtml(commKey)}" title="${item.collapsed ? "Expand replies" : "Collapse replies"}">${item.collapsed ? `+ ${item.hiddenReplies} ${item.hiddenReplies === 1 ? "reply" : "replies"}` : "−"}</button>`
+                  : "";
                 return `
-              <div class="comment-item" id="${domPrefix}comment-${escapeHtml(c.id)}">
+              <div class="comment-item${replyCls}"${replyStyle} id="${domPrefix}comment-${escapeHtml(c.id)}"${!c.sig ? ` data-temp-comment="${escapeHtml(c.id)}"` : ""}>
                 <span class="comment-author author-clickable" data-author="${escapeHtml(c.author)}" style="cursor: pointer;" title="Persona: ${c.author}">${escapeHtml(getAuthorDisplayName(c.author))}:</span>
                 ${commentEditorHtml(post, commKey) ?? `<span class="comment-text">${renderComment(c.text, getAuthorDisplayName)}</span>`}
                 <span class="comment-time" title="${escapeHtml(new Date(c.timestamp).toLocaleString())}">${formatTimeAgo(c.timestamp)}</span>
                 <button type="button" class="comment-like-btn${isCLiked ? " liked" : ""}" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-comment-key="${escapeHtml(commKey)}" data-comment-author="${escapeHtml(c.author)}" title="${escapeHtml(cTooltip)}" aria-label="Like comment">
                   <span class="comment-heart">${renderIcon(isCLiked ? "heartFilled" : "heart", { className: "icon-xs", ariaLabel: isCLiked ? "Liked" : "Like" })}</span>${cLikers.length > 0 ? `<span class="comment-like-count">${cLikers.length}</span>` : ""}
                 </button>
+                <button type="button" class="comment-reply-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-reply-to="${escapeHtml(commKey)}" data-reply-author="${escapeHtml(c.author)}" title="Reply to this comment">Reply</button>
+                ${toggleBtn}
                 ${cTranslate}
                 ${mod.globalMod && c.author !== me ? `<button type="button" class="comment-remove-btn" data-comment-author="${escapeHtml(c.author)}" data-comment-id="${escapeHtml(c.id)}" title="Radica moderator: remove this comment for everyone who follows Radica's moderation" aria-label="Remove comment as moderator">${renderIcon("shield", { className: "icon-xs" })}</button>` : ""}
-                ${c.author === me ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>` : ""}
+                ${c.author === me && c.sig ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>` : ""}
                 ${cTranslated ? `<div class="comment-translation">${escapeHtml(cTranslated)}</div>` : ""}
               </div>
             `;
@@ -3365,6 +3537,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
           </div>
 
           <form class="comment-form" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">
+            ${commentReplyBannerHtml(post.id)}
             <div class="comment-form-row">
               <div class="comment-input-wrap">
                 <textarea id="${domPrefix}comment-input-${post.id}" class="comment-input" rows="1" enterkeyhint="send" placeholder="Write a comment..."></textarea>
@@ -3402,11 +3575,14 @@ let singlePostListenersBound = false;
 function closeSinglePostModal(): void {
   activeSinglePost = null;
   if (singlePostModal) singlePostModal.style.display = "none";
+  stopActiveVideos({
+    keepHost: document.body.classList.contains("page-open") ? null : document.getElementById("feed-view"),
+  });
 }
 
 function renderSinglePostContent(post: Post): void {
-  if (!singlePostBody || !currentIdentity) return;
-  const me = currentIdentity.pubkey;
+  if (!singlePostBody) return;
+  const me = currentIdentity?.pubkey ?? "";
   const mod = buildModerationSets(me);
   const { allKnownPosts, repostCounts } = collectKnownPosts();
   const topWot = getWebOfTrust();
@@ -3634,11 +3810,11 @@ function renderTimeline() {
     timelineRenderRaf = 0;
   }
   postsContainer.classList.remove("media-grid");
-  if (!currentIdentity) return;
   if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
   renderSinglePostIfOpen();
 
-  const me = currentIdentity.pubkey;
+  const signedIn = Boolean(currentIdentity);
+  const me = currentIdentity?.pubkey ?? "";
   const mod = buildModerationSets(me);
   const { policy, commByRef } = mod;
   const commOf = (p: Post) => (p.community_id ? commByRef.get(p.community_id) : undefined);
@@ -3665,7 +3841,7 @@ function renderTimeline() {
     if (currentFeedScope !== "myposts" && currentFeedScope !== "saved" && currentFeedScope !== "media") {
       const c = commOf(p);
       if (isPostDeletedInCommunity(c, p)) return false;
-      if (!activeCommunity && c && !isJoined(c) && p.author !== me) return false;
+      if (shouldHideUnjoinedCommunityPost(signedIn, Boolean(activeCommunity), Boolean(c), c ? isJoined(c) : false, p.author === me)) return false;
     }
 
     if (activeCommunity) {
@@ -3850,38 +4026,112 @@ function renderTimeline() {
   }
 }
 
+type ActiveInlineVideo = {
+  video: HTMLVideoElement;
+  cancel: () => void;
+  host: HTMLElement | null;
+  restore?: () => void;
+};
+let activeVideoLightboxClose: (() => void) | null = null;
+const activeInlineVideos = new Set<ActiveInlineVideo>();
+
+/** Silence and abort any video downloads/players outside `keepHost` (or the open lightbox if `keepLightbox`). */
+function stopActiveVideos(opts?: { keepLightbox?: boolean; keepHost?: HTMLElement | null }) {
+  if (!opts?.keepLightbox && activeVideoLightboxClose) {
+    activeVideoLightboxClose();
+  }
+  for (const entry of Array.from(activeInlineVideos)) {
+    if (opts?.keepHost && entry.host === opts.keepHost) continue;
+    entry.cancel();
+    entry.restore?.();
+    activeInlineVideos.delete(entry);
+  }
+  const contentRootIds = ["feed-view", "single-post-body", "communities-modal", "media-modal", "user-profile-modal"];
+  for (const id of contentRootIds) {
+    const root = document.getElementById(id);
+    if (!root || (opts?.keepHost && (opts.keepHost === root || opts.keepHost.contains(root)))) continue;
+    root.querySelectorAll<HTMLVideoElement>("video").forEach((v) => {
+      v.autoplay = false;
+      try {
+        v.pause();
+      } catch {}
+    });
+  }
+}
+
 /**
  * Opens a video in a full-screen lightbox overlay instead of inside a grid tile.
  */
 function playVideoFullscreen(uri: string) {
+  stopActiveVideos();
   const box = document.createElement("div");
   box.className = "lightbox video-lightbox";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "video-lightbox-close";
+  closeBtn.title = "Close video";
+  closeBtn.setAttribute("aria-label", "Close video");
+  closeBtn.textContent = "✕";
   const loading = document.createElement("div");
   loading.className = "lightbox-caption";
   loading.textContent = "Loading video…";
+  box.appendChild(closeBtn);
   box.appendChild(loading);
+  let closed = false;
+  let cancelVideo: () => void = () => {};
   const close = () => {
-    box.querySelectorAll("video").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); });
+    if (closed) return;
+    closed = true;
+    cancelVideo();
+    if (activeVideoLightboxClose === close) activeVideoLightboxClose = null;
+    box.querySelectorAll("video").forEach((v) => {
+      v.autoplay = false;
+      try {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      } catch {}
+    });
     box.remove();
     document.removeEventListener("keydown", onKey);
+    syncBackBridge();
   };
-  const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && close();
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") close();
+  };
   const onClick = (e: MouseEvent) => {
     if (e.target === box) close();
   };
-  const { video, done } = playVideo(uri, (h) => freenet.getMedia(h), (doneN, total, missing) => {
-    loading.textContent = `Loading video… ${doneN}/${total} pieces`;
-  }, (v) => {
-    loading.remove();
-    v.classList.add("lightbox-video");
-    box.appendChild(v);
-  });
+  closeBtn.addEventListener("click", close);
+  const { done, cancel } = playVideo(
+    uri,
+    (h) => freenet.getMedia(h),
+    (doneN, total) => {
+      if (closed || !box.isConnected) return;
+      loading.textContent = `Loading video… ${doneN}/${total} pieces`;
+    },
+    (v) => {
+      if (closed || !box.isConnected) {
+        cancel();
+        return;
+      }
+      loading.remove();
+      v.classList.add("lightbox-video");
+      box.appendChild(v);
+    }
+  );
+  cancelVideo = cancel;
   void done.then((ok) => {
-    if (!ok) { loading.textContent = "Video not found on this node yet. Try again."; }
+    if (closed || !box.isConnected) return;
+    if (!ok) {
+      loading.textContent = "Video not found on this node yet. Try again.";
+    }
   });
+  activeVideoLightboxClose = close;
   box.addEventListener("click", onClick);
   document.addEventListener("keydown", onKey);
   document.body.appendChild(box);
+  syncBackBridge();
 }
 
 /**
@@ -4089,7 +4339,7 @@ function renderMediaGrid() {
 
 /** Toggle a like from the Moments grid without leaving the grid. */
 async function toggleLikeInGrid(btn: HTMLElement, post: Post) {
-  if (!currentIdentity) return;
+  if (!requireIdentity("like posts") || !currentIdentity) return;
   const identity = currentIdentity;
   const currentPost = timelinePosts.find((p) => p.id === post.id && p.author === post.author);
   const currentlyLiked = !!currentPost?.likes?.[identity.pubkey]?.liked;
@@ -4229,7 +4479,7 @@ async function translatePostFromCard(btn: HTMLButtonElement) {
   postTranslations.set(key, ""); // "" = in progress, so a redraw meanwhile keeps saying so
   redrawCard(post.id);
   try {
-    const text = comment ? comment.text : (freenet.postEdit(post.author, post.id)?.caption ?? post.caption);
+    const text = comment ? parseCommentReply(comment.text).text : (freenet.postEdit(post.author, post.id)?.caption ?? post.caption);
     postTranslations.set(key, await translateText(text, from, readerLang()));
   } catch (err: any) {
     postTranslations.delete(key);
@@ -4331,12 +4581,12 @@ function showMedia(root: ParentNode) {
 
 /** Draw `pubkey`'s plant in `box`: their own posts and everything else this node sees, weighed by my web of trust. */
 async function showLinfa(box: HTMLElement | null, pubkey: string) {
-  if (!box || !currentIdentity) return;
+  if (!box) return;
   const [seen, feed] = await Promise.all([freenet.getExploreTimeline(currentIdentity), freenet.getFeed(pubkey)]);
   const posts = new Map<string, Post>();
   for (const p of [...seen, ...Object.values(feed.posts)]) posts.set(`${p.author}:${p.id}`, p);
   const wot = getWebOfTrust();
-  const html = linfaPanel(pubkey, linfaOf([...posts.values()], pubkey, (k) => wot.trustTier(k)), pubkey === currentIdentity.pubkey);
+  const html = linfaPanel(pubkey, linfaOf([...posts.values()], pubkey, (k) => wot.trustTier(k)), pubkey === currentIdentity?.pubkey);
   if (box.dataset.linfa === html) return; // the same plant: it does not grow in again
   box.dataset.linfa = html;
   box.innerHTML = html;
@@ -4416,6 +4666,7 @@ const openRepost = (card: HTMLElement) => void checkUrlPostHash(`#post=${card.da
 let stagedRepost: RepostRef | null = null;
 const composerRepost = document.getElementById("composer-repost") as HTMLElement;
 function stageRepost(ref: RepostRef | null) {
+  if (ref && !requireIdentity("repost")) return;
   // reposting a plain repost shares the post itself, not the repost of it
   const inner = ref && timelinePosts.find((p) => p.id === ref.id && p.author === ref.author);
   const innerCaption = inner ? (freenet.postEdit(inner.author, inner.id)?.caption ?? inner.caption) : "";
@@ -4556,9 +4807,11 @@ document.addEventListener("keydown", (e) => e.key === "Escape" && closePostMenus
 document.addEventListener(
   "toggle",
   (e) => {
-    const d = e.target as HTMLDetailsElement;
-    if (d?.classList?.contains("post-more")) {
+    const target = e.target as HTMLElement | null;
+    if (target?.matches?.("details.post-more")) {
+      const d = target as HTMLDetailsElement;
       d.closest(".gram-card")?.classList.toggle("menu-open", d.open);
+      if (!d.open) flushDeferredTimelineRender();
     }
   },
   true
@@ -4568,7 +4821,7 @@ document.addEventListener(
 const CATEGORY_ICON: Record<string, IconName> = { thought: "messageCircle", moment: "camera", event: "calendar" };
 
 /** One step for Back to undo. A browser that refuses history entries in the sandboxed page must not break what opened. */
-function pushBackStep(step: "page" | "thread" | "drawer") {
+function pushBackStep(step: "page" | "thread" | "drawer" | "reels") {
   try {
     history.pushState({ radica: step }, "");
   } catch {}
@@ -4617,10 +4870,13 @@ function bindPostCardListeners(container: HTMLElement) {
       }
       // Fetched only on click: a video is many MB, and nothing is downloaded the reader did not ask for.
       const btn = el as HTMLButtonElement;
+      const host = btn.closest<HTMLElement>("#feed-view, #single-post-body, #communities-modal, #user-profile-modal");
       btn.disabled = true;
       btn.textContent = "Loading video…";
       let got = { done: 0, total: 0, missing: 0 };
+      let entryCancelled = false;
       const onProgress = (done: number, total: number, missing: number) => {
+        if (entryCancelled || !btn.isConnected) return;
         got = { done, total, missing };
         btn.textContent = `Loading video… ${done}/${total} pieces`;
       };
@@ -4628,13 +4884,36 @@ function bindPostCardListeners(container: HTMLElement) {
         // total 0: not even the list of pieces (the manifest) arrived
         got.total ? `${got.missing} of ${got.total} pieces not found on this node yet. Try again` : "Video not found on this node yet. Try again";
       const poster = btn.parentElement?.querySelector<HTMLImageElement>(".video-poster");
-      const { video, done } = playVideo(btn.dataset.video!, (h) => freenet.getMedia(h), onProgress, (v) => {
+      let entryRef: ActiveInlineVideo | null = null;
+      const { video, done, cancel } = playVideo(btn.dataset.video!, (h) => freenet.getMedia(h), onProgress, (v) => {
+        if (entryCancelled || !btn.isConnected || (host && host.offsetParent === null)) {
+          entryRef?.cancel();
+          if (entryRef) activeInlineVideos.delete(entryRef);
+          return;
+        }
         // shown as soon as it can play: with the first pieces when it streams, else once whole
         v.poster = poster?.src ?? "";
         poster?.remove();
         btn.replaceWith(v);
       });
+      entryRef = {
+        video,
+        host,
+        cancel: () => {
+          entryCancelled = true;
+          cancel();
+        },
+        restore: () => {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = "\u25B6 <span>Play video</span>";
+          }
+        },
+      };
+      activeInlineVideos.add(entryRef);
       void done.then((ok) => {
+        if (entryRef) activeInlineVideos.delete(entryRef);
+        if (entryCancelled) return;
         if (ok) return;
         // shown early but nothing playable came (not streamable, and pieces missing): a greyed player at 0:00 helps
         // nobody, so the Play button comes back with what is missing
@@ -4667,6 +4946,7 @@ function bindPostCardListeners(container: HTMLElement) {
       // links in posts: open in a new tab; the sandboxed page may not be allowed to, so fall back to the shell
       openPostLink.call(el as HTMLAnchorElement, e);
     } else if ((el = hit(".talk-btn"))) {
+      if (!requireIdentity("send a direct message")) return;
       closeSinglePostModal();
       openChatWithPeer(el.dataset.author!);
     } else if ((el = hit(".hide-user-btn"))) {
@@ -4727,6 +5007,7 @@ function bindPostCardListeners(container: HTMLElement) {
         );
       }
     } else if ((el = hit(".save-post-btn"))) {
+      if (!requireIdentity("save posts")) return;
       const post = timelinePosts.find((p) => p.id === el!.dataset.postId && p.author === el!.dataset.author);
       if (post && currentIdentity) {
         showToast(toggleSaved(currentIdentity.pubkey, post) ? "Saved: find it under Saved." : "Removed from Saved.", "info");
@@ -4759,9 +5040,11 @@ function bindPostCardListeners(container: HTMLElement) {
     } else if ((el = hit(".author-clickable"))) {
       openUserProfile(el.dataset.author!);
     } else if ((el = hit(".comment-btn-file"))) {
+      if (!requireIdentity("comment on posts")) return;
       const fileInput = el.closest(".comment-form")?.querySelector<HTMLInputElement>(".comment-file-input");
       fileInput?.click();
     } else if ((el = hit(".comment-btn-gif"))) {
+      if (!requireIdentity("comment on posts")) return;
       const pid = el.dataset.postId;
       if (pid) {
         openGifPicker({
@@ -4791,6 +5074,10 @@ function bindPostCardListeners(container: HTMLElement) {
   container.addEventListener("change", (e) => {
     const input = (e.target as Element).closest<HTMLInputElement>(".comment-file-input");
     if (!input || !input.files?.[0]) return;
+    if (!requireIdentity("comment on posts")) {
+      input.value = "";
+      return;
+    }
     const form = input.closest<HTMLFormElement>(".comment-form");
     const postId = form?.dataset.postId;
     if (postId) {
@@ -4809,6 +5096,7 @@ function bindPostCardListeners(container: HTMLElement) {
     const files = e.clipboardData?.files;
     if (files && files.length > 0 && files[0].type.startsWith("image/")) {
       e.preventDefault();
+      if (!requireIdentity("comment on posts")) return;
       void stageCommentFile(postId, files[0]);
       return;
     }
@@ -4819,6 +5107,7 @@ function bindPostCardListeners(container: HTMLElement) {
         /^https?:\/\/(?:media\d*\.giphy\.com|media\.tenor\.com)\/.+/i.test(text))
     ) {
       e.preventDefault();
+      if (!requireIdentity("comment on posts")) return;
       stageCommentUrl(postId, text);
     }
   });
@@ -4851,6 +5140,7 @@ function bindPostCardListeners(container: HTMLElement) {
     const files = e.dataTransfer?.files;
     if (files && files.length > 0 && files[0].type.startsWith("image/")) {
       e.preventDefault();
+      if (!requireIdentity("comment on posts")) return;
       void stageCommentFile(postId, files[0]);
     }
   });
@@ -4873,8 +5163,8 @@ function paintCommentLikeButton(btn: HTMLElement, likers: string[], isLiked: boo
 }
 
 async function toggleCommentLikeFromButton(btn: HTMLElement) {
+  if (!requireIdentity("like comments") || !currentIdentity) return;
   const identity = currentIdentity;
-  if (!identity) return;
   const { postId, author, commentKey, commentAuthor } = btn.dataset as {
     postId: string;
     author: string;
@@ -4915,9 +5205,34 @@ async function toggleCommentLikeFromButton(btn: HTMLElement) {
 }
 
 // ---- Editing one of my comments, in place: the draft lives here (not in the DOM), so a redraw of the feed keeps it ----
-const editingComments = new Map<string, { draft: string; picks: Map<string, string> }>(); // `${postId}|${commKey}`
+const editingComments = new Map<string, { draft: string; picks: Map<string, string>; replyTo: string | null }>(); // `${postId}|${commKey}`
+const activeCommentReply = new Map<string, { key: string; author: string; snippet: string }>(); // postId -> parent comment
+const collapsedCommentThreads = new Set<string>(); // `${postId}|${commKey}`
 const editKeyOf = (postId: string, commKey: string) => `${postId}|${commKey}`;
 const editingCommentsOf = (postId: string) => [...editingComments.keys()].filter((k) => k.startsWith(`${postId}|`)).join(",");
+
+function collapsedKeysForPost(postId: string): Set<string> {
+  const prefix = `${postId}|`;
+  const out = new Set<string>();
+  for (const k of collapsedCommentThreads) {
+    if (k.startsWith(prefix)) out.add(k.slice(prefix.length));
+  }
+  return out;
+}
+
+function commentThreadStateOf(postId: string): string {
+  const r = activeCommentReply.get(postId)?.key ?? "";
+  const collapsed = [...collapsedKeysForPost(postId)].sort().join(",");
+  return `${r}|${collapsed}`;
+}
+
+function commentReplyBannerHtml(postId: string): string {
+  const r = activeCommentReply.get(postId);
+  if (!r) return "";
+  const who = escapeHtml(getAuthorDisplayName(r.author));
+  const snip = r.snippet ? `: "${escapeHtml(r.snippet)}"` : "";
+  return `<div class="comment-reply-banner" data-post-id="${escapeHtml(postId)}"><span class="comment-reply-banner-text">Replying to <strong>${who}</strong>${snip}</span><button type="button" class="comment-reply-cancel" data-post-id="${escapeHtml(postId)}" title="Cancel reply" aria-label="Cancel reply">✕</button></div>`;
+}
 
 function commentEditBtnHtml(post: Pick<Post, "id" | "author">, commKey: string): string {
   return `<button type="button" class="comment-edit-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Edit my comment" aria-label="Edit my comment">${renderIcon("edit", { className: "icon-xs" })}</button>`;
@@ -4943,6 +5258,46 @@ document.addEventListener("input", (e) => {
   if (ed) ed.draft = box!.value;
 });
 
+document.addEventListener("click", (e) => {
+  const replyBtn = (e.target as Element).closest<HTMLElement>(".comment-reply-btn");
+  if (replyBtn) {
+    if (!requireIdentity("reply to comments")) return;
+    const postId = replyBtn.dataset.postId;
+    const author = replyBtn.dataset.author;
+    const replyTo = replyBtn.dataset.replyTo;
+    const replyAuthor = replyBtn.dataset.replyAuthor;
+    if (!postId || !replyTo || !replyAuthor) return;
+    const scope = replyBtn.closest(".gram-card, .reddit-post-card");
+    const postObj = timelinePosts.find((p) => p.id === postId && (!author || p.author === author));
+    const raw = postObj?.comments[replyTo]?.text ?? "";
+    const parsed = parseCommentReply(raw).text.replace(/\s+/g, " ").trim();
+    const snippet = parsed.length > 72 ? `${parsed.slice(0, 72)}…` : parsed;
+    activeCommentReply.set(postId, { key: replyTo, author: replyAuthor, snippet });
+    redrawAfterCommentEdit(postId);
+    const updatedScope = (scope && document.contains(scope) ? scope : null)
+      ?? document.querySelector(`.gram-card[data-post-id="${CSS.escape(postId)}"]`)
+      ?? document.querySelector(`.comment-form[data-post-id="${CSS.escape(postId)}"]`);
+    updatedScope?.querySelector<HTMLTextAreaElement>(".comment-input")?.focus();
+    return;
+  }
+  const cancelReply = (e.target as Element).closest<HTMLElement>(".comment-reply-cancel");
+  if (cancelReply) {
+    const postId = cancelReply.dataset.postId;
+    if (postId && activeCommentReply.delete(postId)) redrawAfterCommentEdit(postId);
+    return;
+  }
+  const toggleThread = (e.target as Element).closest<HTMLElement>(".comment-thread-toggle");
+  if (toggleThread) {
+    const postId = toggleThread.dataset.postId;
+    const key = toggleThread.dataset.key;
+    if (!postId || !key) return;
+    const tk = editKeyOf(postId, key);
+    if (collapsedCommentThreads.has(tk)) collapsedCommentThreads.delete(tk);
+    else collapsedCommentThreads.add(tk);
+    redrawAfterCommentEdit(postId);
+  }
+});
+
 document.addEventListener("click", async (e) => {
   const btn = (e.target as Element).closest<HTMLElement>(".comment-edit-btn, .comment-edit-save, .comment-edit-cancel");
   if (!btn || !currentIdentity) return;
@@ -4951,14 +5306,15 @@ document.addEventListener("click", async (e) => {
   if (btn.classList.contains("comment-edit-btn")) {
     const c = timelinePosts.find((p) => p.id === postId && p.author === author)?.comments[key] ?? (await freenet.getFeed(author)).posts[postId]?.comments[key];
     if (!c) return;
-    // mentions are stored as keys: edit them as names, and turn them back into the same keys on save
+    // mentions are stored as keys: edit them as names, and turn them back into the same keys on save; strip reply metadata so edits stay in-thread
     const picks = new Map<string, string>();
-    const draft = c.text.replace(/@([0-9a-f]{64})\b/g, (_, pk: string) => {
+    const parsed = parseCommentReply(c.text);
+    const draft = parsed.text.replace(/@([0-9a-f]{64})\b/g, (_, pk: string) => {
       const name = getAuthorDisplayName(pk);
       picks.set(name, pk);
       return `@${name}`;
     });
-    editingComments.set(ek, { draft, picks });
+    editingComments.set(ek, { draft, picks, replyTo: parsed.replyTo });
     redrawAfterCommentEdit(postId);
     document.querySelector<HTMLTextAreaElement>(`textarea.comment-edit-input[data-post-id="${CSS.escape(postId)}"][data-key="${CSS.escape(key)}"]`)?.focus();
     return;
@@ -4974,7 +5330,8 @@ document.addEventListener("click", async (e) => {
   const text = box.value.trim();
   if (!text) return void showToast("A comment cannot be empty: use ✕ to delete it.", "warning");
   if (!(await okToPublish(text))) return;
-  const finalText = namesToKeys(withMentionKeys(box, text), ed.picks);
+  const editedBody = namesToKeys(withMentionKeys(box, text), ed.picks);
+  const finalText = withCommentReply(editedBody, ed.replyTo);
   try {
     const ok = await withBusy(btn, "Saving…", () => freenet.editComment(currentIdentity!, author, postId, key, finalText));
     if (!ok) return void showToast("Could not edit the comment.", "error");
@@ -5095,10 +5452,10 @@ function paintCardDislikeButtons(postId: string, count: number, isDisliked: bool
 }
 
 async function toggleLikeFromCard(target: HTMLElement) {
+  if (!requireIdentity("like posts") || !currentIdentity) return;
   const postId = target.dataset.postId!;
   const author = target.dataset.author!;
   const identity = currentIdentity;
-  if (!identity) return;
 
   const idx = timelinePosts.findIndex((p) => p.id === postId);
   if (idx === -1) return;
@@ -5136,10 +5493,10 @@ async function toggleLikeFromCard(target: HTMLElement) {
 }
 
 async function toggleDislikeFromCard(btn: HTMLElement) {
+  if (!requireIdentity("dislike posts") || !currentIdentity) return;
   const postId = btn.dataset.postId!;
   const author = btn.dataset.author!;
   const identity = currentIdentity;
-  if (!identity) return;
 
   const curDislikers = freenet.postDislikers(author, postId);
   const currentlyDisliked = curDislikers.includes(identity.pubkey);
@@ -5182,6 +5539,7 @@ function hideAuthorWithToast(pubkey: string): void {
 }
 
 async function reportContentTarget(author: string, postId: string, opts?: { label?: string }): Promise<void> {
+  if (!requireIdentity("report content")) return;
   const post = timelinePosts.find((p) => p.id === postId && p.author === author);
   const comm = post?.community_id ? allCommunities.find((c) => c.id === post.community_id || c.slug === post.community_id) : undefined;
   const targetDesc = opts?.label ? `"${opts.label}" by ${getAuthorDisplayName(author)}` : `this post by ${getAuthorDisplayName(author)}`;
@@ -5252,13 +5610,14 @@ function paintReactionsBy(post: Post): void {
 }
 
 async function submitCommentFromCard(target: HTMLFormElement) {
+  if (!requireIdentity("comment on posts") || !currentIdentity) return;
   const postId = target.dataset.postId!;
   const author = target.dataset.author!;
   const input = target.querySelector(".comment-input") as HTMLTextAreaElement;
   const text = input.value.trim();
   const identity = currentIdentity;
   const staged = stagedCommentMedia.get(postId);
-  if ((!text && !staged) || !identity) return;
+  if (!text && !staged) return;
   if (text && !(await okToPublish(text))) return;
 
   const now = Date.now();
@@ -5321,6 +5680,12 @@ async function submitCommentFromCard(target: HTMLFormElement) {
   const finalText = textWithKeys
     ? (mediaMarkdown ? `${textWithKeys} ${mediaMarkdown}` : textWithKeys)
     : mediaMarkdown;
+  const replyTarget = activeCommentReply.get(postId);
+  const storedText = withCommentReply(finalText, replyTarget?.key);
+  if (replyTarget) {
+    activeCommentReply.delete(postId);
+    collapsedCommentThreads.delete(editKeyOf(postId, replyTarget.key));
+  }
 
   const idx = timelinePosts.findIndex((p) => p.id === postId);
   const post = idx !== -1 ? timelinePosts[idx] : undefined;
@@ -5333,7 +5698,7 @@ async function submitCommentFromCard(target: HTMLFormElement) {
       id: tempCommentId,
       post_id: postId,
       author: identity.pubkey,
-      text: finalText,
+      text: storedText,
       timestamp: now,
       sig: "",
     };
@@ -5341,55 +5706,67 @@ async function submitCommentFromCard(target: HTMLFormElement) {
     optimisticPost = { ...post, comments: { ...(post.comments || {}), [tempKey]: optimisticComment } };
     timelinePosts[idx] = optimisticPost;
 
-    const cards = Array.from(document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"]`));
-    if (cards.length > 0) {
-      const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
-      const commentHtml = `<div class="comment-item" data-temp-comment="${escapeHtml(tempCommentId)}">
+    if (replyTarget) {
+      redrawAfterCommentEdit(postId);
+    } else {
+      const cards = Array.from(document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"]`));
+      if (cards.length > 0) {
+        const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
+        const commentHtml = `<div class="comment-item" data-temp-comment="${escapeHtml(tempCommentId)}">
           <span class="comment-author author-clickable" data-author="${escapeHtml(identity.pubkey)}" style="cursor: pointer;" title="Persona: ${identity.pubkey}">${escapeHtml(getAuthorDisplayName(identity.pubkey))}:</span>
-          <span class="comment-text">${renderComment(finalText, getAuthorDisplayName)}</span>
+          <span class="comment-text">${renderComment(storedText, getAuthorDisplayName)}</span>
           <span class="comment-time" title="${escapeHtml(new Date(now).toLocaleString())}">${formatTimeAgo(now)}</span>
         </div>`;
-      for (const card of cards) {
-        const list = card.querySelector<HTMLElement>(".comments-list");
-        if (list) {
-          list.insertAdjacentHTML("beforeend", commentHtml);
-          showMedia(list);
+        for (const card of cards) {
+          const list = card.querySelector<HTMLElement>(".comments-list");
+          if (list) {
+            list.insertAdjacentHTML("beforeend", commentHtml);
+            showMedia(list);
+          }
+          const countBtn = card.querySelector(".comment-count-btn");
+          if (countBtn) countBtn.innerHTML = countHtml;
         }
-        const countBtn = card.querySelector(".comment-count-btn");
-        if (countBtn) countBtn.innerHTML = countHtml;
+      } else {
+        renderTimeline();
       }
-    } else {
-      renderTimeline();
+      if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
     }
     updateNotificationsBadge();
-    if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
   }
 
-  freenet.addComment(identity, author, postId, finalText, !vouchedForAll).then((realComment) => {
+  freenet.addComment(identity, author, postId, storedText, !vouchedForAll).then((realComment) => {
     if (optimisticPost) {
       const realKey = `${realComment.author}:${realComment.id}`;
       delete optimisticPost.comments[tempKey];
       optimisticPost.comments[realKey] = realComment;
-      document.querySelectorAll<HTMLElement>(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => {
-        el.removeAttribute("data-temp-comment");
-        el.insertAdjacentHTML(
-          "beforeend",
-          `${commentEditBtnHtml({ id: postId, author }, realKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(postId)}" data-author="${escapeHtml(author)}" data-key="${escapeHtml(realKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>`
-        );
-      });
-      if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      if (replyTarget) {
+        redrawAfterCommentEdit(postId);
+      } else {
+        document.querySelectorAll<HTMLElement>(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => {
+          el.removeAttribute("data-temp-comment");
+          el.insertAdjacentHTML(
+            "beforeend",
+            `<button type="button" class="comment-reply-btn" data-post-id="${escapeHtml(postId)}" data-author="${escapeHtml(author)}" data-reply-to="${escapeHtml(realKey)}" data-reply-author="${escapeHtml(realComment.author)}" title="Reply to this comment">Reply</button>${commentEditBtnHtml({ id: postId, author }, realKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(postId)}" data-author="${escapeHtml(author)}" data-key="${escapeHtml(realKey)}" title="Delete my comment" aria-label="Delete my comment">✕</button>`
+          );
+        });
+        if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      }
     }
   }).catch((err) => {
     console.error("Failed to add comment:", err);
     showToast("Could not post comment to Freenet.", "error");
     if (optimisticPost) {
       delete optimisticPost.comments[tempKey];
-      document.querySelectorAll(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => el.remove());
-      const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
-      document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"] .comment-count-btn`).forEach((countBtn) => {
-        countBtn.innerHTML = countHtml;
-      });
-      if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      if (replyTarget) {
+        redrawAfterCommentEdit(postId);
+      } else {
+        document.querySelectorAll(`.comment-item[data-temp-comment="${CSS.escape(tempCommentId)}"]`).forEach((el) => el.remove());
+        const countHtml = `<span>${renderIcon("messageSquare", { className: "icon-sm" })}</span> <span><span class="action-count">${visibleCommentCount(optimisticPost)}</span><span class="action-label"> ${visibleCommentCount(optimisticPost) === 1 ? "Comment" : "Comments"}</span></span>`;
+        document.querySelectorAll<HTMLElement>(`.gram-card[data-post-id="${CSS.escape(postId)}"] .comment-count-btn`).forEach((countBtn) => {
+          countBtn.innerHTML = countHtml;
+        });
+        if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+      }
     }
   });
 }
@@ -5406,8 +5783,7 @@ const MAX_POSTS_PER_MINUTE = 10; // Maximum 10 posts in 60s sliding window
 let lastCommentTime = 0;
 const COMMENT_COOLDOWN_MS = 1000; // 1s cooldown between comments
 
-let lastChatMessageTime = 0;
-const CHAT_COOLDOWN_MS = 300; // 300ms debounce between chat messages
+let lastChatSend: { time: number; text: string } | null = null;
 
 let cooldownTimer: any = null;
 let activeCooldownDurationMs = POST_COOLDOWN_MS;
@@ -5553,10 +5929,17 @@ postFilePicker.addEventListener("change", async (e) => {
 
   setPublishBtnScanning();
   setExtraMedia([]);
-  const video = files.find((f) => f.type.startsWith("video/"));
+  const video = files.find((f) => classifyMomentFile(f) === "video");
   if (video) return void stageVideo(video);
-  if (files.length > MAX_CAROUSEL) showToast(`Up to ${MAX_CAROUSEL} photos per post: the first ${MAX_CAROUSEL} are kept.`, "warning");
-  const picked = files.slice(0, MAX_CAROUSEL);
+  const images = files.filter((f) => classifyMomentFile(f) === "image");
+  if (!images.length) {
+    showToast("Please choose a photo or video.", "warning");
+    postFilePicker.value = "";
+    resetPublishBtnState();
+    return;
+  }
+  if (images.length > MAX_CAROUSEL) showToast(`Up to ${MAX_CAROUSEL} photos per post: the first ${MAX_CAROUSEL} are kept.`, "warning");
+  const picked = images.slice(0, MAX_CAROUSEL);
 
   try {
     // Compress and downscale Moment images to lightweight web format (~2-4 KB)
@@ -5572,6 +5955,8 @@ postFilePicker.addEventListener("change", async (e) => {
     showScanResult(scans.find((s) => s.unverified) ?? scans.reduce((a, b) => (b.score > a.score ? b : a)));
   } catch (err) {
     console.error("Failed to process image for Moment:", err);
+    showToast("Failed to process image: " + ((err as Error)?.message || String(err)), "error");
+    postFilePicker.value = "";
     resetPublishBtnState();
   }
 });
@@ -6056,6 +6441,7 @@ modalWallets?.addEventListener("input", (e) => {
 });
 
 editProfileBtn.addEventListener("click", () => {
+  if (!requireIdentity("edit your profile")) return;
   modalDirtyFields.clear();
   const gen = ++modalOpenGen;
   freetunesAutoSuggested = false;
@@ -6822,7 +7208,7 @@ async function openAuthorWallInFeed(pubkey: string) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" | "moments" | "videos" | "boards" | "comments" = "posts") {
+async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" | "moments" | "videos" | "boards" | "comments" | "likes" = "posts") {
   markSeen((n) => n.type === "follow" && n.from === pubkey);
   const isSelf = pubkey === currentIdentity?.pubkey;
   const uviewNameHtml = (displayName: string) => {
@@ -6885,7 +7271,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     paintModBtn();
     refreshTrustedBlocklists();
   };
-  const iBlock = () => freenet.blockedBy(currentIdentity!.pubkey).has(pubkey);
+  const iBlock = () => (currentIdentity ? freenet.blockedBy(currentIdentity.pubkey).has(pubkey) : false);
   const paintListBtns = () => {
     uviewBlockBtn.textContent = iBlock() ? "Remove from my blocklist" : "Add to my blocklist";
     uviewTrustBtn.textContent = trustedCurators().includes(pubkey) ? "Stop trusting their blocklist" : "Trust their blocklist";
@@ -6968,7 +7354,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     ? `<span class="btn-icon-text">${renderIcon("userCheck", { className: "icon-xs" })} <span>Following</span></span>`
     : `<span class="btn-icon-text">${renderIcon("userPlus", { className: "icon-xs" })} <span>Follow</span></span>`;
   uviewFollowBtn.onclick = async () => {
-    if (!currentIdentity) return;
+    if (!requireIdentity("follow people") || !currentIdentity) return;
     const nowFollowing = await freenet.toggleFollow(currentIdentity, pubkey);
     if (nowFollowing) {
       followingKeys.push(pubkey);
@@ -6983,6 +7369,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
   };
 
   uviewTalkBtn.onclick = () => {
+    if (!requireIdentity("send a direct message")) return;
     userProfileModal.style.display = "none";
     openChatWithPeer(pubkey);
   };
@@ -7023,23 +7410,28 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     boards: authorBoards,
     articles: articlePosts,
     comments: [] as CommentEntry[], // filled by loadComments(): they live in other people's feeds, so they come later
+    likes: [] as LikeEntry[], // filled by loadLikes(): likes live on target posts
   };
   let shownTab: Parameters<typeof drawUviewPosts>[0] = initialTab;
   let commentsLoaded = false;
-  let commentsLoading: Promise<void> | null = null;
-  const loadComments = () =>
-    (commentsLoading ??= (async () => {
-      const me = currentIdentity;
-      const seen = me ? await freenet.getExploreTimeline(me).catch(() => [] as Post[]) : [];
+  let likesLoaded = false;
+  let profileActivityLoading: Promise<void> | null = null;
+  const loadProfileActivity = () =>
+    (profileActivityLoading ??= (async () => {
+      const seen = await freenet.getExploreTimeline(currentIdentity).catch(() => [] as Post[]);
       const wot = getWebOfTrust();
-      const allPostsForComments = [...seen, ...timelinePosts, ...rawAuthorPosts];
-      const commentPolicy = getModerationPolicy(allPostsForComments);
-      byTab.comments = commentsBy(allPostsForComments, pubkey, {
+      const allPostsForActivity = [...seen, ...timelinePosts, ...rawAuthorPosts];
+      const activityPolicy = getModerationPolicy(allPostsForActivity);
+      byTab.comments = commentsBy(allPostsForActivity, pubkey, {
         // what the feed hides stays hidden here: a profile is no way around a blocklist, a report or an AI hold
-        hidePost: (p) => commentPolicy.isPostHidden(p) !== null,
-        hideComment: (c) => commentPolicy.isCommentHidden(c) || (c.author !== mePk && isWotModerationEnabled() && unprovenComment(c, wot)),
+        hidePost: (p) => activityPolicy.isPostHidden(p) !== null,
+        hideComment: (c) => activityPolicy.isCommentHidden(c) || (c.author !== mePk && isWotModerationEnabled() && unprovenComment(c, wot)),
+      });
+      byTab.likes = likesBy(allPostsForActivity, pubkey, {
+        hidePost: (p) => activityPolicy.isPostHidden(p) !== null,
       });
       commentsLoaded = true;
+      likesLoaded = true;
       if (uviewKey.textContent === pubkey) drawUviewPosts(shownTab);
     })());
   drawUviewPosts = (tab) => {
@@ -7054,6 +7446,10 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
       }
       if (t === "comments") {
         b.textContent = commentsLoaded ? `💬 Comments (${byTab.comments.length})` : "💬 Comments";
+        return;
+      }
+      if (t === "likes") {
+        b.textContent = likesLoaded ? `♥ Likes (${byTab.likes.length})` : "♥ Likes";
         return;
       }
       const label =
@@ -7076,7 +7472,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     if (tab === "comments") {
       if (!commentsLoaded) {
         uviewPostsGallery.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted);">Loading…</div>`;
-        void loadComments();
+        void loadProfileActivity();
         return;
       }
       if (byTab.comments.length === 0) {
@@ -7099,6 +7495,46 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
           </div>`;
         })
         .join("");
+      return;
+    }
+
+    if (tab === "likes") {
+      if (!likesLoaded) {
+        uviewPostsGallery.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted);">Loading…</div>`;
+        void loadProfileActivity();
+        return;
+      }
+      if (byTab.likes.length === 0) {
+        uviewPostsGallery.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted);">No liked posts seen on this device yet. Likes live on the posts they target, so only the ones this device holds are listed.</div>`;
+        return;
+      }
+      uviewPostsGallery.innerHTML = byTab.likes
+        .map(({ post, ts }) => {
+          const rawCap = freenet.postEdit(post.author, post.id)?.caption ?? post.caption;
+          const cap = shouldMask ? maskProfanity(rawCap) : rawCap;
+          const art = parseArticleCaption(cap);
+          const likes = Object.values(post.likes ?? {}).filter((l) => l.liked).length;
+          const comments = Object.values(post.comments ?? {}).filter((c) => c.text !== "").length;
+          const modActions =
+            post.author !== mePk
+              ? `<button type="button" class="btn-secondary btn-xs" data-uview-act="report" aria-label="Report post">🚩 Report</button><button type="button" class="btn-secondary btn-xs" data-uview-act="hide" aria-label="Hide author">Hide author</button>`
+              : "";
+          return `<div class="uview-post" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" role="button" tabindex="0" title="Open this post">
+            <div class="uview-post-head">
+              <div><span class="uview-post-author">${escapeHtml(getAuthorDisplayName(post.author))}</span> <span class="uview-post-time">· liked ${formatTimeAgo(ts)}</span></div>
+            </div>
+            <div class="uview-post-body">
+              ${art ? renderArticleFeedCardHtml(post, art) : cap ? `<div class="uview-post-text">${renderCaption(cap, getAuthorDisplayName)}</div>` : ""}
+              ${post.media_uri && !videoRef(post.media_uri) ? `<div class="uview-post-thumb"><img ${mediaAttr(mediaUris(post.media_uri)[0])} alt="Post" loading="lazy" decoding="async" /></div>` : ""}
+              <div class="uview-post-meta">
+                <span>♥ ${likes} · 💬 ${comments}</span>
+                <span class="uview-post-actions">${modActions}<span class="uview-post-open">Open post →</span></span>
+              </div>
+            </div>
+          </div>`;
+        })
+        .join("");
+      showMedia(uviewPostsGallery);
       return;
     }
 
@@ -7318,7 +7754,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     fillReposts(uviewPostsGallery);
   };
   drawUviewPosts(initialTab);
-  void loadComments(); // the tab shows its count once this node has looked
+  void loadProfileActivity(); // tabs show their counts once this node has looked
 
   userProfileModal.style.display = "flex";
 }
@@ -7373,6 +7809,25 @@ userProfileModal.addEventListener("click", (e) => {
 // a post in the profile opens in the feed; its links, mentions and picture keep their own click
 const openProfilePost = (e: Event) => {
   const t = e.target as HTMLElement;
+  const actBtn = t.closest<HTMLElement>("[data-uview-act]");
+  if (actBtn) {
+    e.stopPropagation();
+    const row = actBtn.closest<HTMLElement>(".uview-post");
+    const pid = row?.dataset.postId;
+    const auth = row?.dataset.author;
+    const act = actBtn.dataset.uviewAct;
+    if (act === "report" && pid && auth) {
+      void reportContentTarget(auth, pid).then(() => {
+        const pk = uviewKey.textContent?.trim();
+        if (pk) void openUserProfile(pk, "likes");
+      });
+    } else if (act === "hide" && auth) {
+      hideAuthorWithToast(auth);
+      const pk = uviewKey.textContent?.trim();
+      if (pk) void openUserProfile(pk, "likes");
+    }
+    return;
+  }
   const row = t.closest<HTMLElement>(".uview-post");
   if (!row) return;
   if (t.closest("a.post-link")) return openPostLink.call(t.closest("a.post-link") as HTMLAnchorElement, e);
@@ -7385,11 +7840,11 @@ const openProfilePost = (e: Event) => {
 };
 uviewPostsGallery.addEventListener("click", openProfilePost);
 /** Draw one tab of the open profile (set by openUserProfile, which knows whose posts they are). */
-let drawUviewPosts: (tab: "posts" | "reposts" | "moments" | "videos" | "boards" | "articles" | "comments" | "connections") => void = () => {};
+let drawUviewPosts: (tab: "posts" | "reposts" | "moments" | "videos" | "boards" | "articles" | "comments" | "likes" | "connections") => void = () => {};
 const uviewTabs = document.getElementById("uview-tabs") as HTMLElement;
 uviewTabs.addEventListener("click", (e) => {
   const tab = (e.target as Element).closest<HTMLElement>("button")?.dataset.tab;
-  if (tab === "posts" || tab === "reposts" || tab === "moments" || tab === "videos" || tab === "boards" || tab === "articles" || tab === "comments" || tab === "connections")
+  if (tab === "posts" || tab === "reposts" || tab === "moments" || tab === "videos" || tab === "boards" || tab === "articles" || tab === "comments" || tab === "likes" || tab === "connections")
     drawUviewPosts(tab);
 });
 
@@ -7404,10 +7859,7 @@ const boardCreateSaveBtn = document.getElementById("board-create-save-btn") as H
 let boardPickerTargetPost: Post | null = null;
 
 function openBoardPickerModal(post: Post | null) {
-  if (!currentIdentity) {
-    showToast("Sign in first to save to a Board.", "warning");
-    return;
-  }
+  if (!requireIdentity("save to a board") || !currentIdentity) return;
   if (!boardPickerModal || !boardPickerExisting) return;
   boardPickerTargetPost = post;
   if (boardNewTitle) boardNewTitle.value = "";
@@ -7573,6 +8025,7 @@ async function showChat(load: () => Promise<unknown>) {
 }
 
 function openChatWithPeer(peerPubkey?: string, focusThread = true, isSecret = false) {
+  if (!requireIdentity("use chat")) return;
   if (peerPubkey) {
     activeChatPeer = peerPubkey;
     activeChatPrivateRoom = null;
@@ -7596,6 +8049,7 @@ function openChatWithPeer(peerPubkey?: string, focusThread = true, isSecret = fa
 }
 
 openChatBtn.addEventListener("click", () => {
+  if (!requireIdentity("use chat")) return;
   if (activeChatPrivateRoom) {
     messengerChat.showInboxOnMobile(); // phones open on the conversations list, not on the last open room
     void showChat(async () => {
@@ -7681,6 +8135,13 @@ const isOpen = (el: HTMLElement) => el.style.display !== "none" && el.style.disp
 // (a background showChat() — sync, notification, resume — used to close Identity or Settings while they were read)
 const isBaseLayer = (el: HTMLElement) => isMessengerApp && el === chatModal;
 function closeRailPages(except?: HTMLElement) {
+  stopActiveVideos({ keepHost: except ?? null });
+  if (
+    except !== mediaModal &&
+    (currentMomentsFilter === "reels" || document.body.classList.contains("reels-fullscreen-mobile"))
+  ) {
+    exitReelsToMoments(false);
+  }
   for (const [el] of railPages) if (el !== except && isOpen(el) && !isBaseLayer(el)) el.style.display = "none";
 }
 
@@ -7792,9 +8253,10 @@ function loadTreePage() {
         getDisplayName: getAuthorDisplayName,
         refreshNetwork: async () => {
           treeReleases = await freenet.freetunesDirectory();
-          if (!currentIdentity) return;
           treeExplorePosts = await freenet.getExploreTimeline(currentIdentity, {
-            prefer: [...new Set([...getWebOfTrust().tier2, ...supporterKeys, ...ghostkeyKeys])],
+            prefer: currentIdentity
+              ? [...new Set([...getWebOfTrust().tier2, ...supporterKeys, ...ghostkeyKeys])]
+              : guestPreferKeys(RADICA_MAINTAINER, supporterKeys, ghostkeyKeys),
             skip: isHiddenAuthor,
           });
         },
@@ -7813,7 +8275,6 @@ function loadTreePage() {
           selectCommunity(comm);
         },
         onOpenMilestones: async () => {
-          if (!currentIdentity) return;
           renderMilestones(networkCounts(await freenet.getExploreTimeline(currentIdentity)));
           milestonesModal.style.display = "flex";
           growRoots();
@@ -7857,8 +8318,15 @@ document.querySelector(".rail")?.addEventListener(
 );
 for (const [page, btnId] of railPages) {
   new MutationObserver(() => {
+    if (!isOpen(mediaModal)) {
+      if (document.body.classList.contains("reels-fullscreen-mobile") || currentMomentsFilter === "reels") {
+        exitReelsToMoments(false);
+      }
+      if (activeVideoLightboxClose) activeVideoLightboxClose();
+    }
     const wasOpen = document.body.classList.contains("page-open");
     if (isOpen(page)) {
+      stopActiveVideos({ keepHost: page });
       if (!wasOpen) {
         feedScrollY = window.scrollY;
         if (!(isMessengerApp && page === chatModal)) pushBackStep("page"); // Back (Android gesture) closes the page instead of leaving Radica
@@ -7870,6 +8338,7 @@ for (const [page, btnId] of railPages) {
     if (!open && isMessengerApp && currentIdentity) {
       if (chatModal.dataset.messengerReady) chatModal.style.display = "flex";
       else openChatBtn.click();
+      syncBackBridge();
       return;
     }
     const chatOpen = isOpen(chatModal);
@@ -7884,6 +8353,7 @@ for (const [page, btnId] of railPages) {
     const moreSelector = isMobileRail ? "#rail-more-group .rail-btn" : "#rail-utility-group .rail-btn";
     const moreIds = Array.from(document.querySelectorAll(moreSelector), (b) => b.id);
     railMoreBtn?.classList.toggle("active", railPages.some(([el, id]) => moreIds.includes(id) && isOpen(el)));
+    syncBackBridge();
   }).observe(page, { attributes: true, attributeFilter: ["style"] });
 }
 
@@ -8327,10 +8797,33 @@ const messengerChat = createMessengerChat({
   showToast: (msg, type = "info") => showToast(msg, type),
 });
 
+const rmInfoDrawer = document.getElementById("rm-info-drawer");
+
+function canStepBackInRadica(): boolean {
+  if (activeVideoLightboxClose) return true;
+  if (Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).some(isOpen)) return true;
+  if (isOpen(chatModal)) {
+    if (currentChatLayout() === "messenger" && (messengerChat.isThreadOpenOnMobile() || rmInfoDrawer?.classList.contains("open"))) return true;
+    if (currentChatLayout() === "classic" && chatBody?.classList.contains("show-rooms")) return true;
+    if (!isMessengerApp) return true;
+  }
+  if (isOpen(mailModal)) return true;
+  if (isOpen(mediaModal) || document.body.classList.contains("reels-fullscreen-mobile")) return true;
+  return railPages.some(([el]) => isOpen(el) && !isBaseLayer(el));
+}
+
+function syncBackBridge(): void {
+  syncNativeCanStepBack(canStepBackInRadica());
+}
+
 // Back, one step at a time: popup -> chat drawer/thread -> chat/rail page -> feed.
 // Also works when Android's Back gesture exits HTML fullscreen (where browsers suppress popstate) or inside sandboxed iframes.
-function stepBackInRadica(): boolean {
+function performStepBack(): boolean {
   if (isPickingFile()) return false;
+  if (activeVideoLightboxClose) {
+    activeVideoLightboxClose();
+    return true;
+  }
   const overlays = Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).filter(isOpen);
   const topOverlay = overlays.pop();
   if (topOverlay && closeModal(topOverlay)) return true;
@@ -8345,26 +8838,59 @@ function stepBackInRadica(): boolean {
   if (isOpen(mailModal) && mailBodyContainer?.classList.contains("in-detail")) {
     mailBodyContainer.classList.remove("in-detail");
     if (mailContactsView) mailContactsView.style.display = "none";
-  if (mailReadView) mailReadView.style.display = "none";
+    if (mailReadView) mailReadView.style.display = "none";
     if (mailComposeView) mailComposeView.style.display = "none";
     if (mailEmptyView) mailEmptyView.style.display = "flex";
     return true;
   }
-  if (railPages.some(([el]) => isOpen(el))) {
+  const momentsBack = resolveMomentsBackAction({
+    mediaOpen: isOpen(mediaModal),
+    filter: currentMomentsFilter,
+    bodyHasReelsClass: document.body.classList.contains("reels-fullscreen-mobile"),
+  });
+  if (momentsBack === "exit-reels") {
+    exitReelsToMoments(true);
+    if (history.state?.radica === "reels") {
+      try {
+        history.replaceState({ radica: "page" }, "");
+      } catch {}
+    }
+    return true;
+  }
+  if (momentsBack === "clear-stale-reels") {
+    exitReelsToMoments(false);
+  }
+  if (railPages.some(([el]) => isOpen(el) && !isBaseLayer(el))) {
     closeRailPages();
     return true;
   }
   return false;
 }
+function stepBackInRadica(): boolean {
+  const handled = performStepBack();
+  syncBackBridge();
+  return handled;
+}
 new MutationObserver(() => {
   if (messengerChat.isThreadOpenOnMobile() && history.state?.radica !== "thread") pushBackStep("thread");
+  syncBackBridge();
 }).observe(document.getElementById("rm-workspace")!, { attributes: true, attributeFilter: ["class"] });
-const rmInfoDrawer = document.getElementById("rm-info-drawer");
 if (rmInfoDrawer) {
   new MutationObserver(() => {
     if (rmInfoDrawer.classList.contains("open") && history.state?.radica !== "drawer") pushBackStep("drawer");
+    syncBackBridge();
   }).observe(rmInfoDrawer, { attributes: true, attributeFilter: ["class"] });
 }
+if (chatBody) {
+  new MutationObserver(() => syncBackBridge()).observe(chatBody, { attributes: true, attributeFilter: ["class"] });
+}
+document.querySelectorAll<HTMLElement>(".modal-overlay").forEach((overlay) => {
+  new MutationObserver(() => syncBackBridge()).observe(overlay, {
+    attributes: true,
+    attributeFilter: ["style", "hidden", "class"],
+  });
+});
+syncBackBridge();
 let pendingFullscreenBack = false;
 handleFullscreenBackExit = () => {
   if (isPickingFile()) return;
@@ -8385,6 +8911,13 @@ window.addEventListener("popstate", () => {
   if (isPickingFile()) return;
   pendingFullscreenBack = false;
   stepBackInRadica();
+});
+window.addEventListener("message", (ev) => {
+  if (ev.data?.type === "radica_native_back") {
+    if (isPickingFile()) return;
+    pendingFullscreenBack = false;
+    stepBackInRadica();
+  }
 });
 
 // Keep #chat-modal sized to the visible area above the soft keyboard on phones via visualViewport / virtualKeyboard.
@@ -8779,7 +9312,7 @@ async function removePeerFromRecent(peer: string, secret = false) {
 }
 
 async function toggleBlockAuthor(peer: string): Promise<boolean> {
-  if (!currentIdentity) return false;
+  if (!requireIdentity("block users") || !currentIdentity) return false;
   const me = currentIdentity.pubkey;
   const isBlocked = freenet.blockedBy(me).has(peer);
   const willBlock = !isBlocked;
@@ -9275,6 +9808,15 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
   return `<div class="chat-bubble ${isMine ? "mine" : "theirs"}${grouped ? " grouped" : ""}" data-msg-id="${escapeHtml(msg.id)}">${face}${head}<div class="rv-bubble">${del}${actions}${quote}${bodyText}${embeddedCards}${mediaCards}</div>${chips ? `<div class="rv-chips">${chips}</div>` : ""}</div>`;
 }
 
+let deferredInboxRefreshTimer: number | null = null;
+function scheduleChatInboxRefresh(skipHydrate = true) {
+  if (deferredInboxRefreshTimer !== null) return;
+  deferredInboxRefreshTimer = window.setTimeout(() => {
+    deferredInboxRefreshTimer = null;
+    void messengerChat.refreshInbox(skipHydrate);
+  }, 0);
+}
+
 /** Append a single message bubble to the chat view without rebuilding the whole message list. */
 function appendChatMessageToView(opts: {
   msg: ChatMessage;
@@ -9307,7 +9849,7 @@ function appendChatMessageToView(opts: {
   shownMessages.push(opts.msg);
   chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
   messengerChat.renderThread(true);
-  void messengerChat.refreshInbox();
+  scheduleChatInboxRefresh(true);
 }
 
 async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScroll = false) {
@@ -9427,7 +9969,7 @@ async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScro
   freenet.warmPeers([...new Set(messages.map((x) => x.sender))]);
 }
 
-async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Promise<boolean> {
+async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAccepted?: () => void): Promise<boolean> {
   if (!currentIdentity) return false;
   const text = rawText.trim();
   if (!text) return false;
@@ -9442,12 +9984,13 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Pro
   if (!(await okToPublish(maskChatMediaTokens(text).masked.replace(/\b@?[0-9a-f]{64}\b/gi, "")))) return false;
 
   const now = Date.now();
-  if (now - lastChatMessageTime < CHAT_COOLDOWN_MS) {
+  if (shouldBlockRapidSend(lastChatSend, { time: now, text })) {
     return false;
   }
-  lastChatMessageTime = now;
+  lastChatSend = { time: now, text };
 
   const finalText = sourceBox ? withMentionKeys(sourceBox, text) : text;
+  onAccepted?.();
 
   const replyTo = replyingTo && replyingTo.room_id === openRoomId() ? replyingTo.id : undefined;
   setReply(null);
@@ -9469,7 +10012,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Pro
       shownMessages = shownMessages.map((m) => (m.id === optId ? { ...sentMsg, text: finalText } : m));
     }
     messengerChat.renderThread();
-    void messengerChat.refreshInbox();
+    scheduleChatInboxRefresh(true);
   };
 
   const rejectOptimistic = (optId: string, roomKey?: string) => {
@@ -9480,7 +10023,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement): Pro
     chatMessagesList.querySelector(`[data-msg-id="${optId}"]`)?.remove();
     shownMessages = shownMessages.filter((m) => m.id !== optId);
     messengerChat.renderThread();
-    void messengerChat.refreshInbox();
+    scheduleChatInboxRefresh(true);
   };
 
   if (activeChatPrivateRoom) {
@@ -9967,11 +10510,15 @@ chatSendForm.addEventListener("submit", async (e) => {
     }
   }
 
-  const sent = await sendActiveChatText(text, chatMessageInput);
-  if (sent) {
+  let cleared = false;
+  const clearClassicComposer = () => {
+    if (cleared) return;
+    cleared = true;
     chatMessageInput.value = "";
     fitChatInput();
-  }
+  };
+  const sent = await sendActiveChatText(text, chatMessageInput, clearClassicComposer);
+  if (sent) clearClassicComposer();
 });
 
 // Event listeners for Private Rooms & Channels
@@ -10336,7 +10883,7 @@ async function notifCounts(): Promise<(n: NotificationItem) => boolean> {
 }
 
 openNotifsBtn.addEventListener("click", async () => {
-  if (!currentIdentity) return;
+  if (!requireIdentity("view notifications") || !currentIdentity) return;
   // a click is the gesture the browser wants before it asks for permission to notify
   if (!toShell({ type: "notification_enable_prompt" })) {
     try {
@@ -10711,6 +11258,7 @@ notifsList.addEventListener("click", (e) => {
   }
   if (act === "delete") {
     freenet.dismissNotification(currentIdentity, n.id);
+    void durable.flush();
     shownNotifs = shownNotifs.filter((x) => x.id !== n.id);
   }
   void renderNotifs(shownNotifs);
@@ -11235,7 +11783,7 @@ commExitBtn.addEventListener("click", () => {
 
 // Join community button
 commJoinBtn.addEventListener("click", async () => {
-  if (!currentIdentity || !activeCommunity) return;
+  if (!requireIdentity("join communities") || !currentIdentity || !activeCommunity) return;
   await freenet.toggleJoinCommunity(currentIdentity, activeCommunity.id);
   allCommunities = await loadCommunities();
   activeCommunity = allCommunities.find((c) => c.id === activeCommunity!.id) || null;
@@ -11346,6 +11894,7 @@ async function populateCommunityRoomPicker(currentDesc = commDescInput.value) {
   linkedPickerRoomId = matched || null;
 }
 function openCreateCommunityDialog(name = "", slug = "", edit?: Community) {
+  if (!edit && !requireIdentity("create a community")) return;
   editingCommunityId = edit?.id ?? null;
   dialogSlug = edit ? edit.slug : slug;
   const initialDesc = edit ? edit.description : "";
@@ -11569,6 +12118,7 @@ function setRedditComposeFlair(flair: PostCategory) {
 }
 
 async function createCommunityFromPage(prefillName = "") {
+  if (!requireIdentity("create a community")) return;
   const candidate = prefillName.trim() || commPageSearch.value.trim();
   const candidateSlug = slugOf(candidate);
   const exactFromSearch = candidateSlug ? allCommunities.find((c) => c.slug === candidateSlug) : undefined;
@@ -11900,6 +12450,7 @@ function renderCommunitiesPage() {
                 ? `
               <div class="reddit-comments-section">
                 <form class="comment-form reddit-comment-form" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">
+                  ${commentReplyBannerHtml(post.id)}
                   <div class="reddit-comment-form-row">
                     <textarea class="comment-input" rows="1" placeholder="Add a comment to this thread…"></textarea>
                     <button type="submit" class="btn-primary btn-sm">Reply</button>
@@ -11909,13 +12460,19 @@ function renderCommunitiesPage() {
                   ${
                     visibleComments.length === 0
                       ? `<div class="reddit-no-comments">No comments yet. Be the first to reply!</div>`
-                      : visibleComments
-                          .map((c) => {
-                            const commKey = `${c.author}:${c.id}`;
+                      : flattenCommentTree(buildCommentTree(visibleComments), collapsedKeysForPost(post.id))
+                          .map((item) => {
+                            const c = item.node.comment;
+                            const commKey = item.node.key;
                             const cLikers = freenet.commentLikers(post.author, post.id, commKey);
                             const isCLiked = !!me && cLikers.includes(me);
+                            const replyCls = item.node.depth > 0 ? " is-reply" : "";
+                            const replyStyle = item.node.depth > 0 ? ` style="--reply-depth:${item.node.depth};"` : "";
+                            const toggleBtn = item.node.descendantCount > 0
+                              ? `<button type="button" class="comment-thread-toggle" data-post-id="${escapeHtml(post.id)}" data-key="${escapeHtml(commKey)}" title="${item.collapsed ? "Expand replies" : "Collapse replies"}">${item.collapsed ? `+ ${item.hiddenReplies} ${item.hiddenReplies === 1 ? "reply" : "replies"}` : "−"}</button>`
+                              : "";
                             return `
-                            <div class="reddit-comment-item">
+                            <div class="reddit-comment-item${replyCls}"${replyStyle}>
                               <div class="reddit-comment-head">
                                 <img src="${safeUrl(getAuthorAvatarUrl(c.author))}" alt="" loading="lazy" decoding="async" class="reddit-comment-avatar" onerror="this.onerror=null; this.src='${generateDefaultAvatar(c.author)}'" />
                                 <span class="author-clickable reddit-comment-author" data-author="${escapeHtml(c.author)}">${escapeHtml(getAuthorDisplayName(c.author))}</span>
@@ -11923,7 +12480,9 @@ function renderCommunitiesPage() {
                                 <button type="button" class="comment-like-btn${isCLiked ? " liked" : ""}" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-comment-key="${escapeHtml(commKey)}" data-comment-author="${escapeHtml(c.author)}" title="Like comment">
                                   <span class="comment-heart">${renderIcon(isCLiked ? "heartFilled" : "heart", { className: "icon-xs", ariaLabel: isCLiked ? "Liked" : "Like" })}</span>${cLikers.length > 0 ? `<span class="comment-like-count">${cLikers.length}</span>` : ""}
                                 </button>
-                                ${c.author === me ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete comment">✕</button>` : ""}
+                                <button type="button" class="comment-reply-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-reply-to="${escapeHtml(commKey)}" data-reply-author="${escapeHtml(c.author)}" title="Reply to this comment">Reply</button>
+                                ${toggleBtn}
+                                ${c.author === me && c.sig ? `${commentEditBtnHtml(post, commKey)}<button type="button" class="comment-del-btn" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" data-key="${escapeHtml(commKey)}" title="Delete comment">✕</button>` : ""}
                               </div>
                               ${commentEditorHtml(post, commKey) ?? `<div class="reddit-comment-body">${renderComment(c.text, getAuthorDisplayName)}</div>`}
                             </div>
@@ -12059,6 +12618,7 @@ function loadArticlesPage() {
     articlesPageP = withPageLoading(import("./articlesPage.ts")).then(({ createArticlesPage }) =>
       createArticlesPage({
         getIdentity: () => currentIdentity,
+        requireIdentity,
         getAllPosts: () => {
           const byKey = new Map<string, Post>();
           for (const p of timelinePosts) if (p) byKey.set(`${p.author}:${p.id}`, p);
@@ -12117,10 +12677,7 @@ function loadArticlesPage() {
         openPostInFeed: (postId, author) => void showMyPost(postId, author),
         saveToBoard: (post) => openBoardPickerModal(post),
         toggleLike: async (author, postId) => {
-          if (!currentIdentity) {
-            showToast("Sign in first to like.", "warning");
-            return;
-          }
+          if (!requireIdentity("like articles") || !currentIdentity) return;
           const me = currentIdentity.pubkey;
           const idx = timelinePosts.findIndex((p) => p.id === postId && p.author === author);
           const prevPost = idx !== -1 ? timelinePosts[idx] : undefined;
@@ -12183,8 +12740,7 @@ function loadMusicPage() {
         shouldMaskBadWords: () => safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0",
         openUserWall: (pk) => void openUserProfile(pk),
         toggleFollow: async (pk) => {
-          if (!currentIdentity) {
-            showToast("Sign in first to follow artists.", "warning");
+          if (!requireIdentity("follow artists") || !currentIdentity) {
             return followingKeys.includes(pk);
           }
           const nowFollowing = await freenet.toggleFollow(currentIdentity, pk);
@@ -12195,6 +12751,7 @@ function loadMusicPage() {
           return nowFollowing;
         },
         shareReleaseToFeed: (item) => {
+          if (!requireIdentity("share releases to the feed")) return;
           musicModal.style.display = "none";
           const link = `#/r/${item.id}.${item.params}`;
           postCaption.value = `🎵 Listening to **${item.title}** by ${item.artist}\n\n${link}`;
@@ -12236,13 +12793,11 @@ const reelsPlayer = createReelsPlayer({
   mountVideo: (post, onProgress, onReady) => {
     const vref = videoRef(post.media_uri);
     if (vref) {
-      const { video } = playVideo(post.media_uri!, (h) => freenet.getMedia(h), onProgress, onReady);
+      const { video, cancel } = playVideo(post.media_uri!, (h) => freenet.getMedia(h), onProgress, onReady);
       return {
         video,
         cleanup: () => {
-          video.pause();
-          video.removeAttribute("src");
-          video.load();
+          cancel();
         },
       };
     }
@@ -12272,10 +12827,7 @@ const reelsPlayer = createReelsPlayer({
     };
   },
   toggleLike: async (author, postId) => {
-    if (!currentIdentity) {
-      showToast("Sign in first to like.", "warning");
-      return;
-    }
+    if (!requireIdentity("like videos") || !currentIdentity) return;
     const me = currentIdentity.pubkey;
     const idx = timelinePosts.findIndex((p) => p.id === postId && p.author === author);
     const prevPost = idx !== -1 ? timelinePosts[idx] : undefined;
@@ -12302,18 +12854,27 @@ const reelsPlayer = createReelsPlayer({
     }
   },
   openComments: (postId, author) => {
-    reelsPlayer.hide();
+    exitReelsToMoments(false);
     mediaModal.style.display = "none";
     void showMyPost(postId, author);
   },
-  openUserWall: (pk) => void openUserProfile(pk),
+  openUserWall: (pk) => {
+    exitReelsToMoments(false);
+    mediaModal.style.display = "none";
+    void openUserProfile(pk);
+  },
   reportPost: async (author, postId) => {
     await reportContentTarget(author, postId);
   },
   hideAuthor: (author) => hideAuthorWithToast(author),
   showToast: (msg, isError) => showToast(msg, isError ? "error" : "info"),
   onExit: () => {
-    document.querySelector<HTMLButtonElement>('.moments-filter-btn[data-mfilter="all"]')?.click();
+    exitReelsToMoments(true);
+    if (history.state?.radica === "reels") {
+      try {
+        history.replaceState({ radica: "page" }, "");
+      } catch {}
+    }
   },
 });
 
@@ -12389,7 +12950,7 @@ redditSubHero.addEventListener("click", async (e) => {
   if (!comm) return;
 
   if (action === "join") {
-    if (!currentIdentity) return;
+    if (!requireIdentity("join communities") || !currentIdentity) return;
     await freenet.toggleJoinCommunity(currentIdentity, comm.id);
     allCommunities = await loadCommunities();
     selectedRedditCommunity = allCommunities.find((c) => c.id === comm.id) ?? null;
@@ -12458,7 +13019,7 @@ redditPostFile.addEventListener("change", async () => {
 });
 
 redditPublishBtn.addEventListener("click", async () => {
-  if (!currentIdentity) return;
+  if (!requireIdentity("publish a thread") || !currentIdentity) return;
   const commId = redditPostCommSelect.value;
   if (!commId) {
     showToast("Create or choose a community first.", "warning");
@@ -12617,10 +13178,11 @@ redditThreadsContainer.addEventListener("click", async (e) => {
   } else if (raction === "share" && postId && author) {
     await openSharePostModal(postId, author);
   } else if (raction === "repost" && postId && author) {
+    if (!requireIdentity("repost")) return;
     stageRepost({ id: postId, author });
     communitiesModal.style.display = "none";
   } else if (raction === "save" && postId) {
-    if (!currentIdentity) return;
+    if (!requireIdentity("save posts") || !currentIdentity) return;
     const post = timelinePosts.find((p) => p.id === postId);
     if (!post) return;
     showToast(toggleSaved(currentIdentity.pubkey, post) ? "Saved: find it under Saved." : "Removed from Saved.", "info");
@@ -12678,7 +13240,7 @@ redditSidebarContent.addEventListener("click", async (e) => {
 
   const joinBtn = target.closest<HTMLElement>("[data-rside-join]");
   if (joinBtn?.dataset.rsideJoin) {
-    if (!currentIdentity) return;
+    if (!requireIdentity("join communities") || !currentIdentity) return;
     const commId = joinBtn.dataset.rsideJoin;
     await freenet.toggleJoinCommunity(currentIdentity, commId);
     allCommunities = await loadCommunities();
@@ -12737,6 +13299,9 @@ function showProfilePage(show: boolean) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 async function showFeed() {
+  const wasPageOpen = document.body.classList.contains("page-open");
+  feedScrollY = 0; // returning home via the Radica logo must not restore an older feed scroll offset
+  stopActiveVideos({ keepHost: document.getElementById("feed-view") });
   document.body.classList.remove("panel-open");
   showProfilePage(false);
   // Close open modals / overlays if any
@@ -12763,7 +13328,7 @@ async function showFeed() {
   // Switch scope to full global explore timeline (my circle in circle-only mode)
   currentFeedScope = freenet.circleOnly ? "following" : "explore";
   updateScopeBtnActive(freenet.circleOnly ? scopeFollowingBtn : scopeExploreBtn);
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: wasPageOpen ? "auto" : "smooth" });
   await reloadPosts();
 }
 document.getElementById("rail-home-btn")!.addEventListener("click", () => void showFeed());
@@ -12776,7 +13341,10 @@ const showPanel = (open: boolean) => {
 document.getElementById("head-panel-btn")!.addEventListener("click", () => showPanel(true));
 document.getElementById("panel-back-btn")!.addEventListener("click", () => showPanel(false));
 document.getElementById("pp-back-btn")!.addEventListener("click", () => showProfilePage(false));
-document.getElementById("head-profile-btn")!.addEventListener("click", () => showProfilePage(true));
+document.getElementById("head-profile-btn")!.addEventListener("click", () => {
+  if (!requireIdentity("view your profile")) return;
+  showProfilePage(true);
+});
 const openMyPublicProfile = () => {
   if (currentIdentity?.pubkey) void openUserProfile(currentIdentity.pubkey);
 };
@@ -12810,12 +13378,14 @@ scopeExploreBtn.addEventListener("click", async () => {
 });
 
 scopeFollowingBtn.addEventListener("click", async () => {
+  if (!requireIdentity("view your following feed")) return;
   currentFeedScope = "following";
   updateScopeBtnActive(scopeFollowingBtn);
   await reloadPosts();
 });
 
 function switchToMyPostsScope() {
+  if (!feedAuthor && !requireIdentity("view your posts")) return;
   currentFeedScope = "myposts";
   updateScopeBtnActive(scopeMyPostsBtn);
   activeCommunity = null;
@@ -12828,6 +13398,7 @@ function switchToMyPostsScope() {
 scopeMyPostsBtn.addEventListener("click", switchToMyPostsScope);
 
 scopeSavedBtn.addEventListener("click", async () => {
+  if (!requireIdentity("view saved posts")) return;
   currentFeedScope = "saved";
   updateScopeBtnActive(scopeSavedBtn);
   await reloadPosts();
@@ -13144,7 +13715,9 @@ async function renderDevices(): Promise<void> {
 }
 
 function renderIdentityModal() {
-  identityCloseBtn.style.display = currentIdentity ? "" : "none"; // nothing to go back to before signing in
+  const canBrowseGuest = !currentIdentity && !isMessengerMode();
+  identityCloseBtn.style.display = currentIdentity || canBrowseGuest ? "" : "none"; // nothing to go back to before signing in in Messenger
+  if (idBrowseReadonlyBtn) idBrowseReadonlyBtn.hidden = !canBrowseGuest;
   if (!currentIdentity) {
     identityPersonaName.textContent = "Not signed in";
     identityPubkeyVal.textContent = "Choose how to sign in below.";
@@ -13274,6 +13847,11 @@ if (openIdentityBtn) {
 }
 
 identityCloseBtn.addEventListener("click", () => {
+  identityModal.style.display = "none";
+});
+
+guestSigninBtn?.addEventListener("click", openIdentityModal);
+idBrowseReadonlyBtn?.addEventListener("click", () => {
   identityModal.style.display = "none";
 });
 
@@ -13908,10 +14486,7 @@ function renderMailToSuggestions(filter = "") {
 }
 
 function openMailModal() {
-  if (!currentIdentity) {
-    showToast("Please sign in or create an identity first.", "info");
-    return;
-  }
+  if (!requireIdentity("use Freenet Mail") || !currentIdentity) return;
   mailModal.style.display = "flex";
   renderMailList();
   // fetch new mail, and publish this persona's inbox if the network has none (others cannot add or mail it before)
@@ -14578,11 +15153,19 @@ importKeyBtn.addEventListener("click", async () => {
   try {
     const rawKey = importKeyInput.value.trim();
     if (!rawKey) {
-      localImportMsg.textContent = "Please enter 64 hex characters.";
+      localImportMsg.textContent = "Enter a 64-character hex key or a Nostr nsec1… key.";
       return;
     }
-    localImportMsg.textContent = "Importing...";
-    await createLocalIdentity(rawKey);
+    const { seedHex, source } = resolveLocalSeedInput(rawKey);
+    if (
+      currentIdentity?.type === "local" &&
+      !(await confirmDialog("Replace your current local identity with this imported key? Make sure your current key is backed up first.", { danger: true }))
+    ) {
+      return;
+    }
+    importKeyInput.value = "";
+    localImportMsg.textContent = source === "nostr" ? "Deriving isolated Radica key from Nostr nsec..." : "Importing...";
+    await createLocalIdentity(seedHex);
     restart();
   } catch (err) {
     localImportMsg.textContent = (err as Error).message || "Invalid key format.";
@@ -14604,10 +15187,13 @@ initGreenhouse({
   isHidden: isHiddenAuthor,
   isReported: (target) => getModerationPolicy().isTargetReported(target),
   hideAuthor: (pk) => hideAuthorWithToast(pk),
-  report: (author, id, reason) => freenet.reportPost(author, id, reason, null, true),
+  requireIdentity,
+  report: (author, id, reason) => {
+    if (!requireIdentity("report content")) return Promise.reject(new Error("Sign in first"));
+    return freenet.reportPost(author, id, reason, null, true);
+  },
   shouldMaskBadWords: () => safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0",
   linfaForAuthors: async (authors) => {
-    if (!currentIdentity) return { weights: new Map() };
     const [seen, feeds] = await Promise.all([
       freenet.getExploreTimeline(currentIdentity).catch(() => [] as Post[]),
       Promise.all(authors.map((a) => freenet.getFeed(a).catch(() => null))),
@@ -14620,6 +15206,7 @@ initGreenhouse({
     const trust = (k: string) => wot.trustTier(k);
     const weights = new Map<string, number>();
     for (const a of authors) weights.set(a, linfaGreenhouseWeight(list, a, trust));
+    if (!currentIdentity) return { weights };
     const me = currentIdentity.pubkey;
     const myLinfa = linfaOf(list, me, trust);
     return { weights, myStage: stageOf(myLinfa.total).name, myTotal: myLinfa.total };
@@ -14721,9 +15308,9 @@ async function handleJoinFromInviteUrl(urlStr: string): Promise<boolean> {
 
 // Check URL fragment for private room invite link
 async function checkUrlInviteHash() {
-  if (!currentIdentity) return;
   const hash = window.location.hash ? window.location.hash.substring(1) : "";
   if (!hash || !(hash.includes("join_room=") || hash.includes("river_invite="))) return;
+  if (!requireIdentity("accept an invite")) return;
   await handleJoinFromInviteUrl(window.location.href);
 }
 
@@ -14807,11 +15394,95 @@ async function init() {
     }
   }
   if (!identity) {
-    // first visit: let the visitor choose (Viso, new key, imported key) instead of making an identity for them
+    if (!shouldStartInGuestMode(false, isMessengerApp)) {
+      // Standalone Messenger is private E2EE chat only: require sign-in first
+      hideBoot();
+      openIdentityModal();
+      return;
+    }
+
+    document.body.classList.add("guest-mode");
+    if (guestBanner) guestBanner.hidden = false;
+    sidebarName.textContent = "Guest";
+    if (sidebarHandle) sidebarHandle.textContent = "@read-only";
+    setProfileBio(sidebarBio, "Browsing public Freenet posts in read-only mode.", "Browsing public Freenet posts in read-only mode.");
+    sidebarAvatar.src = composerAvatar.src = generateDefaultAvatar("radica-guest");
+    sidebarAvatar.onerror = composerAvatar.onerror = function (this: HTMLImageElement) {
+      this.src = generateDefaultAvatar("radica-guest");
+    };
+    const ecoFooter = document.getElementById("sidebar-ecosystem-footer");
+    if (ecoFooter) ecoFooter.innerHTML = ecosystemFooter(nodeOrigin());
+
+    await checkUrlInviteHash();
+    window.addEventListener("hashchange", () => checkUrlInviteHash());
+    const postLink = window.location.hash;
+
+    allCommunities = await loadCommunities();
+    renderCommunities();
+    renderDiscoveredPeers();
+    void refreshSupporters();
+
+    let guestSyncBusy = false;
+    let guestSyncAgain = false;
+    freenet.onSyncUpdate(async function guestSyncPass() {
+      if (currentIdentity) return;
+      if (guestSyncBusy) {
+        guestSyncAgain = true;
+        return;
+      }
+      guestSyncBusy = true;
+      try {
+        void refreshSupporters();
+        allCommunities = await loadCommunities();
+        if (activeCommunity) {
+          const refreshed = allCommunities.find((c) => c.id === activeCommunity!.id);
+          if (refreshed) {
+            activeCommunity = refreshed;
+            selectCommunity(activeCommunity, true);
+          }
+        }
+        renderCommunities();
+        renderDiscoveredPeers();
+        await reloadPosts({ background: true });
+      } finally {
+        guestSyncBusy = false;
+        if (guestSyncAgain) {
+          guestSyncAgain = false;
+          void guestSyncPass();
+        }
+      }
+    });
+
+    bootStep("Connecting to your Freenet node…");
+    const connected = await freenet.connect();
+    if (connected) {
+      refreshTrustedBlocklists();
+      void freenet.refreshLog("communities", true, true);
+      void freenet.refreshLog("directory", false, true);
+      void freenet.refreshLog("reports");
+      freenetDot.classList.add("online");
+      freenetStatusLabel.textContent = "Your node is online";
+      setChatStatus(true);
+    } else {
+      freenetDot.classList.remove("online");
+      setChatStatus(false);
+      freenetStatusLabel.textContent = "Local-First Storage";
+      freenetStatusLabel.title = `Freenet node unreachable: ${freenet.connectError}`;
+    }
+    if (postLink) void checkUrlPostHash(postLink);
+
+    bootStep("Loading posts…");
+    await reloadPosts();
+    if (!timelinePosts.length && connected) {
+      bootStep("Fetching new posts from the network…");
+      const t0 = Date.now();
+      while (!timelinePosts.length && Date.now() - t0 < 3500) await new Promise((r) => setTimeout(r, 150));
+    }
     hideBoot();
-    openIdentityModal();
     return;
   }
+  document.body.classList.remove("guest-mode");
+  if (guestBanner) guestBanner.hidden = true;
   currentIdentity = identity;
   if (currentIdentity.type === "local") {
     // Zero-loss backfill: ensure existing browser local-seed users have their seed backed up in the node delegate

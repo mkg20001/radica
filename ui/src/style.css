@@ -97,9 +97,11 @@
 }
 [data-accent="ocean"] { --primary: #1f6392; --primary-hover: #1a547c; --on-primary: #ffffff; }
 [data-accent="plum"] { --primary: #7a3d8f; --primary-hover: #69337b; --on-primary: #ffffff; }
+[data-accent="cyan"] { --primary: #0e7490; --primary-hover: #0b5f77; --on-primary: #ffffff; }
 [data-accent="slate"] { --primary: #4a5059; --primary-hover: #3d424a; --on-primary: #ffffff; }
 [data-theme="dark"][data-accent="ocean"] { --primary: #7cc0ee; --primary-hover: #96cdf2; --on-primary: #0b1a26; }
 [data-theme="dark"][data-accent="plum"] { --primary: #cf9be6; --primary-hover: #dab0ec; --on-primary: #1f0f27; }
+[data-theme="dark"][data-accent="cyan"] { --primary: #38d9f0; --primary-hover: #5fe2f5; --on-primary: #062028; }
 [data-theme="dark"][data-accent="slate"] { --primary: #c3cad4; --primary-hover: #d3d9e1; --on-primary: #14171b; }
 
 /* The accent also tints the surfaces: the Radici paper/soil greys, mixed with a little of the accent. */
@@ -890,6 +892,77 @@ body {
   color: var(--text-main);
 }
 
+.comment-item.is-reply {
+  margin-left: calc(var(--reply-depth, 1) * 16px);
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.comment-reply-btn,
+.comment-thread-toggle {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.comment-reply-btn:hover,
+.comment-thread-toggle:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.comment-thread-toggle {
+  font-weight: 600;
+}
+
+.comment-reply-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border-left: 3px solid var(--primary);
+  background: var(--light);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.comment-reply-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comment-reply-cancel {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 0.82rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.comment-reply-cancel:hover {
+  color: var(--danger);
+}
+
+@media (max-width: 768px) {
+  .comment-item.is-reply {
+    margin-left: calc(var(--reply-depth, 1) * 11px);
+    padding-left: 8px;
+  }
+}
+
 .comment-time {
   margin-left: 6px;
   font-size: 0.75rem;
@@ -1537,9 +1610,15 @@ body.mail-open .container {
   margin-bottom: 0;
 }
 
-/* the chat card is calc(100dvh / var(--ui-zoom, 1)) - 56px tall: split the slack above and below it, or it sits glued to the top edge */
+/* the chat/mail card is calc(100dvh / var(--ui-zoom, 1)) - 56px tall: split the slack above and below it, and keep .rail at the exact same y as .container's 28px margin-top */
 @media (min-width: 769px) {
-  body.chat-open #chat-modal {
+  html {
+    scrollbar-gutter: stable;
+  }
+  body.chat-open .rail,
+  body.mail-open .rail,
+  body.chat-open #chat-modal,
+  body.mail-open #mail-modal {
     margin-top: 28px;
   }
 }
@@ -2484,6 +2563,21 @@ body.chat-fullscreen .rail {
   max-height: 280px;
   object-fit: contain;
   display: block;
+}
+
+.moments-preview-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 14, 11, 0.76);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
 }
 
 .moments-preview-remove {
@@ -3545,6 +3639,28 @@ body:has(> .lightbox) {
 .lightbox .carousel-track img { flex: 0 0 100%; width: 100%; max-height: calc(82vh / var(--ui-zoom, 1)); scroll-snap-align: center; }
 
 /* Full-screen video playback in the lightbox (Moments grid, media modal) */
+.video-lightbox-close {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(18, 18, 18, 0.78);
+  color: #fff;
+  font-size: 1.05rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 2;
+  backdrop-filter: blur(6px);
+}
+.video-lightbox-close:hover {
+  background: rgba(40, 40, 40, 0.92);
+}
+
 .video-lightbox video.lightbox-video {
   max-width: calc(96vw / var(--ui-zoom, 1));
   max-height: calc(90vh / var(--ui-zoom, 1));
@@ -4256,7 +4372,7 @@ body:has(> .lightbox) {
    and caps its height to the viewport with internal scrolling so bottom buttons like Settings never clip off-screen. */
 @media (min-width: 769px) {
   .rail {
-    top: 20px;
+    top: 28px;
     gap: 4px;
     max-height: calc(calc(100dvh / var(--ui-zoom, 1)) - 36px);
     overflow-y: auto;
@@ -5309,6 +5425,12 @@ html[data-fullwidth="true"] #width-toggle-btn {
 .uview-post-open {
   color: var(--primary);
   font-weight: 600;
+}
+.uview-post-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 @media (max-width: 1200px) {
   .uview-modal-card {
@@ -8291,6 +8413,19 @@ kbd {
   font-size: 0.85rem;
 }
 
+.reddit-comment-item.is-reply {
+  margin-left: calc(var(--reply-depth, 1) * 18px);
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .reddit-comment-item.is-reply {
+    margin-left: calc(var(--reply-depth, 1) * 12px);
+    padding-left: 8px;
+  }
+}
+
 .reddit-comment-head {
   display: flex;
   align-items: center;
@@ -10958,3 +11093,49 @@ body.page-loading::before {
 .event-rsvp-avatars { display: flex; }
 .event-rsvp-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 2px solid var(--card-bg, var(--bg)); margin-left: -6px; cursor: pointer; }
 .event-rsvp-avatar:first-child { margin-left: 0; }
+
+/* Read-only guest browse mode (TASK-015) */
+.guest-banner[hidden],
+#id-browse-readonly-btn[hidden] {
+  display: none;
+}
+
+.guest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  background: var(--card-bg);
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--card-bg));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 0.84rem;
+  line-height: 1.35;
+  color: var(--text-main);
+}
+
+.guest-banner-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.guest-banner .btn-primary {
+  flex-shrink: 0;
+}
+
+body.guest-mode #head-profile-btn,
+body.guest-mode #scope-following-btn,
+body.guest-mode #scope-myposts-btn,
+body.guest-mode #scope-saved-btn,
+body.guest-mode #feed-view > .composer-card:not(#events-upcoming),
+body.guest-mode .sidebar .profile-preview,
+body.guest-mode .sidebar .roots-card,
+body.guest-mode #media-quick-post,
+body.guest-mode #reddit-create-box,
+body.guest-mode #articles-new-btn,
+body.guest-mode .gh-comment-form {
+  display: none !important;
+}

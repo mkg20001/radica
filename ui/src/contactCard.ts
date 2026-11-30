@@ -65,3 +65,115 @@ export async function readQrFromImage(file: Blob): Promise<string | null> {
   bmp.close();
   return jsQR(ctx.getImageData(0, 0, w, h).data, w, h)?.data ?? null;
 }
+
+/** True when the browser allows live `getUserMedia` camera streaming (false inside Freenet's opaque-origin shell iframe). */
+export function canLiveQrScan(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  if (!window.isSecureContext) return false;
+  if (typeof window.origin === "string" && window.origin === "null") return false;
+  return Boolean(navigator.mediaDevices?.getUserMedia);
+}
+
+/** Open the rear camera on `videoEl` and scan live frames with `BarcodeDetector` (or lazy `jsqr` fallback) until a QR code is decoded or stopped. */
+export async function startLiveQrScan(
+  videoEl: HTMLVideoElement,
+  opts: { onCode: (text: string) => void; onError?: (err: unknown) => void; intervalMs?: number },
+): Promise<{ stop: () => void }> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Live camera access is unavailable in this environment");
+  }
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false,
+    });
+  } catch {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  }
+
+  let stopped = false;
+  let timer = 0;
+  let busy = false;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (timer) window.clearInterval(timer);
+    timer = 0;
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {}
+    }
+    try {
+      videoEl.srcObject = null;
+    } catch {}
+  };
+
+  videoEl.srcObject = stream;
+  videoEl.playsInline = true;
+  videoEl.muted = true;
+  await videoEl.play().catch(() => {});
+
+  type QrDetector = { detect(source: CanvasImageSource): Promise<Array<{ rawValue?: string }>> };
+  let detector: QrDetector | null = null;
+  const DetectorCtor = (globalThis as { BarcodeDetector?: new (opts: { formats: string[] }) => QrDetector }).BarcodeDetector;
+  if (typeof DetectorCtor === "function") {
+    try {
+      detector = new DetectorCtor({ formats: ["qr_code"] });
+    } catch {
+      detector = null;
+    }
+  }
+
+  let jsQrFn: ((data: Uint8ClampedArray, w: number, h: number) => { data: string } | null) | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+  let ctx: CanvasRenderingContext2D | null = null;
+
+  const scanFrame = async () => {
+    if (stopped || busy) return;
+    if (videoEl.readyState < 2 || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) return;
+    busy = true;
+    try {
+      let decoded: string | null = null;
+      if (detector) {
+        const codes = await detector.detect(videoEl);
+        decoded = codes.find((c) => typeof c.rawValue === "string" && c.rawValue.trim())?.rawValue ?? null;
+      } else {
+        if (!jsQrFn) {
+          const mod = await import("jsqr");
+          jsQrFn = mod.default;
+        }
+        const scale = Math.min(1, 640 / Math.max(videoEl.videoWidth, videoEl.videoHeight));
+        const w = Math.max(1, Math.round(videoEl.videoWidth * scale));
+        const h = Math.max(1, Math.round(videoEl.videoHeight * scale));
+        if (!canvas) {
+          canvas = document.createElement("canvas");
+          ctx = canvas.getContext("2d", { willReadFrequently: true });
+        }
+        if (canvas && ctx) {
+          if (canvas.width !== w) canvas.width = w;
+          if (canvas.height !== h) canvas.height = h;
+          ctx.drawImage(videoEl, 0, 0, w, h);
+          const imgData = ctx.getImageData(0, 0, w, h);
+          decoded = jsQrFn(imgData.data, w, h)?.data ?? null;
+        }
+      }
+      if (!stopped && decoded) {
+        stop();
+        opts.onCode(decoded);
+      }
+    } catch (err) {
+      if (!stopped) opts.onError?.(err);
+    } finally {
+      busy = false;
+    }
+  };
+
+  timer = window.setInterval(() => {
+    void scanFrame();
+  }, opts.intervalMs ?? 180);
+
+  return { stop };
+}

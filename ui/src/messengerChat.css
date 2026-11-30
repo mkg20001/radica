@@ -1730,61 +1730,58 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   background: var(--rm-bg-subtle);
 }
 
-/* "Translate what I wrote": the 🌐 select is stretched invisibly over the row, so a tap anywhere opens the language list */
 #chat-modal .rm-attach-translate {
   position: relative;
 }
-#chat-modal .rm-attach-translate .draft-translate {
+
+#chat-modal .rm-attach-translate select.draft-translate {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   opacity: 0;
   cursor: pointer;
-}
-#chat-modal .rm-attach-translate:focus-within {
-  outline: 2px solid var(--rm-accent);
-  outline-offset: -2px;
-}
-#chat-modal .rm-attach-translate.disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-#chat-modal .rm-attach-translate.disabled .draft-translate {
-  cursor: default;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
-/* shown only while the draft still holds a translation Undo can reverse */
+#chat-modal .rm-attach-translate.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#chat-modal .rm-attach-translate.disabled select.draft-translate {
+  cursor: not-allowed;
+}
+
 #chat-modal .rm-translate-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 6px 50px;
-  padding: 3px 4px 3px 10px;
-  border: 1px solid var(--rm-border);
+  padding: 3px 10px;
+  margin-bottom: 6px;
   border-radius: 999px;
   background: var(--rm-bg-subtle);
+  border: 1px solid var(--rm-border);
   color: var(--rm-text-secondary);
-  font-size: 0.75rem;
+  font-size: 0.76rem;
+  align-self: flex-start;
 }
+
 #chat-modal .rm-translate-chip[hidden] {
   display: none;
 }
-#chat-modal .rm-translate-chip svg {
+
+#chat-modal .rm-translate-undo {
   color: var(--rm-accent);
-}
-#chat-modal .rm-translate-chip-undo {
-  border: none;
-  background: transparent;
-  color: var(--rm-accent);
-  font: inherit;
   font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
   cursor: pointer;
-}
-#chat-modal .rm-translate-chip-undo:hover {
-  background: var(--rm-bg-hover);
 }
 
 #chat-modal .rm-composer-row {
@@ -1807,6 +1804,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  touch-action: manipulation;
   box-shadow: var(--rm-shadow-sm);
   transition: background 0.14s ease, color 0.14s ease;
 }
@@ -1878,6 +1876,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  touch-action: manipulation;
   box-shadow: var(--rm-shadow-sm);
   transition: background 0.15s ease, transform 0.12s ease;
 }
@@ -3840,6 +3839,7 @@ html[data-app-mode="messenger"] .rail-page > .modal-card {
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  touch-action: manipulation;
   box-shadow: var(--rm-shadow-sm);
   touch-action: none;
   user-select: none;
@@ -4243,6 +4243,54 @@ progress.cm-vnote-ring {
   background: #fff;
   padding: 8px;
   border-radius: 8px;
+}
+
+#chat-modal .rm-qr-scanner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--rm-border, var(--border));
+  background: var(--rm-bg-subtle, rgba(0, 0, 0, 0.04));
+}
+#chat-modal .rm-qr-scanner[hidden] {
+  display: none;
+}
+#chat-modal .rm-qr-video-wrap {
+  position: relative;
+  width: min(280px, 72vw);
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+}
+#chat-modal .rm-qr-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+#chat-modal .rm-qr-frame {
+  position: absolute;
+  inset: 16%;
+  border: 2px solid rgba(255, 255, 255, 0.82);
+  border-radius: 10px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+#chat-modal .rm-qr-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--rm-text-muted);
+  text-align: center;
+}
+#chat-modal .rm-qr-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 /* Nearby: Radica users on this Wi-Fi (lanMesh.ts hellos) */

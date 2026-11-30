@@ -26,6 +26,7 @@ export function frameBlockReason(res: ImageModerationResult, stopAt: number): st
 export interface FragmentedMp4Streamer {
   onPart(part: Uint8Array, index: number): void;
   finish(fullUrl: string | null): Promise<boolean>;
+  cancel(): void;
 }
 
 /**
@@ -43,6 +44,7 @@ export function createFragmentedMp4Streamer(
   let msUrl = "";
   let sb: SourceBuffer | null = null;
   let streaming = typeof MediaSource !== "undefined";
+  let cancelled = false;
   let queue = Promise.resolve();
 
   const revokeMsUrl = () => {
@@ -53,32 +55,54 @@ export function createFragmentedMp4Streamer(
     msUrl = "";
   };
 
+  const silenceVideo = () => {
+    video.autoplay = false;
+    try {
+      video.pause();
+    } catch {}
+    try {
+      video.removeAttribute("src");
+      video.load?.();
+    } catch {}
+  };
+
   const startStream = async (head: Uint8Array) => {
+    if (cancelled) throw new Error("cancelled");
     if (typeof MediaSource === "undefined" || !isFragmentedMp4(head)) throw new Error("not streamable");
     const M = await import("mediabunny");
+    if (cancelled) throw new Error("cancelled");
     const mime = await new M.Input({ source: new M.BufferSource(head), formats: [M.MP4] }).getMimeType();
+    if (cancelled) throw new Error("cancelled");
     if (!MediaSource.isTypeSupported(mime)) throw new Error(`no MediaSource for ${mime}`);
     ms = new MediaSource();
     msUrl = URL.createObjectURL(ms);
+    if (cancelled) {
+      revokeMsUrl();
+      throw new Error("cancelled");
+    }
     video.src = msUrl;
     await new Promise((r) => ms!.addEventListener("sourceopen", r, { once: true }));
+    if (cancelled || !ms || ms.readyState !== "open") throw new Error("cancelled");
     sb = ms.addSourceBuffer(mime);
-    opts.onStreamReady?.();
+    if (!cancelled) opts.onStreamReady?.();
   };
 
   const appendPart = (part: Uint8Array) =>
     new Promise<void>((resolve, reject) => {
-      sb!.addEventListener("updateend", () => resolve(), { once: true });
-      sb!.addEventListener("error", () => reject(new Error("append failed")), { once: true });
-      sb!.appendBuffer(part as BufferSource);
+      if (cancelled || !sb) return reject(new Error("cancelled"));
+      sb.addEventListener("updateend", () => resolve(), { once: true });
+      sb.addEventListener("error", () => reject(new Error("append failed")), { once: true });
+      sb.appendBuffer(part as BufferSource);
     });
 
   return {
     onPart(part: Uint8Array, index: number) {
+      if (cancelled) return;
       queue = queue
         .then(async () => {
-          if (!streaming) return;
+          if (cancelled || !streaming) return;
           if (index === 0) await startStream(part);
+          if (cancelled) return;
           await appendPart(part);
         })
         .catch(() => {
@@ -87,8 +111,9 @@ export function createFragmentedMp4Streamer(
     },
     async finish(fullUrl: string | null): Promise<boolean> {
       await queue;
-      if (!fullUrl) {
+      if (cancelled || !fullUrl) {
         revokeMsUrl();
+        if (cancelled) silenceVideo();
         return false;
       }
       if (streaming && sb && ms?.readyState === "open") {
@@ -97,10 +122,26 @@ export function createFragmentedMp4Streamer(
         } catch {}
       } else {
         revokeMsUrl();
+        if (cancelled) {
+          silenceVideo();
+          return false;
+        }
         video.src = fullUrl;
         opts.onFallback?.(fullUrl);
       }
-      return true;
+      return !cancelled;
+    },
+    cancel() {
+      if (cancelled) return;
+      cancelled = true;
+      streaming = false;
+      silenceVideo();
+      if (ms?.readyState === "open") {
+        try {
+          ms.endOfStream();
+        } catch {}
+      }
+      revokeMsUrl();
     },
   };
 }

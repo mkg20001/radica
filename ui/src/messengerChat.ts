@@ -2166,10 +2166,12 @@ export function createMessengerChat(deps: MessengerDeps) {
       if (pMsg) {
         pinnedBarEl.style.display = "flex";
         const pRelay = relayOf(pMsg, st.privateRoom);
-        const authorName = pMsg.sender === me ? "You" : pRelay ? pRelay.name : deps.getAuthorDisplayName(pMsg.sender);
+        const authorName = pMsg.sender === me ? "You" : pRelay ? pRelay.name : bridgeDisplayName(st.privateRoom, pMsg.sender, deps.getAuthorDisplayName(pMsg.sender));
         const excerpt = summarizeChatMediaText(pRelay ? pRelay.text : pMsg.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 100);
         pinnedTextEl.innerHTML = `<b>${escapeHtml(authorName)}:</b> ${escapeHtml(excerpt)}`;
         pinnedContentEl.setAttribute("data-jump-pinned-id", pinnedMsgId);
+        // Only the creator or a moderator may unpin a group pin.
+        if (pinnedUnpinBtn) pinnedUnpinBtn.style.display = canPin ? "" : "none";
       } else {
         pinnedBarEl.style.display = "none";
       }
@@ -2210,7 +2212,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       // System join event (River style)
       if (m.system_event === "join") {
         const members = m.join_members && m.join_members.length > 0 ? m.join_members : [m.sender];
-        const names = members.map((pk) => (pk === me ? "You" : deps.getAuthorDisplayName(pk)));
+        const names = members.map((pk) => (pk === me ? "You" : bridgeDisplayName(st.privateRoom, pk, deps.getAuthorDisplayName(pk))));
         let joinText = "";
         if (names.length === 1) {
           joinText = `${escapeHtml(names[0])} joined`;

@@ -8,7 +8,7 @@ import { blake3 } from "@noble/hashes/blake3.js";
 import { createPublicClient, fallback, http, parseAbi } from "viem";
 import { base, baseSepolia } from "viem/chains";
 import {
-  ContractContainer, ContractKey, ContractType, DeltaUpdate, FreenetWsApi, GetRequest, PutRequest, UpdateData,
+  ContractContainer, ContractKey, ContractType, DeltaUpdate, GetRequest, PutRequest, UpdateData,
   UpdateDataType, UpdateRequest, WasmContractV1,
 } from "@freenetorg/freenet-stdlib";
 import { ContractCodeT } from "@freenetorg/freenet-stdlib/common";
@@ -28,6 +28,7 @@ import {
 import { liveReleases, trackTitles, mbUrl, mbMatch, reportOf, reportDelta } from "./freetunes.js";
 import { RADICA_DEFAULT_MODS, RADICA_MAINTAINER } from "../../shared/protocol.js";
 import { legacyHashes, sweep } from "./sweep.js";
+import { openLogs, signPrivateRoomMessage } from "./freenetLog.js";
 
 const env = process.env;
 const NODE_WS = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";
@@ -66,7 +67,6 @@ const SWEEP_PER_PASS = Number(env.SWEEP_PER_PASS || 5);
 const LEGACY_TS = env.LEGACY_TS || new URL("../../ui/src/legacy.ts", import.meta.url).pathname;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-const withTimeout = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Freenet request timeout")), TIMEOUT_MS))]);
 
 async function loadKey(name = "attester.key") {
   await mkdir(DATA, { recursive: true });
@@ -107,28 +107,8 @@ async function loadState() {
 }
 const saveState = (st) => writeJsonAtomic(stateFile, { done: [...st.done], seen: Object.fromEntries(st.seen), tiers: Object.fromEntries(st.tiers) });
 
-const code = new Uint8Array(await readFile(LOG_WASM));
-const codeHash = blake3(code);
-const paramsOf = (name) => new TextEncoder().encode(`radica/${name}|${APP}`);
-const keyOf = (name) => new ContractKey(blake3(new Uint8Array([...codeHash, ...paramsOf(name)])), codeHash);
-
-function connect() {
-  return withTimeout(new Promise((resolve, reject) => {
-    const api = new FreenetWsApi(new URL(NODE_WS), {
-      onContractPut() {}, onContractGet() {}, onContractUpdate() {}, onContractUpdateNotification() {},
-      onContractNotFound() {}, onDelegateResponse() {},
-      onErr: (e) => log("[freenet]", e?.cause ?? e),
-      onOpen: () => resolve(api),
-      onClose: () => { api.closed = true; reject(new Error("Freenet WebSocket closed")); }, // ponytail: flag closed socket so main loop reconnects after node self-update
-    }, "");
-  }));
-}
-
-// a persona's feed (contract/): parameters = its 32-byte key || app path, as in ui/src/network.ts
-const feedCode = new Uint8Array(await readFile(FEED_WASM));
-const feedHash = blake3(feedCode);
-const feedParams = (author) => new Uint8Array([...hexToBytes(author), ...new TextEncoder().encode(APP)]);
-const feedKey = (author, hash = feedHash) => new ContractKey(blake3(new Uint8Array([...hash, ...feedParams(author)])), hash);
+const { connect, getEntries, append, getFeed, withTimeout, code, codeHash, paramsOf, feedCode, feedHash, feedParams } =
+  await openLogs({ nodeWs: NODE_WS, app: APP, logWasm: LOG_WASM, feedWasm: FEED_WASM, timeoutMs: TIMEOUT_MS, log });
 
 // What the sweep moves (see sweep.js): "feed:<key>" and "log:<name>". Shared logs, and each directory member's own logs
 // (the names Radica writes as `<name>/<key>`). Chats and rooms are carried by their members when they open them.
@@ -199,36 +179,6 @@ async function sweepPass(api) {
   }
 }
 
-async function getFeed(api, author) {
-  const params = new Uint8Array([...hexToBytes(author), ...new TextEncoder().encode(APP)]);
-  try {
-    const r = await withTimeout(api.get(new GetRequest(new ContractKey(blake3(new Uint8Array([...feedHash, ...params])), feedHash), false, false)));
-    return new TextDecoder().decode(Uint8Array.from(r.state));
-  } catch {
-    return ""; // no feed yet, or not reachable now: looked at again next pass
-  }
-}
-
-async function getEntries(api, name) {
-  try {
-    const r = await withTimeout(api.get(new GetRequest(keyOf(name), false, false)));
-    return r.state.length ? JSON.parse(new TextDecoder().decode(Uint8Array.from(r.state))).entries ?? {} : {};
-  } catch (e) {
-    // a log nobody has written to yet is not on the network: the node may time out instead of saying "not found"
-    if (/not found|timeout/i.test(String(e?.message ?? e))) return null;
-    throw e;
-  }
-}
-
-async function append(api, name, entry) {
-  const bytes = Array.from(new TextEncoder().encode(JSON.stringify({ entries: { [`${entry.author}:${entry.id}`]: entry } })));
-  if ((await getEntries(api, name)) === null) {
-    const contract = new WasmContractV1(new ContractCodeT(Array.from(code), Array.from(codeHash)), Array.from(paramsOf(name)), keyOf(name));
-    await withTimeout(api.put(new PutRequest(new ContractContainer(ContractType.WasmContractV1, contract), bytes, new RelatedContractsT(), true)));
-  } else {
-    await withTimeout(api.update(new UpdateRequest(keyOf(name), new UpdateData(UpdateDataType.DeltaUpdate, new DeltaUpdate(bytes)))));
-  }
-}
 
 const chain = CHAIN_ID === base.id ? base : baseSepolia;
 const rpcs = env.RPC_URLS ? env.RPC_URLS.split(",") : RPC_URLS;
@@ -315,16 +265,6 @@ async function resolveEncPub(api, pubkey, fallbackEncPub) {
   } catch {
     return fb ?? low;
   }
-}
-
-async function signPrivateRoomMessage(modSk, roomId, plaintext, roomKey) {
-  const sender = bytesToHex(await ed.getPublicKeyAsync(modSk)).toLowerCase();
-  const id = `msg_${Date.now()}_${bytesToHex(crypto.getRandomValues(new Uint8Array(3)))}`;
-  const timestamp = Date.now();
-  const sigMsg = `${id}:${roomId}:${sender}:privateroom:${plaintext}:${timestamp}`;
-  const sig = bytesToHex(await ed.signAsync(new TextEncoder().encode(sigMsg), modSk));
-  const text = await encryptWithSymmetricKey(roomKey, plaintext);
-  return { id, room_id: roomId, private_room_id: roomId, sender, text, timestamp, sig };
 }
 
 /** Moderate native E2EE private groups where the Radica owner explicitly invited & promoted The Gardener. */

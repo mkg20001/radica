@@ -65,7 +65,7 @@ import {
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
 import { analyzeImageFile, maskProfanity } from "./moderation.ts";
-import { bridgedView, isBridgeSender, roomBridges } from "./bridge.ts";
+import { isBridgeSender, maskedRelay, roomBridges } from "./bridge.ts";
 import { freenet } from "./freenet.ts";
 import { hasLanMesh } from "./lanMesh.ts";
 import { canLiveQrScan, contactCardQrSvg, contactCardText, parseContactCard, readQrFromImage, startLiveQrScan } from "./contactCard.ts";
@@ -1263,9 +1263,7 @@ export function createMessengerChat(deps: MessengerDeps) {
 
   /** A bridge's relay line as `{name, text}`, masked per the reader's setting; null for anyone else (layer 1). */
   function relayOf(m: { sender: string; text: string }, room: PrivateRoom | null | undefined): { name: string; text: string } | null {
-    const v = bridgedView(m, room);
-    if (!v) return null;
-    return (deps.maskBadWords?.() ?? true) ? { name: maskProfanity(v.name), text: maskProfanity(v.text) } : v;
+    return maskedRelay(m, room, (deps.maskBadWords?.() ?? true) ? maskProfanity : null);
   }
 
   function formatPreviewLine(rawText: string, sender: string, me: string, type: "dm" | "priv", room?: PrivateRoom): string {

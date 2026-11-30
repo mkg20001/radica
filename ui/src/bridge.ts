@@ -31,3 +31,14 @@ export function isRoomMessageHidden(
   const target = `${msg.sender}:${msg.id}`;
   return opts.policy.isAuthorHidden(msg.sender) || opts.policy.isTargetReported(target) || Boolean(opts.held?.has(target));
 }
+
+/** `bridgedView` as `{name, text}`, run through `mask` (the reader's bad-word masking, layer 1) when given; null for non-bridge senders. */
+export function maskedRelay(
+  msg: Pick<ChatMessage, "sender" | "text">,
+  room: Pick<PrivateRoom, "bridges"> | null | undefined,
+  mask?: ((s: string) => string) | null,
+): { name: string; text: string } | null {
+  const v = bridgedView(msg, room);
+  if (!v) return null;
+  return mask ? { name: mask(v.name), text: mask(v.text) } : { name: v.name, text: v.text };
+}

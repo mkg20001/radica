@@ -13,7 +13,7 @@ import {
   MAX_NAME,
   MAX_TEXT,
 } from "../../shared/bridge.js";
-import { roomBridges, isBridgeSender, bridgedView, isRoomMessageHidden } from "../src/bridge.ts";
+import { roomBridges, isBridgeSender, bridgedView, isRoomMessageHidden, maskedRelay } from "../src/bridge.ts";
 
 const B = "b".repeat(64); // bridge key
 const U = "e".repeat(64); // plain member
@@ -170,6 +170,14 @@ describe("ui/src/bridge.ts", () => {
     assert.equal(bridgedView({ sender: U, text: line }, room), null, "spoofed relay line from a member");
     assert.equal(bridgedView({ sender: B, text: line }, {}), null);
     assert.equal(bridgedView({ sender: B, text: "announcement" }, room), null);
+  });
+
+  it("maskedRelay masks name and text only when a mask is given, null for members", () => {
+    const up = (t: string) => t.toUpperCase();
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, up), { name: "ALICE", text: "HI" });
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, null), { name: "Alice", text: "hi" });
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room), { name: "Alice", text: "hi" });
+    assert.equal(maskedRelay({ sender: U, text: line }, room, up), null, "spoofed relay line from a member");
   });
 
   const policy = (hidden: string[] = [], reported: string[] = []) => ({

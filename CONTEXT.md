@@ -126,6 +126,7 @@ Terms the code and its reviews use. Keep them exact.
 - **Group ID** — a native group's id (`privroom_<ts>_<hex>`), shown with Copy in the group's Info for its creator/moderators (TASK-030); the left side of a `BRIDGE_ROOMS` pair. Not the group's name.
 - **Invite rescan** — the bridge re-reads `inbox/<bridge key>` every 60 s and logs each new `room_invite` once (TASK-030). Logging only: bridging still needs two-party consent. Invariant: the bridge's `RADICA_APP` (printed at startup) must equal the path the owner opens Radica at, or both sides read different contracts.
 - **Bridge display name** — the UI names every bridge key "Matrix bridge" (`BRIDGE_NAME`, `ui/src/bridge.ts`), never a profile the bridge could choose itself; its persona stays in the sub-line. Relay lines keep the Matrix sender's name. A bridge key never opens a Radica profile (no `data-open-profile` on its bubbles or member tile, TASK-031): neither the Matrix sender nor the bridge has one.
+- **Group description** (`room_info` in `room/<id>`, TASK-032): short text (500 chars) about a native group, shown in its Info. Sealed with the room key like the group name (members-only; the public log never holds it in clear); creator/moderators only, last valid wins, `""` clears. A kick re-seals it into `room_kick.description_encrypted` (like `name_encrypted`); a kick without it drops it. A republished descriptor never sets it. Report target `<author>:<id>`.
 
 ## Decisions
 

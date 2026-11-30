@@ -551,6 +551,9 @@ export class PrivateRoomManager {
     const byCreator = room.creator.toLowerCase() === meLow;
     const isMod = (room.moderators ?? []).some((m) => m.toLowerCase() === meLow);
     if (!byCreator && !isMod) throw new Error("Only the room creator or a room moderator can add a bridge");
+    if (room.members.some((m) => m.toLowerCase() === bridge) && !Object.keys(room.bridges ?? {}).some((k) => k.toLowerCase() === bridge)) {
+      throw new Error("This key is already a room member: a bridge needs its own dedicated key");
+    }
 
     const roomKey = await this.getPrivateRoomKey(identity, room);
     if (!roomKey) throw new Error("Cannot decrypt room key to add the bridge");

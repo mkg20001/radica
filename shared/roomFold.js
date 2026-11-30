@@ -116,7 +116,8 @@ export function foldRoom(entries, roomId, opts = {}) {
       const byCreator = a === room.creator;
       if (!(byCreator || (room.moderators ?? []).includes(a)) || !HEX64_RE.test(t) || t === room.creator) continue;
       if (kicked.has(t) && !byCreator) continue;
-      if (b.on !== true) continue;
+      // An existing human member never becomes a bridge: their own messages would render as relayed lines (spoofing).
+      if (b.on !== true || (room.members.includes(t) && !bridges[t])) continue;
       kicked.delete(t);
       if (!room.members.includes(t)) room.members.push(t);
       const ek = typeof b.encrypted_key === "string" && b.encrypted_key ? b.encrypted_key : "";
@@ -205,7 +206,8 @@ export function roomJoinProofs(entries, roomId, opts = {}) {
       typeof b.target === "string"
     ) {
       const t = norm(b.target);
-      if (HEX64_RE.test(t) && t !== creator) creatorListed.add(t);
+      // Mirrors foldRoom: a link-joined member is not promoted by room_bridge (listed members/bridges are already in).
+      if (HEX64_RE.test(t) && t !== creator && !joinProofs.has(t)) creatorListed.add(t);
     } else if (b.type === "room_leave" && b.roomId === roomId) {
       creatorListed.delete(a);
       moderators.delete(a);

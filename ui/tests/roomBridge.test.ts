@@ -111,9 +111,32 @@ describe("room_bridge fold", () => {
   });
 
   it("a descriptor omitting the bridge from members keeps it (like room_join)", () => {
-    const r = foldRoom([desc({}, [C, M, U, B]), br(C), desc({}, [C, M, U])], R)!;
+    // Real flow (addBridgeToPrivateRoom): the creator's descriptor lists the bridge in members and bridges.
+    const r = foldRoom([desc({ bridges: { [B]: K } }, [C, M, U, B]), br(C), desc({}, [C, M, U])], R)!;
     assert.ok(r.members.includes(B));
     assert.deepEqual(r.bridges, { [B]: K });
+  });
+});
+
+describe("room_bridge existing member", () => {
+  it("room_bridge targeting an existing member is ignored (no spoofing)", () => {
+    for (const by of [C, M]) {
+      const r = foldRoom([desc(), br(by, { target: U })], R)!;
+      assert.ok(!("bridges" in r));
+      assert.equal(r.encrypted_keys[U], "e2e:u");
+    }
+  });
+
+  it("re-adding an existing bridge stays idempotent", () => {
+    const r = foldRoom([desc(), br(C), br(M, { encrypted_key: "e2e:b2" })], R)!;
+    assert.deepEqual(r.bridges, { [B]: K });
+    assert.equal(r.encrypted_keys[B], "e2e:b2");
+  });
+
+  it("room_join member is not promoted by room_bridge in join proofs", () => {
+    const log = [desc(), E(B, { type: "room_join", roomId: R, key_proof: "f".repeat(64) }), br(C)];
+    assert.ok(!foldRoom(log, R)!.bridges);
+    assert.ok(!roomJoinProofs(log, R).creatorListed.has(B));
   });
 });
 

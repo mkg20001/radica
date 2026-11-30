@@ -1261,12 +1261,21 @@ export function createMessengerChat(deps: MessengerDeps) {
     return meta;
   }
 
-  function formatPreviewLine(text: string, sender: string, me: string, type: "dm" | "priv"): string {
+  /** A bridge's relay line as `{name, text}`, masked per the reader's setting; null for anyone else (layer 1). */
+  function relayOf(m: { sender: string; text: string }, room: PrivateRoom | null | undefined): { name: string; text: string } | null {
+    const v = bridgedView(m, room);
+    if (!v) return null;
+    return (deps.maskBadWords?.() ?? true) ? { name: maskProfanity(v.name), text: maskProfanity(v.text) } : v;
+  }
+
+  function formatPreviewLine(rawText: string, sender: string, me: string, type: "dm" | "priv", room?: PrivateRoom): string {
+    const relay = relayOf({ sender, text: rawText }, room);
+    const text = relay ? relay.text : rawText;
     const clean = summarizeChatMediaText(text, (t) => plainMentions(t, deps.getAuthorDisplayName));
     if (!clean) return "Encrypted message";
     if (sender === me) return clean;
     if (type !== "dm" && sender) {
-      const who = sender === "system" ? "System" : deps.getAuthorDisplayName(sender);
+      const who = relay ? relay.name : sender === "system" ? "System" : deps.getAuthorDisplayName(sender);
       return `${who}: ${clean}`;
     }
     return clean;
@@ -1321,12 +1330,12 @@ export function createMessengerChat(deps: MessengerDeps) {
         if (cached && cached.timestamp >= meta.lastTs) {
           previewMine = cached.sender === me;
           previewOptimistic = !!cached.optimistic;
-          previewText = formatPreviewLine(cached.text, cached.sender, me, "priv");
+          previewText = formatPreviewLine(cached.text, cached.sender, me, "priv", r);
         } else if (meta.count > 0) {
           previewMine = meta.lastSender === me;
           previewOptimistic = meta.optimistic;
           previewText = meta.rawText && !meta.rawText.startsWith("sym:")
-            ? formatPreviewLine(meta.rawText, meta.lastSender, me, "priv")
+            ? formatPreviewLine(meta.rawText, meta.lastSender, me, "priv", r)
             : "Encrypted message…";
         }
 
@@ -1742,6 +1751,7 @@ export function createMessengerChat(deps: MessengerDeps) {
   }
 
   function renderHeader() {
+    headerTrustBadgeEl.removeAttribute("title");
     const st = deps.getActiveState();
     headerSubtitleEl.title = ""; // only some conversations set one: never keep the previous one's
     const verified = verifiedSet();
@@ -1832,14 +1842,15 @@ export function createMessengerChat(deps: MessengerDeps) {
       }
       headerTitleEl.textContent = name;
       headerTrustBadgeEl.style.display = "inline-flex";
-      headerTrustBadgeEl.className = `rm-trust-pill ${isChannel ? "channel" : ""}`;
+      headerTrustBadgeEl.className = `rm-trust-pill ${isChannel ? "channel" : isRoomBridged(r) ? "public" : ""}`;
       headerTrustBadgeEl.innerHTML = isChannel
         ? (isOwnerOrMod ? `${renderIcon("megaphone", { size: 11 })} <span>Broadcast Channel · Admin</span>` : `${renderIcon("megaphone", { size: 11 })} <span>Broadcast Channel · Read-only</span>`)
         : isRoomBridged(r)
           ? `🌉 <span>Bridged to Matrix</span>`
           : (isVerified ? `${renderIcon("shield", { size: 11 })} <span>E2EE Group · Verified</span>` : `${renderIcon("lock", { size: 11 })} <span>E2EE Group</span>`);
+      headerTrustBadgeEl.style.background = "";
+      headerTrustBadgeEl.style.color = "";
       if (isRoomBridged(r)) headerTrustBadgeEl.title = `${BRIDGE_NOTICE} Older Radica apps may not show this badge.`;
-      else headerTrustBadgeEl.removeAttribute("title");
 
       const allRooms = deps.getAllPrivateRooms();
       const linkedRoom = r.linked_room_id ? allRooms.find((lr) => lr.id === r.linked_room_id) : undefined;
@@ -1919,8 +1930,9 @@ export function createMessengerChat(deps: MessengerDeps) {
       replyBannerEl.classList.remove("open");
       return;
     }
-    const who = reply.sender === identity?.pubkey ? "yourself" : deps.getAuthorDisplayName(reply.sender);
-    const excerpt = summarizeChatMediaText(reply.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 90);
+    const rRelay = relayOf(reply, st.privateRoom);
+    const who = reply.sender === identity?.pubkey ? "yourself" : rRelay ? rRelay.name : deps.getAuthorDisplayName(reply.sender);
+    const excerpt = summarizeChatMediaText(rRelay ? rRelay.text : reply.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 90);
     replyBannerTextEl.innerHTML = `Replying to <b>${escapeHtml(who)}</b>: ${escapeHtml(excerpt)}`;
     replyBannerEl.classList.add("open");
   }
@@ -2152,8 +2164,9 @@ export function createMessengerChat(deps: MessengerDeps) {
       const pMsg = msgById.get(pinnedMsgId) || allMsgs.find((m) => m.id === pinnedMsgId);
       if (pMsg) {
         pinnedBarEl.style.display = "flex";
-        const authorName = pMsg.sender === me ? "You" : deps.getAuthorDisplayName(pMsg.sender);
-        const excerpt = summarizeChatMediaText(pMsg.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 100);
+        const pRelay = relayOf(pMsg, st.privateRoom);
+        const authorName = pMsg.sender === me ? "You" : pRelay ? pRelay.name : deps.getAuthorDisplayName(pMsg.sender);
+        const excerpt = summarizeChatMediaText(pRelay ? pRelay.text : pMsg.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 100);
         pinnedTextEl.innerHTML = `<b>${escapeHtml(authorName)}:</b> ${escapeHtml(excerpt)}`;
         pinnedContentEl.setAttribute("data-jump-pinned-id", pinnedMsgId);
       } else {
@@ -2221,8 +2234,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       const isMine = m.sender === me;
       // bridged lines carry another person each: never grouped
       const fromBridge = isBridgeSender(st.privateRoom, m.sender);
-      const relay = fromBridge ? bridgedView(m, st.privateRoom) : null;
-      const maskOn = deps.maskBadWords?.() ?? true;
+      const relay = fromBridge ? relayOf(m, st.privateRoom) : null;
       const groupedPrev =
         !fromBridge &&
         !!prev &&
@@ -2241,9 +2253,9 @@ export function createMessengerChat(deps: MessengerDeps) {
         : m.sender === "system"
           ? "Radica Genesis"
           : relay
-            ? (maskOn ? maskProfanity(relay.name) : relay.name)
+            ? relay.name
             : deps.getAuthorDisplayName(m.sender);
-      const shownText = relay ? (maskOn ? maskProfanity(relay.text) : relay.text) : m.text;
+      const shownText = relay ? relay.text : m.text;
 
       // Sender label inside first bubble of a run in group/community rooms
       let roleBadge = "";
@@ -2263,13 +2275,16 @@ export function createMessengerChat(deps: MessengerDeps) {
       let quoteHtml = "";
       if (m.reply_to) {
         const orig = msgById.get(m.reply_to);
+        const origRelay = orig ? relayOf(orig, st.privateRoom) : null;
         const origAuthor = orig
           ? orig.sender === me
             ? "You"
-            : deps.getAuthorDisplayName(orig.sender)
+            : origRelay
+              ? origRelay.name
+              : deps.getAuthorDisplayName(orig.sender)
           : "Message";
         const origText = orig
-          ? summarizeChatMediaText(orig.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 100)
+          ? summarizeChatMediaText(origRelay ? origRelay.text : orig.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 100)
           : "no longer available";
         quoteHtml = `
           <div class="rm-quote-box" data-jump-msg="${escapeHtml(m.reply_to)}">

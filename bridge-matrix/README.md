@@ -71,6 +71,23 @@ the same Freenet node. It stays off until you turn it on.
 **Turn it off:** remove `MATRIX_HOMESERVER` and `MATRIX_ACCESS_TOKEN` and redeploy. The log then says
 `matrix bridge: off`. The data in `/data/bridge` stays for next time.
 
+### Bridge only (no attester)
+
+Don't need the attester (no Gardener, receipts or AI moderation)? Run just the node and the bridge:
+
+1. Create the CapRover app as in [`attester/README.md`](../attester/README.md#caprover) (persistent `/data` and
+   `/root/.local/share/freenet`).
+2. Environmental Variables: `RADICA_SERVICES=bridge`, plus `MATRIX_HOMESERVER`, `MATRIX_ACCESS_TOKEN` (and later
+   `BRIDGE_ROOMS`). Redeploy. The log shows `services: freenet bridge`; then follow steps 3-4 above.
+
+`RADICA_SERVICES` is a comma list of `attester`, `bridge` (case-insensitive, spaces ignored). Unset or empty = the
+behaviour above (attester on, bridge on if both `MATRIX_*` are set). A list is exact: `attester` keeps the bridge off
+even with `MATRIX_*` set. An unknown name, or `bridge` without both `MATRIX_*`, prints an error and the container
+exits. The Freenet node always runs; if it stops, the container stops and CapRover restarts it.
+
+Plain Docker instead of CapRover: [`docker-compose.yml`](docker-compose.yml) (Setup above) already runs node + bridge,
+no attester, and ignores `RADICA_SERVICES`.
+
 ## Telegram, WhatsApp, Signal… through mautrix
 
 1. Install the mautrix bridge for that network on your homeserver and log it into **your own** account there

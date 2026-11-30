@@ -53,6 +53,24 @@ key, so the bridge can no longer read new messages. Or remove the room from `BRI
 Already running a Freenet node in Docker? Drop the `freenet` service from `docker-compose.yml` and set
 `network_mode: "container:<node container>"` on `bridge`. Every setting is described in `.env.example`.
 
+## Run on CapRover (same container as the attester)
+
+The attester's CapRover app ([`attester/README.md`](../attester/README.md#caprover)) can also run the bridge, using
+the same Freenet node. It stays off until you turn it on.
+
+1. CapRover -> Apps -> your attester app -> **App Configs** -> **Environmental Variables**: set `MATRIX_HOMESERVER`
+   and `MATRIX_ACCESS_TOKEN` (and later `BRIDGE_ROOMS`; other settings as in `.env.example`). Save and redeploy.
+2. Bridge data lives in `/data/bridge` (`bridge.key`, `bridge.json`), inside the app's persistent `/data`; the
+   attester keeps its own files in `/data`. Back up `/data/bridge/bridge.key`, never share it.
+3. In the app log (App -> Deployment -> View app logs), bridge lines start with `[bridge] `. Look there for
+   `Radica bridge key (…)` and follow Setup steps 5-6 above: the owner adds the key in Radica, then you add the
+   pair to `BRIDGE_ROOMS` and redeploy. Same two-party consent and privacy warning as above.
+4. If the bridge crashes, only the bridge restarts (wait grows from 5 s up to 5 min); the node and the attester keep
+   running. A config error (e.g. a bad `BRIDGE_ROOMS`) just repeats in the log.
+
+**Turn it off:** remove `MATRIX_HOMESERVER` and `MATRIX_ACCESS_TOKEN` and redeploy. The log then says
+`matrix bridge: off`. The data in `/data/bridge` stays for next time.
+
 ## Telegram, WhatsApp, Signal… through mautrix
 
 1. Install the mautrix bridge for that network on your homeserver and log it into **your own** account there

@@ -151,6 +151,7 @@ import { normalizeHandle } from "./handles.ts";
 import { dayKey, dueReminders, eventReminderId, eventsByDay, eventWindow, formatEventWhen, parseEventLine, rsvpSummary, upcomingEvents, withEventLine, zonedToUtc, type RsvpStatus, type UpcomingEvent } from "./events.ts";
 import { CHAT_REACTIONS, canEditCommunity, isPostDeletedInCommunity } from "./logfold";
 import { renderAnteBadgeHtml, renderPohProviderBadgesHtml, renderPostSubMetaHtml, renderTrustBadgeHtml } from "./badges.ts";
+import { bridgedView, isRoomMessageHidden } from "./bridge.ts";
 import { analyzeImageFile, analyzeTextContent, maskProfanity, personalDataIn, type ImageModerationResult } from "./moderation";
 import {
   HIDDEN_USERS_KEY,
@@ -9660,7 +9661,7 @@ async function selectPrivateRoom(room: PrivateRoom, preserveScroll = false) {
   markOpenRead(roomId);
 
   // River rooms are River's: Radica cannot drop a sender there, but hides what my blocks (and the blocklists I follow) cover
-  const messages = (await freenet.getPrivateRoomChatMessages(currentIdentity, room)).filter((m) => m.sender === me || !isHiddenAuthor(m.sender));
+  const messages = (await freenet.getPrivateRoomChatMessages(currentIdentity, room)).filter((m) => !isRoomMessageHidden(m, room, { policy: getModerationPolicy([]), held: freenet.aiHeldTargets(), me }));
   shownMessages = messages;
 
   if (!isMessenger) {
@@ -9770,7 +9771,9 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
     else joinText = `${names.length} people joined`;
     return `<div class="rm-system-event-row" data-msg-id="${escapeHtml(msg.id)}"><span class="rm-system-icon">→]</span> <span class="rm-system-text">${joinText}</span> <span class="rm-system-time">· ${escapeHtml(chatTime(msg.timestamp))}</span></div>`;
   }
-  const grouped = !!prev && prev.sender === msg.sender && msg.timestamp - prev.timestamp < 5 * 60 * 1000;
+  // bridged line: show the Matrix-side name and text, not the relay bot's
+  const relay = activeChatPrivateRoom?.id === roomId ? bridgedView(msg, activeChatPrivateRoom) : null;
+  const grouped = !relay && !!prev && prev.sender === msg.sender && msg.timestamp - prev.timestamp < 5 * 60 * 1000;
 
   // Read receipt checkmarks (Classic view)
   const peerPk = dmPeerOf(roomId, me);
@@ -9786,7 +9789,7 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
   const metaHtml = `<span class="rv-time">${chatTime(msg.timestamp)}${ttlTagHtml}${readReceiptHtml}</span>`;
   const head = grouped
     ? (ttlTagHtml || readReceiptHtml ? `<div class="rv-msg-head grouped">${metaHtml}</div>` : "")
-    : `<div class="rv-msg-head"><span class="rv-author">${escapeHtml(isMine ? "You" : senderName)}</span>${badge ?? ""}${metaHtml}</div>`;
+    : `<div class="rv-msg-head"><span class="rv-author">${escapeHtml(isMine ? "You" : relay ? (safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0" ? maskProfanity(relay.name) : relay.name) : senderName)}</span>${relay ? `<span class="rv-badge" title="Relayed from a Matrix room by the room's bridge">via Matrix</span>` : ""}${badge ?? ""}${metaHtml}</div>`;
   const del = canDelete
     ? `<button class="chat-bubble-del" data-room-id="${escapeHtml(roomId)}" data-msg-id="${escapeHtml(msg.id)}" title="Delete message">${renderIcon("trash2", { className: "icon-xs" })}</button>`
     : "";
@@ -9801,7 +9804,7 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
     .map(([e, who]) => `<button type="button" class="rv-chip${who.includes(me) ? " mine" : ""}" data-react="${e}" ${ids} title="${escapeHtml(who.map((w) => (w === me ? "You" : getAuthorDisplayName(w))).join(", "))}">${e} ${who.length}</button>`)
     .join("");
   const face = isMine || grouped ? "" : `<img class="rv-avatar" alt="" loading="lazy" decoding="async" src="${safeUrl(getAuthorAvatarUrl(msg.sender))}" onerror="this.onerror=null; this.src='${generateDefaultAvatar(msg.sender)}'" />`;
-  const { items: mediaItems, caption: textWithoutMedia } = parseChatMedia(msg.text);
+  const { items: mediaItems, caption: textWithoutMedia } = parseChatMedia(relay ? relay.text : msg.text);
   const mediaCards = chatMediaCardsHtml(mediaItems, textWithoutMedia);
   const embeddedCards = freetunesCard(textWithoutMedia) + freepollsCard(textWithoutMedia) + freenamesCard(textWithoutMedia) + deltaCard(textWithoutMedia) + ortoCard(textWithoutMedia) + asocialCard(textWithoutMedia) + fhCard(textWithoutMedia, nodeOrigin()) + wormholeCard(textWithoutMedia, nodeOrigin()) + freetreeCard(textWithoutMedia, nodeOrigin()) + sporeRadioCard(textWithoutMedia);
   const bodyText = textWithoutMedia ? renderChatText(textWithoutMedia, getAuthorDisplayName) : "";

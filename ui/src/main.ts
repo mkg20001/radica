@@ -8796,6 +8796,17 @@ const messengerChat = createMessengerChat({
   markPickingFile: (ms?: number) => markPickingFile(ms),
   clearPickingFile: (delayMs?: number) => clearPickingFile(delayMs),
   showToast: (msg, type = "info") => showToast(msg, type),
+  maskBadWords: () => safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0",
+  onHideAuthor: (pk) => {
+    hideAuthorWithToast(pk);
+    void rerenderChat();
+  },
+  onReportMessage: async (author, msgId, reason) => {
+    if (!requireIdentity("report content")) return;
+    // private-room content: my blocklist only, not the public moderators' queue
+    await freenet.reportPost(author, msgId, reason);
+    await rerenderChat();
+  },
 });
 
 const rmInfoDrawer = document.getElementById("rm-info-drawer");

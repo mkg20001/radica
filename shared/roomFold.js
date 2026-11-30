@@ -37,6 +37,13 @@ export function foldRoom(entries, roomId, opts = {}) {
   const gardenerNorm = norm(opts.gardenerPk);
   const allowedAi = opts.aiReporters ? new Set(opts.aiReporters.map(norm).filter(Boolean)) : null;
   const gardenerSet = new Set([...(HEX64_RE.test(gardenerNorm) ? [gardenerNorm] : []), ...(allowedAi ?? [])]);
+  // room_bridge targets -> key that sealed their copy; kept across descriptors (old clients republish without it).
+  let bridges = {};
+  const syncBridges = () => {
+    bridges = Object.fromEntries(Object.entries(bridges).filter(([k]) => k !== room.creator && room.members.includes(k)));
+    if (Object.keys(bridges).length) room.bridges = { ...bridges };
+    else delete room.bridges;
+  };
 
   for (const { e, b } of parsedOrdered(entries)) {
     const a = norm(e.author);
@@ -59,6 +66,12 @@ export function foldRoom(entries, roomId, opts = {}) {
         room.members.push(m);
         if (k) room.encrypted_keys[m] = k;
       }
+      if (room.bridges || Object.keys(bridges).length) {
+        for (const [k, v] of Object.entries(room.bridges && typeof room.bridges === "object" ? room.bridges : {})) {
+          if (HEX64_RE.test(k) && typeof v === "string" && HEX64_RE.test(v)) bridges[norm(k)] = norm(v);
+        }
+        syncBridges();
+      }
     } else if (b.type === "room_join" && b.roomId === roomId && room && !room.members.includes(a) && !kicked.has(a)) {
       room.members.push(a);
       joined[a] = typeof b.encrypted_key === "string" ? b.encrypted_key : "";
@@ -68,6 +81,7 @@ export function foldRoom(entries, roomId, opts = {}) {
       delete joined[a];
       room.moderators = (room.moderators ?? []).filter((m) => m !== a);
       room.encrypted_keys = Object.fromEntries(Object.entries(room.encrypted_keys ?? {}).filter(([m]) => m !== a));
+      if (bridges[a]) syncBridges();
     } else if (b.type === "room_kick" && b.roomId === roomId && room && typeof b.target === "string") {
       const t = norm(b.target);
       const byCreator = a === room.creator;
@@ -91,6 +105,25 @@ export function foldRoom(entries, roomId, opts = {}) {
       if (typeof b.name_encrypted === "string") room.name_encrypted = b.name_encrypted;
       room.keys_enc_pub = typeof b.keys_enc_pub === "string" ? norm(b.keys_enc_pub) : undefined;
       room.gardener_enc_pub = undefined;
+      if (Object.keys(bridges).length) {
+        const sealer = room.keys_enc_pub ?? room.creator_enc_pub ?? room.creator;
+        for (const k of Object.keys(bridges)) bridges[k] = sealer;
+        syncBridges();
+      }
+    } else if (b.type === "room_bridge" && b.roomId === roomId && room && typeof b.target === "string") {
+      // Owner-authorized relay member (Matrix bridge): a member, never a moderator; only the creator re-adds a kicked key.
+      const t = norm(b.target);
+      const byCreator = a === room.creator;
+      if (!(byCreator || (room.moderators ?? []).includes(a)) || !HEX64_RE.test(t) || t === room.creator) continue;
+      if (kicked.has(t) && !byCreator) continue;
+      if (b.on !== true) continue;
+      kicked.delete(t);
+      if (!room.members.includes(t)) room.members.push(t);
+      const ek = typeof b.encrypted_key === "string" && b.encrypted_key ? b.encrypted_key : "";
+      if (ek) room.encrypted_keys = { ...room.encrypted_keys, [t]: ek };
+      joined[t] = ek || joined[t] || "";
+      bridges[t] = HEX64_RE.test(String(b.inviter_enc_pub ?? "")) ? norm(b.inviter_enc_pub) : a;
+      syncBridges();
     } else if (b.type === "room_gardener" && b.roomId === roomId && room && typeof b.target === "string") {
       const t = norm(b.target);
       const byCreator = a === room.creator;
@@ -163,6 +196,16 @@ export function roomJoinProofs(entries, roomId, opts = {}) {
         creatorListed.add(t);
         if (t !== creator) moderators.add(t);
       }
+    } else if (
+      b.type === "room_bridge" &&
+      b.roomId === roomId &&
+      b.on === true &&
+      creator &&
+      (a === creator || moderators.has(a)) &&
+      typeof b.target === "string"
+    ) {
+      const t = norm(b.target);
+      if (HEX64_RE.test(t) && t !== creator) creatorListed.add(t);
     } else if (b.type === "room_leave" && b.roomId === roomId) {
       creatorListed.delete(a);
       moderators.delete(a);

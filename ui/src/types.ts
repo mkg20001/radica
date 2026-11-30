@@ -184,6 +184,8 @@ export interface NotificationItem {
   linkPostId?: string;
   /** Whose feed holds the post (a mention can be on anyone's post); absent: mine. */
   linkPostOwner?: string;
+  /** The comment id a comment/reply notification is about. */
+  linkCommentId?: string;
   /** The private room a chat notification is about. */
   linkRoomId?: string;
   /** The email message id a mail notification is about. */

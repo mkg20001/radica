@@ -15622,7 +15622,7 @@ async function init() {
     void (async () => {
       try {
         await freenet.syncCommentedPosts(currentIdentity!);
-        const activeRoom = chatModal.style.display !== "none" ? openRoomId() : null;
+        const activeRoom = chatModal.style.display !== "none" && !document.hidden && (currentChatLayout() !== "messenger" || messengerChat.isThreadVisible()) ? openRoomId() : null;
         await freenet.syncPrivateRooms(currentIdentity!, activeRoom);
         await updateNotificationsBadge();
         updateChatBadge();

@@ -56,7 +56,7 @@ import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
-import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
+import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
@@ -113,7 +113,16 @@ import {
   saveSecretChatSession,
   ACTIVE_TTL_STORAGE_KEY,
 } from "./secretChat.ts";
-import { dmPeerOf, localReadMarks, seedReadMark } from "./conversationState.ts";
+import { dmPeerOf, localReadMarks, READ_MARKS_KEY, seedReadMark } from "./conversationState.ts";
+import { buildModerationPolicy, type ModerationPolicy } from "./moderationPolicy.ts";
+import {
+  dedupeNotifications,
+  filterRoomMessagesForNotifs,
+  isLegacyRoomMessageNotif,
+  mergeReadMarks,
+  roomChatNotifText,
+  shouldStoreNotification,
+} from "./notifTrust.ts";
 import { durable } from "./durable.ts";
 import { acceptHello, acceptMeshPacket, HELLO_EVERY_MS, HELLO_FRESH_MS, helloPacket, helloSigMessage, meshBroadcast, meshSend, onMeshPacket } from "./lanMesh.ts";
 import { readContactCards, saveContactCard, type ContactCard } from "./contactCard.ts";
@@ -1108,6 +1117,10 @@ export class FreenetClient {
     return held;
   }
 
+  private moderationPolicy(me = this.me): ModerationPolicy {
+    return buildModerationPolicy({ me, store: localStorage, logs: this, defaultCurator: RADICA_MAINTAINER });
+  }
+
   /** Hide a community (`c_<slug>`) on my own blocklist, or show it again: whoever follows my list stops seeing it in lists,
    *  search and timelines. It stays on the network; only the people following the list stop seeing it. */
   public async setCommunityHidden(id: string, on: boolean, reason = ""): Promise<void> {
@@ -1702,7 +1715,8 @@ export class FreenetClient {
       const rooms = new Set<string>();
       const dmToRefresh = new Set<string>();
       const roomsToRefresh = new Set<string>();
-      const read = { ...localReadMarks(localStorage), ...foldChatRead(entries, this.me) };
+      const read = mergeReadMarks(localReadMarks(localStorage), foldChatRead(entries, this.me));
+      const policy = this.moderationPolicy();
       for (const e of entries) {
         let b: any;
         try {
@@ -1742,8 +1756,10 @@ export class FreenetClient {
         } else if (b.type === "chat_read" && typeof b.room === "string" && typeof b.upto === "number") {
           this.savePeerReadUpto(b.room, e.author, b.upto);
         } else if (b.type === "notif" && b.notif?.from === e.author) {
-          if (this.isBlocked(e.author)) continue;
-          this.storeNotification(this.me, { ...b.notif, id: `n_${e.author}:${e.id}`, timestamp: e.ts, read: false });
+          if (this.isBlocked(e.author) || policy.isAuthorHidden(e.author)) continue;
+          const item: NotificationItem = { ...b.notif, id: `n_${e.author}:${e.id}`, timestamp: e.ts, read: false };
+          if (isLegacyRoomMessageNotif(item)) continue;
+          this.storeNotification(this.me, item);
         } else if (b.type === "room_invite" && b.room?.creator === e.author && typeof b.room.id === "string") {
           if (this.isBlocked(e.author)) continue;
           this.mergeRemotePrivateRooms([b.room]);
@@ -1916,7 +1932,7 @@ export class FreenetClient {
     const own = this.logEntries(`dm/${roomId}`).filter((e) => e.author === this.me || e.author === peer);
     const inbox = this.logEntries(`inbox/${this.me}`);
     const entries = [...own, ...inbox, ...this.dmHistory()];
-    const read = { ...localReadMarks(localStorage), ...foldChatRead(inbox, this.me) };
+    const read = mergeReadMarks(localReadMarks(localStorage), foldChatRead(inbox, this.me));
     const seen = Math.max(read[roomId] ?? 0, Number(localStorage.getItem(`freenet_chat_cleared_${roomId}`) || 0));
     const secret = isSecretRoomId(roomId);
     for (const e of own) {
@@ -2275,6 +2291,7 @@ export class FreenetClient {
           text: `commented: "${text.substring(0, 35)}..."`,
           linkPostId: postId,
           linkPostOwner: postAuthorPubkey,
+          linkCommentId: commentId,
         });
       }
 
@@ -2286,6 +2303,7 @@ export class FreenetClient {
           text: `replied to a post you commented on: "${text.substring(0, 35)}..."`,
           linkPostId: postId,
           linkPostOwner: postAuthorPubkey,
+          linkCommentId: commentId,
         });
       }
 
@@ -2504,6 +2522,8 @@ export class FreenetClient {
       }
     }
 
+    const policy = this.moderationPolicy(identity.pubkey);
+    const held = this.aiHeldTargets();
     let fresh = false;
     for (const [postId, meta] of Object.entries(tracked)) {
       if (!postId || !meta?.postAuthor) continue;
@@ -2518,7 +2538,14 @@ export class FreenetClient {
       if (!post || !post.comments) continue;
 
       const comments = Object.values(post.comments).filter((c) => c && c.text !== "");
-      const replies = comments.filter((c) => c.author && c.author !== identity.pubkey && c.timestamp > (meta.lastSeen || 0));
+      const replies = comments.filter(
+        (c) =>
+          c.author &&
+          c.author !== identity.pubkey &&
+          c.timestamp > (meta.lastSeen || 0) &&
+          !policy.isCommentHidden(c) &&
+          !held.has(`${c.author}:${c.id}`),
+      );
       if (replies.length > 0) {
         fresh = true;
         for (const r of replies) {
@@ -2530,6 +2557,7 @@ export class FreenetClient {
             text: `replied to a post you commented on: "${r.text.substring(0, 35)}..."`,
             linkPostId: postId,
             linkPostOwner: meta.postAuthor,
+            linkCommentId: r.id,
             timestamp: r.timestamp,
             read: false,
           });
@@ -2547,28 +2575,57 @@ export class FreenetClient {
    *  newly discovered rooms, and stores chat notifications for incoming messages.
    *  True when new messages arrived. */
   public async syncPrivateRooms(identity: UserIdentity, activeRoomId?: string | null): Promise<boolean> {
-    const eligible = this.storedPrivateRooms().filter((r) => !r.river && !!r.members?.includes(identity.pubkey));
+    const isLeft = (roomId: string) =>
+      Boolean(localStorage.getItem(`freenet_room_left_${identity.pubkey}_${roomId}`)) ||
+      hasLeftRoom(this.logEntries(`room/${roomId}`), roomId, identity.pubkey);
+    const eligible = this.storedPrivateRooms().filter(
+      (r) => !r.river && !!r.members?.includes(identity.pubkey) && !isLeft(r.id),
+    );
     if (!eligible.length) return false;
+    const inboxRead = foldChatRead(this.logEntries(`inbox/${identity.pubkey}`), identity.pubkey);
+    const policy = this.moderationPolicy(identity.pubkey);
+    const held = this.aiHeldTargets();
     let fresh = false;
     await Promise.allSettled(
       eligible.map(async (room) => {
         try {
           if (this.isConnected) await this.refreshLog(`room/${room.id}`);
+          if (isLeft(room.id)) return;
           const msgs = await this.getPrivateRoomChatMessages(identity, room);
-          const lastSeen = localReadMarks(localStorage)[room.id];
+          const maxVisibleTs = msgs.reduce((max, m) => (m.system_event ? max : Math.max(max, m.timestamp)), 0);
+          const cleared = Number(localStorage.getItem(`freenet_chat_cleared_${room.id}`) || 0);
+          const mergedMarks = mergeReadMarks(
+            localReadMarks(localStorage),
+            inboxRead,
+            cleared > 0 ? { [room.id]: cleared } : undefined,
+          );
+          const lastSeen = mergedMarks[room.id];
           if (lastSeen === undefined) {
             // a room seen for the first time: its history is not news
-            seedReadMark(localStorage, room.id, msgs.reduce((max, m) => Math.max(max, m.timestamp), 0) || Date.now());
-          } else if (room.id !== activeRoomId) {
-            const newMsgs = msgs.filter((m) => m.sender && m.sender !== identity.pubkey && m.timestamp > lastSeen);
+            seedReadMark(localStorage, room.id, maxVisibleTs || Date.now());
+          } else if (room.id === activeRoomId) {
+            const nextMark = Math.max(lastSeen, maxVisibleTs);
+            const currentLocal = localReadMarks(localStorage);
+            if (nextMark > (currentLocal[room.id] ?? 0)) {
+              localStorage.setItem(READ_MARKS_KEY, JSON.stringify({ ...currentLocal, [room.id]: nextMark }));
+            }
+          } else {
+            const newMsgs = filterRoomMessagesForNotifs(msgs, {
+              me: identity.pubkey,
+              lastSeen,
+              room,
+              policy,
+              held,
+            });
             if (newMsgs.length > 0) {
               fresh = true;
+              const text = roomChatNotifText(room.is_channel);
               for (const m of newMsgs) {
                 this.storeNotification(identity.pubkey, {
                   id: `prmsg_${m.id}`,
                   type: "chat",
                   from: m.sender,
-                  text: "sent a message in an encrypted Private Room",
+                  text,
                   linkRoomId: room.id,
                   timestamp: m.timestamp,
                   read: false,
@@ -3088,7 +3145,19 @@ export class FreenetClient {
     const dismissed = this.allDismissedNotifications(identity.pubkey);
     const cleared = identity.pubkey === this.me ? (this.clearUpTo ??= this.foldInboxUpTo("notif_clear")) : 0;
     const list: NotificationItem[] = raw ? JSON.parse(raw) : [];
-    return list.filter((n) => !dismissed.has(n.id) && n.timestamp > cleared).sort((a, b) => b.timestamp - a.timestamp);
+    const deduped = dedupeNotifications(list);
+    if (deduped.length !== list.length) {
+      localStorage.setItem(key, JSON.stringify(deduped));
+    }
+    const policy = this.moderationPolicy(identity.pubkey);
+    return deduped
+      .filter(
+        (n) =>
+          !dismissed.has(n.id) &&
+          n.timestamp > cleared &&
+          (n.type === "mail" || !policy.isAuthorHidden(n.from)),
+      )
+      .sort((a, b) => b.timestamp - a.timestamp);
   }
 
   public async addNotification(
@@ -3136,13 +3205,15 @@ export class FreenetClient {
   }
 
   private storeNotification(owner: string, item: NotificationItem): void {
+    if (isLegacyRoomMessageNotif(item)) return;
+    if (item.type !== "mail" && this.moderationPolicy(owner).isAuthorHidden(item.from)) return;
     if (this.allDismissedNotifications(owner).has(item.id)) return; // the log would bring it back otherwise
     if (owner === this.me && item.timestamp <= (this.clearUpTo ??= this.foldInboxUpTo("notif_clear"))) return;
     // a notification made after the inbox was read still honours "mark all read"
     if (owner === this.me && item.timestamp <= (this.readUpTo ??= this.foldReadUpTo())) item = { ...item, read: true };
     const key = `freenet_notifs_${owner}`;
     const list: NotificationItem[] = JSON.parse(localStorage.getItem(key) || "[]");
-    if (list.some((n) => n.id === item.id || (n.linkPostId && n.linkPostId === item.linkPostId && n.from === item.from && Math.abs(n.timestamp - item.timestamp) < 5000))) return;
+    if (!shouldStoreNotification(list, item)) return;
     const kept = keepNewest(list, item, 50);
     if (kept !== list) localStorage.setItem(key, JSON.stringify(kept));
   }

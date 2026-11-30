@@ -870,7 +870,6 @@ export class PrivateRoomManager {
         throw new Error("This broadcast channel is read-only. Only the owner or administrators can post messages.");
       }
     }
-    const notifMsg = room.is_channel ? "posted an update in a Broadcast Channel" : "sent a message in an encrypted Private Room";
 
     const roomKey = await this.getPrivateRoomKey(identity, room);
     if (!roomKey) throw new Error("Unauthorized: no room key found to encrypt message");
@@ -901,11 +900,6 @@ export class PrivateRoomManager {
     this.deps.broadcast({ type: "chat", message });
     await this.deps.logAppend(`room/${room.id}`, { type: "chat", message });
 
-    for (const member of room.members) {
-      if (member !== identity.pubkey) {
-        this.deps.addNotification(member, { type: "chat", from: identity.pubkey, text: notifMsg, linkRoomId: room.id });
-      }
-    }
     return { ...message, text };
   }
 

@@ -3,6 +3,7 @@
 # when either stops unexpectedly, the container stops and CapRover restarts it.
 # Opt-in: with MATRIX_HOMESERVER and MATRIX_ACCESS_TOKEN set, also run the Matrix bridge
 # (data in $DATA_DIR/bridge, log lines prefixed "[bridge] "); a bridge crash restarts the bridge only.
+# RADICA_SERVICES=attester,bridge (any subset) picks exactly which run next to the node; unset = the rules above.
 run_freenet() {
   while true; do
     # the node's per-callsite rate-limit notices are ~10 lines/30 s of noise; process substitution keeps freenet's own exit code in $?
@@ -32,12 +33,41 @@ run_bridge() {
   done
 }
 
-run_freenet &
-node src/main.js &
-if [ -n "$MATRIX_HOMESERVER" ] && [ -n "$MATRIX_ACCESS_TOKEN" ]; then
-  run_bridge &
+# validate before starting anything, so a bad value leaves no stray process
+want_attester= want_bridge=
+services=${RADICA_SERVICES//[[:space:]]/}
+services=${services,,}
+if [ -z "$services" ]; then
+  want_attester=1
+  if [ -n "$MATRIX_HOMESERVER" ] && [ -n "$MATRIX_ACCESS_TOKEN" ]; then
+    want_bridge=1
+  else
+    echo "matrix bridge: off (MATRIX_HOMESERVER / MATRIX_ACCESS_TOKEN not set)"
+  fi
 else
-  echo "matrix bridge: off (MATRIX_HOMESERVER / MATRIX_ACCESS_TOKEN not set)"
+  IFS=, read -ra items <<< "$services"
+  for s in "${items[@]}"; do
+    case "$s" in
+      attester) want_attester=1 ;;
+      bridge) want_bridge=1 ;;
+      '') ;;
+      *) echo "RADICA_SERVICES: unknown service '$s' (valid: attester, bridge)" >&2; exit 2 ;;
+    esac
+  done
+  if [ -z "$want_attester$want_bridge" ]; then
+    echo "RADICA_SERVICES: no service listed in '$RADICA_SERVICES' (valid: attester, bridge)" >&2
+    exit 2
+  fi
+  if [ -n "$want_bridge" ] && { [ -z "$MATRIX_HOMESERVER" ] || [ -z "$MATRIX_ACCESS_TOKEN" ]; }; then
+    echo "RADICA_SERVICES includes bridge but MATRIX_HOMESERVER / MATRIX_ACCESS_TOKEN are not set" >&2
+    exit 2
+  fi
 fi
+echo "services: freenet${want_attester:+ attester}${want_bridge:+ bridge}"
+
+run_freenet &
+# `if`, not `[ ] && cmd &`: a backgrounded false test would exit at once and trip `wait -n`
+if [ -n "$want_attester" ]; then node src/main.js & fi
+if [ -n "$want_bridge" ]; then run_bridge & fi
 wait -n
 exit 1

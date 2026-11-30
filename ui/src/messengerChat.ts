@@ -65,7 +65,7 @@ import {
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
 import { analyzeImageFile, maskProfanity } from "./moderation.ts";
-import { isBridgeSender, maskedRelay, roomBridges } from "./bridge.ts";
+import { bridgeDisplayName, isBridgeSender, maskedRelay, roomBridges } from "./bridge.ts";
 import { freenet } from "./freenet.ts";
 import { hasLanMesh } from "./lanMesh.ts";
 import { canLiveQrScan, contactCardQrSvg, contactCardText, parseContactCard, readQrFromImage, startLiveQrScan } from "./contactCard.ts";
@@ -2252,7 +2252,7 @@ export function createMessengerChat(deps: MessengerDeps) {
           ? "Radica Genesis"
           : relay
             ? relay.name
-            : deps.getAuthorDisplayName(m.sender);
+            : bridgeDisplayName(st.privateRoom, m.sender, deps.getAuthorDisplayName(m.sender));
       const shownText = relay ? relay.text : m.text;
 
       // Sender label inside first bubble of a run in group/community rooms
@@ -2745,7 +2745,7 @@ export function createMessengerChat(deps: MessengerDeps) {
           const isGardenerRow = !!GARDENER_PK && mPk.toLowerCase() === GARDENER_PK;
           const isBridgeRow = isBridgeSender(room, mPk);
           const canKick = !isBridgeRow && !isYou && !isCreator && (isRoomCreator || (iAmRoomMod && (!isMod || isGardenerRow)));
-          const mName = deps.getAuthorDisplayName(mPk);
+          const mName = bridgeDisplayName(room, mPk, deps.getAuthorDisplayName(mPk));
           const mAvatar = deps.getAuthorAvatarUrl(mPk);
           const mFallback = generateDefaultAvatar(mPk);
 
@@ -2857,6 +2857,19 @@ export function createMessengerChat(deps: MessengerDeps) {
             }
           </div>
         </div>
+
+        ${
+          isOwnerOrMod && !room.river && !isChannel
+            ? `<div class="rm-drawer-section">
+            <h4>Group ID</h4>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <code style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:0.75rem;">${escapeHtml(room.id)}</code>
+              <button type="button" class="rm-mini-act" data-copy-room-id="${escapeHtml(room.id)}" aria-label="Copy Group ID">${renderIcon("copy", { size: 12 })} Copy</button>
+            </div>
+            <span style="font-size:0.72rem;color:var(--rm-text-muted);">Used in the Matrix bridge's BRIDGE_ROOMS setting.</span>
+          </div>`
+            : ""
+        }
 
         ${discussionSectionHtml}
 
@@ -3913,6 +3926,17 @@ export function createMessengerChat(deps: MessengerDeps) {
     if (copyBtn?.dataset.copyPk) {
       await navigator.clipboard.writeText(copyBtn.dataset.copyPk);
       deps.showToast("Public key copied to clipboard!", "info");
+      return;
+    }
+
+    const copyRoomIdBtn = t.closest<HTMLElement>("[data-copy-room-id]");
+    if (copyRoomIdBtn?.dataset.copyRoomId) {
+      try {
+        await navigator.clipboard.writeText(copyRoomIdBtn.dataset.copyRoomId);
+        deps.showToast("Group ID copied", "info");
+      } catch {
+        deps.showToast("Could not copy the Group ID", "error");
+      }
       return;
     }
 

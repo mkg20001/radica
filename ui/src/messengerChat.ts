@@ -64,7 +64,8 @@ import {
   type ChatMediaItem,
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
-import { analyzeImageFile, maskProfanity } from "./moderation.ts";
+import { analyzeImageFile, analyzeTextContent, maskProfanity } from "./moderation.ts";
+import { ROOM_DESCRIPTION_MAX } from "./privateRooms.ts";
 import { bridgeDisplayName, isBridgeSender, maskedRelay, roomBridges } from "./bridge.ts";
 import { freenet } from "./freenet.ts";
 import { hasLanMesh } from "./lanMesh.ts";
@@ -148,6 +149,8 @@ export interface MessengerDeps {
   onHideAuthor?: (pubkey: string) => void;
   /** Report a room message (`<author>:<msgId>` on my blocklist). */
   onReportMessage?: (author: string, msgId: string, reason: string) => Promise<void>;
+  /** Layer 2 for room content (`<author>:<id>`): hidden author, curator-reported, AI-held. */
+  isRoomContentHidden?: (room: PrivateRoom, author: string, id: string) => boolean;
 }
 
 interface UnifiedConversation {
@@ -2163,10 +2166,12 @@ export function createMessengerChat(deps: MessengerDeps) {
       if (pMsg) {
         pinnedBarEl.style.display = "flex";
         const pRelay = relayOf(pMsg, st.privateRoom);
-        const authorName = pMsg.sender === me ? "You" : pRelay ? pRelay.name : deps.getAuthorDisplayName(pMsg.sender);
+        const authorName = pMsg.sender === me ? "You" : pRelay ? pRelay.name : bridgeDisplayName(st.privateRoom, pMsg.sender, deps.getAuthorDisplayName(pMsg.sender));
         const excerpt = summarizeChatMediaText(pRelay ? pRelay.text : pMsg.text, (t) => plainMentions(t, deps.getAuthorDisplayName)).slice(0, 100);
         pinnedTextEl.innerHTML = `<b>${escapeHtml(authorName)}:</b> ${escapeHtml(excerpt)}`;
         pinnedContentEl.setAttribute("data-jump-pinned-id", pinnedMsgId);
+        // Only the creator or a moderator may unpin a group pin.
+        if (pinnedUnpinBtn) pinnedUnpinBtn.style.display = canPin ? "" : "none";
       } else {
         pinnedBarEl.style.display = "none";
       }
@@ -2207,7 +2212,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       // System join event (River style)
       if (m.system_event === "join") {
         const members = m.join_members && m.join_members.length > 0 ? m.join_members : [m.sender];
-        const names = members.map((pk) => (pk === me ? "You" : deps.getAuthorDisplayName(pk)));
+        const names = members.map((pk) => (pk === me ? "You" : bridgeDisplayName(st.privateRoom, pk, deps.getAuthorDisplayName(pk))));
         let joinText = "";
         if (names.length === 1) {
           joinText = `${escapeHtml(names[0])} joined`;
@@ -2613,6 +2618,50 @@ export function createMessengerChat(deps: MessengerDeps) {
     `;
   }
 
+  /** Group description being edited inline (survives drawer re-renders). */
+  let descEdit: { roomId: string; text: string } | null = null;
+
+  async function fillRoomDescription(identity: UserIdentity, room: PrivateRoom, canEdit: boolean): Promise<void> {
+    const el = drawerContentEl.querySelector<HTMLElement>(".rm-drawer-desc");
+    if (!el) return;
+    if (descEdit?.roomId === room.id) {
+      el.innerHTML = `
+        <textarea class="rm-desc-input" rows="4" maxlength="${ROOM_DESCRIPTION_MAX}" aria-label="Group description" placeholder="What is this group about? Links are clickable."></textarea>
+        <div class="rm-desc-actions">
+          <span class="rm-desc-count" aria-live="polite"></span>
+          <button type="button" class="rm-mini-act" data-desc-cancel="1">Cancel</button>
+          <button type="button" class="rm-mini-act primary" data-desc-save="1">Save</button>
+        </div>`;
+      const ta = el.querySelector("textarea")!;
+      const count = el.querySelector<HTMLElement>(".rm-desc-count")!;
+      const sync = () => {
+        if (descEdit) descEdit.text = ta.value;
+        count.textContent = `${ta.value.length}/${ROOM_DESCRIPTION_MAX}`;
+      };
+      ta.value = descEdit.text;
+      sync();
+      ta.addEventListener("input", sync);
+      ta.focus();
+      return;
+    }
+    const d = await freenet.getRoomDescription(identity, room);
+    if (!el.isConnected) return;
+    const shown = d && !deps.isRoomContentHidden?.(room, d.by, d.id) ? d : null;
+    const editBtn = canEdit ? `<button type="button" class="rm-mini-act" data-desc-edit="1">${shown ? "Edit" : "Add description"}</button>` : "";
+    if (!shown) {
+      el.innerHTML = editBtn ? `<div class="rm-desc-actions">${editBtn}</div>` : "";
+      return;
+    }
+    const text = (deps.maskBadWords?.() ?? true) ? maskProfanity(shown.text) : shown.text;
+    const by = escapeHtml(shown.by);
+    const mod =
+      shown.by !== identity.pubkey
+        ? `${deps.onReportMessage ? `<button type="button" class="rm-mini-act" data-desc-report="${escapeHtml(shown.id)}" data-sender="${by}" aria-label="Report group description">Report</button>` : ""}
+           ${deps.onHideAuthor ? `<button type="button" class="rm-mini-act" data-desc-hide="${by}" aria-label="Hide the author of the group description">Hide author</button>` : ""}`
+        : "";
+    el.innerHTML = `<div class="rm-desc-text">${renderChatText(text, deps.getAuthorDisplayName)}</div><div class="rm-desc-actions">${editBtn}${mod}</div>`;
+  }
+
   function refreshDrawer() {
     if (!drawerOpen || !isVisible()) return;
     const identity = deps.getIdentity();
@@ -2836,6 +2885,7 @@ export function createMessengerChat(deps: MessengerDeps) {
           <input type="file" id="rm-drawer-avatar-file-input" accept="image/*" style="display:none;" />
           <div class="rm-drawer-name">${escapeHtml(name)}</div>
           <div class="rm-drawer-handle">${members.length} ${isChannel ? "subscribers" : "members"} · ${isChannel ? "Broadcast Channel (Read-Only)" : (room.river ? "River archive" : "AES-256-GCM")}</div>
+          ${room.river ? "" : `<div class="rm-drawer-desc"></div>`}
           <div class="rm-quick-tiles">
             <button type="button" class="rm-tile-btn" data-invite-room="1">${renderIcon("userPlus", { size: 18 })}<span>Invite</span></button>
             <button type="button" class="rm-tile-btn" data-toggle-pin="${escapeHtml(curKey)}">${renderIcon("pin", { size: 18 })}<span>${isPinned ? "Pinned" : "Pin"}</span></button>
@@ -2909,6 +2959,8 @@ export function createMessengerChat(deps: MessengerDeps) {
           </button>
         </div>
       `;
+
+      void fillRoomDescription(identity, room, isOwnerOrMod);
 
       const avatarFileInput = drawerContentEl.querySelector("#rm-drawer-avatar-file-input") as HTMLInputElement | null;
       if (avatarFileInput) {
@@ -3839,6 +3891,61 @@ export function createMessengerChat(deps: MessengerDeps) {
 
     if (t.closest("[data-invite-room]")) {
       deps.onOpenInviteRoomModal();
+      return;
+    }
+
+    if (t.closest("[data-desc-edit]") && st.privateRoom) {
+      const d = await freenet.getRoomDescription(identity, st.privateRoom);
+      descEdit = { roomId: st.privateRoom.id, text: d?.text ?? "" };
+      refreshDrawer();
+      return;
+    }
+
+    if (t.closest("[data-desc-cancel]")) {
+      descEdit = null;
+      refreshDrawer();
+      return;
+    }
+
+    const descSaveBtn = t.closest<HTMLElement>("[data-desc-save]");
+    if (descSaveBtn && st.privateRoom && descEdit) {
+      const roomId = st.privateRoom.id;
+      const text = descEdit.text.trim();
+      const textMod = text ? analyzeTextContent(text) : null;
+      if (textMod && (textMod.containsPII || textMod.isToxic)) {
+        if (!(await confirmDialog(`Local moderation warning: ${textMod.warnings.join(", ") || "flagged content"}. Save anyway?`, { okLabel: "Save anyway" }))) return;
+      }
+      try {
+        const updated = await withBusy(descSaveBtn, "Saving…", () => freenet.setRoomDescription(identity, roomId, text));
+        descEdit = null;
+        if (updated) await deps.onSelectPrivateRoom(updated);
+        deps.showToast(text ? "Group description saved" : "Group description removed", "info");
+        refreshDrawer();
+      } catch (err: any) {
+        deps.showToast(`Could not save description: ${err.message || err}`, "error");
+      }
+      return;
+    }
+
+    const descReportBtn = t.closest<HTMLElement>("[data-desc-report]");
+    if (descReportBtn && deps.onReportMessage) {
+      const reason = await promptDialog("Report this group description. Reason (optional):", { placeholder: "spam, abuse…", okLabel: "Report" });
+      if (reason === null) return;
+      try {
+        await withBusy(descReportBtn, "", () => deps.onReportMessage!(descReportBtn.dataset.sender!, descReportBtn.dataset.descReport!, reason.trim() || "Reported group description"));
+        deps.showToast("Description reported: hidden for you and whoever trusts your list.", "info");
+        refreshDrawer();
+      } catch (err: any) {
+        deps.showToast(`Could not report: ${err.message || err}`, "error");
+      }
+      return;
+    }
+
+    const descHideBtn = t.closest<HTMLElement>("[data-desc-hide]");
+    if (descHideBtn && deps.onHideAuthor) {
+      if (!(await confirmDialog("Hide this author on this device? Their messages and this description disappear for you.", { okLabel: "Hide author", danger: true }))) return;
+      deps.onHideAuthor(descHideBtn.dataset.descHide!);
+      refreshDrawer();
       return;
     }
 

@@ -271,4 +271,50 @@ describe("PrivateRoomManager", () => {
     assert.equal(h.mgr.riverMigratedTo(river), native.id);
     h.mgr.dispose();
   });
+
+  it("group description: sealed round trip, caps, permissions, survives a kick", async () => {
+    const alice = makeIdentity(40);
+    const bob = makeIdentity(41);
+    const carol = makeIdentity(42);
+    const h = makeRoomHarness(alice);
+    const id = "privroom_desc_1";
+    const room = await h.mgr.createPrivateRoom(alice, "Desc Room", [bob.pubkey, carol.pubkey], id);
+    assert.equal(await h.mgr.getRoomDescription(alice, room), null);
+
+    const text = "Also on Matrix: #radica-bridge:gitter.im";
+    const set = (await h.mgr.setRoomDescription(alice, id, `  ${text}  `))!;
+    const got = await h.mgr.getRoomDescription(alice, set);
+    assert.equal(got?.text, text);
+    assert.equal(got?.by, alice.pubkey);
+    const last = h.logs.get(`room/${id}`)!.at(-1)!;
+    assert.equal(last.body.includes("gitter"), false); // sealed: no plaintext on the public log
+    const body = JSON.parse(last.body);
+    assert.equal(body.type, "room_info");
+    assert.ok(body.description_encrypted.startsWith("sym:"));
+    assert.equal(body.id, got?.id);
+
+    await assert.rejects(h.mgr.setRoomDescription(alice, id, "x".repeat(501)), /too long/);
+    assert.ok(await h.mgr.setRoomDescription(alice, id, "y".repeat(500)));
+    h.setActor(bob);
+    await assert.rejects(h.mgr.setRoomDescription(bob, id, "hi"), /creator or administrators/);
+    h.setActor(alice);
+    await h.mgr.setRoomDescription(alice, id, text);
+
+    // kick rotates the key: description re-sealed, carol still reads it, bob cannot
+    const postKick = await h.mgr.kickMemberFromPrivateRoom(alice, id, bob.pubkey);
+    const kickBody = JSON.parse(h.logs.get(`room/${id}`)!.at(-1)!.body);
+    assert.equal(kickBody.type, "room_kick");
+    assert.equal(kickBody.description_encrypted, postKick.description?.enc);
+    h.setActor(carol);
+    assert.equal((await h.mgr.getRoomDescription(carol, postKick))?.text, text);
+    h.setActor(bob);
+    assert.equal(await h.mgr.getRoomDescription(bob, postKick), null);
+
+    // clear
+    h.setActor(alice);
+    const cleared = (await h.mgr.setRoomDescription(alice, id, "   "))!;
+    assert.equal(cleared.description, undefined);
+    assert.equal(JSON.parse(h.logs.get(`room/${id}`)!.at(-1)!.body).description_encrypted, "");
+    h.mgr.dispose();
+  });
 });

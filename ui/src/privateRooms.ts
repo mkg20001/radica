@@ -30,6 +30,8 @@ import {
 
 const ROOMS_STORAGE_KEY = "freenet_private_rooms";
 const RIVER_RETIRED = "River rooms are retired: this one is a read-only archive. Its owner can migrate it to a native room.";
+/** Group description cap (plaintext chars), checked on write and on read. */
+export const ROOM_DESCRIPTION_MAX = 500;
 
 /** The River owner key of room `roomId` made by the holder of `identitySk` (how River rooms were keyed). */
 const riverOwnerVk = (identitySk: Uint8Array, roomId: string): string =>
@@ -151,9 +153,10 @@ export class PrivateRoomManager {
       ...existing,
       ...room,
       avatar_url: room.avatar_url !== undefined ? room.avatar_url || undefined : existing?.avatar_url,
-      pinned_message_id: room.pinned_message_id !== undefined ? room.pinned_message_id || undefined : existing?.pinned_message_id,
+      pinned_message_id: room.pinned_message_id, // foldRoom is authoritative (room_pin only)
       gardener_enc_pub: room.gardener_enc_pub,
       bridges: room.bridges, // foldRoom is authoritative: a bridge it dropped must not survive from `existing`
+      description: room.description, // foldRoom is authoritative (room_info / room_kick)
       members: mergedMembers,
       encrypted_keys: mergedKeys,
       is_channel: existing?.is_channel ?? room.is_channel,
@@ -178,14 +181,15 @@ export class PrivateRoomManager {
           ...existing,
           ...room,
           avatar_url: room.avatar_url !== undefined ? room.avatar_url || undefined : existing.avatar_url,
-          pinned_message_id: room.pinned_message_id !== undefined ? room.pinned_message_id || undefined : existing.pinned_message_id,
+          pinned_message_id: existing.pinned_message_id, // broadcasts/invites carry stale pins; only room_pin sets it
           members: mergedMembers,
           encrypted_keys: mergedKeys,
           bridges: existing.bridges, // only foldRoom (mergeFoldedRoom) or our own add/kick set bridges
+          description: existing.description, // same: broadcasts are not trusted for the description
         };
         changed = true;
       } else {
-        const { bridges: _untrusted, ...rest } = room;
+        const { bridges: _untrusted, description: _untrustedDesc, pinned_message_id: _untrustedPin, ...rest } = room;
         list.push(rest);
         changed = true;
       }
@@ -280,6 +284,47 @@ export class PrivateRoomManager {
     return room;
   }
 
+  /** Seal and log a `room_info` description (creator/moderators, <= 500 chars, "" clears). */
+  public async setRoomDescription(identity: UserIdentity, roomId: string, text: string): Promise<PrivateRoom | null> {
+    const room = this.readRooms().find((r) => r.id === roomId);
+    if (!room) return null;
+    if (!(room.creator === identity.pubkey || (room.moderators ?? []).includes(identity.pubkey))) {
+      throw new Error("Only the room creator or administrators can change the group description");
+    }
+    const clean = (text ?? "").trim();
+    if (clean.length > ROOM_DESCRIPTION_MAX) throw new Error(`Description too long (max ${ROOM_DESCRIPTION_MAX} characters)`);
+    let enc = "";
+    if (clean) {
+      const key = await this.getPrivateRoomKey(identity, room);
+      if (!key) throw new Error("Room key unavailable");
+      enc = await encryptWithSymmetricKey(key, clean);
+    }
+    const id = `rinfo_${this.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    room.description = enc ? { enc, by: identity.pubkey, id } : undefined;
+    this.replacePrivateRoom(room);
+    await this.deps.logAppend(`room/${roomId}`, { type: "room_info", roomId, id, description_encrypted: enc });
+    this.deps.notifyListeners();
+    return room;
+  }
+
+  /** Decrypted group description, or null (none, unreadable, or over the 500-char cap). */
+  public async getRoomDescription(
+    identity: UserIdentity,
+    room: PrivateRoom,
+  ): Promise<{ text: string; by: string; id: string } | null> {
+    const d = room.description;
+    if (!d?.enc) return null;
+    try {
+      const key = await this.getPrivateRoomKey(identity, room);
+      if (!key) return null;
+      const text = await decryptWithSymmetricKey(key, d.enc);
+      if (!text || text.startsWith("[Encrypted") || text.length > ROOM_DESCRIPTION_MAX) return null;
+      return { text, by: d.by, id: d.id };
+    } catch {
+      return null;
+    }
+  }
+
   public async setRoomPinnedMessage(
     identity: UserIdentity,
     roomId: string,
@@ -293,9 +338,8 @@ export class PrivateRoomManager {
         if (!isOwnerOrMod) {
           throw new Error("Only the room creator or administrators can pin messages");
         }
-        room.pinned_message_id = cleanId;
-        this.mergeRemotePrivateRooms([room]);
-        this.deps.broadcast({ type: "private_room", room });
+        this.writeRooms(this.readRooms().map((r) => (r.id === roomId ? { ...r, pinned_message_id: cleanId } : r)));
+        this.saveRoomsToNode();
         await this.deps
           .logAppend(`room/${roomId}`, {
             type: "room_pin",
@@ -320,7 +364,7 @@ export class PrivateRoomManager {
   public getRoomPinnedMessageId(roomId: string): string | null {
     if (roomId.startsWith("privroom_")) {
       const room = this.readRooms().find((r) => r.id === roomId);
-      if (room?.pinned_message_id) return room.pinned_message_id;
+      return room?.pinned_message_id || null;
     }
     return this.deps.storage.getItem(`freenet_pin_${roomId}`) || null;
   }
@@ -629,6 +673,11 @@ export class PrivateRoomManager {
     const newRoomKey = generateRoomKey();
     const currentName = await this.getPrivateRoomDecryptedName(identity, room);
     room.name_encrypted = await encryptWithSymmetricKey(newRoomKey, currentName);
+    // Re-seal the description with the new key (like the name), else it is dropped.
+    const currentDesc = await this.getRoomDescription(identity, room);
+    room.description = currentDesc
+      ? { enc: await encryptWithSymmetricKey(newRoomKey, currentDesc.text), by: identity.pubkey, id: currentDesc.id }
+      : undefined;
     for (const ck of [...this.privateRoomKeyCache.keys()]) {
       if (ck === room.id || ck.startsWith(`${room.id}:`)) this.privateRoomKeyCache.delete(ck);
     }
@@ -662,6 +711,7 @@ export class PrivateRoomManager {
         roomId: room.id,
         target: targetPubkey,
         name_encrypted: room.name_encrypted,
+        ...(room.description ? { description_encrypted: room.description.enc, description_id: room.description.id } : {}),
         encrypted_keys: room.encrypted_keys,
         keys_enc_pub: room.keys_enc_pub,
       },

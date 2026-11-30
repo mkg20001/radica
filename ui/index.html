@@ -1879,6 +1879,12 @@
           <p>Radica Desktop and Android check for a new release every 30 minutes, and you can check yourself in <b>Settings → App Version &amp; Updates → Check for updates</b>, which also shows the version you have. When one is out, a prompt downloads it for your platform (the APK on Android, the zip or tarball on a computer) in one click.</p>
           <p>Android apps are now signed release builds, so later updates install over the old one. If you still have an older <code>-debug</code> APK, Android refuses the update until you uninstall it once: <b>back up your key first</b> (Identity &amp; keys), because uninstalling deletes it from the phone, then install the new APK and sign in with it.</p>
         </details>
+        <details><summary>📝 Group description</summary>
+          <p>A group can have a short description (up to 500 characters) at the top of its <b>Info</b> page: what the group is about, its rules, or where else it is reachable (for example its Matrix room). Links in it are clickable.</p>
+          <p><b>Who edits it</b>: the creator and moderators press <b>Add description</b> (or <b>Edit</b>) under the group name, type and press <b>Save</b>; save it empty to remove it.</p>
+          <p><b>Privacy</b>: it is encrypted with the group key like the messages, so only members can read it; after a member is removed it stays readable for those who remain.</p>
+          <p><b>Moderation</b>: bad words are masked if you turned that on. <b>Report</b> or <b>Hide author</b> under the description hides it for you (and for whoever trusts your list).</p>
+        </details>
         <details><summary>🌉 Bridge a group to Matrix (Telegram, WhatsApp…)</summary>
           <p>A native group can be linked to one Matrix room, so people there (and on networks bridged to that Matrix room, such as Telegram or WhatsApp) talk with the group. Someone runs Radica's Matrix bridge service on their own server; it prints a bridge key when it starts.</p>
           <p><b>Turn it on</b>: the group's creator or a moderator opens <b>Info</b>, presses <b>🌉 Add Matrix bridge</b>, pastes the bridge key and confirms. The bridge operator must also enable the group on their side: both have to agree. For that they need the group's <b>Group ID</b> (<code>privroom_…</code>): it is shown in <b>Info</b> (creator and moderators) with a <b>Copy</b> button; send it to the operator, who adds it to <code>BRIDGE_ROOMS</code>. In <b>Info → Members</b> the bridge shows as <b>Matrix bridge</b>.</p>

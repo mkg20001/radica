@@ -39,6 +39,11 @@ export function foldRoom(entries, roomId, opts = {}) {
   const gardenerSet = new Set([...(HEX64_RE.test(gardenerNorm) ? [gardenerNorm] : []), ...(allowedAi ?? [])]);
   // room_bridge targets -> key that sealed their copy; kept across descriptors (old clients republish without it).
   let bridges = {};
+  // room_info (sealed group description): kept apart from the descriptor, which never sets or clears it.
+  let info = null;
+  // room_pin is the only source of the pin: descriptors carry the creator's local (possibly stale) copy.
+  let pin;
+  const sealedOk = (v) => typeof v === "string" && v.startsWith("sym:") && v.length <= 4096;
   const syncBridges = () => {
     bridges = Object.fromEntries(Object.entries(bridges).filter(([k]) => k !== room.creator && room.members.includes(k)));
     if (Object.keys(bridges).length) room.bridges = { ...bridges };
@@ -50,6 +55,8 @@ export function foldRoom(entries, roomId, opts = {}) {
     if ((b.type === "private_room" || b.type === "room_invite") && b.room?.id === roomId && norm(b.room.creator) === a) {
       room = structuredClone(b.room);
       room.creator = a;
+      delete room.description;
+      delete room.pinned_message_id;
       if (typeof room.creator_enc_pub === "string") room.creator_enc_pub = norm(room.creator_enc_pub);
       if (typeof room.keys_enc_pub === "string") room.keys_enc_pub = norm(room.keys_enc_pub);
       if (typeof room.gardener_enc_pub === "string") room.gardener_enc_pub = norm(room.gardener_enc_pub);
@@ -103,6 +110,9 @@ export function foldRoom(entries, roomId, opts = {}) {
       room.encrypted_keys = keys;
       for (const m of Object.keys(joined)) joined[m] = keys[m] ?? "";
       if (typeof b.name_encrypted === "string") room.name_encrypted = b.name_encrypted;
+      // The key rotated: only a re-sealed copy stays readable; a kick without it (old client) drops the description.
+      const descId = info?.id ?? (typeof b.description_id === "string" ? b.description_id : String(e.id ?? ""));
+      info = sealedOk(b.description_encrypted) ? { enc: b.description_encrypted, by: a, id: descId } : null;
       room.keys_enc_pub = typeof b.keys_enc_pub === "string" ? norm(b.keys_enc_pub) : undefined;
       room.gardener_enc_pub = undefined;
       if (Object.keys(bridges).length) {
@@ -147,11 +157,24 @@ export function foldRoom(entries, roomId, opts = {}) {
       if (a === room.creator || (room.moderators ?? []).includes(a)) {
         room.avatar_url = typeof b.avatar_url === "string" && b.avatar_url.trim() ? b.avatar_url.trim() : undefined;
       }
+    } else if (b.type === "room_info" && b.roomId === roomId && room) {
+      if (a === room.creator || (room.moderators ?? []).includes(a)) {
+        if (b.description_encrypted === "") info = null;
+        else if (sealedOk(b.description_encrypted)) {
+          info = { enc: b.description_encrypted, by: a, id: typeof b.id === "string" && b.id ? b.id : String(e.id ?? "") };
+        }
+      }
     } else if (b.type === "room_pin" && b.roomId === roomId && room) {
       if (a === room.creator || (room.moderators ?? []).includes(a)) {
-        room.pinned_message_id = typeof b.messageId === "string" && b.messageId.trim() ? b.messageId.trim() : undefined;
+        pin = typeof b.messageId === "string" && b.messageId.trim() ? b.messageId.trim() : undefined;
       }
     }
+  }
+  if (room) {
+    if (info) room.description = info;
+    else delete room.description;
+    if (pin) room.pinned_message_id = pin;
+    else delete room.pinned_message_id;
   }
   return room;
 }

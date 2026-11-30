@@ -96,6 +96,26 @@ test("decryptRoomKey follows keys_enc_pub -> creator_enc_pub -> creator fallback
   assert.equal(await decryptRoomKey(botSk, botPk, { creator: creatorPk, encrypted_keys: {} }), null);
 });
 
+test("decryptRoomKey tries room.bridges[me] (the key that sealed a bridge's copy)", async () => {
+  const creatorSk = ed.utils.randomPrivateKey();
+  const creatorPk = bytesToHex(await ed.getPublicKeyAsync(creatorSk));
+  const modSk = ed.utils.randomPrivateKey();
+  const modPk = bytesToHex(await ed.getPublicKeyAsync(modSk));
+  const bridgeSk = ed.utils.randomPrivateKey();
+  const bridgePk = bytesToHex(await ed.getPublicKeyAsync(bridgeSk));
+  const roomKey = crypto.getRandomValues(new Uint8Array(32));
+  // A moderator added the bridge: only bridges[me] names the sealing key.
+  const byMod = await encryptRoomKeyForPeer(modSk, bridgePk, roomKey);
+  const room = { creator: creatorPk, encrypted_keys: { [bridgePk]: byMod }, bridges: { [bridgePk]: modPk } };
+  assert.deepEqual(await decryptRoomKey(bridgeSk, bridgePk, room), roomKey);
+  assert.deepEqual(await decryptRoomKey(bridgeSk, bridgePk.toUpperCase(), room), roomKey);
+  // Another bridge's entry is not a candidate for me.
+  assert.equal(await decryptRoomKey(bridgeSk, bridgePk, { ...room, bridges: { ["b".repeat(64)]: modPk } }), null);
+  // Malformed values are ignored, the fallback chain still works.
+  const byCreator = await encryptRoomKeyForPeer(creatorSk, bridgePk, roomKey);
+  assert.deepEqual(await decryptRoomKey(bridgeSk, bridgePk, { creator: creatorPk, encrypted_keys: { [bridgePk]: byCreator }, bridges: { [bridgePk]: "nothex" } }), roomKey);
+});
+
 test("computeRoomJoinProof produces deterministic 64-hex HMAC", () => {
   const roomKey = new Uint8Array(32).fill(7);
   const pk = "AB".repeat(32);

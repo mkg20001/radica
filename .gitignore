@@ -100,3 +100,7 @@ ui/public/moderation/model/moderator.tflite
 # Playwright artifacts
 ui/test-results/
 ui/playwright-report/
+
+# Matrix bridge: secrets and runtime data
+bridge-matrix/.env
+bridge-matrix/data/

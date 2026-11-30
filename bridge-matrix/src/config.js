@@ -1,0 +1,85 @@
+// Env -> bridge config (tasks/026-matrix-bridge.md). Pure: pass `process.env`, get a config or one Error listing every problem.
+// The access token is a non-enumerable property, so console.log / JSON.stringify of the config never print it.
+import { join } from "node:path";
+
+const RADICA_ROOM = /^privroom_[A-Za-z0-9_]+$/;
+// Matrix room id `!opaque:server` or alias `#local:server` (server may carry a port).
+const MATRIX_ROOM = /^[!#][^:\s,=]+:[^\s,=]+$/;
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** "privroom_a=!x:server, privroom_b=#alias:server" -> {privroom_a: "!x:server", …}. 1:1, duplicates on either side rejected. */
+export function parseBridgeRooms(value = "") {
+  const rooms = {};
+  const errors = [];
+  const taken = new Set();
+  for (const pair of value.split(/[,\s]+/).filter(Boolean)) {
+    const eq = pair.indexOf("=");
+    const radica = eq < 0 ? pair : pair.slice(0, eq);
+    const matrix = eq < 0 ? "" : pair.slice(eq + 1);
+    if (!RADICA_ROOM.test(radica)) errors.push(`BRIDGE_ROOMS: "${radica}" is not a Radica group id (privroom_…)`);
+    else if (!MATRIX_ROOM.test(matrix)) errors.push(`BRIDGE_ROOMS: "${matrix}" for ${radica} is not a Matrix room id (!id:server) or alias (#alias:server)`);
+    else if (radica in rooms) errors.push(`BRIDGE_ROOMS: ${radica} is listed twice`);
+    else if (taken.has(matrix)) errors.push(`BRIDGE_ROOMS: ${matrix} is mapped to two Radica groups`);
+    else { rooms[radica] = matrix; taken.add(matrix); }
+  }
+  return { rooms, errors };
+}
+
+function positiveInt(env, name, fallback, errors) {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) { errors.push(`${name} must be a positive integer`); return fallback; }
+  return n;
+}
+
+/** @returns {{homeserver, accessToken, rooms, freenetWs, app, dataDir, keyFile, logWasm, feedWasm, pollMs, matrixMaxPerMin, radicaMaxPerMin, warnings: string[]}} */
+export function loadConfig(env = process.env) {
+  const errors = [];
+  const warnings = [];
+
+  let homeserver = "";
+  if (!env.MATRIX_HOMESERVER) errors.push("MATRIX_HOMESERVER is required (e.g. https://matrix.example.org)");
+  else {
+    try {
+      const u = new URL(env.MATRIX_HOMESERVER);
+      if (u.protocol !== "https:" && u.protocol !== "http:") errors.push("MATRIX_HOMESERVER must be an http(s) URL");
+      else {
+        // The token travels in a header: plain http is only fine on the same machine / docker network.
+        if (u.protocol === "http:" && !LOCAL_HOSTS.has(u.hostname)) warnings.push(`MATRIX_HOMESERVER uses plain http (${u.host}): the access token is sent unencrypted`);
+        homeserver = u.origin + u.pathname.replace(/\/+$/, "");
+      }
+    } catch { errors.push("MATRIX_HOMESERVER is not a valid URL"); }
+  }
+
+  const accessToken = (env.MATRIX_ACCESS_TOKEN || "").trim();
+  if (!accessToken) errors.push("MATRIX_ACCESS_TOKEN is required (the bot account's access token)");
+  else if (/\s/.test(accessToken)) errors.push("MATRIX_ACCESS_TOKEN contains whitespace");
+
+  const { rooms, errors: roomErrors } = parseBridgeRooms(env.BRIDGE_ROOMS);
+  errors.push(...roomErrors);
+  // Empty is allowed: the bridge then only lists the groups that invited it, so the operator can fill BRIDGE_ROOMS.
+  if (!roomErrors.length && !Object.keys(rooms).length) warnings.push("BRIDGE_ROOMS is empty: nothing is bridged");
+
+  const freenetWs = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";
+  if (!/^wss?:\/\//.test(freenetWs)) errors.push("FREENET_WS must be a ws:// or wss:// URL");
+
+  const dataDir = env.DATA_DIR || "/data";
+  const config = {
+    homeserver,
+    rooms,
+    freenetWs,
+    app: env.RADICA_APP || "/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/",
+    dataDir,
+    keyFile: env.BRIDGE_KEY_FILE || join(dataDir, "bridge.key"),
+    logWasm: env.LOG_WASM || new URL("../../ui/src/wasm/log.wasm", import.meta.url).pathname,
+    feedWasm: env.FEED_WASM || new URL("../../ui/src/wasm/contract.wasm", import.meta.url).pathname,
+    pollMs: positiveInt(env, "POLL_MS", 5000, errors),
+    matrixMaxPerMin: positiveInt(env, "MATRIX_MAX_PER_MIN", 30, errors),
+    radicaMaxPerMin: positiveInt(env, "RADICA_MAX_PER_MIN", 20, errors),
+    warnings,
+  };
+  if (errors.length) throw new Error(`Invalid bridge config:\n- ${errors.join("\n- ")}`);
+  Object.defineProperty(config, "accessToken", { value: accessToken, enumerable: false });
+  return config;
+}

@@ -112,7 +112,7 @@ export async function decryptRoomKeyFromPeer(mySk, peerEncPubHex, encryptedKeySt
   }
 }
 
-/** Decrypt a native room's symmetric key using `keys_enc_pub`, `creator_enc_pub`, or `creator`. */
+/** Decrypt a native room's symmetric key using `bridges[me]`, `gardener_enc_pub`, `keys_enc_pub`, `creator_enc_pub`, or `creator`. */
 export async function decryptRoomKey(mySk, myPkHex, room) {
   if (!room || room.river) return null;
   const myLower = String(myPkHex ?? "").toLowerCase();
@@ -128,7 +128,7 @@ export async function decryptRoomKey(mySk, myPkHex, room) {
   }
   if (typeof encKey !== "string") return null;
   const candidates = [];
-  for (const cand of [room.gardener_enc_pub, room.keys_enc_pub, room.creator_enc_pub, room.creator]) {
+  for (const cand of [room.bridges?.[myLower] ?? room.bridges?.[myPkHex], room.gardener_enc_pub, room.keys_enc_pub, room.creator_enc_pub, room.creator]) {
     if (typeof cand === "string" && HEX64_RE.test(cand)) {
       const low = cand.toLowerCase();
       if (!candidates.includes(low)) candidates.push(low);

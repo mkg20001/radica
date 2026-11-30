@@ -151,6 +151,7 @@ import { normalizeHandle } from "./handles.ts";
 import { dayKey, dueReminders, eventReminderId, eventsByDay, eventWindow, formatEventWhen, parseEventLine, rsvpSummary, upcomingEvents, withEventLine, zonedToUtc, type RsvpStatus, type UpcomingEvent } from "./events.ts";
 import { CHAT_REACTIONS, canEditCommunity, isPostDeletedInCommunity } from "./logfold";
 import { renderAnteBadgeHtml, renderPohProviderBadgesHtml, renderPostSubMetaHtml, renderTrustBadgeHtml } from "./badges.ts";
+import { isRoomMessageHidden, maskedRelay } from "./bridge.ts";
 import { analyzeImageFile, analyzeTextContent, maskProfanity, personalDataIn, type ImageModerationResult } from "./moderation";
 import {
   HIDDEN_USERS_KEY,
@@ -8412,10 +8413,16 @@ newDirectChatBtn?.addEventListener("click", () => {
 let replyingTo: ChatMessage | null = null;
 let shownMessages: ChatMessage[] = [];
 
+/** A bridge's relay line as `{name, text}`, masked per the reader's setting (layer 1); null for anyone else. */
+function chatRelayOf(m: ChatMessage, room: PrivateRoom | null = activeChatPrivateRoom): { name: string; text: string } | null {
+  return maskedRelay(m, room, safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0" ? maskProfanity : null);
+}
+
 function setReply(m: ChatMessage | null) {
   replyingTo = m;
   chatReplyBar.style.display = m ? "flex" : "none";
-  if (m) chatReplyText.textContent = `Replying to ${m.sender === currentIdentity?.pubkey ? "yourself" : getAuthorDisplayName(m.sender)}: ${chatExcerpt(m.text)}`;
+  const relay = m ? chatRelayOf(m) : null;
+  if (m) chatReplyText.textContent = `Replying to ${m.sender === currentIdentity?.pubkey ? "yourself" : relay ? relay.name : getAuthorDisplayName(m.sender)}: ${chatExcerpt(relay ? relay.text : m.text)}`;
   messengerChat.renderReplyBanner();
 }
 
@@ -8625,6 +8632,26 @@ chatMessagesList.addEventListener("click", async (e) => {
     }
     return;
   }
+  const reportBridged = t.closest<HTMLElement>(".rv-report-bridged-btn");
+  if (reportBridged) {
+    e.stopPropagation();
+    const reason = await promptDialog("Report this bridged message. Reason (optional):", { placeholder: "spam, abuse…", okLabel: "Report" });
+    if (reason === null) return;
+    try {
+      await withBusy(reportBridged, "", () => reportChatMessage(reportBridged.dataset.sender!, reportBridged.dataset.msgId!, reason.trim() || "Reported from a bridged room"));
+      showToast("Message reported: hidden for you and whoever trusts your list.", "info");
+    } catch (err: any) {
+      showToast(`Could not report: ${err.message || err}`, "error");
+    }
+    return;
+  }
+  const hideBridge = t.closest<HTMLElement>(".rv-hide-bridge-btn");
+  if (hideBridge) {
+    e.stopPropagation();
+    if (!(await confirmDialog("Hide this Matrix bridge on this device? Every message it relays (all Matrix users) disappears for you.", { okLabel: "Hide bridge", danger: true }))) return;
+    hideChatAuthor(hideBridge.dataset.sender!);
+    return;
+  }
   const reply = t.closest<HTMLElement>(".rv-reply-btn");
   if (reply) {
     setReply(shownMessages.find((m) => m.id === reply.dataset.msgId) ?? null);
@@ -8795,7 +8822,22 @@ const messengerChat = createMessengerChat({
   markPickingFile: (ms?: number) => markPickingFile(ms),
   clearPickingFile: (delayMs?: number) => clearPickingFile(delayMs),
   showToast: (msg, type = "info") => showToast(msg, type),
+  maskBadWords: () => safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0",
+  onHideAuthor: hideChatAuthor,
+  onReportMessage: reportChatMessage,
 });
+
+function hideChatAuthor(pk: string): void {
+  hideAuthorWithToast(pk);
+  void rerenderChat();
+}
+
+async function reportChatMessage(author: string, msgId: string, reason: string): Promise<void> {
+  if (!requireIdentity("report content")) return;
+  // private-room content: my blocklist only, not the public moderators' queue
+  await freenet.reportPost(author, msgId, reason);
+  await rerenderChat();
+}
 
 const rmInfoDrawer = document.getElementById("rm-info-drawer");
 
@@ -9660,7 +9702,7 @@ async function selectPrivateRoom(room: PrivateRoom, preserveScroll = false) {
   markOpenRead(roomId);
 
   // River rooms are River's: Radica cannot drop a sender there, but hides what my blocks (and the blocklists I follow) cover
-  const messages = (await freenet.getPrivateRoomChatMessages(currentIdentity, room)).filter((m) => m.sender === me || !isHiddenAuthor(m.sender));
+  const messages = (await freenet.getPrivateRoomChatMessages(currentIdentity, room)).filter((m) => !isRoomMessageHidden(m, room, { policy: getModerationPolicy([]), held: freenet.aiHeldTargets(), me }));
   shownMessages = messages;
 
   if (!isMessenger) {
@@ -9770,7 +9812,10 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
     else joinText = `${names.length} people joined`;
     return `<div class="rm-system-event-row" data-msg-id="${escapeHtml(msg.id)}"><span class="rm-system-icon">→]</span> <span class="rm-system-text">${joinText}</span> <span class="rm-system-time">· ${escapeHtml(chatTime(msg.timestamp))}</span></div>`;
   }
-  const grouped = !!prev && prev.sender === msg.sender && msg.timestamp - prev.timestamp < 5 * 60 * 1000;
+  // bridged line: show the Matrix-side name and text, not the relay bot's
+  const bridgeRoom = activeChatPrivateRoom?.id === roomId ? activeChatPrivateRoom : null;
+  const relay = chatRelayOf(msg, bridgeRoom);
+  const grouped = !relay && !!prev && prev.sender === msg.sender && msg.timestamp - prev.timestamp < 5 * 60 * 1000;
 
   // Read receipt checkmarks (Classic view)
   const peerPk = dmPeerOf(roomId, me);
@@ -9786,22 +9831,26 @@ function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: C
   const metaHtml = `<span class="rv-time">${chatTime(msg.timestamp)}${ttlTagHtml}${readReceiptHtml}</span>`;
   const head = grouped
     ? (ttlTagHtml || readReceiptHtml ? `<div class="rv-msg-head grouped">${metaHtml}</div>` : "")
-    : `<div class="rv-msg-head"><span class="rv-author">${escapeHtml(isMine ? "You" : senderName)}</span>${badge ?? ""}${metaHtml}</div>`;
+    : `<div class="rv-msg-head"><span class="rv-author">${escapeHtml(isMine ? "You" : relay ? relay.name : senderName)}</span>${relay ? `<span class="rv-badge" title="Relayed from a Matrix room by the room's bridge">via Matrix</span>` : ""}${badge ?? ""}${metaHtml}</div>`;
   const del = canDelete
     ? `<button class="chat-bubble-del" data-room-id="${escapeHtml(roomId)}" data-msg-id="${escapeHtml(msg.id)}" title="Delete message">${renderIcon("trash2", { className: "icon-xs" })}</button>`
     : "";
   const ids = `data-room-id="${escapeHtml(roomId)}" data-msg-id="${escapeHtml(msg.id)}"`;
-  const actions = `<div class="rv-actions"><button type="button" class="rv-reply-btn" ${ids} title="Reply">\u21A9</button><button type="button" class="rv-open-react-btn" ${ids} title="Add reaction">☺</button></div>`;
+  const bridgeActions = relay
+    ? `<button type="button" class="rv-report-bridged-btn" data-sender="${escapeHtml(msg.sender)}" data-msg-id="${escapeHtml(msg.id)}" title="Report message" aria-label="Report message">${renderIcon("alertTriangle", { size: 13, className: "icon-xs" })}</button><button type="button" class="rv-hide-bridge-btn" data-sender="${escapeHtml(msg.sender)}" title="Hide bridge (hides every message it relays)" aria-label="Hide bridge">${renderIcon("userX", { size: 13, className: "icon-xs" })}</button>`
+    : "";
+  const actions = `<div class="rv-actions"><button type="button" class="rv-reply-btn" ${ids} title="Reply" aria-label="Reply">\u21A9</button><button type="button" class="rv-open-react-btn" ${ids} title="Add reaction" aria-label="Add reaction">☺</button>${bridgeActions}</div>`;
   const original = msg.reply_to ? all?.find((m) => m.id === msg.reply_to) : undefined;
+  const origRelay = original ? chatRelayOf(original, bridgeRoom) : null;
   const quote = msg.reply_to
-    ? `<div class="rv-quote" data-jump="${escapeHtml(msg.reply_to)}"><b>${original ? escapeHtml(original.sender === me ? "You" : getAuthorDisplayName(original.sender)) : "Message"}</b> ${original ? escapeHtml(chatExcerpt(summarizeChatMediaText(original.text))) : "not available"}</div>`
+    ? `<div class="rv-quote" data-jump="${escapeHtml(msg.reply_to)}"><b>${original ? escapeHtml(original.sender === me ? "You" : origRelay ? origRelay.name : getAuthorDisplayName(original.sender)) : "Message"}</b> ${original ? escapeHtml(chatExcerpt(summarizeChatMediaText(origRelay ? origRelay.text : original.text))) : "not available"}</div>`
     : "";
   const chips = Object.entries(msg.reactions ?? {})
     .filter(([e, who]) => CHAT_REACTIONS.includes(e) && who.length)
     .map(([e, who]) => `<button type="button" class="rv-chip${who.includes(me) ? " mine" : ""}" data-react="${e}" ${ids} title="${escapeHtml(who.map((w) => (w === me ? "You" : getAuthorDisplayName(w))).join(", "))}">${e} ${who.length}</button>`)
     .join("");
   const face = isMine || grouped ? "" : `<img class="rv-avatar" alt="" loading="lazy" decoding="async" src="${safeUrl(getAuthorAvatarUrl(msg.sender))}" onerror="this.onerror=null; this.src='${generateDefaultAvatar(msg.sender)}'" />`;
-  const { items: mediaItems, caption: textWithoutMedia } = parseChatMedia(msg.text);
+  const { items: mediaItems, caption: textWithoutMedia } = parseChatMedia(relay ? relay.text : msg.text);
   const mediaCards = chatMediaCardsHtml(mediaItems, textWithoutMedia);
   const embeddedCards = freetunesCard(textWithoutMedia) + freepollsCard(textWithoutMedia) + freenamesCard(textWithoutMedia) + deltaCard(textWithoutMedia) + ortoCard(textWithoutMedia) + asocialCard(textWithoutMedia) + fhCard(textWithoutMedia, nodeOrigin()) + wormholeCard(textWithoutMedia, nodeOrigin()) + freetreeCard(textWithoutMedia, nodeOrigin()) + sporeRadioCard(textWithoutMedia);
   const bodyText = textWithoutMedia ? renderChatText(textWithoutMedia, getAuthorDisplayName) : "";

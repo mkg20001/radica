@@ -146,6 +146,43 @@ describe("PrivateRoomManager", () => {
     h.mgr.dispose();
   });
 
+  it("inviteMemberToPrivateRoom emits an invite notification while sendPrivateRoomChatMessage emits zero per-member inbox notifications", async () => {
+    const alice = makeIdentity(20);
+    const bob = makeIdentity(21);
+    const carol = makeIdentity(22);
+    const h = makeRoomHarness(alice);
+
+    const room = await h.mgr.createPrivateRoom(alice, "No Dupes Room", [bob.pubkey], "privroom_nodup_1");
+    h.notifications.length = 0;
+
+    // Inviting Carol emits an inbox invite notification to Carol
+    await h.mgr.inviteMemberToPrivateRoom(alice, room.id, carol.pubkey);
+    assert.deepEqual(h.notifications, [
+      {
+        to: carol.pubkey,
+        type: "chat",
+        from: alice.pubkey,
+        text: "invited you to an encrypted Private Room",
+        linkRoomId: room.id,
+      },
+    ]);
+
+    // Sending a chat message appends to room/<id> and emits ZERO per-member addNotification calls
+    h.notifications.length = 0;
+    const roomEntriesBefore = (h.logs.get(`room/${room.id}`) ?? []).length;
+    const updatedRoom = h.mgr.readRooms().find((r) => r.id === room.id)!;
+    const sent = await h.mgr.sendPrivateRoomChatMessage(alice, updatedRoom, "single source message");
+
+    const roomEntriesAfter = h.logs.get(`room/${room.id}`) ?? [];
+    assert.equal(roomEntriesAfter.length, roomEntriesBefore + 1);
+    const lastBody = JSON.parse(roomEntriesAfter.at(-1)!.body);
+    assert.equal(lastBody.type, "chat");
+    assert.equal(lastBody.message.id, sent.id);
+    assert.deepEqual(h.notifications, []);
+
+    h.mgr.dispose();
+  });
+
   it("merges folded native vs River rooms and restores from node delegate", async () => {
     const alice = makeIdentity(10);
     const bob = makeIdentity(11);

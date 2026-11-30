@@ -20,8 +20,8 @@
     "semantic_hash": ""
   },
   "ui/src/freenet.ts": {
-    "mtime": 1795949001.869651,
-    "ast_hash": "1f7cf35adba94a9b460bd168c8b48798",
+    "mtime": 1796065859.5101187,
+    "ast_hash": "a370dddba6bb2e00a2bd2b7965cac892",
     "semantic_hash": ""
   },
   "ui/src/icons.ts": {
@@ -30,8 +30,8 @@
     "semantic_hash": ""
   },
   "ui/src/main.ts": {
-    "mtime": 1795989473.3752055,
-    "ast_hash": "a30e1cd2bf5c13ffe973173a38561462",
+    "mtime": 1796065953.8423123,
+    "ast_hash": "ef3e2bc497c5340740ffedb2eafc22e0",
     "semantic_hash": ""
   },
   "ui/src/moderation.ts": {
@@ -40,8 +40,8 @@
     "semantic_hash": ""
   },
   "ui/src/types.ts": {
-    "mtime": 1795801129.6596098,
-    "ast_hash": "9e7a30819db6b0c6e5918422189b22d5",
+    "mtime": 1796065736.1678693,
+    "ast_hash": "1135aa6dd2390036a9da292f4868cb4b",
     "semantic_hash": ""
   },
   "ui/src/whoiam.ts": {
@@ -70,18 +70,18 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1795989515.9267821,
-    "ast_hash": "e80380e75bafaef6699ef3e90fb3fab8",
+    "mtime": 1796066139.650161,
+    "ast_hash": "6e0046d59d4972602410f02b4d1cba70",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795989518.8851051,
-    "ast_hash": "415467c987b6daee89215915e9750702",
+    "mtime": 1796065334.4141428,
+    "ast_hash": "e21b2f1e493aa3cf2f755f969d6fd6a3",
     "semantic_hash": ""
   },
   "ui/index.html": {
-    "mtime": 1795989470.1048985,
-    "ast_hash": "cd87a21fe6c87c8c26144a040b916152",
+    "mtime": 1796065955.2672045,
+    "ast_hash": "c2e14698de087ea7a261a812ceb7d522",
     "semantic_hash": ""
   },
   "contract/examples/gen_states.rs": {
@@ -165,8 +165,8 @@
     "semantic_hash": ""
   },
   "ui/src/updates.ts": {
-    "mtime": 1795989483.3074918,
-    "ast_hash": "14b2bec5aa8fe1026ce43d0d6309196c",
+    "mtime": 1796065956.9267993,
+    "ast_hash": "cd42331318d6adc4ed71c95a251a6139",
     "semantic_hash": ""
   },
   "ui/public/moderation/model/README.txt": {
@@ -260,8 +260,8 @@
     "semantic_hash": ""
   },
   "ui/src/messengerChat.ts": {
-    "mtime": 1795950200.2111945,
-    "ast_hash": "f39de2d2f112bd51037f727a260919f3",
+    "mtime": 1796065335.1987545,
+    "ast_hash": "5f983ab1df9dc6854cac030423d4788f",
     "semantic_hash": ""
   },
   "ui/src/messengerLogic.ts": {
@@ -420,8 +420,8 @@
     "semantic_hash": ""
   },
   "CONTEXT.md": {
-    "mtime": 1795989397.7606335,
-    "ast_hash": "ce9851bf2768dcd89df59ec216a94b1c",
+    "mtime": 1796065627.665626,
+    "ast_hash": "aea9eff3d1309cb5bbd22141a90f9356",
     "semantic_hash": ""
   },
   "ui/public/icon-192.png": {
@@ -450,8 +450,8 @@
     "semantic_hash": ""
   },
   "attester/src/main.js": {
-    "mtime": 1795597925.497115,
-    "ast_hash": "c80936fbf2c6deaf2c2c9e4fe920d7eb",
+    "mtime": 1796065334.5177536,
+    "ast_hash": "045934cd936b805f385e848813cbdf9c",
     "semantic_hash": ""
   },
   "attester/start.sh": {
@@ -935,13 +935,13 @@
     "semantic_hash": ""
   },
   "ui/src/notifTrust.ts": {
-    "mtime": 1793824517.8907795,
-    "ast_hash": "52ed1fb395f7a1eb3915f7c19d4b81df",
+    "mtime": 1796065750.2404618,
+    "ast_hash": "4adf114e5d94d1938512b089da8df9dd",
     "semantic_hash": ""
   },
   "ui/tests/notifTrust.test.ts": {
-    "mtime": 1793824517.9271445,
-    "ast_hash": "b0b62422bfd3294aa3771731fea08daf",
+    "mtime": 1796066103.4394393,
+    "ast_hash": "a3f81ccd36c4f0c39da35d0a5a47e045",
     "semantic_hash": ""
   },
   "ui/src/asocial.ts": {
@@ -1210,8 +1210,8 @@
     "semantic_hash": ""
   },
   "ISSUES.md": {
-    "mtime": 1795989396.3748734,
-    "ast_hash": "54884b3bff44df460fd8de4d94a98a0d",
+    "mtime": 1796065626.6697047,
+    "ast_hash": "c4a1ceb4589785f9add1b27903224876",
     "semantic_hash": ""
   },
   "tasks/001-laptop-responsive-profile-wall.md": {
@@ -1535,13 +1535,13 @@
     "semantic_hash": ""
   },
   "attester/src/roomCrypto.js": {
-    "mtime": 1795597917.0136292,
-    "ast_hash": "593ce07e88ecfa4bedfb0e56370cd08c",
+    "mtime": 1796065334.5435555,
+    "ast_hash": "980491f22e825a065e31f0ae80893533",
     "semantic_hash": ""
   },
   "attester/src/roomCrypto.test.js": {
-    "mtime": 1795212831.2226617,
-    "ast_hash": "990e50e3629a6ec65285446d123c08bf",
+    "mtime": 1796065334.700466,
+    "ast_hash": "312551a9a5034f1b0d9f9689b8696225",
     "semantic_hash": ""
   },
   "ui/tests/roomCryptoInterop.test.ts": {
@@ -2070,8 +2070,8 @@
     "semantic_hash": ""
   },
   "shared/roomFold.js": {
-    "mtime": 1795597804.251382,
-    "ast_hash": "20613d5d07d3619a26fe65e6d3325038",
+    "mtime": 1796065335.0186543,
+    "ast_hash": "8c88ae5af862a6e734d67c9b3ac06ca6",
     "semantic_hash": ""
   },
   "ui/src/feedStore.ts": {
@@ -2080,8 +2080,8 @@
     "semantic_hash": ""
   },
   "ui/src/privateRooms.ts": {
-    "mtime": 1795715140.170928,
-    "ast_hash": "f76f3300f6fab068a5792b7679cbc8e9",
+    "mtime": 1796065765.6013505,
+    "ast_hash": "ba2980e2601a24d3cf813b0d657d73f1",
     "semantic_hash": ""
   },
   "ui/tests/feedStore.test.ts": {
@@ -2090,8 +2090,8 @@
     "semantic_hash": ""
   },
   "ui/tests/privateRooms.test.ts": {
-    "mtime": 1795715140.285841,
-    "ast_hash": "2b7e7c5cca7549d589b145a0c3985673",
+    "mtime": 1796066104.2962356,
+    "ast_hash": "0804d824b067dcfcc30e648b1ff13942",
     "semantic_hash": ""
   },
   "ui/tests/sharedProtocol.test.ts": {
@@ -2315,8 +2315,103 @@
     "semantic_hash": ""
   },
   "tasks/025-nostr-nsec-isolated-import.md": {
-    "mtime": 1795989513.6829512,
-    "ast_hash": "8e87a8938f2cfab0fc9b33ef1acc3954",
+    "mtime": 1795989732.2287073,
+    "ast_hash": "332b3f6fb788b50558f21389adc51537",
+    "semantic_hash": ""
+  },
+  "attester/src/freenetLog.js": {
+    "mtime": 1796065334.4999964,
+    "ast_hash": "940e366c1029d859885804c10fe0c75b",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/package.json": {
+    "mtime": 1796065334.8256452,
+    "ast_hash": "e073c1c36bc6e038795e7601a6235682",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/config.js": {
+    "mtime": 1796065334.8363557,
+    "ast_hash": "303985b827c97055763c21fa0f19c89c",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/config.test.js": {
+    "mtime": 1796065334.8504853,
+    "ast_hash": "fc49b01a87bb51d2ae86fbb915641089",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/main.js": {
+    "mtime": 1796065334.8754184,
+    "ast_hash": "b9e11258f35394dd87db9f0f85f2ccc9",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/main.test.js": {
+    "mtime": 1796065334.8948584,
+    "ast_hash": "2946430b05d036b3d28710ac2302a6be",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/matrix.js": {
+    "mtime": 1796065334.9124815,
+    "ast_hash": "0fb74c217900a6c33f9f065b7bae0a4c",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/matrix.test.js": {
+    "mtime": 1796065334.9274385,
+    "ast_hash": "d97d8a4b734758cb57bb0aaece7263f9",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/relay.js": {
+    "mtime": 1796065334.946291,
+    "ast_hash": "be216629ca57dc1c4c5c88e24d32fffc",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/src/relay.test.js": {
+    "mtime": 1796065334.9670236,
+    "ast_hash": "57d580c7d266385a3424b1a8c4226ecc",
+    "semantic_hash": ""
+  },
+  "shared/bridge.d.ts": {
+    "mtime": 1796065334.9856522,
+    "ast_hash": "ac3a7817c57c54051f00f2431e21e5cf",
+    "semantic_hash": ""
+  },
+  "shared/bridge.js": {
+    "mtime": 1796065334.9979506,
+    "ast_hash": "483ce3afd1c566c7ad623cdcad9b62fc",
+    "semantic_hash": ""
+  },
+  "ui/src/bridge.ts": {
+    "mtime": 1796065335.1040754,
+    "ast_hash": "0023bff248f830ce806d50dd224087d8",
+    "semantic_hash": ""
+  },
+  "ui/tests/bridgeRelay.test.ts": {
+    "mtime": 1796065335.2822514,
+    "ast_hash": "1f7c5bce7af9b598a67ce26956cbc901",
+    "semantic_hash": ""
+  },
+  "ui/tests/roomBridge.test.ts": {
+    "mtime": 1796065335.2990098,
+    "ast_hash": "f511d190931fa5933e594ab25974149f",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/README.md": {
+    "mtime": 1796065334.803803,
+    "ast_hash": "d7a27fd99f7fb7a9ad61fbd44314df20",
+    "semantic_hash": ""
+  },
+  "bridge-matrix/docker-compose.yml": {
+    "mtime": 1796065334.8166752,
+    "ast_hash": "2d4d6fabd4e9eb3310ec7e3b12994b32",
+    "semantic_hash": ""
+  },
+  "tasks/026-matrix-bridge.md": {
+    "mtime": 1796065335.035375,
+    "ast_hash": "a69b551df5c5313eaf85c61ed9861efc",
+    "semantic_hash": ""
+  },
+  "tasks/027-fix-duplicate-room-activity-notifications.md": {
+    "mtime": 1796066117.93586,
+    "ast_hash": "db70dc26e8564780e5ffd39be0af71f0",
     "semantic_hash": ""
   }
 }

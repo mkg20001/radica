@@ -1,4 +1,4 @@
-// Script test of attester/start.sh: bash with stub `freenet`, `node`, `sleep` on PATH (TASK-027).
+// Script test of attester/start.sh: bash with stub `freenet`, `node`, `sleep` on PATH (TASK-028).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";

@@ -1,4 +1,4 @@
-# TASK-027: Run the Matrix bridge in the CapRover container (opt-in)
+# TASK-028: Run the Matrix bridge in the CapRover container (opt-in)
 
 ## Reality check (2026-11-30)
 - Confirmed: `attester/Dockerfile.caprover` copies `donate-app/src/{lib,config}.js`, `shared/`, `ui/src/wasm/{log,contract}.wasm`, `ui/src/legacy.ts`, `attester/` (+ `npm ci`), but no `bridge-matrix/`. `start.sh` runs `freenet` (exit-42 update loop) + `node src/main.js` (cwd `/app/attester`), then `wait -n; exit 1`.

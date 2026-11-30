@@ -34,7 +34,8 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-024` | Update In-App Guide (`#guide-modal`) & Clean Up Retired River UI/Launcher Leftovers | 🟢 DONE | Medium | [`tasks/024-update-guide-and-clean-river-leftovers.md`](tasks/024-update-guide-and-clean-river-leftovers.md) |
 | `TASK-025` | Nostr (`nsec1…`) Isolated Key Derivation for Local Identity Import | 🟢 DONE | Medium | [`tasks/025-nostr-nsec-isolated-import.md`](tasks/025-nostr-nsec-isolated-import.md) |
 | `TASK-026` | Radica ↔ Matrix bridge (self-hosted, per user) | 🟢 DONE | High | [`tasks/026-matrix-bridge.md`](tasks/026-matrix-bridge.md) |
-| `TASK-027` | Run the Matrix bridge in the CapRover container (opt-in) | 🟢 DONE | High | [`tasks/027-caprover-bridge-opt-in.md`](tasks/027-caprover-bridge-opt-in.md) |
+| `TASK-027` | Fix duplicate Activity notifications for Private Room & Channel messages | 🟢 DONE | High | [`tasks/027-fix-duplicate-room-activity-notifications.md`](tasks/027-fix-duplicate-room-activity-notifications.md) |
+| `TASK-028` | Run the Matrix bridge in the CapRover container (opt-in) | 🟢 DONE | High | [`tasks/028-caprover-bridge-opt-in.md`](tasks/028-caprover-bridge-opt-in.md) |
 
 ---
 

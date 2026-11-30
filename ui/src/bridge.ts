@@ -42,3 +42,11 @@ export function maskedRelay(
   if (!v) return null;
   return mask ? { name: mask(v.name), text: mask(v.text) } : { name: v.name, text: v.text };
 }
+
+/** Name shown for a bridge of the room (member list, its own announcement). */
+export const BRIDGE_NAME = "Matrix bridge";
+
+/** `BRIDGE_NAME` when `pk` is a bridge of the room (any case), else `fallback`. */
+export function bridgeDisplayName(room: Pick<PrivateRoom, "bridges"> | null | undefined, pk: string, fallback: string): string {
+  return isBridgeSender(room, pk) ? BRIDGE_NAME : fallback;
+}

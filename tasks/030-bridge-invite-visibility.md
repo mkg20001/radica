@@ -61,15 +61,16 @@ Moderation (3 layers): no new user-generated content (the group id is a system i
 `CONTEXT.md` terms (Bridge section): **Group ID** (`privroom_…`, shown in Info for creator/moderators, the left side of a `BRIDGE_ROOMS` pair); **Invite rescan** (bridge re-reads `inbox/<bridge key>` every 60 s and logs each new `room_invite` once; logging only, consent is still `room_bridge` + `BRIDGE_ROOMS`); invariant: bridge `RADICA_APP` must equal the path Radica is opened at, or both sides read different contracts.
 
 ## Tasks
-- [ ] [core] core-1 `bridge-matrix/src/config.js`: invalid `BRIDGE_ROOMS` pairs -> warnings (pair ignored, Group-ID hint), empty warning when no valid pair; other errors still throw.
-- [ ] [core] core-2 `bridge-matrix/src/matrix.js`: export pure `matrixHint(err, homeserver)` (404 / 401 hints, no token).
-- [ ] [core] core-3 `bridge-matrix/src/main.js`: key + app path printed in `main()` right after `loadKey`; `scanInvites` (startup summary, dedupe, 60 s rescan in `tick`, errors logged on change); scan before `whoami`; whoami error + `matrixHint`; own-account warning once. (after: core-2)
+- [x] [core] core-1 `bridge-matrix/src/config.js`: invalid `BRIDGE_ROOMS` pairs -> warnings (pair ignored, Group-ID hint), empty warning when no valid pair; other errors still throw.
+- [x] [core] core-2 `bridge-matrix/src/matrix.js`: export pure `matrixHint(err, homeserver)` (404 / 401 hints, no token).
+- [x] [core] core-3 `bridge-matrix/src/main.js`: key + app path printed in `main()` right after `loadKey`; `scanInvites` (startup summary, dedupe, 60 s rescan in `tick`, errors logged on change); scan before `whoami`; whoami error + `matrixHint`; own-account warning once. (after: core-2)
 - [ ] [ui] ui-1 `ui/src/messengerChat.ts`: Group ID row + Copy (`data-copy-room-id`, toast) in the Info drawer for creator/moderators of native groups.
-- [ ] [core] core-4 `ui/src/bridge.ts`: `BRIDGE_NAME` + pure `bridgeDisplayName(room, pk, fallback)` (req. 9).
+- [x] [core] core-4 `ui/src/bridge.ts`: `BRIDGE_NAME` + pure `bridgeDisplayName(room, pk, fallback)` (req. 9).
 - [ ] [ui] ui-4 `ui/src/messengerChat.ts`: member row name and non-relay bridge sender name via `bridgeDisplayName` (sub-line keeps the persona). (after: core-4, same file as ui-1: one agent)
 - [ ] [ui] ui-2 `ui/src/updates.ts` entry (2026-11-30) + `ui/index.html` `#guide-modal` Matrix bridge section: Group ID in Info, used in `BRIDGE_ROOMS`; bridge shown as "Matrix bridge". (after: ui-1, ui-4)
 - [ ] [ui] ui-3 `bridge-matrix/README.md`: setup steps use the Group ID from Info; invites rescanned every 60 s (no restart); bad `BRIDGE_ROOMS` pairs are skipped with a warning; dedicated bot account; homeserver = client API base URL (`/_matrix/client/versions`, `/.well-known/matrix/client`); `RADICA_APP` must match the app path printed at startup. Fix README line 69 ("a bad BRIDGE_ROOMS just repeats"). (after: core-3)
 - [ ] [test] test-1 `bridge-matrix/src/config.test.js`: update the "every problem" test (BRIDGE_ROOMS no longer throws), add warnings-and-start cases (`privroom_radica-bridge`, valid + invalid pair mix). (after: core-1)
+  > note (builder): `config.test.js` "errors list every problem" now fails only on `/BRIDGE_ROOMS/` (pass `BRIDGE_ROOMS: "bad"` moved to `warnings`, ending `, pair ignored`); the empty warning is now also added when every pair was invalid.
 - [ ] [test] test-2 `bridge-matrix/src/matrix.test.js`: `matrixHint` 404 / 401 / other, token never in output. (after: core-2)
 - [ ] [test] test-3 `bridge-matrix/src/main.test.js`: fake `getEntries` for `inbox/<me>`: `null` -> "not reachable" summary once; invite added later shows on the tick after 60 s (fake `now`), logged once across rescans; invites printed when `whoami` throws; own-account warning once; key line no longer in `startup`. (after: core-3)
 - [ ] [test] test-5 `ui/tests/bridgeRelay.test.ts` (extend): `bridgeDisplayName` returns `BRIDGE_NAME` for a bridge key (any case), the fallback otherwise and for a null room. (after: core-4)

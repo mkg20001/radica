@@ -1,4 +1,5 @@
-// Env -> bridge config (tasks/026-matrix-bridge.md). Pure: pass `process.env`, get a config or one Error listing every problem.
+// Env -> bridge config (tasks/026-matrix-bridge.md). Pure: pass `process.env`, get a config or one Error listing every problem
+// (bad BRIDGE_ROOMS pairs are warnings, see loadConfig).
 // The access token is a non-enumerable property, so console.log / JSON.stringify of the config never print it.
 import { join } from "node:path";
 
@@ -16,7 +17,7 @@ export function parseBridgeRooms(value = "") {
     const eq = pair.indexOf("=");
     const radica = eq < 0 ? pair : pair.slice(0, eq);
     const matrix = eq < 0 ? "" : pair.slice(eq + 1);
-    if (!RADICA_ROOM.test(radica)) errors.push(`BRIDGE_ROOMS: "${radica}" is not a Radica group id (privroom_…)`);
+    if (!RADICA_ROOM.test(radica)) errors.push(`BRIDGE_ROOMS: "${radica}" is not a Radica group id (privroom_…, copy the Group ID from the group's Info page)`);
     else if (!MATRIX_ROOM.test(matrix)) errors.push(`BRIDGE_ROOMS: "${matrix}" for ${radica} is not a Matrix room id (!id:server) or alias (#alias:server)`);
     else if (radica in rooms) errors.push(`BRIDGE_ROOMS: ${radica} is listed twice`);
     else if (taken.has(matrix)) errors.push(`BRIDGE_ROOMS: ${matrix} is mapped to two Radica groups`);
@@ -56,10 +57,11 @@ export function loadConfig(env = process.env) {
   if (!accessToken) errors.push("MATRIX_ACCESS_TOKEN is required (the bot account's access token)");
   else if (/\s/.test(accessToken)) errors.push("MATRIX_ACCESS_TOKEN contains whitespace");
 
+  // A bad pair is skipped, not fatal: the bridge must still start and print its key and invites, the data needed to fix it.
   const { rooms, errors: roomErrors } = parseBridgeRooms(env.BRIDGE_ROOMS);
-  errors.push(...roomErrors);
+  for (const e of roomErrors) warnings.push(`${e}, pair ignored`);
   // Empty is allowed: the bridge then only lists the groups that invited it, so the operator can fill BRIDGE_ROOMS.
-  if (!roomErrors.length && !Object.keys(rooms).length) warnings.push("BRIDGE_ROOMS is empty: nothing is bridged");
+  if (!Object.keys(rooms).length) warnings.push("BRIDGE_ROOMS is empty: nothing is bridged");
 
   const freenetWs = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";
   if (!/^wss?:\/\//.test(freenetWs)) errors.push("FREENET_WS must be a ws:// or wss:// URL");

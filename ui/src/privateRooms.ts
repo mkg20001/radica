@@ -153,6 +153,7 @@ export class PrivateRoomManager {
       avatar_url: room.avatar_url !== undefined ? room.avatar_url || undefined : existing?.avatar_url,
       pinned_message_id: room.pinned_message_id !== undefined ? room.pinned_message_id || undefined : existing?.pinned_message_id,
       gardener_enc_pub: room.gardener_enc_pub,
+      bridges: room.bridges, // foldRoom is authoritative: a bridge it dropped must not survive from `existing`
       members: mergedMembers,
       encrypted_keys: mergedKeys,
       is_channel: existing?.is_channel ?? room.is_channel,
@@ -180,10 +181,12 @@ export class PrivateRoomManager {
           pinned_message_id: room.pinned_message_id !== undefined ? room.pinned_message_id || undefined : existing.pinned_message_id,
           members: mergedMembers,
           encrypted_keys: mergedKeys,
+          bridges: existing.bridges, // only foldRoom (mergeFoldedRoom) or our own add/kick set bridges
         };
         changed = true;
       } else {
-        list.push(room);
+        const { bridges: _untrusted, ...rest } = room;
+        list.push(rest);
         changed = true;
       }
     }
@@ -532,6 +535,44 @@ export class PrivateRoomManager {
     return room;
   }
 
+  /** Adds a Matrix bridge (a relay member, not a moderator) to a native group: seals the room key for it and appends `room_bridge`. */
+  public async addBridgeToPrivateRoom(identity: UserIdentity, roomId: string, bridgePk: string): Promise<PrivateRoom> {
+    const bridge = bridgePk.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(bridge)) throw new Error("Invalid bridge key (expected 64 hex characters)");
+    if (AI_REPORTERS.some((g) => g.toLowerCase() === bridge)) throw new Error("The Gardener cannot be added as a bridge");
+    await this.deps.refreshLog(`room/${roomId}`, true);
+    const rooms = await this.getPrivateRooms(identity);
+    const room = rooms.find((r) => r.id === roomId);
+    if (!room) throw new Error("Private room not found or unauthorized");
+    if (room.river || room.is_channel) throw new Error("Bridges only support native groups");
+    if (room.creator.toLowerCase() === bridge) throw new Error("The room creator cannot be a bridge");
+
+    const meLow = identity.pubkey.toLowerCase();
+    const byCreator = room.creator.toLowerCase() === meLow;
+    const isMod = (room.moderators ?? []).some((m) => m.toLowerCase() === meLow);
+    if (!byCreator && !isMod) throw new Error("Only the room creator or a room moderator can add a bridge");
+
+    const roomKey = await this.getPrivateRoomKey(identity, room);
+    if (!roomKey) throw new Error("Cannot decrypt room key to add the bridge");
+
+    const encKey = await encryptRoomKeyForPeer(identity.secretKey, await this.deps.encPubOf(bridge), roomKey);
+    room.encrypted_keys = { ...(room.encrypted_keys ?? {}), [bridge]: encKey };
+    if (!room.members.some((m) => m.toLowerCase() === bridge)) room.members = [...room.members, bridge];
+    room.bridges = { ...(room.bridges ?? {}), [bridge]: identity.encPub };
+
+    this.replacePrivateRoom(room);
+    this.deps.broadcast({ type: "private_room", room });
+    if (byCreator) await this.deps.logAppend(`room/${room.id}`, { type: "private_room", room }, { flush: true });
+    await this.deps.logAppend(
+      `room/${room.id}`,
+      { type: "room_bridge", roomId: room.id, on: true, target: bridge, encrypted_key: encKey, inviter_enc_pub: identity.encPub, net: "matrix" },
+      { flush: true },
+    );
+    await this.deps.logAppend(`inbox/${bridge}`, { type: "room_invite", room }, { flush: true });
+    this.deps.notifyListeners();
+    return room;
+  }
+
   public async kickMemberFromPrivateRoom(
     identity: UserIdentity,
     roomId: string,
@@ -599,6 +640,12 @@ export class PrivateRoomManager {
     room.encrypted_keys = updatedKeys;
     room.keys_enc_pub = byCreator ? undefined : identity.encPub;
     room.gardener_enc_pub = undefined;
+    // Same as foldRoom's room_kick: the kicked bridge goes, the others' copies are now sealed by the rotating key.
+    if (room.bridges) {
+      const sealer = room.keys_enc_pub ?? room.creator_enc_pub ?? room.creator;
+      const kept = Object.keys(room.bridges).filter((k) => k !== targetLower && room.members.includes(k));
+      room.bridges = kept.length ? Object.fromEntries(kept.map((k) => [k, sealer])) : undefined;
+    }
     const newSelfEnc = updatedKeys[identity.pubkey];
     if (newSelfEnc) this.privateRoomKeyCache.set(`${room.id}:${newSelfEnc}:${room.keys_enc_pub ?? ""}`, newRoomKey);
 

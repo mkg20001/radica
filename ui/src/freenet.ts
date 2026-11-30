@@ -3499,6 +3499,10 @@ export class FreenetClient {
     return this.privateRooms.addGardenerToPrivateRoom(identity, roomId);
   }
 
+  public addBridgeToPrivateRoom(identity: UserIdentity, roomId: string, bridgePk: string): Promise<PrivateRoom> {
+    return this.privateRooms.addBridgeToPrivateRoom(identity, roomId, bridgePk);
+  }
+
   public kickMemberFromPrivateRoom(identity: UserIdentity, roomId: string, targetPubkey: string): Promise<PrivateRoom> {
     return this.privateRooms.kickMemberFromPrivateRoom(identity, roomId, targetPubkey);
   }

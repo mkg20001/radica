@@ -3542,6 +3542,14 @@ export class FreenetClient {
     return this.privateRooms.setRoomAvatar(identity, roomId, avatarUrl);
   }
 
+  public setRoomDescription(identity: UserIdentity, roomId: string, text: string): Promise<PrivateRoom | null> {
+    return this.privateRooms.setRoomDescription(identity, roomId, text);
+  }
+
+  public getRoomDescription(identity: UserIdentity, room: PrivateRoom): Promise<{ text: string; by: string; id: string } | null> {
+    return this.privateRooms.getRoomDescription(identity, room);
+  }
+
   public setRoomPinnedMessage(identity: UserIdentity, roomId: string, messageId?: string | null): Promise<void> {
     return this.privateRooms.setRoomPinnedMessage(identity, roomId, messageId);
   }

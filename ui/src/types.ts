@@ -162,6 +162,7 @@ export interface PrivateRoom {
   keys_enc_pub?: string; // the key those were encrypted with, when a moderator rotated them (else creator_enc_pub)
   gardener_enc_pub?: string; // the key used to encrypt The Gardener's room key copy when added via room_gardener
   bridges?: Record<string, string>; // room_bridge members (Matrix bridge key -> key that sealed its room key copy); members, not moderators
+  description?: { enc: string; by: string; id: string }; // room_info: group description sealed with the room key (sym:...), set by foldRoom only
   created_at: number;
   sig: string;
   river?: { owner: string }; // a retired River room (its River owner key): a read-only local archive, see privateRooms.ts

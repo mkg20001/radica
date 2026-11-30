@@ -59,8 +59,8 @@ room_kick gains: description_encrypted?: "sym:..." (re-sealed with the new key, 
 - **Group description** (`room_info`): sealed with the room key, creator/moderators only, last valid wins, `""` clears, 500 chars; re-sealed in `room_kick`; a descriptor never carries it.
 
 ## Tasks
-- [ ] [core] core-1 `shared/roomFold.js` + `shared/roomFold.d.ts`: `room_info` branch and `room_kick.description_encrypted` re-seal in `foldRoom` as in Plan (separate `info` state, descriptor never sets it, 4096 cap, `""` clears).
-- [ ] [core] core-2 `ui/src/types.ts` (`PrivateRoom.description`), `ui/src/privateRooms.ts` (`setRoomDescription`, `getRoomDescription`, kick re-seal, `mergeFoldedRoom` / `mergeRemotePrivateRooms` handling), `ui/src/freenet.ts` facades. (after: core-1)
+- [x] [core] core-1 `shared/roomFold.js` + `shared/roomFold.d.ts`: `room_info` branch and `room_kick.description_encrypted` re-seal in `foldRoom` as in Plan (separate `info` state, descriptor never sets it, 4096 cap, `""` clears).
+- [x] [core] core-2 `ui/src/types.ts` (`PrivateRoom.description`), `ui/src/privateRooms.ts` (`setRoomDescription`, `getRoomDescription`, kick re-seal, `mergeFoldedRoom` / `mergeRemotePrivateRooms` handling), `ui/src/freenet.ts` facades. (after: core-1)
 - [ ] [ui] ui-1 `ui/src/messengerChat.ts` + `ui/src/messengerChat.css`: description block in the Info drawer, inline editor (owner/mod), Report / Hide author (non-author), `maskProfanity`, `analyzeTextContent` warning, new dep `isRoomContentHidden`. (after: core-2, uses its facades only)
 - [ ] [ui] ui-2 `ui/src/main.ts`: wire `isRoomContentHidden` with `isRoomMessageHidden`. (same agent as ui-1)
 - [ ] [ui] ui-3 `ui/src/updates.ts` entry (2026-11-30) + `ui/index.html` `#guide-modal`: group description in Info, members-only, creator/moderators edit. (after: ui-1)

@@ -123,6 +123,9 @@ Terms the code and its reviews use. Keep them exact.
 - **Two-party consent** — a room is bridged only when the room owner added the bridge key (`room_bridge`) **and** the bridge operator listed the room in `BRIDGE_ROOMS`.
 - **Relay line** — the plaintext of a message the bridge posts for a Matrix user: `[Matrix] <name>: <text>` (`shared/bridge.js`). The UI shows it as "<name> · via Matrix" only when the sender is in `room.bridges`, so a member cannot pose as a Matrix user. Report and Hide on a relay line act on the bridge key.
 - **Loop guard** — a bridge never relays a Radica message sent by any bridge key, nor a Matrix event from its own account, carrying `org.radica.bridge`, or of type `m.notice`. Radica -> Matrix sends use the Radica message id as Matrix `txnId`, so a retry cannot double-post.
+- **Group ID** — a native group's id (`privroom_<ts>_<hex>`), shown with Copy in the group's Info for its creator/moderators (TASK-030); the left side of a `BRIDGE_ROOMS` pair. Not the group's name.
+- **Invite rescan** — the bridge re-reads `inbox/<bridge key>` every 60 s and logs each new `room_invite` once (TASK-030). Logging only: bridging still needs two-party consent. Invariant: the bridge's `RADICA_APP` (printed at startup) must equal the path the owner opens Radica at, or both sides read different contracts.
+- **Bridge display name** — the UI names every bridge key "Matrix bridge" (`BRIDGE_NAME`, `ui/src/bridge.ts`), never a profile the bridge could choose itself; its persona stays in the sub-line. Relay lines keep the Matrix sender's name.
 
 ## Decisions
 

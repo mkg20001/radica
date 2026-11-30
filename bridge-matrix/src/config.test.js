@@ -48,7 +48,8 @@ describe("loadConfig", () => {
       loadConfig({ MATRIX_HOMESERVER: "ftp://x", MATRIX_ACCESS_TOKEN: "a b" + TOKEN, BRIDGE_ROOMS: "bad", POLL_MS: "0", FREENET_WS: "http://x" });
     } catch (e) { err = e; }
     assert.ok(err);
-    for (const k of ["MATRIX_HOMESERVER", "whitespace", "BRIDGE_ROOMS", "POLL_MS", "FREENET_WS"]) assert.match(err.message, new RegExp(k));
+    for (const k of ["MATRIX_HOMESERVER", "whitespace", "POLL_MS", "FREENET_WS"]) assert.match(err.message, new RegExp(k));
+    assert.doesNotMatch(err.message, /BRIDGE_ROOMS/, "a bad pair is a warning, never fatal");
     assert.ok(!err.message.includes(TOKEN));
     assert.throws(() => loadConfig({}), /MATRIX_HOMESERVER is required[\s\S]*MATRIX_ACCESS_TOKEN is required/);
     assert.throws(() => loadConfig({ ...base, MATRIX_HOMESERVER: "not a url" }), /not a valid URL/);
@@ -58,6 +59,18 @@ describe("loadConfig", () => {
     assert.match(loadConfig({ ...base, MATRIX_HOMESERVER: "http://hs.example.org" }).warnings[0], /plain http/);
     assert.deepEqual(loadConfig({ ...base, MATRIX_HOMESERVER: "http://localhost:8008" }).warnings, []);
     assert.match(loadConfig({ ...base, BRIDGE_ROOMS: "" }).warnings[0], /empty/);
+  });
+  it("bad BRIDGE_ROOMS pairs are warnings: the bridge still starts with the valid ones", () => {
+    const name = loadConfig({ ...base, BRIDGE_ROOMS: "privroom_radica-bridge" });
+    assert.deepEqual(name.rooms, {});
+    assert.match(name.warnings[0], /"privroom_radica-bridge" is not a Radica group id .*Group ID from the group's Info page.*, pair ignored$/);
+    assert.match(name.warnings.at(-1), /BRIDGE_ROOMS is empty/);
+    const mix = loadConfig({ ...base, BRIDGE_ROOMS: "privroom_a=!x:hs.org, privroom_b=gitter, privroom_a=!y:hs.org, privroom_c=!x:hs.org" });
+    assert.deepEqual(mix.rooms, { privroom_a: "!x:hs.org" });
+    assert.equal(mix.warnings.length, 3);
+    assert.ok(mix.warnings.every((w) => w.startsWith("BRIDGE_ROOMS: ") && w.endsWith(", pair ignored")));
+    assert.ok(!mix.warnings.some((w) => /empty/.test(w)), "no empty warning while a valid pair is left");
+    assert.throws(() => loadConfig({ ...base, BRIDGE_ROOMS: "bad", POLL_MS: "x" }), (e) => /POLL_MS/.test(e.message) && !/BRIDGE_ROOMS/.test(e.message));
   });
   it("custom values", () => {
     const c = loadConfig({ ...base, DATA_DIR: "/tmp/d", POLL_MS: "100", FREENET_WS: "wss://n/x" });

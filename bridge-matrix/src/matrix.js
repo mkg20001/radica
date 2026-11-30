@@ -16,6 +16,13 @@ export class MatrixError extends Error {
   }
 }
 
+/** Setup hint for a Matrix error, or "". Pure; never includes the access token. */
+export function matrixHint(err, homeserver) {
+  if (err?.status === 404) return `is MATRIX_HOMESERVER the client API base URL? check ${homeserver}/_matrix/client/versions or /.well-known/matrix/client`;
+  if (err?.status === 401) return "MATRIX_ACCESS_TOKEN invalid or logged out";
+  return "";
+}
+
 /** Delay before retry `attempt` (0-based): 1 s, 2 s, 4 s … capped at 5 min. */
 export const backoffMs = (attempt) => Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** attempt);
 

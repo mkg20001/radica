@@ -7,7 +7,7 @@ import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.js";
-import { createMatrixClient, syncFilter, roomEvents } from "./matrix.js";
+import { createMatrixClient, syncFilter, roomEvents, matrixHint } from "./matrix.js";
 import * as R from "./relay.js";
 import { radicaToMatrix, BRIDGE_CONTENT_KEY } from "../../shared/bridge.js";
 import { foldRoom } from "../../shared/roomFold.js";
@@ -19,6 +19,7 @@ import { decryptRoomKey, decryptWithSymmetricKey, computeRoomJoinProof, verifyPr
 const JOIN_RETRY_MS = 5 * 60_000;
 const NAME_TTL_MS = 60 * 60_000;
 const ERROR_WAIT_MS = 30_000;
+export const INVITE_SCAN_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Ed25519 public key (hex) of a 32-byte seed, with node:crypto (the bridge has no dependencies of its own). */
@@ -68,6 +69,11 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
   const buckets = new Map();
   const names = new Map();
   let botMxid = "";
+  const seenInvites = new Set();
+  let lastScan = -Infinity;
+  let lastScanErr = "";
+  let scanned = false; // startup summary printed
+  let warnedOwn = false;
 
   const stop = (roomId, why) => {
     if (stopped.has(roomId)) return;
@@ -95,13 +101,42 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
     return name;
   }
 
-  async function startup(api) {
-    botMxid = (await matrix.whoami()).user_id;
-    log("[bridge] Radica bridge key (the group owner pastes it in Radica: group -> Add Matrix bridge):", me);
-    log("[bridge] Matrix bot account:", botMxid);
-    const invites = R.invitedRooms((await logs.getEntries(api, `inbox/${me}`)) ?? {});
+  /** Read inbox/<me>, log each new invite once; the first call also logs a summary. Never throws. */
+  async function scanInvites(api) {
+    lastScan = now();
+    let entries;
+    try {
+      entries = await logs.getEntries(api, `inbox/${me}`);
+      lastScanErr = "";
+    } catch (e) {
+      const msg = e?.message || String(e);
+      if (msg !== lastScanErr) { lastScanErr = msg; log(`[bridge] cannot read the bridge inbox (${msg}), rescanning every 60 s`); }
+      return;
+    }
+    const invites = R.invitedRooms(entries ?? {});
     for (const { roomId, inviter } of invites) {
+      if (seenInvites.has(roomId)) continue;
+      seenInvites.add(roomId);
       log(`[bridge] invited to ${roomId} by ${inviter.slice(0, 8)}…${config.rooms[roomId] ? ` -> ${config.rooms[roomId]}` : " (not in BRIDGE_ROOMS)"}`);
+    }
+    if (scanned) return;
+    scanned = true;
+    log(entries == null ? "[bridge] bridge inbox not reachable yet, rescanning every 60 s" : `[bridge] bridge inbox: ${invites.length} invite(s), rescanning every 60 s`);
+  }
+
+  async function startup(api) {
+    if (!scanned) await scanInvites(api); // before Matrix: invites are printed even when Matrix setup is wrong
+    try {
+      botMxid = (await matrix.whoami()).user_id;
+    } catch (e) {
+      const hint = matrixHint(e, config.homeserver);
+      if (hint) e.message += ` (${hint})`;
+      throw e;
+    }
+    log("[bridge] Matrix bot account:", botMxid);
+    if (!warnedOwn) {
+      warnedOwn = true;
+      log(`[bridge] warning: messages sent from ${botMxid} itself are never relayed (loop guard): use a dedicated Matrix account for the bot`);
     }
     if (!state.since) {
       // First start: take the current sync position and relay nothing from before it.
@@ -232,6 +267,7 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
   }
 
   async function tick(api) {
+    if (now() - lastScan >= INVITE_SCAN_MS) await scanInvites(api);
     await joinRooms();
     await pullMatrix();
     await refreshRooms(api); // after the long-poll, so the key used below is the newest
@@ -247,6 +283,9 @@ async function main() {
   const config = loadConfig(process.env);
   for (const w of config.warnings) log("[config] warning:", w);
   const sk = await loadKey(config.keyFile, log);
+  // Printed before any Matrix or Freenet call, so the owner can add the bridge even while those are misconfigured.
+  log("[bridge] Radica bridge key (the group owner pastes it in Radica: group -> Add Matrix bridge):", publicKeyOf(sk));
+  log(`[bridge] Radica app path: ${config.app} (must match the path you open Radica at)`);
   const stateFile = join(config.dataDir, "bridge.json");
   let raw = null;
   try { raw = JSON.parse(await readFile(stateFile, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }

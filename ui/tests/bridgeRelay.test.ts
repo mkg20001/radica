@@ -13,7 +13,7 @@ import {
   MAX_NAME,
   MAX_TEXT,
 } from "../../shared/bridge.js";
-import { roomBridges, isBridgeSender, bridgedView, isRoomMessageHidden, maskedRelay } from "../src/bridge.ts";
+import { roomBridges, isBridgeSender, bridgedView, isRoomMessageHidden, maskedRelay, bridgeDisplayName, BRIDGE_NAME } from "../src/bridge.ts";
 
 const B = "b".repeat(64); // bridge key
 const U = "e".repeat(64); // plain member
@@ -164,6 +164,16 @@ describe("ui/src/bridge.ts", () => {
     assert.equal(isBridgeSender(room, B), true);
     assert.equal(isBridgeSender(room, U), false);
     assert.equal(isBridgeSender(undefined, B), false);
+  });
+  it("bridgeDisplayName: BRIDGE_NAME for a bridge key (any case), fallback otherwise", () => {
+    assert.equal(BRIDGE_NAME, "Matrix bridge");
+    assert.equal(bridgeDisplayName(room, B, "@persona"), BRIDGE_NAME);
+    assert.equal(bridgeDisplayName(room, B.toUpperCase(), "@persona"), BRIDGE_NAME);
+    assert.equal(bridgeDisplayName({ bridges: { [B.toUpperCase()]: "k" } }, B, "@persona"), BRIDGE_NAME);
+    assert.equal(bridgeDisplayName(room, U, "Eve"), "Eve");
+    assert.equal(bridgeDisplayName(null, B, "@persona"), "@persona");
+    assert.equal(bridgeDisplayName(undefined, B, "@persona"), "@persona");
+    assert.equal(bridgeDisplayName({}, B, "@persona"), "@persona");
   });
   it("bridgedView only for bridge senders", () => {
     assert.deepEqual(bridgedView({ sender: B, text: line }, room), { net: "matrix", name: "Alice", text: "hi" });

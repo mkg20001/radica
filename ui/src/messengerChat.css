@@ -2000,6 +2000,53 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   overflow-wrap: anywhere;
 }
 
+#chat-modal .rm-drawer-desc {
+  width: 100%;
+  margin-top: 10px;
+}
+
+#chat-modal .rm-desc-text {
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--rm-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#chat-modal .rm-desc-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 0.84rem;
+  padding: 8px;
+  border: 1px solid var(--rm-border);
+  border-radius: 8px;
+  background: var(--rm-bg-elevated);
+  color: var(--rm-text-main);
+}
+
+#chat-modal .rm-desc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+#chat-modal .rm-desc-count {
+  margin-right: auto;
+  font-size: 0.68rem;
+  color: var(--rm-text-muted);
+}
+
+#chat-modal .rm-mini-act.primary {
+  background: var(--rm-accent);
+  border-color: var(--rm-accent);
+  color: #fff;
+}
+
 #chat-modal .rm-quick-tiles {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

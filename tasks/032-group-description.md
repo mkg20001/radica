@@ -61,9 +61,9 @@ room_kick gains: description_encrypted?: "sym:..." (re-sealed with the new key, 
 ## Tasks
 - [x] [core] core-1 `shared/roomFold.js` + `shared/roomFold.d.ts`: `room_info` branch and `room_kick.description_encrypted` re-seal in `foldRoom` as in Plan (separate `info` state, descriptor never sets it, 4096 cap, `""` clears).
 - [x] [core] core-2 `ui/src/types.ts` (`PrivateRoom.description`), `ui/src/privateRooms.ts` (`setRoomDescription`, `getRoomDescription`, kick re-seal, `mergeFoldedRoom` / `mergeRemotePrivateRooms` handling), `ui/src/freenet.ts` facades. (after: core-1)
-- [ ] [ui] ui-1 `ui/src/messengerChat.ts` + `ui/src/messengerChat.css`: description block in the Info drawer, inline editor (owner/mod), Report / Hide author (non-author), `maskProfanity`, `analyzeTextContent` warning, new dep `isRoomContentHidden`. (after: core-2, uses its facades only)
-- [ ] [ui] ui-2 `ui/src/main.ts`: wire `isRoomContentHidden` with `isRoomMessageHidden`. (same agent as ui-1)
-- [ ] [ui] ui-3 `ui/src/updates.ts` entry (2026-11-30) + `ui/index.html` `#guide-modal`: group description in Info, members-only, creator/moderators edit. (after: ui-1)
+- [x] [ui] ui-1 `ui/src/messengerChat.ts` + `ui/src/messengerChat.css`: description block in the Info drawer, inline editor (owner/mod), Report / Hide author (non-author), `maskProfanity`, `analyzeTextContent` warning, new dep `isRoomContentHidden`. (after: core-2, uses its facades only)
+- [x] [ui] ui-2 `ui/src/main.ts`: wire `isRoomContentHidden` with `isRoomMessageHidden`. (same agent as ui-1)
+- [x] [ui] ui-3 `ui/src/updates.ts` entry (2026-11-30) + `ui/index.html` `#guide-modal`: group description in Info, members-only, creator/moderators edit. (after: ui-1)
 - [ ] [test] test-1 `ui/tests/roomInfo.test.ts`: `foldRoom` with `room_info` - creator and moderator set, plain member / non-member ignored, last wins, `""` clears, >4096 / non-`sym:` ignored, republished descriptor does not set or clear it, valid kick with `description_encrypted` replaces `enc` keeps `id`, kick without it drops it. (after: core-1)
 - [ ] [test] test-2 extend `ui/tests/privateRooms.test.ts`: `setRoomDescription` -> `getRoomDescription` round trip (sealed: log body holds no plaintext), >500 throws, non-mod throws, description still readable after a kick (re-seal). (after: core-2)
 - [ ] [test] test-3 `npm test`, `npm run build`, `graphify update .`; check the 3 moderation layers in the UI, `CONTEXT.md` term, `CHANGELOG.md` entry, `README.md` (no change expected), close the spec and its `ISSUES.md` row. (after: all)

@@ -8825,6 +8825,8 @@ const messengerChat = createMessengerChat({
   maskBadWords: () => safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0",
   onHideAuthor: hideChatAuthor,
   onReportMessage: reportChatMessage,
+  isRoomContentHidden: (room, author, id) =>
+    isRoomMessageHidden({ id, sender: author }, room, { policy: getModerationPolicy([]), held: freenet.aiHeldTargets(), me: currentIdentity?.pubkey }),
 });
 
 function hideChatAuthor(pk: string): void {

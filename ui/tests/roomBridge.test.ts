@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { foldRoom, roomJoinProofs } from "../../shared/roomFold.js";
+import { bridgedView } from "../src/bridge.ts";
 
 const C = "c".repeat(64); // creator
 const M = "d".repeat(64); // moderator
@@ -146,5 +147,27 @@ describe("room_bridge join proofs", () => {
     assert.ok(roomJoinProofs([desc(), br(C)], R).creatorListed.has(B));
     assert.ok(!roomJoinProofs([desc(), br(U)], R).creatorListed.has(B));
     assert.ok(!roomJoinProofs([desc(), br(C, { on: false })], R).creatorListed.has(B));
+  });
+});
+
+describe("bridge log sequence (TASK-033)", () => {
+  it("descriptor, room_bridge, bridge join, announcement, republish without bridges, kick: bridge kept, relay parsed", () => {
+    const chat = (a: string, id: string) =>
+      E(a, { type: "chat", message: { id, room_id: R, sender: a, text: "sym:x", timestamp: ts } });
+    const log = [
+      desc({ bridges: { [B]: K } }, [C, M, U, B]),
+      br(C),
+      E(B, { type: "room_join", roomId: R, encrypted_key: "e2e:b", key_proof: "f".repeat(64) }),
+      chat(B, "announce"),
+      chat(B, "relay1"),
+      desc({}, [C, M, U]),
+      kick(U),
+    ];
+    const r = foldRoom(log, R)!;
+    assert.deepEqual(Object.keys(r.bridges ?? {}), [B]);
+    assert.ok(r.members.includes(B));
+    assert.ok(!r.members.includes(U));
+    assert.deepEqual(bridgedView({ sender: B, text: "[Matrix] scobru: Hello" }, r), { net: "matrix", name: "scobru", text: "Hello" });
+    assert.equal(bridgedView({ sender: M, text: "[Matrix] scobru: Hello" }, r), null);
   });
 });

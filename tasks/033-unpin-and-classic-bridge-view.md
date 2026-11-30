@@ -55,7 +55,7 @@ Legacy: `room_pin` and `pinned_message_id` shipped in the same commit (392978f),
 4. Tests: fold or helper tests for the unpin fix in `ui/tests/`; `npm test`, `npm run build`; CHANGELOG fix entry.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-11-30)
 
 ## Plan
 
@@ -91,7 +91,7 @@ No new user content. The relay name in the pinned bar is already masked (`relayO
 - [x] [core] core-2 `ui/src/privateRooms.ts`: `mergeFoldedRoom` takes the pin from the fold; `mergeRemotePrivateRooms` keeps the existing pin and drops the incoming one (a new room too); `setRoomPinnedMessage` writes the pin directly, without the `private_room` broadcast; `getRoomPinnedMessageId` has no `freenet_pin_` fallback for `privroom_`. (after: core-1, TASK-032 merged)
 - [x] [ui] ui-1 `ui/src/messengerChat.ts`: `bridgeDisplayName` for the join row names and the pinned-bar author; show the pinned-bar X only when `canPin`. (after: TASK-032 ui-1 merged; does not depend on core)
 - [x] [ui] ui-2 `ui/src/updates.ts`: 2026-11-30 fix entry (unpin sticks for everyone; the bridge shows as "Matrix bridge" in join lines and the pinned bar). (after: ui-1)
-- [ ] [test] test-1 `ui/tests/roomPin.test.ts`:
+- [x] [test] test-1 `ui/tests/roomPin.test.ts`:
   - fold: `room_pin ""` after a pin clears it;
   - a later creator descriptor carrying the old `pinned_message_id` does not re-pin;
   - a descriptor alone never pins;
@@ -101,5 +101,6 @@ No new user content. The relay name in the pinned bar is already masked (`relayO
   - `mergeRemotePrivateRooms` with a stale pin does not restore it;
   - a `freenet_pin_<privroom>` key is ignored.
   (after: core-2)
-- [ ] [test] test-2 `ui/tests/roomBridge.test.ts`: fold the exact sequence the bridge produces. Creator descriptor with the bridge, then `room_bridge`, then the bridge's own `room_join` (key_proof), then the announcement, then a later creator republish without `bridges`, then a kick of another member. `room.bridges` must still hold the bridge key, and `bridgedView` must parse `[Matrix] scobru: Hello` from it. (after: TASK-032 merged)
-- [ ] [test] test-3 `npm test`, `npm run build`, `graphify update .`. Check the 3 moderation layers are unchanged, the `CONTEXT.md` term, the `CHANGELOG.md` fix entry and the `updates.ts` entry. Then close the spec and its `ISSUES.md` row. (after: all)
+- [x] [test] test-2 `ui/tests/roomBridge.test.ts`: fold the exact sequence the bridge produces. Creator descriptor with the bridge, then `room_bridge`, then the bridge's own `room_join` (key_proof), then the announcement, then a later creator republish without `bridges`, then a kick of another member. `room.bridges` must still hold the bridge key, and `bridgedView` must parse `[Matrix] scobru: Hello` from it. (after: TASK-032 merged)
+- [x] [test] test-3 `npm test`, `npm run build`, `graphify update .`. Check the 3 moderation layers are unchanged, the `CONTEXT.md` term, the `CHANGELOG.md` fix entry and the `updates.ts` entry. Then close the spec and its `ISSUES.md` row. (after: all)
+  > tester 2026-11-30: ui `npm test` 752/752, `npm run build` ok, attester `start.test` 9/9, bridge-matrix 50/50. `graphify` is not installed here, so it was not run. The 3 moderation layers are unchanged: no new content, only labels.

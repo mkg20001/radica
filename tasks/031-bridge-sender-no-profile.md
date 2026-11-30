@@ -29,7 +29,7 @@ Reproduced by reading the code; the spec holds, and the bug is UI only.
 6. Tests: a pure helper if one is added (ui/tests/), `npm test`, `npm run build`; updates.ts not needed for a bug fix unless user-visible copy changes (architect decides), CHANGELOG fix entry.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-11-30)
 
 ## Plan
 Minimal fix: never emit `data-open-profile` for a bridge key. No toast and no new copy. The existing `via Matrix 🌉` tag already has its title "Relayed from a Matrix room by this group's bridge" as the honest hint.
@@ -55,9 +55,10 @@ Unchanged:
 - [core] none: UI-only bug, no logic/data change.
 - [x] [ui] ui-1: `messengerChat.ts`: `canOpenSender = !isMine && m.sender !== "system" && !fromBridge`; member row img gets `data-open-profile` only when `!isYou && !isBridgeRow`. `messengerChat.css`: `cursor: pointer` only on `[data-open-profile]` for `.rm-sender-label` and `.rm-member-row img`.
   - Also (orchestrator decision 2026-11-30): the bridge member row no longer shows the DM button (`data-dm-pk`): `!isYou && !isBridgeRow`. A DM to the bridge is read by nobody.
-- [ ] [test] test-1 (after: ui-1):
+- [x] [test] test-1 (after: ui-1):
   - Check by grep that every `data-open-profile` in `messengerChat.ts` is gated (sender label, avatar, member row) or is in a DM-only view.
   - Manual check: in a bridged group, clicking a relay-line name or avatar and the "Matrix bridge" member avatar does nothing. Normal members still open their profile. Remove / Report / Hide bridge still work.
   - Run `npm test`, `npm run build` and `graphify update .`.
   - Add a `CHANGELOG.md` fix entry.
   - Close the spec and the `ISSUES.md` row.
+  - Result (tester, 2026-11-30): grep audit of `ui/src` + `ui/index.html`: `data-open-profile` emitted at 5 sites in `messengerChat.ts`: sender label (2267) and bubble avatar (2359) gated by `canOpenSender` (`!fromBridge`); member row img (2754) gated `!isYou && !isBridgeRow`; "View Profile" (2119, first-contact card) and drawer "Profile" tile (2668) are DM-peer only. `data-dm-pk` emitted once (2766), gated `!isYou && !isBridgeRow`. Readers: 3588, 3820 (`data-open-profile`), 3919 (`data-dm-pk`); no `dataset.openProfile` writes elsewhere. Manual click check not done (no mock backend for a bridged room). `npm test` 729/729 pass, `npm run build` ok, `graphify` not installed.

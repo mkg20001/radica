@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createMatrixClient, MatrixError, backoffMs, retryAfterMs, roomEvents, syncFilter, redactedId } from "./matrix.js";
+import { createMatrixClient, MatrixError, matrixHint, backoffMs, retryAfterMs, roomEvents, syncFilter, redactedId } from "./matrix.js";
 
 const TOKEN = "syt_secret";
 /** Stub fetch answering from a list of [status, body] (last one repeats), recording calls. */
@@ -111,5 +111,21 @@ describe("sync parsing", () => {
     assert.equal(redactedId({ redacts: "$a" }), "$a");
     assert.equal(redactedId({ content: { redacts: "$b" }, redacts: "$a" }), "$b");
     assert.equal(redactedId({}), null);
+  });
+});
+
+describe("matrixHint", () => {
+  const HS = "https://gitter.im";
+  it("404 points at the client API base URL, 401 at the token, else empty", () => {
+    const h404 = matrixHint(new MatrixError(404, "", ""), HS);
+    assert.match(h404, /MATRIX_HOMESERVER the client API base URL/);
+    assert.ok(h404.includes(`${HS}/_matrix/client/versions`));
+    assert.ok(h404.includes("/.well-known/matrix/client"));
+    assert.equal(matrixHint(new MatrixError(401, "M_UNKNOWN_TOKEN", "Invalid token"), HS), "MATRIX_ACCESS_TOKEN invalid or logged out");
+    for (const e of [new MatrixError(500, "", ""), new MatrixError(403, "M_FORBIDDEN", ""), new Error("net"), null, undefined]) assert.equal(matrixHint(e, HS), "");
+  });
+  it("never includes the token, even when the error carries it", () => {
+    const e = Object.assign(new MatrixError(401, "", TOKEN), { token: TOKEN });
+    for (const s of [401, 404]) assert.ok(!matrixHint({ ...e, status: s }, HS).includes(TOKEN));
   });
 });

@@ -45,6 +45,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-035` | Orto mini-apps in the Apps launcher | 🟢 DONE (2026-12-01) | Medium | [`tasks/035-orto-single-apps.md`](tasks/035-orto-single-apps.md) |
 | `TASK-036` | Chat list scrollbar jumps while scrolling (desktop) | 🟢 DONE (2026-12-01) | Medium | [`tasks/036-inbox-scrollbar-jumps.md`](tasks/036-inbox-scrollbar-jumps.md) |
 | `TASK-037` | Move the Preferences block out of main.ts | 🟢 DONE (2026-12-01) | Low | [`tasks/037-extract-preferences.md`](tasks/037-extract-preferences.md) |
+| `TASK-038` | Move the Communities block out of main.ts | 🟡 IN_PROGRESS | Low | [`tasks/038-extract-communities.md`](tasks/038-extract-communities.md) |
 
 ---
 

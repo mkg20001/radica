@@ -55,6 +55,8 @@ export interface EcosystemApp {
   /** Generic, function-first heading shown ONLY in the Apps launcher grid (e.g. "Mail" for Freenet Mail), with `name`
    *  (the actual product) shown underneath it there. Everywhere else (search, footer, tests) still uses `name`. */
   launcherLabel?: string;
+  /** Query string (no leading `?`, e.g. "app=calendar") placed before the hash when opening on the node. */
+  query?: string;
 }
 
 export const ECOSYSTEM: EcosystemApp[] = [
@@ -119,11 +121,30 @@ export const RADICA_BUILTIN_APPS: EcosystemApp[] = [
   },
 ];
 
-export const LAUNCHER_APPS: EcosystemApp[] = [...RADICA_BUILTIN_APPS, ...ECOSYSTEM];
+/** Orto parts that open alone via `?app=` (same identity and data as full Orto). Launcher only, not in ECOSYSTEM. */
+const orto = (part: string, query: string, icon: IconName, what: string): EcosystemApp => ({
+  name: `Orto ${part}`, launcherLabel: part, what, query, key: ORTO_SITE, repo: "https://github.com/scobru/orto", author: "by @scobru", category: "integrated", group: "tools", icon,
+});
+export const ORTO_MINI_APPS: EcosystemApp[] = [
+  orto("Notes", "app=notes", "edit", "Orto's notes on their own; same sign-in and data as Orto"),
+  orto("Calendar", "app=calendar", "calendar", "Orto's calendar on its own; same sign-in and data as Orto"),
+  orto("Tasks", "app=tasks", "check", "Orto's tasks on their own; same sign-in and data as Orto"),
+  orto("Contacts", "app=contacts", "users", "Orto's contacts on their own; same sign-in and data as Orto"),
+  orto("Files", "app=files", "folder", "Orto's files and photos on their own; same sign-in and data as Orto"),
+  orto("Secrets", "app=secrets", "lock", "Orto's secrets vault on its own; same sign-in and data as Orto"),
+];
 
-export const hrefOf = (app: EcosystemApp, origin: string): string => (app.key ? `${origin}/v1/contract/web/${app.key}/#/` : app.repo);
+export const LAUNCHER_APPS: EcosystemApp[] = [
+  ...RADICA_BUILTIN_APPS,
+  ...ECOSYSTEM.flatMap((a) => (a.key === ORTO_SITE && !a.query ? [a, ...ORTO_MINI_APPS] : [a])),
+];
 
-export function appId(app: Pick<EcosystemApp, "name" | "key">): string {
+export const hrefOf = (app: EcosystemApp, origin: string): string =>
+  app.key ? `${origin}/v1/contract/web/${app.key}/${app.query ? `?${app.query}` : ""}#/` : app.repo;
+
+/** Keyed on the contract key; `?query` only when set, so the Organizer card and saved pins keep their id. */
+export function appId(app: Pick<EcosystemApp, "name" | "key" | "query">): string {
+  if (app.key && app.query) return `${app.key}?${app.query}`;
   return app.key || app.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 

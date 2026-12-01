@@ -12,6 +12,7 @@ import {
   normalizeSiteKey,
   customRecordToApp,
   filterLauncherApps,
+  ORTO_MINI_APPS,
 } from "../src/ecosystem.ts";
 
 test("ecosystem: includes all requested projects", () => {
@@ -135,4 +136,38 @@ test("ecosystem launcher: filterLauncherApps filters by tab/query, sorts pinned 
 
   const onNode = filterLauncherApps(combined, { filter: "node", query: "freehole" });
   assert.deepEqual(onNode.map((a) => a.name), ["FreeHole"]);
+});
+
+test("ecosystem launcher: Orto mini-apps open one part of Orto with ?app= and keep distinct ids", () => {
+  const origin = "http://127.0.0.1:7509";
+  const cal = ORTO_MINI_APPS.find((a) => a.name === "Orto Calendar")!;
+  assert.equal(hrefOf(cal, origin), `${origin}/v1/contract/web/${ORTO_SITE}/?app=calendar#/`);
+  assert.deepEqual(ORTO_MINI_APPS.map((a) => a.launcherLabel), ["Notes", "Calendar", "Tasks", "Contacts", "Files", "Secrets"]);
+  for (const a of ORTO_MINI_APPS) {
+    assert.equal(a.key, ORTO_SITE);
+    assert.equal(a.author, "by @scobru");
+    assert.equal(hrefOf(a, origin), `${origin}/v1/contract/web/${ORTO_SITE}/?${a.query}#/`);
+  }
+
+  // Organizer card unchanged: same URL and id, so saved pins still work.
+  const organizer = ECOSYSTEM.find((a) => a.name === "Orto")!;
+  assert.equal(organizer.query, undefined);
+  assert.equal(appId(organizer), ORTO_SITE);
+  assert.equal(hrefOf(organizer, origin), `${origin}/v1/contract/web/${ORTO_SITE}/#/`);
+
+  const ids = LAUNCHER_APPS.map(appId);
+  assert.equal(new Set(ids).size, ids.length, "appId unique across LAUNCHER_APPS");
+
+  const at = LAUNCHER_APPS.indexOf(organizer);
+  assert.deepEqual(LAUNCHER_APPS.slice(at + 1, at + 1 + ORTO_MINI_APPS.length), ORTO_MINI_APPS);
+  assert.equal(LAUNCHER_APPS.filter((a) => a.key === ORTO_SITE).length, 7);
+  assert.ok(!ECOSYSTEM.some((a) => a.query));
+  assert.ok(!ecosystemFooter(origin).includes("?app="));
+
+  assert.ok(filterLauncherApps(LAUNCHER_APPS, { query: "calendar" }).some((a) => a.name === "Orto Calendar"));
+
+  const pinned = new Set([appId(cal)]);
+  assert.deepEqual(filterLauncherApps(LAUNCHER_APPS, { filter: "pinned", pinned }).map((a) => a.name), ["Orto Calendar"]);
+  // Pinning the Organizer pins only the Organizer, not its mini-apps.
+  assert.deepEqual(filterLauncherApps(LAUNCHER_APPS, { filter: "pinned", pinned: new Set([ORTO_SITE]) }).map((a) => a.name), ["Orto"]);
 });

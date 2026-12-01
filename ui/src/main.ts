@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/fraunces";
 import { UPDATES } from "./updates";
-import { extractLinkedRoomIds, parseRoomInviteParams, upsertLinkedRoomInDescription } from "./nativeRooms.ts";
+import { extractLinkedRoomIds, parseRoomInviteParams } from "./nativeRooms.ts";
 import {
   ECOSYSTEM,
   LAUNCHER_APPS,
@@ -18,7 +18,7 @@ import {
 import { closeModal, installModalDismiss } from "./modals";
 import { anchorElementInViewport } from "./scrollAnchor.ts";
 import { initShortcuts, toggleShortcutsModal } from "./shortcuts";
-import { findCommunities, slugOf, type CommunitySort } from "./communityFinder";
+import { findCommunities, slugOf } from "./communityFinder";
 import {
   computeNetScore,
   sortRedditThreads,
@@ -246,6 +246,7 @@ import { createPoll, fillFreepolls, freepollsCard, freepollsLink, type PollNet }
 import { keepMedia, dataUrlBytes, mediaRef, mediaUrl, mediaUris, MEDIA_PREFIX } from "./media.ts";
 import { classifyMomentFile, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
 import { LANGS, readerLang, translatableFrom, translateText } from "./translate.ts";
+import { initCommunities, selectCommunity, renderCommunities, populateEventRoomPicker, openCreateCommunityDialog, openModerationPanel } from "./communities.ts";
 import { MASK_BAD_WORDS_KEY, initTheme, initFullWidth, applyFullWidth, setFullWidth, reapplyDurablePreferences, initPreferences } from "./preferences.ts";
 import { openGifPicker } from "./gifPicker.ts";
 import { cleanWallets, validateWalletForSave, WALLET_KINDS, walletUri, type Wallets } from "./wallets.ts";
@@ -463,9 +464,6 @@ followersList?.addEventListener("click", (e) => {
   const pk = (e.target as HTMLElement).closest<HTMLElement>(".author-clickable")?.dataset.author;
   if (pk) openUserProfile(pk);
 });
-const communitiesList = document.getElementById("communities-list") as HTMLElement;
-const findCommInput = document.getElementById("find-comm-input") as HTMLInputElement;
-const commSortSelect = document.getElementById("comm-sort-select") as HTMLSelectElement;
 
 // Main Feed & Filter Banners
 const scopeExploreBtn = document.getElementById("scope-explore-btn") as HTMLButtonElement;
@@ -491,16 +489,8 @@ const activeFilterTag = document.getElementById("active-filter-tag") as HTMLElem
 const clearFilterBtn = document.getElementById("clear-filter-btn") as HTMLButtonElement;
 
 const communityHeaderBanner = document.getElementById("community-header-banner") as HTMLElement;
-const commBannerSlug = document.getElementById("comm-banner-slug") as HTMLElement;
 const commBannerDesc = document.getElementById("comm-banner-desc") as HTMLElement;
-const commRoleBadge = document.getElementById("comm-role-badge") as HTMLElement;
 const commHideBtn = document.getElementById("comm-hide-btn") as HTMLButtonElement;
-const commMembersCount = document.getElementById("comm-members-count") as HTMLElement;
-const commModsCount = document.getElementById("comm-mods-count") as HTMLElement;
-const commJoinBtn = document.getElementById("comm-join-btn") as HTMLButtonElement;
-const commModBtn = document.getElementById("comm-mod-btn") as HTMLButtonElement;
-const commEditBtn = document.getElementById("comm-edit-btn") as HTMLButtonElement;
-const commBannerName = document.getElementById("comm-banner-name") as HTMLElement;
 const commExitBtn = document.getElementById("comm-exit-btn") as HTMLButtonElement;
 
 // Composer Elements
@@ -2604,26 +2594,7 @@ const notifsCloseBtn = document.getElementById("notifs-close-btn") as HTMLButton
 const notifsMarkReadBtn = document.getElementById("notifs-mark-read-btn") as HTMLButtonElement;
 const notifsSoundBtn = document.getElementById("notifs-sound-btn") as HTMLButtonElement | null;
 
-// Create Community Modal Elements
-const createCommModal = document.getElementById("create-comm-modal") as HTMLElement;
-const commNameInput = document.getElementById("comm-name-input") as HTMLInputElement;
-const commDescInput = document.getElementById("comm-desc-input") as HTMLTextAreaElement;
-const commLinkRoomBox = document.getElementById("comm-link-room-box") as HTMLElement | null;
-const commLinkRoomSelect = document.getElementById("comm-link-room-select") as HTMLSelectElement | null;
-const commInsertRoomBtn = document.getElementById("comm-insert-room-btn") as HTMLButtonElement | null;
-const commRequireTrustedInput = document.getElementById("comm-require-trusted-input") as HTMLInputElement | null;
-const createCommCancelBtn = document.getElementById("create-comm-cancel-btn") as HTMLButtonElement;
-const createCommSaveBtn = document.getElementById("create-comm-save-btn") as HTMLButtonElement;
 
-// Community Moderation Modal Elements
-const commModModal = document.getElementById("comm-mod-modal") as HTMLElement;
-const modModalCommTitle = document.getElementById("mod-modal-comm-title") as HTMLElement;
-const commModsList = document.getElementById("comm-mods-list") as HTMLElement;
-const addModForm = document.getElementById("add-mod-form") as HTMLFormElement;
-const addModPubkeyInput = document.getElementById("add-mod-pubkey-input") as HTMLInputElement;
-const modDeletedCount = document.getElementById("mod-deleted-count") as HTMLElement;
-const commDeletedPostsList = document.getElementById("comm-deleted-posts-list") as HTMLElement;
-const commModCloseBtn = document.getElementById("comm-mod-close-btn") as HTMLButtonElement;
 
 function getAuthorDisplayName(pubkey: string): string {
   if (!pubkey) return "";
@@ -11488,558 +11459,42 @@ feedSearchInput.addEventListener("input", () => {
   feedSearchTimer = window.setTimeout(() => renderTimeline(), 120);
 });
 
-// ---- Communities Logic & Moderation ----
-
-function selectCommunity(comm: Community | null, preserveFilter = false) {
-  if (!preserveFilter) document.body.classList.remove("panel-open"); // phones: back from the panel to the community's feed
-  activeCommunity = comm;
-  if (activeCommunity) {
-    communityHeaderBanner.style.display = "block";
-    commBannerSlug.textContent = `r/${activeCommunity.slug}`;
-    // links in the description are clickable (linkify escapes the text first)
-    if (activeCommunity.description) commBannerDesc.innerHTML = linkify(activeCommunity.description);
-    else commBannerDesc.textContent = "No description provided.";
-    const maskBad = safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0";
-    commBannerName.textContent = maskBad ? maskProfanity(activeCommunity.name) : activeCommunity.name;
-    commBannerName.style.display = activeCommunity.name ? "block" : "none";
-    commMembersCount.textContent = activeCommunity.members.length.toString();
-    commModsCount.textContent = activeCommunity.moderators.length.toString();
-
-    const isOwner = currentIdentity && activeCommunity.creator === currentIdentity.pubkey;
-    const isMod = currentIdentity && activeCommunity.moderators.includes(currentIdentity.pubkey);
-    const canEdit = Boolean(currentIdentity && canEditCommunity(activeCommunity, currentIdentity.pubkey));
-    const isMember = currentIdentity && activeCommunity.members.includes(currentIdentity.pubkey);
-
-    if (isOwner) {
-      commRoleBadge.textContent = "Founder / Owner";
-      commRoleBadge.style.display = "inline-block";
-      commModBtn.style.display = "inline-block";
-    } else if (isMod) {
-      commRoleBadge.textContent = "Moderator";
-      commRoleBadge.style.display = "inline-block";
-      commModBtn.style.display = "inline-block";
-    } else {
-      commRoleBadge.style.display = "none";
-      commModBtn.style.display = "none";
-    }
-
-    commEditBtn.style.display = canEdit ? "inline-flex" : "none";
-    commHideBtn.style.display = amGlobalMod() && activeCommunity.id !== "c_radica" ? "inline-block" : "none"; // Radica's own home cannot be hidden
-    commJoinBtn.textContent = isMember ? "Joined" : "Join Community";
-    commJoinBtn.className = isMember ? "btn-secondary btn-sm" : "btn-primary btn-sm";
-
-    composerCommunitySelect.value = activeCommunity.id;
-  } else {
-    communityHeaderBanner.style.display = "none";
-    composerCommunitySelect.value = "";
-  }
-
-  // Update active styling in sidebar
-  document.querySelectorAll(".comm-item").forEach((el) => {
-    const item = el as HTMLElement;
-    if (activeCommunity && item.dataset.id === activeCommunity.id) {
-      item.classList.add("active");
-    } else {
-      item.classList.remove("active");
-    }
-  });
-
-  if (!preserveFilter) {
-    // Reset category filter and ensure All Posts button is active
-    currentCategory = "all";
-    document.querySelectorAll(".cat-btn").forEach((b) => {
-      const btn = b as HTMLElement;
-      if (btn.dataset.cat === "all") {
-        btn.classList.add("active");
-      } else {
-        btn.classList.remove("active");
-      }
-    });
-
-    renderTimeline();
-  }
-}
-
-/** Tiles drawn at once; "Show more" adds this many. Typing narrows the list long before a few hundred communities matter. */
-const COMMUNITIES_PER_PAGE = 8;
-let communityTiles = COMMUNITIES_PER_PAGE;
-
-/** When the communities list was last fetched from the network on purpose (a name nobody seems to have was typed). */
-let commsCheckedAt = 0;
-let commsChecking: Promise<void> | null = null;
-function checkCommunitiesOnNetwork(): Promise<void> {
-  return (commsChecking ??= freenet.refreshLog("communities", true).then(async () => {
-    allCommunities = await loadCommunities();
-  }).finally(() => {
-    commsCheckedAt = Date.now();
-    commsChecking = null;
-    renderCommunities();
-  }));
-}
-
-function renderCommunities() {
-  if (!communitiesList) return;
-
-  // joined ones (and the one on screen) first, then the rest; both in the chosen order
-  const postsIn = new Map<string, number>();
-  for (const p of timelinePosts) if (p.community_id) postsIn.set(p.community_id, (postsIn.get(p.community_id) ?? 0) + 1);
-  const found = findCommunities({
-    communities: allCommunities,
-    query: findCommInput.value,
-    sort: commSortSelect.value as CommunitySort,
-    pinned: (c) => isJoined(c) || c.id === activeCommunity?.id,
-    postsIn,
-    limit: communityTiles,
-  });
-  const item = (c: Community) => `
-    <div class="comm-item ${activeCommunity?.id === c.id ? "active" : ""}" data-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)}">
-      <span class="comm-item-title">r/${escapeHtml(c.slug)}</span>
-      <span class="comm-item-badge" title="Members">${c.members.length}</span>
-    </div>`;
-  const joined = found.shown.slice(0, found.pinnedCount);
-  const others = found.shown.slice(found.pinnedCount);
-  // before offering to create a name, ask the network for the list: on a device that just opened Radica it may not be in yet
-  const checking = !!found.create && Date.now() - commsCheckedAt > 60_000;
-  if (checking) void checkCommunitiesOnNetwork();
-  const createTile = checking
-    ? `<div class="comm-section">Looking for r/${escapeHtml(found.create!)} on the network…</div>`
-    : found.create
-    ? `<button type="button" class="comm-item comm-item-new" data-create="${escapeHtml(found.create)}">
-         <span class="comm-item-title">+ r/${escapeHtml(found.create)}</span><span class="comm-item-badge">new</span>
-       </button>`
-    : "";
-  const painted = setHtmlIfChanged(communitiesList,
-    createTile + // a name nobody has comes first, before everything else
-    (joined.length ? `<div class="comm-section">Joined</div>${joined.map(item).join("")}` : "") +
-    (others.length ? `<div class="comm-section">${findCommInput.value.trim() ? "Found" : "More"}</div>${others.map(item).join("")}` : "") +
-    (found.more > 0 ? `<button type="button" class="comm-more" id="comm-more-btn">Show more (${found.more})</button>` : "") +
-    (!found.shown.length && !createTile ? `<div class="comm-section">No communities yet</div>` : ""));
-
-  if (painted) {
-    communitiesList.querySelectorAll<HTMLElement>(".comm-item[data-id]").forEach((el) => {
-      el.addEventListener("click", () => {
-        // the community on screen, pressed again: the filter goes and the standard feed shows
-        selectCommunity(activeCommunity?.id === el.dataset.id ? null : allCommunities.find((c) => c.id === el.dataset.id) || null);
-      });
-    });
-    communitiesList.querySelector("#comm-more-btn")?.addEventListener("click", () => {
-      communityTiles += COMMUNITIES_PER_PAGE;
-      renderCommunities();
-    });
-    // a name nobody has: the create dialog opens with it filled in
-    communitiesList.querySelector<HTMLElement>("[data-create]")?.addEventListener("click", (e) => {
-      const slug = (e.currentTarget as HTMLElement).dataset.create!;
-      openCreateCommunityDialog(findCommInput.value.trim().replace(/^r\//i, "") || slug, slug);
-    });
-  }
-
-  const shown = allCommunities.filter((c) => isJoined(c) || c.id === activeCommunity?.id);
-
-  setHtmlIfChanged(composerCommunitySelect, `
-    <option value="">Everyone (public)</option>
-    ${shown
-      .map(
-        (c) => `
-      <option value="${escapeHtml(c.id)}" ${activeCommunity?.id === c.id ? "selected" : ""}>
-        r/${escapeHtml(c.slug)} - ${escapeHtml(c.name)}
-      </option>
-    `
-      )
-      .join("")}
-  `);
-  if (communitiesModal && isOpen(communitiesModal)) {
-    renderCommunitiesPage();
-  }
-}
-
-let moderatingCommunity: Community | null = null;
-let selectedRedditCommunity: Community | null = null;
-
-function openModerationPanel(comm: Community) {
-  if (!currentIdentity) return;
-  moderatingCommunity = comm;
-  modModalCommTitle.textContent = `r/${comm.slug} - ${comm.name}`;
-  modDeletedCount.textContent = comm.deleted_post_ids.length.toString();
-
-  commModsList.innerHTML = comm.moderators
-    .map((modPk) => {
-      const isOwner = modPk === comm.creator;
-      const canRemove = currentIdentity!.pubkey === comm.creator && !isOwner;
-      const isSystem = modPk === "system";
-      const displayName = isSystem ? "Radica Genesis" : getAuthorDisplayName(modPk);
-      const avatarUrl = isSystem ? generateDefaultAvatar("system") : getAuthorAvatarUrl(modPk);
-      const isClickable = !isSystem;
-
-      return `
-      <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--card-footer-bg, rgba(0,0,0,0.03)); border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; gap: 10px;">
-        <div ${isClickable ? `class="author-clickable" data-author="${escapeHtml(modPk)}"` : ""} style="display: flex; align-items: center; gap: 10px; ${isClickable ? "cursor: pointer;" : ""} flex: 1; min-width: 0;" title="${isClickable ? `View Profile: ${escapeHtml(modPk)}` : "System Root"}">
-          <img src="${safeUrl(avatarUrl)}" loading="lazy" decoding="async" class="following-img" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex-shrink: 0;" onerror="this.onerror=null; this.src='${generateDefaultAvatar(modPk)}'" />
-          <div style="display: flex; flex-direction: column; min-width: 0;">
-            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <span style="font-weight: 700; color: var(--text-main); ${isClickable ? "text-decoration: underline; text-underline-offset: 2px;" : ""}">${escapeHtml(displayName)}</span>
-              ${isOwner ? '<span style="color: var(--primary); font-weight: 700; font-size: 0.75rem;">(Founder / Root)</span>' : '<span style="color: var(--text-muted); font-size: 0.75rem;">(Moderator)</span>'}
-            </div>
-            <span style="font-family: monospace; font-size: 0.75rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(modPk)}">@${shortenKey(modPk)}</span>
-          </div>
-        </div>
-        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-          ${
-            isClickable
-              ? `<button type="button" class="btn-secondary btn-sm mod-view-profile-btn" data-author="${escapeHtml(modPk)}" title="View Profile" style="font-size: 0.75rem; padding: 3px 8px;">Profile</button>`
-              : ""
-          }
-          ${
-            canRemove
-              ? `<button type="button" class="remove-mod-btn btn-secondary btn-sm" data-mod="${escapeHtml(modPk)}" style="color: var(--danger); font-size: 0.75rem; padding: 3px 8px;">Remove</button>`
-              : ""
-          }
-        </div>
-      </div>
-    `;
-    })
-    .join("");
-
-  commModsList.querySelectorAll(".author-clickable, .mod-view-profile-btn").forEach((el) => {
-    el.addEventListener("click", () => {
-      const pk = (el as HTMLElement).dataset.author;
-      if (pk && pk !== "system") {
-        commModModal.style.display = "none";
-        openUserProfile(pk);
-      }
-    });
-  });
-
-  commModsList.querySelectorAll(".remove-mod-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const modPk = (e.currentTarget as HTMLElement).dataset.mod!;
-      if (!(await confirmDialog(`Remove @${shortenKey(modPk)} from moderators?`, { danger: true }))) return;
-      const res = await freenet.removeCommunityModerator(currentIdentity!, comm.id, modPk);
-      showToast(res.msg, res.success ? "info" : "error");
-      if (res.success) {
-        allCommunities = await loadCommunities();
-        const updated = allCommunities.find((c) => c.id === comm.id)!;
-        if (activeCommunity?.id === comm.id) activeCommunity = updated;
-        if (selectedRedditCommunity?.id === comm.id) selectedRedditCommunity = updated;
-        openModerationPanel(updated);
-        renderCommunities();
-      }
-    });
-  });
-
-  if (comm.deleted_post_ids.length === 0) {
-    commDeletedPostsList.innerHTML = "No posts removed by moderation yet.";
-  } else {
-    commDeletedPostsList.innerHTML = comm.deleted_post_ids
-      .map(
-        (pid) => `
-      <div style="padding: 4px 0; border-bottom: 1px solid var(--border); font-family: monospace; display: flex; align-items: center; gap: 6px;">
-        ${renderIcon("trash2", { className: "icon-xs" })}
-        <span>Post ID: ${escapeHtml(pid)}</span>
-      </div>
-    `
-      )
-      .join("");
-  }
-
-  commModModal.style.display = "flex";
-}
-
-// Search as you type: matching communities are tiles, a name nobody has becomes a "create" tile
-let findCommTimer = 0;
-findCommInput.addEventListener("input", () => {
-  communityTiles = COMMUNITIES_PER_PAGE;
-  clearTimeout(findCommTimer);
-  findCommTimer = window.setTimeout(() => renderCommunities(), 120);
-});
-findCommInput.addEventListener("keydown", (e) => {
-  const q = findCommInput.value.trim().toLowerCase().replace(/^r\//, "");
-  if (e.key !== "Enter" || !q) return;
-  if (findCommTimer) {
-    clearTimeout(findCommTimer);
-    findCommTimer = 0;
-    renderCommunities();
-  }
-  // the exact name wins over the sort order ("art" opens r/art, not a busier r/party)
-  const exact = allCommunities.find((c) => c.slug.toLowerCase() === q || c.id.toLowerCase() === q || c.name.toLowerCase() === q);
-  if (exact) return selectCommunity(exact);
-  (communitiesList.querySelector<HTMLElement>(".comm-item[data-id]") ?? communitiesList.querySelector<HTMLElement>("[data-create]"))?.click(); // else the first match, or the new name when nothing matches
-});
-commSortSelect.value = safeStorage.getItem("radica_comm_sort") || "popular";
-commSortSelect.addEventListener("change", () => {
-  safeStorage.setItem("radica_comm_sort", commSortSelect.value);
-  communityTiles = COMMUNITIES_PER_PAGE;
-  renderCommunities();
-});
-
-// Exit community banner
-commExitBtn.addEventListener("click", () => {
-  selectCommunity(null);
-});
-
-// Join community button
-commJoinBtn.addEventListener("click", async () => {
-  if (!requireIdentity("join communities") || !currentIdentity || !activeCommunity) return;
-  await freenet.toggleJoinCommunity(currentIdentity, activeCommunity.id);
-  allCommunities = await loadCommunities();
-  activeCommunity = allCommunities.find((c) => c.id === activeCommunity!.id) || null;
-  if (selectedRedditCommunity && activeCommunity && selectedRedditCommunity.id === activeCommunity.id) {
-    selectedRedditCommunity = activeCommunity;
-  }
-  selectCommunity(activeCommunity);
-  renderCommunities();
-});
-
-// Open moderation modal button
-commModBtn.addEventListener("click", () => {
-  if (activeCommunity) {
-    openModerationPanel(activeCommunity);
-  }
-});
-
-commModCloseBtn.addEventListener("click", () => {
-  commModModal.style.display = "none";
-});
-
-// Add moderator form
-addModForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const targetComm = moderatingCommunity ?? activeCommunity;
-  if (!currentIdentity || !targetComm) return;
-  const modPk = addModPubkeyInput.value.trim();
-  if (!modPk) return;
-
-  const res = await freenet.addCommunityModerator(currentIdentity, targetComm.id, modPk);
-  showToast(res.msg, res.success ? "info" : "error");
-  if (res.success) {
-    addModPubkeyInput.value = "";
-    allCommunities = await loadCommunities();
-    const updated = allCommunities.find((c) => c.id === targetComm.id)!;
-    if (activeCommunity?.id === targetComm.id) activeCommunity = updated;
-    if (selectedRedditCommunity?.id === targetComm.id) selectedRedditCommunity = updated;
-    openModerationPanel(updated);
-    renderCommunities();
-  }
-});
-
-// Create Community Modal triggers; the same dialog edits a community (editingCommunityId set).
-// The slug is never typed here: it was chosen in the search (so it is known to be free) or belongs to the community being edited.
-let editingCommunityId: string | null = null;
-let dialogSlug = "";
-let linkedPickerRoomId: string | null = null;
-let commRoomPickerSeq = 0;
-let commRoomLinkSeq = 0;
-/** My private groups and channels as picker options (name decrypted), for linking a room from a community or an event. */
-async function myRoomEntries(identity: UserIdentity): Promise<{ id: string; label: string }[]> {
-  if (allPrivateRooms.length === 0) {
-    allPrivateRooms = await freenet.getPrivateRooms(identity).catch(() => []);
-  }
-  const myRooms = allPrivateRooms.filter((r) =>
-    r.river ? r.creator === identity.pubkey : r.creator === identity.pubkey || r.members.includes(identity.pubkey)
-  );
-  return Promise.all(
-    myRooms.map(async (r) => {
-      const name = await freenet
-        .getPrivateRoomDecryptedName(identity, r)
-        .catch(() => (r.is_channel ? `Channel (${r.id.slice(9, 15)})` : `Group (${r.id.slice(9, 15)})`));
-      return { id: r.id, label: `${r.is_channel ? "📢" : "💬"} ${name}` };
-    }),
-  );
-}
-let eventRoomPickerSeq = 0;
-/** Fill the Event tab's linked-room select with my groups and channels (kept selection if still there). */
-async function populateEventRoomPicker() {
-  if (!currentIdentity) return;
-  const seq = ++eventRoomPickerSeq;
-  const entries = await myRoomEntries(currentIdentity);
-  if (seq !== eventRoomPickerSeq) return;
-  const keep = postEventRoom.value;
-  postEventRoom.innerHTML = `<option value="">${entries.length ? "None (no linked room)" : "No private groups or channels yet — create one in Chat"}</option>${entries
-    .map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.label)}</option>`)
-    .join("")}`;
-  postEventRoom.disabled = !entries.length;
-  postEventRoom.value = entries.some((e) => e.id === keep) ? keep : "";
-}
-async function populateCommunityRoomPicker(currentDesc = commDescInput.value) {
-  if (!commLinkRoomBox || !commLinkRoomSelect || !commInsertRoomBtn) return;
-  if (!currentIdentity) {
-    commLinkRoomBox.style.display = "none";
-    linkedPickerRoomId = null;
-    return;
-  }
-  const seq = ++commRoomPickerSeq;
-  commLinkRoomBox.style.display = "";
-  const identity = currentIdentity;
-  const entries = await myRoomEntries(identity);
-  if (seq !== commRoomPickerSeq || currentIdentity?.pubkey !== identity.pubkey) return;
-  if (entries.length === 0) {
-    commLinkRoomSelect.innerHTML = `<option value="">No private groups or channels yet — create one in Chat</option>`;
-    commLinkRoomSelect.disabled = true;
-    commInsertRoomBtn.disabled = true;
-    linkedPickerRoomId = null;
-    return;
-  }
-  commLinkRoomSelect.disabled = false;
-  commInsertRoomBtn.disabled = false;
-  commLinkRoomSelect.innerHTML = `<option value="">None (no linked chat)</option>${entries
-    .map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.label)}</option>`)
-    .join("")}`;
-  const linkedIds = extractLinkedRoomIds(currentDesc);
-  const matched = linkedIds.find((id) => entries.some((e) => e.id === id)) ?? "";
-  commLinkRoomSelect.value = matched;
-  linkedPickerRoomId = matched || null;
-}
-function openCreateCommunityDialog(name = "", slug = "", edit?: Community) {
-  if (!edit && !requireIdentity("create a community")) return;
-  editingCommunityId = edit?.id ?? null;
-  dialogSlug = edit ? edit.slug : slug;
-  const initialDesc = edit ? edit.description : "";
-  commNameInput.value = edit ? edit.name : name;
-  commDescInput.value = initialDesc;
-  if (commRequireTrustedInput) {
-    commRequireTrustedInput.checked = edit ? !!edit.require_trusted_to_post : false;
-  }
-  const createCommTitle = document.getElementById("create-comm-title");
-  if (createCommTitle) {
-    const titleSpan = createCommTitle.querySelector("span") ?? createCommTitle;
-    titleSpan.textContent = `${edit ? "Edit" : "Create"} r/${dialogSlug}`;
-  }
-  document.getElementById("create-comm-intro")!.textContent = edit
-    ? "Founders and community moderators can update the title, description, rules, and linked private group or broadcast channel."
-    : "As the creator, you become the founder and primary moderator with powers to manage mods and remove posts.";
-  createCommSaveBtn.textContent = edit ? "Save" : "Create Community";
-  createCommModal.style.display = "flex";
-  void populateCommunityRoomPicker(initialDesc);
-  commNameInput.focus();
-}
-commLinkRoomSelect?.addEventListener("change", async () => {
-  if (!currentIdentity || !commLinkRoomSelect) return;
-  const roomId = commLinkRoomSelect.value;
-  const seq = ++commRoomLinkSeq;
-  if (!roomId) {
-    if (linkedPickerRoomId) {
-      commDescInput.value = upsertLinkedRoomInDescription(commDescInput.value, null, { replaceRoomId: linkedPickerRoomId });
-      linkedPickerRoomId = null;
-    }
-    return;
-  }
-  const room = allPrivateRooms.find((r) => r.id === roomId);
-  if (!room) return;
-  const link = await inviteLinkOf(room);
-  if (seq !== commRoomLinkSeq || commLinkRoomSelect.value !== roomId || !link) return;
-  commDescInput.value = upsertLinkedRoomInDescription(commDescInput.value, link, {
-    replaceRoomId: linkedPickerRoomId,
-    nextRoomId: roomId,
-  });
-  linkedPickerRoomId = roomId;
-});
-commInsertRoomBtn?.addEventListener("click", async () => {
-  if (!currentIdentity || !commLinkRoomSelect) return;
-  const roomId = commLinkRoomSelect.value;
-  if (!roomId) {
-    showToast("Select a private group or broadcast channel first.", "warning");
-    return;
-  }
-  const room = allPrivateRooms.find((r) => r.id === roomId);
-  if (!room) {
-    showToast("Selected room not found.", "error");
-    return;
-  }
-  commInsertRoomBtn.disabled = true;
-  try {
-    const link = await inviteLinkOf(room);
-    if (!link) {
-      showToast("Could not generate an invite link for this room.", "error");
-      return;
-    }
-    commDescInput.value = upsertLinkedRoomInDescription(commDescInput.value, link, {
-      replaceRoomId: linkedPickerRoomId,
-      nextRoomId: room.id,
-    });
-    linkedPickerRoomId = room.id;
-    commDescInput.focus();
-    showToast("Invite link added to description.", "info");
-  } finally {
-    commInsertRoomBtn.disabled = false;
-  }
-});
-commEditBtn.addEventListener("click", () => {
-  if (activeCommunity) openCreateCommunityDialog("", "", activeCommunity);
-});
-
-createCommCancelBtn.addEventListener("click", () => {
-  createCommModal.style.display = "none";
-});
-
-createCommSaveBtn.addEventListener("click", async () => {
-  if (!currentIdentity) return;
-  const name = commNameInput.value.trim();
-  const slug = dialogSlug;
-  let desc = commDescInput.value.trim();
-
-  if (!name) {
-    showToast("Please provide a title.", "warning");
-    return;
-  }
-
-  const editing = editingCommunityId;
-  const idle = editing ? "Save" : "Create Community";
-  createCommSaveBtn.disabled = true;
-  createCommSaveBtn.textContent = editing ? "Saving..." : "Creating...";
-
-  const selectedRoomId = commLinkRoomSelect && !commLinkRoomSelect.disabled ? commLinkRoomSelect.value : "";
-  if (selectedRoomId && !extractLinkedRoomIds(desc).includes(selectedRoomId)) {
-    const room = allPrivateRooms.find((r) => r.id === selectedRoomId);
-    if (room) {
-      const link = await inviteLinkOf(room);
-      if (link) {
-        desc = upsertLinkedRoomInDescription(desc, link, {
-          replaceRoomId: linkedPickerRoomId,
-          nextRoomId: selectedRoomId,
-        });
-        commDescInput.value = desc;
-        linkedPickerRoomId = selectedRoomId;
-      }
-    }
-  }
-
-  if (!(await okToPublish(`${name}\n${desc}`))) {
-    createCommSaveBtn.disabled = false;
-    createCommSaveBtn.textContent = idle;
-    return;
-  }
-
-  const reqTrusted = commRequireTrustedInput ? commRequireTrustedInput.checked : false;
-
-  try {
-    const comm = editing
-      ? await freenet.updateCommunity(currentIdentity, editing, name, desc, reqTrusted)
-      : await freenet.createCommunity(currentIdentity, name, slug, desc, undefined, reqTrusted);
-    allCommunities = await loadCommunities();
-    const savedComm = allCommunities.find((c) => c.id === comm.id) ?? comm;
-    createCommModal.style.display = "none";
-    if (isOpen(communitiesModal)) {
-      selectedRedditCommunity = savedComm;
-      if (activeCommunity?.id === savedComm.id) {
-        activeCommunity = savedComm;
-        selectCommunity(savedComm, true);
-      }
-      renderCommunities();
-    } else {
-      renderCommunities();
-      selectCommunity(savedComm);
-    }
-    if (freenet.hasUnsentLog("communities")) {
-      showToast("Saved locally — syncing to Freenet node when connected.", "warning");
-    } else {
-      showToast(editing ? "Community saved!" : "Community created!", "info");
-    }
-  } catch (err: any) {
-    console.error("Error saving community:", err);
-    showToast(err?.message || (editing ? "Could not save the community." : "Could not create community on Freenet."), "error");
-  } finally {
-    createCommSaveBtn.disabled = false;
-    createCommSaveBtn.textContent = idle;
-  }
+// ---- Communities Logic & Moderation: ui/src/communities.ts ----
+initCommunities({
+  state: {
+    get activeCommunity() { return activeCommunity; },
+    set activeCommunity(v) { activeCommunity = v; },
+    get allCommunities() { return allCommunities; },
+    set allCommunities(v) { allCommunities = v; },
+    get allPrivateRooms() { return allPrivateRooms; },
+    set allPrivateRooms(v) { allPrivateRooms = v; },
+    get currentCategory() { return currentCategory; },
+    set currentCategory(v) { currentCategory = v; },
+    get currentIdentity() { return currentIdentity; },
+    get timelinePosts() { return timelinePosts; },
+    get selectedRedditCommunity() { return selectedRedditCommunity; },
+    set selectedRedditCommunity(v) { selectedRedditCommunity = v; },
+  },
+  amGlobalMod,
+  getAuthorAvatarUrl,
+  getAuthorDisplayName,
+  inviteLinkOf,
+  isJoined,
+  isOpen,
+  loadCommunities,
+  okToPublish,
+  openUserProfile,
+  renderCommunitiesPage,
+  renderTimeline,
+  requireIdentity,
+  setHtmlIfChanged,
+  commBannerDesc,
+  commExitBtn,
+  commHideBtn,
+  communitiesModal,
+  communityHeaderBanner,
+  composerCommunitySelect,
+  postEventRoom,
 });
 
 // Scope Switcher buttons
@@ -12055,6 +11510,8 @@ function updateScopeBtnActive(activeBtn: HTMLButtonElement) {
   openMusicBtn?.classList.remove("active");
   activeBtn.classList.add("active");
 }
+
+let selectedRedditCommunity: Community | null = null;
 
 // --- Dedicated Communities (Reddit-style r/slug) Rail Page ---
 const communitiesCountPill = document.getElementById("communities-count-pill") as HTMLElement;

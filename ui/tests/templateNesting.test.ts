@@ -153,7 +153,7 @@ test("ui consistency: sidebar rail icons match page and modal headers", () => {
   assert.match(indexHtml, /id="blocklists-modal-title"[^>]*>[\s\S]*?<svg[\s\S]*?<span[^>]*id="blocklists-modal-title-text"/);
   assert.match(indexHtml, /id="create-comm-title"[^>]*>[\s\S]*?<svg[\s\S]*?<span[^>]*id="create-comm-title-text"/);
   assert.match(mainTs, /blocklistsModalTitle\.querySelector\("span"\)/);
-  assert.match(mainTs, /createCommTitle\.querySelector\("span"\)/);
+  assert.match(read("../src/communities.ts"), /createCommTitle\.querySelector\("span"\)/);
 });
 
 test("moments: header, composer, filter toolbar, and card grid styling", () => {

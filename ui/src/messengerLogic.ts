@@ -161,7 +161,7 @@ export function isStageBackSwipe(opts: {
 export type MessageSwipePhase = "pending" | "horizontal";
 
 /**
- * Classifies a touchmove step for swipe-to-mention on incoming messages so vertical
+ * Classifies a touchmove step for swipe-to-reply on chat messages so vertical
  * or slightly diagonal scrolling cancels immediately without mutating row transforms.
  */
 export function resolveMessageSwipeStep(opts: {
@@ -169,11 +169,8 @@ export function resolveMessageSwipeStep(opts: {
   dx: number;
   dy: number;
   maxOffset?: number;
-  /** 1: a swipe to the right (chat messages), -1: to the left (feed posts); the offset is a distance either way. */
-  dir?: 1 | -1;
 }): { phase: MessageSwipePhase; offset: number } | null {
-  const { phase, dy, maxOffset = 80, dir = 1 } = opts;
-  const dx = opts.dx * dir;
+  const { phase, dx, dy, maxOffset = 80 } = opts;
   const absDy = Math.abs(dy);
   if (absDy > 30 || dx < -6) return null;
 

@@ -1,4 +1,3 @@
-import { insertMention } from "./mentionPicker.ts";
 import { OTHER_DEVICE } from "./secretChatTransport.ts";
 import { withBusy } from "./busy.ts";
 import { confirmDialog, promptDialog } from "./dialogs.ts";
@@ -3527,7 +3526,7 @@ export function createMessengerChat(deps: MessengerDeps) {
   });
 
   // Delegated interactions inside messages stream
-  // phones: swipe someone's message to the right to mention them in the box (not from the screen edge: that is Back)
+  // phones: swipe a message to the right to reply to it, like its Reply button (not from the screen edge: that is Back)
   let swipe: { row: HTMLElement; x: number; y: number; dx: number; phase: MessageSwipePhase } | null = null;
   const clearRowSwipe = (s: typeof swipe) => {
     if (!s) return;
@@ -3537,7 +3536,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     }
   };
   messagesTrackEl.addEventListener("touchstart", (e) => {
-    const row = (e.target as HTMLElement).closest<HTMLElement>(".rm-msg-row.theirs");
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".rm-msg-row");
     const t = e.touches[0];
     swipe = row && e.touches.length === 1 && t.clientX > 24 ? { row, x: t.clientX, y: t.clientY, dx: 0, phase: "pending" } : null;
     if (swipe) stageSwipeStart = null;
@@ -3568,12 +3567,13 @@ export function createMessengerChat(deps: MessengerDeps) {
     const finished = swipe;
     swipe = null;
     clearRowSwipe(finished);
-    const m = finished.phase === "horizontal" && finished.dx >= 60
-      ? deps.getActiveState().shownMessages.find((x) => x.id === finished.row.dataset.msgId)
+    // the Reply button is only rendered where replying is allowed (not read-only channels, not River archives)
+    const replyId = finished.row.querySelector<HTMLElement>("[data-reply-msg]")?.dataset.replyMsg;
+    const m = finished.phase === "horizontal" && finished.dx >= 60 && replyId
+      ? deps.getActiveState().shownMessages.find((x) => x.id === replyId)
       : undefined;
-    if (!m || composerInputEl.disabled) return;
-    insertMention(composerInputEl, { pubkey: m.sender, name: deps.getAuthorDisplayName(m.sender) });
-    fitInput();
+    if (!m) return;
+    deps.onSetReply(m);
     composerInputEl.focus();
   }, { passive: true });
   messagesTrackEl.addEventListener("touchcancel", () => {

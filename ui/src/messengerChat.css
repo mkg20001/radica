@@ -562,8 +562,6 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   color: inherit;
   -webkit-tap-highlight-color: transparent;
   transition: background 0.12s ease;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3676,8 +3674,6 @@ html[data-theme="dark"][data-accent] #chat-modal .rm-messenger-card {
 /* Mobile & touch scroll smoothness: drop content-visibility jitter, gradient repainting, bubble shadows and blurs */
 @media (max-width: 768px), (pointer: coarse) {
   #chat-modal .rm-conv-item {
-    content-visibility: visible;
-    contain-intrinsic-size: none;
     transition: none;
   }
 

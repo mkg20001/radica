@@ -318,10 +318,8 @@ test("mobile polish: no sticky touch hover/active highlights and smooth mobile s
     chatCss,
     /#chat-modal\s+\.rm-workspace:not\(\.mobile-thread-open\)\s+\.rm-conv-item\.active\s*\{\s*background:\s*transparent;/
   );
-  assert.match(
-    chatCss,
-    /@media\s*\(max-width:\s*768px\),\s*\(pointer:\s*coarse\)[\s\S]*?#chat-modal\s+\.rm-conv-item\s*\{[^}]*content-visibility:\s*visible;/
-  );
+  // TASK-036: no content-visibility on conversation rows (it made the desktop scrollbar jump)
+  assert.doesNotMatch(chatCss, /\.rm-conv-item\s*\{[^}]*content-visibility/);
 
   assert.doesNotMatch(styleCss, /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.rail\s*\{[^}]*backdrop-filter:/);
   assert.match(

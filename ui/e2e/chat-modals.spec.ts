@@ -58,3 +58,31 @@ test("editing in a room that cannot seal the edit sends nothing in the clear", a
   });
   expect(leaked).toBe(false);
 });
+
+test("the chat list keeps a steady scroll height while scrolling on a computer", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await signIn(page);
+  await page.evaluate(async () => {
+    const { freenet } = await import("/src/freenet.ts");
+    const f = freenet as unknown as { me: string; getRoomId(a: string, b: string): string; handlePeerEvent(d: unknown): void };
+    for (let i = 0; i < 40; i++) {
+      const sender = Array.from({ length: 64 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+      f.handlePeerEvent({ type: "chat", message: { id: `m_${Date.now()}_${i}`, room_id: f.getRoomId(f.me, sender), sender, recipient: f.me, text: `hello ${i}`, timestamp: Date.now() - i * 1000, sig: "" } });
+    }
+  });
+  await page.click("#open-chat-btn");
+  await expect(page.locator(".rm-conv-item", { hasText: "hello 39" })).toBeVisible();
+  const heights = await page.evaluate(async () => {
+    let el = document.querySelector(".rm-conv-item")?.parentElement ?? null;
+    while (el && !(el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+    if (!el) return [];
+    const seen = new Set<number>([el.scrollHeight]);
+    for (let top = 0; top < el.scrollHeight - el.clientHeight; top += 25) {
+      el.scrollTop = top;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      seen.add(el.scrollHeight);
+    }
+    return [...seen];
+  });
+  expect(heights).toHaveLength(1);
+});

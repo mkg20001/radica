@@ -77,8 +77,10 @@ test("layout: full width mode expands container and preserves messenger chat res
   assert.match(css, /html\[data-fullwidth="true"\]\s+\.container\s*\{[^}]*max-width:\s*100%/);
   const chatCss = read("../src/messengerChat.css");
   assert.match(chatCss, /html\[data-fullwidth="true"\]\s+#chat-modal\s+\.rm-messages-track/);
+  const prefsTs = read("../src/preferences.ts");
+  assert.match(prefsTs, /radica_fullwidth/);
+  assert.match(prefsTs, /export function applyFullWidth/);
   const mainTs = read("../src/main.ts");
-  assert.match(mainTs, /radica_fullwidth/);
   assert.match(mainTs, /applyFullWidth/);
 });
 

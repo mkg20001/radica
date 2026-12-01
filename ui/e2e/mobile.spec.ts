@@ -26,7 +26,7 @@ test("on a phone, my picture opens my profile and Communities does not repeat it
   await expect(page.locator("#profile-page")).toBeVisible();
 });
 
-test("swiping someone's chat message to the right mentions them", async ({ page }) => {
+test("swiping a chat message to the right replies to it, without an @", async ({ page }) => {
   await signIn(page);
   const sender = Array.from({ length: 64 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
   await page.evaluate(async (sender) => {
@@ -49,10 +49,12 @@ test("swiping someone's chat message to the right mentions them", async ({ page 
     el.dispatchEvent(new TouchEvent("touchmove", { touches: touch(x + 90), bubbles: true }));
     el.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
   }, { x, y });
-  await expect(page.locator("#rm-composer-input")).toHaveValue(/^@\S.* $/);
+  await expect(page.locator("#rm-reply-banner")).toHaveClass(/open/);
+  await expect(page.locator("#rm-reply-banner-text")).toContainText("hello from a stranger");
+  await expect(page.locator("#rm-composer-input")).toHaveValue("");
 });
 
-test("swiping a post to the left mentions its author in its comment box", async ({ page }) => {
+test("swiping a post to the left no longer mentions its author", async ({ page }) => {
   await signIn(page);
   const tag = Math.random().toString(36).slice(2, 8).replace(/\d/g, "x");
   await page.fill("#post-caption", `swipe me ${tag}`);
@@ -69,7 +71,7 @@ test("swiping a post to the left mentions its author in its comment box", async 
     el.dispatchEvent(new TouchEvent("touchmove", { touches: touch(x - 90), bubbles: true }));
     el.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
   }, { x, y });
-  await expect(card.locator("textarea.comment-input")).toHaveValue(/^@\S.* $/);
+  await expect(card.locator("textarea.comment-input")).toHaveValue("");
 });
 
 test("on a phone, Enter inserts a newline without sending and the composer pill stays clean", async ({ page }) => {

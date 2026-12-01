@@ -47,7 +47,7 @@ import {
   type CuratedBoard,
 } from "./boards.ts";
 import { getIdentity, personaName } from "./crypto";
-import { linkify, plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, renderChatText, setMaskBadWords, trendingTags } from "./caption.ts";
+import { linkify, plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, renderChatText, trendingTags } from "./caption.ts";
 import { deltaPrefixOf, pageHref, deltaCard, fillDelta } from "./delta.ts";
 import { ortoCard, fillOrto, ortoPostHref, ORTO_SITE } from "./orto.ts";
 import { asocialCard, fillAsocial, asocialPersonOf, asocialProfileCard } from "./asocial.ts";
@@ -141,7 +141,6 @@ import {
 } from "./whoiam";
 import { resolveLocalSeedInput } from "./nostrImport";
 import { freenet } from "./freenet";
-import { CIRCLE_ONLY_KEY } from "./circleMode.ts";
 import { hasLanMesh } from "./lanMesh.ts";
 import { linfaOf, linfaGreenhouseWeight, stageOf } from "./linfa.ts";
 import { linfaPanel } from "./plant.ts";
@@ -246,7 +245,8 @@ import { fillFreetunes, freetunesCard, freetunesProfileCard, fillFreetunesProfil
 import { createPoll, fillFreepolls, freepollsCard, freepollsLink, type PollNet } from "./freepolls.ts";
 import { keepMedia, dataUrlBytes, mediaRef, mediaUrl, mediaUris, MEDIA_PREFIX } from "./media.ts";
 import { classifyMomentFile, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
-import { LANGS, READER_LANG_KEY, availableLangs, readerLang, translatableFrom, translateText } from "./translate.ts";
+import { LANGS, readerLang, translatableFrom, translateText } from "./translate.ts";
+import { MASK_BAD_WORDS_KEY, initTheme, initFullWidth, applyFullWidth, setFullWidth, reapplyDurablePreferences, initPreferences } from "./preferences.ts";
 import { openGifPicker } from "./gifPicker.ts";
 import { cleanWallets, validateWalletForSave, WALLET_KINDS, walletUri, type Wallets } from "./wallets.ts";
 import { mergeLoadedWalletInputs, PROFILE_EXTRA_LOGS, shouldPersistProfileField } from "./profileExtras.ts";
@@ -292,12 +292,6 @@ let currentMediaNsfwScore = 0;
 /** A moment video, scanned and encoded, waiting for "Plant post". */
 let stagedVideo: Uint8Array | null = null;
 let stagedVideoPoster: Blob | null = null;
-
-// Theme Elements
-const themeToggleBtn = document.getElementById("theme-toggle-btn") as HTMLButtonElement | null;
-const themeIcon = document.getElementById("theme-icon") as HTMLElement | null;
-const widthToggleBtn = document.getElementById("width-toggle-btn") as HTMLButtonElement | null;
-const widthIcon = document.getElementById("width-icon") as HTMLElement | null;
 
 // Identity & Key Management Elements
 const guestBanner = document.getElementById("guest-banner") as HTMLElement | null;
@@ -13410,271 +13404,28 @@ myPubkeyBadge.addEventListener("click", switchToMyPostsScope);
 for (const el of [sidebarAvatar, sidebarName, sidebarHandle]) el?.addEventListener("click", () => showProfilePage(!feedView.hidden)); // again: back to the feed
 if (sidebarStatMyPosts) sidebarStatMyPosts.addEventListener("click", switchToMyPostsScope);
 
-// ---- Theme Management (Dark / Light Mode) ----
-
-const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-
-function initTheme() {
-  const saved = safeStorage.getItem("radica_theme") || safeStorage.getItem("spruce_theme");
-  const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  applyTheme(saved || (prefersDark ? "dark" : "light"));
-  // the sandboxed page storage does not outlive a session: the choice is kept on the node too
-  if (!saved)
-    void import("./delegate.ts")
-      .then((m) => m.nodeGet("theme"))
-      .then((t) => (t === "dark" || t === "light") && applyTheme(t), () => {});
-}
-
-function applyTheme(theme: string) {
-  document.documentElement.setAttribute("data-theme", theme);
-  if (themeIcon) {
-    themeIcon.innerHTML = theme === "dark"
-      ? renderIcon("sun", { className: "icon-md" })
-      : renderIcon("moon", { className: "icon-md" });
-  }
-  if (themeToggleBtn) {
-    themeToggleBtn.title = theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
-  }
-  const mobileThemeIcon = document.getElementById("mobile-theme-icon");
-  if (mobileThemeIcon) {
-    mobileThemeIcon.innerHTML = theme === "dark"
-      ? renderIcon("sun", { className: "icon-md" })
-      : renderIcon("moon", { className: "icon-md" });
-  }
-  const mobileThemeLabel = document.getElementById("mobile-theme-label");
-  if (mobileThemeLabel) {
-    mobileThemeLabel.textContent = theme === "dark" ? "Light mode" : "Dark mode";
-  }
-  if (themeSelect) {
-    themeSelect.value = theme === "dark" ? "dark" : "light";
-  }
-}
-
-function setThemeChoice(next: "light" | "dark") {
-  applyTheme(next);
-  safeStorage.setItem("radica_theme", next); // only a choice is kept: the system default is not
-  void import("./delegate.ts").then((m) => m.nodePut("theme", next), () => {});
-}
-
-if (themeToggleBtn) {
-  themeToggleBtn.addEventListener("click", () => {
-    const current = document.documentElement.getAttribute("data-theme") || "light";
-    setThemeChoice(current === "dark" ? "light" : "dark");
-  });
-}
-
-document.getElementById("mobile-theme-btn")?.addEventListener("click", () => {
-  const current = document.documentElement.getAttribute("data-theme") || "light";
-  setThemeChoice(current === "dark" ? "light" : "dark");
+// ---- Preferences (theme, accent, language, masking, circle-only, text size, width): ui/src/preferences.ts ----
+initPreferences({
+  clearCards: () => cardCache.clear(),
+  renderTimeline,
+  rerenderChat,
+  reloadPosts,
+  onCircleOnly: (on) => {
+    scopeExploreBtn.title = on ? "My circle only is on (Settings): Explore shows the people you follow" : "";
+    if (on && (currentFeedScope === "explore" || currentFeedScope === "media")) {
+      currentFeedScope = "following";
+      updateScopeBtnActive(scopeFollowingBtn);
+    }
+  },
+  onZoom: (zoom) => {
+    currentUiZoom = zoom;
+    if (lastVvh !== null || lastVvt !== null) {
+      lastVvh = null;
+      lastVvt = null;
+      scheduleSyncMobileViewport();
+    }
+  },
 });
-
-if (themeSelect) {
-  themeSelect.addEventListener("change", () => {
-    setThemeChoice(themeSelect.value === "dark" ? "dark" : "light");
-  });
-}
-
-// ---- Colour theme (Identity page): the accent, on top of light / dark ----
-
-const accentSelect = document.getElementById("accent-select") as HTMLSelectElement | null;
-function applyAccent(accent: string) {
-  if (!accentSelect || !Array.from(accentSelect.options).some((o) => o.value === accent)) accent = ""; // a stored value this version does not know
-  if (accent) document.documentElement.setAttribute("data-accent", accent);
-  else document.documentElement.removeAttribute("data-accent");
-  if (accentSelect) accentSelect.value = accent;
-}
-if (accentSelect) {
-  const savedAccent = safeStorage.getItem("radica_accent");
-  applyAccent(savedAccent || "");
-  accentSelect.addEventListener("change", () => {
-    applyAccent(accentSelect.value);
-    safeStorage.setItem("radica_accent", accentSelect.value);
-    void import("./delegate.ts").then((m) => m.nodePut("accent", accentSelect.value), () => {});
-  });
-  // like the theme, the choice is kept on the node too
-  if (savedAccent === null)
-    void import("./delegate.ts")
-      .then((m) => m.nodeGet("accent"))
-      .then((a) => a && applyAccent(a), () => {});
-}
-
-// ---- Translation language (Identity page) ----
-
-const langSelect = document.getElementById("translate-lang-select") as HTMLSelectElement | null;
-function setReaderLang(lang: string) {
-  safeStorage.setItem(READER_LANG_KEY, lang);
-  if (langSelect) langSelect.value = readerLang();
-  cardCache.clear(); // Translate buttons depend on it
-  renderTimeline();
-}
-if (langSelect) {
-  langSelect.innerHTML = availableLangs().map((l) => `<option value="${l}">${escapeHtml(LANGS[l])}</option>`).join("");
-  langSelect.value = readerLang();
-  langSelect.addEventListener("change", () => {
-    setReaderLang(langSelect.value);
-    void import("./delegate.ts").then((m) => m.nodePut("lang", langSelect.value), () => {});
-  });
-  // like the theme, the choice is kept on the node too: the sandboxed page storage does not outlive a session
-  if (!safeStorage.getItem(READER_LANG_KEY))
-    void import("./delegate.ts")
-      .then((m) => m.nodeGet("lang"))
-      .then((l) => l && LANGS[l] && setReaderLang(l), () => {});
-}
-
-// ---- Offensive words (Identity page): masked when reading, the reader's choice ----
-
-const MASK_BAD_WORDS_KEY = "radica_mask_bad_words";
-const maskToggle = document.getElementById("mask-bad-words-toggle") as HTMLInputElement | null;
-function applyMaskBadWords(on: boolean) {
-  safeStorage.setItem(MASK_BAD_WORDS_KEY, on ? "1" : "0");
-  setMaskBadWords(on);
-  if (maskToggle) maskToggle.checked = on;
-  cardCache.clear();
-  renderTimeline();
-  void rerenderChat();
-}
-setMaskBadWords(safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0");
-if (maskToggle) {
-  maskToggle.checked = safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0";
-  maskToggle.addEventListener("change", () => {
-    applyMaskBadWords(maskToggle.checked);
-    void import("./delegate.ts").then((m) => m.nodePut("mask-bad-words", maskToggle.checked ? "1" : "0"), () => {});
-  });
-  // kept on the node too: the sandboxed page storage does not outlive a session
-  if (safeStorage.getItem(MASK_BAD_WORDS_KEY) === null)
-    void import("./delegate.ts")
-      .then((m) => m.nodeGet("mask-bad-words"))
-      .then((v) => v === "0" && applyMaskBadWords(false), () => {});
-}
-
-// ---- My circle only (Settings): fetch only the feeds of the people I follow, for a lighter node ----
-
-const circleToggle = document.getElementById("circle-only-toggle") as HTMLInputElement | null;
-function applyCircleOnly(on: boolean, reload = true) {
-  safeStorage.setItem(CIRCLE_ONLY_KEY, on ? "1" : "0");
-  freenet.circleOnly = on;
-  if (circleToggle) circleToggle.checked = on;
-  scopeExploreBtn.title = on ? "My circle only is on (Settings): Explore shows the people you follow" : "";
-  if (on && (currentFeedScope === "explore" || currentFeedScope === "media")) {
-    currentFeedScope = "following";
-    updateScopeBtnActive(scopeFollowingBtn);
-  }
-  if (reload) void reloadPosts();
-}
-if (safeStorage.getItem(CIRCLE_ONLY_KEY) === "1") applyCircleOnly(true, false); // before init loads the first timeline
-if (circleToggle) {
-  circleToggle.addEventListener("change", () => {
-    applyCircleOnly(circleToggle.checked);
-    void import("./delegate.ts").then((m) => m.nodePut("circle-only", circleToggle.checked ? "1" : "0"), () => {});
-  });
-  // kept on the node too: the sandboxed page storage does not outlive a session
-  if (safeStorage.getItem(CIRCLE_ONLY_KEY) === null)
-    void import("./delegate.ts")
-      .then((m) => m.nodeGet("circle-only"))
-      .then((v) => v === "1" && applyCircleOnly(true), () => {});
-}
-
-// ---- Text size (Settings): the whole interface scaled, for readers who find it small ----
-
-const TEXT_SIZE_KEY = "radica_text_size";
-const TEXT_SIZES = ["90", "100", "115", "130"];
-const textSizeSelect = document.getElementById("text-size-select") as HTMLSelectElement | null;
-function applyTextSize(v: string | null) {
-  const pct = v && TEXT_SIZES.includes(v) ? v : "100";
-  // zoom, not font-size: most of style.css is in px, so only zoom scales text, buttons and spacing together
-  document.documentElement.style.zoom = pct === "100" ? "" : `${pct}%`;
-  currentUiZoom = Number(pct) / 100 || 1;
-  // zoom scales vh/vw and px lengths too: CSS divides viewport units by this, so full-height pages still fit the screen
-  document.documentElement.style.setProperty("--ui-zoom", String(currentUiZoom));
-  if (textSizeSelect) textSizeSelect.value = pct;
-  if (lastVvh !== null || lastVvt !== null) {
-    lastVvh = null;
-    lastVvt = null;
-    scheduleSyncMobileViewport();
-  }
-}
-applyTextSize(safeStorage.getItem(TEXT_SIZE_KEY));
-// after a node restart the page storage is empty: sign-in brings the durable key back from the node, apply it then
-void durable.ready.then(() => applyTextSize(safeStorage.getItem(TEXT_SIZE_KEY)));
-textSizeSelect?.addEventListener("change", () => {
-  safeStorage.setItem(TEXT_SIZE_KEY, textSizeSelect.value);
-  applyTextSize(textSizeSelect.value);
-});
-
-// ---- Interface Width (Standard vs Full Width) ----
-
-const FULLWIDTH_KEY = "radica_fullwidth";
-const layoutWidthSelect = document.getElementById("layout-width-select") as HTMLSelectElement | null;
-
-function applyFullWidth(on: boolean) {
-  if (on) {
-    document.documentElement.setAttribute("data-fullwidth", "true");
-  } else {
-    document.documentElement.removeAttribute("data-fullwidth");
-  }
-  if (widthIcon) {
-    widthIcon.innerHTML = on
-      ? `<svg viewBox="0 0 24 24" class="svg-icon icon-md" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 8 8 12 4 16"/><polyline points="20 8 16 12 20 16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`
-      : `<svg viewBox="0 0 24 24" class="svg-icon icon-md" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 8 22 12 18 16"/><polyline points="6 8 2 12 6 16"/><line x1="2" y1="12" x2="22" y2="12"/></svg>`;
-  }
-  if (widthToggleBtn) {
-    widthToggleBtn.title = on ? "Switch to Standard Width" : "Switch to Full Width Layout";
-    widthToggleBtn.setAttribute("aria-pressed", String(on));
-  }
-  if (layoutWidthSelect) {
-    layoutWidthSelect.value = on ? "full" : "standard";
-  }
-  const rmFwBtn = document.getElementById("rm-btn-fullwidth");
-  if (rmFwBtn) {
-    rmFwBtn.setAttribute("aria-pressed", String(on));
-    const label = rmFwBtn.querySelector("span");
-    if (label) label.textContent = on ? "Standard width" : "Full width";
-  }
-}
-
-function setFullWidth(on: boolean) {
-  applyFullWidth(on);
-  safeStorage.setItem(FULLWIDTH_KEY, on ? "1" : "0");
-  void import("./delegate.ts").then((m) => m.nodePut("fullwidth", on ? "1" : "0"), () => {});
-}
-
-function initFullWidth() {
-  const saved = safeStorage.getItem(FULLWIDTH_KEY);
-  if (saved !== null) {
-    applyFullWidth(saved === "1");
-  } else {
-    void import("./delegate.ts")
-      .then((m) => m.nodeGet("fullwidth"))
-      .then((v) => {
-        if (v === "1" || v === "0") applyFullWidth(v === "1");
-      }, () => {});
-  }
-}
-initFullWidth();
-
-if (widthToggleBtn) {
-  widthToggleBtn.addEventListener("click", () => {
-    const current = document.documentElement.getAttribute("data-fullwidth") === "true";
-    setFullWidth(!current);
-  });
-}
-
-  if (layoutWidthSelect) {
-  layoutWidthSelect.addEventListener("change", () => {
-    setFullWidth(layoutWidthSelect.value === "full");
-  });
-}
-
-function reapplyDurablePreferences() {
-  const savedTheme = safeStorage.getItem("radica_theme") || safeStorage.getItem("spruce_theme");
-  if (savedTheme === "dark" || savedTheme === "light") applyTheme(savedTheme);
-  const savedAccent = safeStorage.getItem("radica_accent");
-  if (savedAccent !== null) applyAccent(savedAccent);
-  const savedWidth = safeStorage.getItem(FULLWIDTH_KEY);
-  if (savedWidth === "1" || savedWidth === "0") applyFullWidth(savedWidth === "1");
-  const savedLang = safeStorage.getItem(READER_LANG_KEY);
-  if (savedLang && LANGS[savedLang] && langSelect) langSelect.value = readerLang();
-}
 
 // ---- Identity & Key Management Modal ----
 

@@ -42,6 +42,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-032` | Group description ("info") in the group Info page | 🟢 DONE (2026-11-30) | Medium | [`tasks/032-group-description.md`](tasks/032-group-description.md) |
 | `TASK-033` | Unpin does not stick; classic layout shows raw bridge relay lines | 🟢 DONE (2026-11-30) | High | [`tasks/033-unpin-and-classic-bridge-view.md`](tasks/033-unpin-and-classic-bridge-view.md) |
 | `TASK-034` | Swipe on chat message quotes it; feed post swipe no longer @-mentions | 🟢 DONE (2026-12-01) | Medium | [`tasks/034-swipe-reply.md`](tasks/034-swipe-reply.md) |
+| `TASK-035` | Orto mini-apps in the Apps launcher | 🟢 DONE (2026-12-01) | Medium | [`tasks/035-orto-single-apps.md`](tasks/035-orto-single-apps.md) |
 
 ---
 

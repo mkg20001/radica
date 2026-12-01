@@ -348,6 +348,7 @@ In a terminal it runs full screen: conversations on the left (↑ ↓, Enter, De
   - [FreePolls](https://github.com/scobru/freepolls) (Anonymous polls in posts & chat)
   - [FreeNames](https://github.com/scobru/freenames) (Decentralized names and resolver)
   - [Orto](https://github.com/scobru/orto) (Encrypted organizer & blog vault)
+    - Orto mini-apps: Notes, Calendar, Tasks, Contacts, Files (with Photos) and Secrets open on their own (`?app=`) as separate cards in the Apps launcher, same sign-in and data as Orto
   - [Fisherman's Horizon](https://github.com/scobru/FH) (Curated Freenet bookmark lists)
   - [FreeHole](https://github.com/scobru/freehole) (Decentralized file transfer via Freenet chunk contracts with Reed-Solomon redundancy)
   - [Freetree](https://github.com/scobru/freetree) (Decentralized Linktree for Freenet & Delta)

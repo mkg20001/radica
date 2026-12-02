@@ -1891,7 +1891,6 @@ export async function playChatVoiceByHash(hash: string, root: ParentNode): Promi
 /** Dock the mini player bar into the slot corresponding to the current screen / view:
  *  - inside .rm-stage (below chat header) when viewing a conversation
  *  - inside .rm-inbox (below filter chips) when viewing the conversations list on mobile
- *  - inside .chat-modal-card (below classic header) in classic layout
  *  - inside #feed-view (below feed navigation) when chat modal is closed
  */
 export function syncMiniPlayerSlot(): void {
@@ -1903,19 +1902,14 @@ export function syncMiniPlayerSlot(): void {
 
   let targetSlot: HTMLElement | null = null;
   if (isChatOpen) {
-    const mode = chatModal.dataset.chatLayout || "messenger";
-    if (mode === "classic") {
-      targetSlot = document.getElementById("rm-classic-player-slot");
+    const workspace = document.getElementById("rm-workspace");
+    const inbox = workspace?.querySelector<HTMLElement>(".rm-inbox");
+    const isSinglePane = inbox ? getComputedStyle(inbox).display === "none" || inbox.offsetWidth === workspace?.offsetWidth : window.innerWidth <= 768; // ponytail: match @container messenger single-pane state
+    const isThreadOpen = workspace?.classList.contains("mobile-thread-open");
+    if (isSinglePane && !isThreadOpen) {
+      targetSlot = document.getElementById("rm-inbox-player-slot");
     } else {
-      const workspace = document.getElementById("rm-workspace");
-      const inbox = workspace?.querySelector<HTMLElement>(".rm-inbox");
-      const isSinglePane = inbox ? getComputedStyle(inbox).display === "none" || inbox.offsetWidth === workspace?.offsetWidth : window.innerWidth <= 768; // ponytail: match @container messenger single-pane state
-      const isThreadOpen = workspace?.classList.contains("mobile-thread-open");
-      if (isSinglePane && !isThreadOpen) {
-        targetSlot = document.getElementById("rm-inbox-player-slot");
-      } else {
-        targetSlot = document.getElementById("rm-player-slot") || document.getElementById("rm-inbox-player-slot");
-      }
+      targetSlot = document.getElementById("rm-player-slot") || document.getElementById("rm-inbox-player-slot");
     }
   } else {
     targetSlot = document.getElementById("feed-player-slot");

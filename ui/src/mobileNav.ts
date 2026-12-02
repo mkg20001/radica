@@ -3,7 +3,7 @@
 import { closeModal } from "./modals";
 import { resolveMomentsBackAction } from "./reels.ts";
 import { syncNativeCanStepBack } from "./platformBridge.ts";
-import type { createMessengerChat, ChatLayoutMode } from "./messengerChat.ts";
+import type { createMessengerChat } from "./messengerChat.ts";
 
 /** main.ts state the block reads and writes: live getters/setters, the variables stay in main.ts. */
 export interface MobileNavState {
@@ -19,7 +19,6 @@ export interface MobileNavState {
 export interface MobileNavDeps {
   state: MobileNavState;
   chatModal: HTMLElement;
-  chatBody: HTMLElement | null;
   mailModal: HTMLElement;
   mediaModal: HTMLElement;
   mailBodyContainer: HTMLElement | null;
@@ -33,7 +32,6 @@ export interface MobileNavDeps {
   isMessengerApp: boolean;
   isPickingFile(): boolean;
   isMobileTextEntry(el: Element | null): el is HTMLElement;
-  currentChatLayout(): ChatLayoutMode;
   exitReelsToMoments(rerender?: boolean): void;
   closeRailPages(except?: HTMLElement): void;
   pushBackStep(step: "page" | "thread" | "drawer" | "reels"): void;
@@ -42,7 +40,6 @@ export interface MobileNavDeps {
 
 let S: MobileNavState;
 let chatModal: MobileNavDeps["chatModal"];
-let chatBody: MobileNavDeps["chatBody"];
 let mailModal: MobileNavDeps["mailModal"];
 let mediaModal: MobileNavDeps["mediaModal"];
 let mailBodyContainer: MobileNavDeps["mailBodyContainer"];
@@ -56,7 +53,6 @@ let railPages: MobileNavDeps["railPages"];
 let isMessengerApp: MobileNavDeps["isMessengerApp"];
 let isPickingFile: MobileNavDeps["isPickingFile"];
 let isMobileTextEntry: MobileNavDeps["isMobileTextEntry"];
-let currentChatLayout: MobileNavDeps["currentChatLayout"];
 let exitReelsToMoments: MobileNavDeps["exitReelsToMoments"];
 let closeRailPages: MobileNavDeps["closeRailPages"];
 let pushBackStep: MobileNavDeps["pushBackStep"];
@@ -68,8 +64,7 @@ function canStepBackInRadica(): boolean {
   if (S.activeVideoLightboxClose) return true;
   if (Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).some(isOpen)) return true;
   if (isOpen(chatModal)) {
-    if (currentChatLayout() === "messenger" && (messengerChat.isThreadOpenOnMobile() || rmInfoDrawer?.classList.contains("open"))) return true;
-    if (currentChatLayout() === "classic" && chatBody?.classList.contains("show-rooms")) return true;
+    if (messengerChat.isThreadOpenOnMobile() || rmInfoDrawer?.classList.contains("open")) return true;
     if (!isMessengerApp) return true;
   }
   if (isOpen(mailModal)) return true;
@@ -93,11 +88,7 @@ function performStepBack(): boolean {
   const topOverlay = overlays.pop();
   if (topOverlay && closeModal(topOverlay)) return true;
   if (isOpen(chatModal)) {
-    if (currentChatLayout() === "messenger" && messengerChat.stepBackOnMobile()) return true;
-    if (currentChatLayout() === "classic" && chatBody?.classList.contains("show-rooms")) {
-      chatBody.classList.remove("show-rooms");
-      return true;
-    }
+    if (messengerChat.stepBackOnMobile()) return true;
     if (isMessengerApp) return false;
   }
   if (isOpen(mailModal) && mailBodyContainer?.classList.contains("in-detail")) {
@@ -211,8 +202,8 @@ export function scheduleSyncMobileViewport() {
 }
 
 export function initMobileNav(deps: MobileNavDeps): void {
-  ({ state: S, chatModal, chatBody, mailModal, mediaModal, mailBodyContainer, mailContactsView, mailReadView, mailComposeView, mailEmptyView } = deps);
-  ({ isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, currentChatLayout, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat } = deps);
+  ({ state: S, chatModal, mailModal, mediaModal, mailBodyContainer, mailContactsView, mailReadView, mailComposeView, mailEmptyView } = deps);
+  ({ isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat } = deps);
 
   rmInfoDrawer = document.getElementById("rm-info-drawer");
 
@@ -225,9 +216,6 @@ export function initMobileNav(deps: MobileNavDeps): void {
       if (rmInfoDrawer!.classList.contains("open") && history.state?.radica !== "drawer") pushBackStep("drawer"); // module let: TS drops the narrowing inside the callback
       syncBackBridge();
     }).observe(rmInfoDrawer, { attributes: true, attributeFilter: ["class"] });
-  }
-  if (chatBody) {
-    new MutationObserver(() => syncBackBridge()).observe(chatBody, { attributes: true, attributeFilter: ["class"] });
   }
   document.querySelectorAll<HTMLElement>(".modal-overlay").forEach((overlay) => {
     new MutationObserver(() => syncBackBridge()).observe(overlay, {

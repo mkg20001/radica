@@ -35,7 +35,8 @@ import type { Community, Post, PostCategory, UserIdentity } from "./types.ts";
 import { isSaved, toggleSaved } from "./savedPosts.ts";
 import { likers } from "./types.ts";
 import { fillFreepolls, freepollsCard, freepollsLink, type PollNet } from "./freepolls.ts";
-import { dataUrlBytes } from "./media.ts";
+import { dataUrlBytes, keepMedia, MEDIA_PREFIX } from "./media.ts";
+import { solvePoW, POST_POW_BITS, type PoWProof } from "./pow.ts";
 import { videoRef } from "./video.ts";
 import { toggleCommentLikeFromButton, deleteCommentFromCard, modDeleteFromCard, deletePostFromCard, toggleLikeFromCard, toggleDislikeFromCard, submitCommentFromCard, openSharePostModal, collapsedKeysForPost, commentReplyBannerHtml, commentEditBtnHtml, commentEditorHtml } from "./postActions.ts";
 import { selectCommunity, renderCommunities, openCreateCommunityDialog, openModerationPanel } from "./communities.ts";
@@ -49,7 +50,8 @@ export interface CommunitiesRailState {
   readonly currentIdentity: UserIdentity | null;
   readonly timelinePosts: Post[];
   readonly recentPostContents: string[];
-  readonly lastPostTime: number;
+  lastPostTime: number;
+  readonly vouchedForAll: boolean;
 }
 
 /** What the block needs from main.ts. */
@@ -79,9 +81,12 @@ export interface CommunitiesRailDeps {
   setHtmlIfChanged(el: Element, html: string): boolean;
   showMedia(root: ParentNode): void;
   stageRepost(ref: RepostRef | null): void;
+  reportContentTarget(author: string, postId: string): Promise<void>;
+  hideAuthorWithToast(pubkey: string): void;
   HEX64: RegExp;
   SAFE_ID: RegExp;
   NSFW_BLOCK: number;
+  NSFW_SENSITIVE: number;
   POST_COOLDOWN_MS: number;
   MAX_POSTS_PER_MINUTE: number;
   hiddenCommunityIds(): Map<string, string>;
@@ -115,9 +120,12 @@ let requireIdentity: CommunitiesRailDeps["requireIdentity"];
 let setHtmlIfChanged: CommunitiesRailDeps["setHtmlIfChanged"];
 let showMedia: CommunitiesRailDeps["showMedia"];
 let stageRepost: CommunitiesRailDeps["stageRepost"];
+let reportContentTarget: CommunitiesRailDeps["reportContentTarget"];
+let hideAuthorWithToast: CommunitiesRailDeps["hideAuthorWithToast"];
 let HEX64: RegExp;
 let SAFE_ID: RegExp;
 let NSFW_BLOCK: number;
+let NSFW_SENSITIVE: number;
 let POST_COOLDOWN_MS: number;
 let MAX_POSTS_PER_MINUTE: number;
 let hiddenCommunityIds: CommunitiesRailDeps["hiddenCommunityIds"];
@@ -508,6 +516,8 @@ function renderCommunitiesPage() {
               <button type="button" class="reddit-footer-btn" data-raction="repost" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">${renderIcon("repeat", { className: "icon-xs" })} Repost</button>
               <button type="button" class="reddit-footer-btn ${saved ? "active" : ""}" data-raction="save" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">${renderIcon("bookmark", { className: "icon-xs" })} ${saved ? "Saved" : "Save"}</button>
               <button type="button" class="reddit-footer-btn" data-raction="share" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}">${renderIcon("share2", { className: "icon-xs" })} Share</button>
+              ${!isMyPost ? `<button type="button" class="reddit-footer-btn" data-raction="hide-author" data-author="${escapeHtml(post.author)}" title="Hide this author on this device">${renderIcon("ban", { className: "icon-xs" })} Hide</button>
+              <button type="button" class="reddit-footer-btn danger" data-raction="report" data-post-id="${escapeHtml(post.id)}" data-author="${escapeHtml(post.author)}" title="Report this thread">${renderIcon("alertTriangle", { className: "icon-xs" })} Report</button>` : ""}
               ${isMyPost ? `<button type="button" class="reddit-footer-btn danger" data-raction="delete" data-post-id="${escapeHtml(post.id)}">${renderIcon("trash2", { className: "icon-xs" })} Delete</button>` : ""}
               ${isCommMod && !isMyPost && comm ? `<button type="button" class="reddit-footer-btn danger" data-raction="mod-delete" data-post-id="${escapeHtml(post.id)}" data-comm-id="${escapeHtml(comm.id)}">${renderIcon("shield", { className: "icon-xs" })} Mod Remove</button>` : ""}
             </div>
@@ -681,7 +691,7 @@ export function initCommunitiesRail(deps: CommunitiesRailDeps) {
     amGlobalMod, amVouched, closeRailPages, eventDetailsHtml, fillReposts, formatTimeAgo, getAuthorAvatarUrl, getAuthorDisplayName,
     getModerationPolicy, hideCommunityForAll, isJoined, isOpen, loadCommunities, okToPublish, openPostLink, openSinglePostModal,
     openUserProfile, playVideoFullscreen, postImagesHtml, renderTimeline, requireIdentity, setHtmlIfChanged, showMedia, stageRepost,
-    HEX64, SAFE_ID, NSFW_BLOCK, POST_COOLDOWN_MS, MAX_POSTS_PER_MINUTE, hiddenCommunityIds, pollNet, communitiesModal, openCommunitiesBtn,
+    reportContentTarget, hideAuthorWithToast, HEX64, SAFE_ID, NSFW_BLOCK, NSFW_SENSITIVE, POST_COOLDOWN_MS, MAX_POSTS_PER_MINUTE, hiddenCommunityIds, pollNet, communitiesModal, openCommunitiesBtn,
   } = deps);
 
   communitiesCountPill = document.getElementById("communities-count-pill") as HTMLElement;
@@ -878,6 +888,27 @@ export function initCommunitiesRail(deps: CommunitiesRailDeps) {
         redditPublishBtn.textContent = "Uploading image…";
         const compressed = await compressPostImageFile(redditStagedFile);
         const bytes = dataUrlBytes(compressed) ?? new Uint8Array(await redditStagedFile.arrayBuffer());
+        const hash = await freenet.putMedia(bytes);
+        keepMedia(hash, bytes); // shown at once, not fetched back
+        mediaUri = MEDIA_PREFIX + hash;
+      }
+
+      let powProof: PoWProof | undefined;
+      if (!S.vouchedForAll) {
+        redditPublishBtn.textContent = "Anti-bot PoW…";
+        powProof = await solvePoW(S.currentIdentity.pubkey, now, POST_POW_BITS, "post");
+      }
+
+      const loc = redditComposeFlair === "event" ? redditEventLocation.value.trim() || undefined : undefined;
+      const evDate = redditComposeFlair === "event" ? redditEventDate.value.trim() || undefined : undefined;
+      const post = await freenet.publishPost(
+        S.currentIdentity, redditComposeFlair, rawCaption, mediaUri, loc, evDate, commId,
+        redditStagedNsfwScore >= NSFW_SENSITIVE, redditStagedNsfwScore, powProof,
+      );
+      S.timelinePosts.unshift(post); // publishPost does not touch timelinePosts: show it at once
+      S.lastPostTime = now;
+      S.recentPostTimestamps.push(now);
+      if (normalizedCaption) {
         S.recentPostContents.push(normalizedCaption);
         if (S.recentPostContents.length > 5) S.recentPostContents.shift();
       }
@@ -1001,6 +1032,12 @@ export function initCommunitiesRail(deps: CommunitiesRailDeps) {
       await deletePostFromCard(actionBtn);
     } else if (raction === "mod-delete" && postId) {
       await modDeleteFromCard(actionBtn);
+    } else if (raction === "report" && postId && author) {
+      await reportContentTarget(author, postId);
+      renderCommunitiesPage();
+    } else if (raction === "hide-author" && author) {
+      hideAuthorWithToast(author);
+      renderCommunitiesPage(); // hideAuthorWithToast only schedules a render, which defers while scrolling
     }
   });
 

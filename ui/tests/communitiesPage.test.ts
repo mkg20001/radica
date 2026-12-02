@@ -145,3 +145,14 @@ test("index.html and style.css wire the dedicated Communities Reddit page", () =
   assert.match(css, /\.reddit-vote-col\b/);
   assert.match(css, /\.reddit-post-card\b/);
 });
+
+test("community page publishes threads (media, anti-bot proof) and offers Report / Hide on others' cards (TASK-041)", () => {
+  const rail = readUi("../src/communitiesRail.ts");
+  for (const needle of ["freenet.publishPost(", "freenet.putMedia(", "solvePoW(", 'data-raction="report"', 'data-raction="hide-author"']) {
+    assert.ok(rail.includes(needle), `communitiesRail.ts lacks ${needle}`);
+  }
+  // Report / Hide only on cards that are not mine
+  assert.match(rail, /\$\{!isMyPost \? `<button[^`]*data-raction="hide-author"[^`]*data-raction="report"/);
+  // the published thread lands in the list, once
+  assert.equal(rail.match(/S\.timelinePosts\.unshift\(post\)/g)?.length, 1);
+});

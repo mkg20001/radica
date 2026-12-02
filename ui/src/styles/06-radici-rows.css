@@ -1,0 +1,587 @@
+/* ================= Radici layout: borderless rows on warm paper or soil, editorial type ================= */
+.brand {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+
+.brand-badge {
+  display: none;
+}
+
+.nav-icon-btn,
+.theme-toggle-btn,
+.user-badge {
+  background: transparent;
+  border-color: transparent;
+}
+
+.nav-search-input {
+  background: var(--card-bg);
+  border-radius: 999px;
+}
+
+.container {
+  max-width: 1060px;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 48px;
+  margin-top: 32px;
+}
+
+/* sidebar: sections divided by a hairline, not boxes */
+.sidebar {
+  gap: 0;
+}
+
+.sidebar-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-card:first-child {
+  padding-top: 0;
+}
+
+.sidebar-card:last-child {
+  border-bottom: 0;
+}
+
+.profile-name {
+  font-size: 1.35rem;
+  font-weight: 600;
+}
+
+/* feed tabs: an underline, not a filled pill */
+.feed-scope-nav {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0;
+  gap: 28px;
+  margin-bottom: 0;
+}
+
+.scope-btn {
+  flex: none;
+  border-radius: 0;
+  padding: 12px 2px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  font-weight: 600;
+}
+
+.scope-btn.active {
+  background: transparent;
+  color: var(--text-main);
+  border-bottom-color: var(--primary);
+}
+
+/* posts: rows separated by a hairline */
+.gram-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0;
+  padding: 8px 0 4px;
+  overflow: visible;
+}
+
+/* the post being read stands out a little: under the pointer, or holding the keyboard focus */
+.gram-card {
+  transition: background-color 0.15s ease;
+}
+@media (hover: hover) {
+  .gram-card:hover {
+    background: var(--card-bg);
+  }
+}
+.gram-card:focus-within {
+  background: var(--card-bg);
+}
+.gram-card,
+.article-feed-card,
+.music-release-card,
+.comm-thread-card,
+.moment-tile {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+.gram-card.keyboard-focused {
+  background: var(--card-bg);
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gram-card { transition: none; }
+}
+
+.gram-card-header {
+  padding: 12px 0 8px;
+  border-bottom: 0;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.gram-author-info {
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gram-author-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gram-author-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.gram-author-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gram-author-badges .gram-trust-badge {
+  cursor: pointer;
+}
+
+.gram-author-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.74rem;
+  line-height: 1.2;
+}
+
+.gram-author-sub .comm-badge {
+  padding: 0;
+}
+
+.gram-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+#sidebar-poh-badge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+#pp-poh-badge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mobile-theme-btn {
+  display: none;
+}
+
+.gram-author-img {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.gram-author-name {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 600;
+}
+
+.gram-category-tag {
+  background: transparent;
+  padding: 0;
+  text-transform: none;
+  font-weight: 500;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.gram-category-tag.moment {
+  background: transparent;
+  color: var(--link);
+}
+
+.gram-category-tag.event {
+  background: transparent;
+  color: var(--primary);
+}
+
+.gram-media {
+  background: var(--light);
+  border-radius: 16px;
+  margin: 4px 0 8px 54px;
+  width: auto;
+}
+
+.gram-content {
+  padding: 6px 0 4px 54px; /* text lines up with the name, past the avatar */
+}
+
+.gram-caption {
+  font-size: 1rem;
+}
+
+.gram-actions {
+  padding: 6px 0 10px 54px;
+  border-top: 0;
+  background: transparent;
+  gap: 22px;
+}
+
+.gram-comments {
+  padding: 8px 0 14px 54px;
+  border-top: 0;
+  background: transparent;
+}
+
+@media (max-width: 768px) {
+  .community-header-banner {
+    padding: 14px;
+    margin-bottom: 14px;
+    border-radius: 10px;
+  }
+  .comm-banner-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .comm-banner-actions .btn-sm {
+    padding: 6px 12px;
+    font-size: 0.8rem;
+  }
+  .gram-content,
+  .gram-actions,
+  .gram-comments {
+    padding-left: 0;
+  }
+  .gram-media {
+    margin-left: 0;
+  }
+  .gram-actions {
+    gap: 12px;
+    padding-right: 0;
+    max-width: 100%;
+  }
+  .gram-actions .action-label {
+    display: none;
+  }
+  .gram-actions .action-btn {
+    font-size: 0.82rem;
+    gap: 4px;
+    padding: 4px 2px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+/* "⋯" menu of a post: Save, Talk, Hide, Report */
+/* content-visibility: auto implies contain: paint, which clips the menu on posts with no comments;
+   lift it while open and stack the card above the next post, with room below the last card */
+.gram-card:has(.post-more[open]) {
+  content-visibility: visible;
+  position: relative;
+  z-index: 100;
+  contain: none;
+  overflow: visible;
+}
+.gram-card.menu-open {
+  content-visibility: visible;
+  position: relative;
+  z-index: 100;
+  contain: none;
+  overflow: visible;
+}
+.gram-card.menu-open .post-more,
+.gram-card:has(.post-more[open]) .post-more {
+  position: relative;
+  z-index: 101;
+}
+#posts-container {
+  padding-bottom: 180px;
+  overflow-anchor: none;
+}
+.post-more {
+  position: relative;
+  margin-left: auto;
+}
+.post-more > summary {
+  list-style: none;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.post-more > summary::-webkit-details-marker {
+  display: none;
+}
+.post-more[open] > summary {
+  color: var(--primary);
+  background: var(--card-bg);
+}
+.post-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 102;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.post-more-menu .action-btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+.post-more-menu .action-btn:hover,
+.post-more-menu .action-btn:focus-visible {
+  background: var(--bg);
+}
+/* the small-screen rules hide the labels in the action row: a menu needs them */
+.gram-actions .post-more-menu .action-label,
+.gram-actions .post-more-menu .action-text {
+  display: inline !important;
+}
+
+@media (max-width: 400px) {
+  .gram-actions {
+    gap: 8px;
+  }
+  .gram-actions .hide-user-btn .action-text,
+  .gram-actions .report-post-btn .action-text {
+    display: none;
+  }
+}
+
+/* link card under a post: site and a call to open it (Freenet allows no embeds) */
+.link-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card-bg);
+  color: var(--text-main);
+  text-decoration: none;
+}
+
+.link-card:hover {
+  border-color: var(--link);
+}
+
+.link-card-icon {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--btn-secondary-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.link-card-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.link-card-host {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.link-card-title {
+  font-weight: 600;
+}
+
+/* FreeNames resolved links and preview card */
+.post-link.fn-link {
+  font-weight: 500;
+  text-decoration-style: dotted;
+}
+.post-link.fn-link[data-resolved="true"] {
+  text-decoration-style: solid;
+}
+
+/* Channel profile card and invite pills */
+.channel-profile-card {
+  margin-bottom: 16px;
+}
+.channel-profile-card .link-card-icon {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 1.15rem;
+}
+.channel-invite-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 550;
+  text-decoration: none;
+  vertical-align: baseline;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.channel-invite-pill:hover {
+  background: var(--btn-secondary-hover);
+  border-color: var(--primary);
+  text-decoration: none;
+}
+.fn-card {
+  margin: 6px 0 12px;
+}
+.fn-card .link-card {
+  margin: 0;
+  cursor: pointer;
+  border-left: 3px solid #8b5cf6;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.fn-card .link-card:hover {
+  border-color: #7c3aed;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.12);
+}
+.fn-card-arrow {
+  margin-left: auto;
+  font-size: 1.1rem;
+  color: var(--text-muted);
+}
+.fn-card .link-card:hover .fn-card-arrow {
+  color: #7c3aed;
+}
+
+/* Your roots */
+.roots-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  font-family: var(--font);
+}
+
+.roots-svg .root-line {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-opacity: 0.35;
+  stroke-width: 1.5;
+}
+
+.roots-svg .root-line.fresh {
+  stroke: var(--link);
+  stroke-opacity: 1;
+  stroke-width: 2;
+  stroke-dasharray: 4 8;
+  animation: root-flow 1.2s linear 3;
+}
+
+.roots-svg .root-dot {
+  fill: var(--card-bg);
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+}
+
+.roots-svg .root-node.fresh .root-dot {
+  stroke: var(--link);
+  stroke-width: 2;
+}
+
+.roots-svg .root-pulse {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: root-pulse 1.8s ease-out 3;
+}
+
+.roots-svg .root-label {
+  font-size: 15px;
+  fill: var(--text-muted);
+}
+
+.roots-svg .root-node.fresh .root-label {
+  fill: var(--link);
+}
+
+.roots-svg .root-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.roots-svg .root-node:hover .root-dot,
+.roots-svg .root-node:focus-visible .root-dot {
+  fill: var(--primary);
+  stroke: var(--primary);
+}
+
+.roots-svg .root-center {
+  fill: var(--primary);
+}
+
+.roots-svg .root-center-label {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--on-primary);
+}
+
+.roots-more,
+.roots-empty {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+@keyframes root-pulse {
+  from { transform: scale(1); opacity: 0.7; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+
+@keyframes root-flow {
+  to { stroke-dashoffset: -24; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .roots-svg .root-line.fresh,
+  .roots-svg .root-pulse {
+    animation: none;
+  }
+}
+

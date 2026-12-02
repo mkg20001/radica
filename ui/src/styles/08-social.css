@@ -1,0 +1,442 @@
+/* Toast Notifications */
+#toast-container {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 999999;
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--card-bg);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  font-size: 0.85rem;
+  max-width: 380px;
+  animation: toast-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.toast.toast-out {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.toast.toast-info {
+  border-left: 4px solid var(--accent);
+}
+
+.toast.toast-warning {
+  border-left: 4px solid #f59e0b;
+}
+
+.toast.toast-error {
+  border-left: 4px solid var(--danger);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Startup screen: transform/opacity animations run off the main thread, so they stay smooth while it is busy */
+#boot-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: var(--bg);
+  color: var(--primary);
+  transition: opacity 0.3s;
+}
+#boot-screen.done { opacity: 0; pointer-events: none; }
+#boot-screen svg { width: 56px; height: 56px; animation: boot-pulse 1.6s ease-in-out infinite; }
+#boot-screen p { margin: 0; font-size: 0.85rem; color: var(--text-muted); }
+.boot-bar { width: min(240px, calc(60vw / var(--ui-zoom, 1))); height: 4px; border-radius: 2px; background: var(--primary-soft); overflow: hidden; }
+.boot-bar span { display: block; width: 40%; height: 100%; border-radius: inherit; background: var(--primary); animation: boot-slide 1.2s ease-in-out infinite; }
+@keyframes boot-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@keyframes boot-pulse { 50% { transform: scale(1.08); opacity: 0.7; } }
+@media (prefers-reduced-motion: reduce) { #boot-screen *, .greenhouse-loader * { animation: none; } }
+
+/* Milestones (easter egg) */
+.feed-title { user-select: none; } /* five quick clicks open the milestones: no word selection on the way */
+.ms-note { margin: 0 0 14px; font-size: 0.8rem; color: var(--text-muted); }
+.ms-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-height: calc(60vh / var(--ui-zoom, 1)); overflow-y: auto; }
+.ms { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 0.9rem; }
+.ms.done { border-color: var(--primary); background: var(--primary-soft); }
+.ms.next { flex-direction: column; align-items: stretch; gap: 6px; color: var(--text-muted); }
+.ms-bar { display: block; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.ms-bar > span { display: block; height: 100%; background: var(--primary); }
+.ms.hidden { color: var(--text-muted); font-style: italic; justify-content: space-between; }
+
+/* my own comments can be taken back */
+.comment-del-btn, .comment-remove-btn { margin-left: 6px; padding: 0 4px; border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: 0.75rem; opacity: 0.5; }
+.comment-item:hover .comment-del-btn, .comment-del-btn:focus-visible, .comment-item:hover .comment-remove-btn, .comment-remove-btn:focus-visible { opacity: 1; }
+.comment-del-btn:hover { color: #ef4444; }
+/* comment likes */
+.comment-like-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  transition: all 0.15s ease;
+  vertical-align: middle;
+  user-select: none;
+}
+.comment-like-btn:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+}
+.comment-like-btn.liked {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.15);
+}
+.comment-like-btn .comment-heart {
+  font-size: 0.75rem;
+  line-height: 1;
+  display: inline-block;
+  transition: transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+.comment-like-btn:active .comment-heart {
+  transform: scale(1.3);
+}
+.comment-like-count {
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* @mentions: in posts and comments, and the list "@" opens in a post or comment box */
+.mention {
+  color: var(--primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+.mention:hover {
+  text-decoration: underline;
+}
+.mention-menu {
+  position: absolute;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-width: 280px;
+  padding: 4px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+}
+.mention-menu[hidden] {
+  display: none;
+}
+.mention-option {
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-main);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mention-option.active,
+.mention-option:hover {
+  background: var(--primary-light, rgba(0, 0, 0, 0.06));
+}
+
+/* the communities card: "Joined", then the rest; search, sort and a "create" tile */
+.comm-sort {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 4px;
+  font-size: 0.75rem;
+  padding: 3px 6px;
+}
+.comm-item-new {
+  font: inherit;
+  text-align: left;
+  color: var(--primary);
+  border-style: dashed;
+}
+.comm-more {
+  align-self: flex-start;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--primary);
+  cursor: pointer;
+}
+.comm-list {
+  max-height: calc(60vh / var(--ui-zoom, 1));
+  overflow-y: auto;
+}
+.comm-section {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 8px 0 2px;
+}
+.comm-section:first-child {
+  margin-top: 0;
+}
+
+/* phones: the right panel opens in place of the feed (body.panel-open), from the "Communities" button in the feed head */
+.head-panel-btn,
+.panel-back-btn,
+.head-avatar-btn {
+  display: none; /* beside the feed, the right panel already shows my profile */
+}
+@media (max-width: 768px) {
+  .sidebar {
+    display: none; /* the rule near the top lost to the later ".sidebar { display: flex }": it sat under the whole feed */
+  }
+  .head-avatar-btn {
+    display: inline-block;
+  }
+  /* the profile page (my picture in the feed head) shows these: the panel is for communities and people */
+  body.panel-open .sidebar .profile-preview,
+  body.panel-open .sidebar .roots-card {
+    display: none;
+  }
+  .head-panel-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  body.panel-open .sidebar {
+    display: flex;
+  }
+  body.panel-open #feed-view,
+  body.panel-open #profile-page {
+    display: none;
+  }
+  body.panel-open .panel-back-btn {
+    display: block;
+    align-self: flex-start;
+    margin-bottom: 8px;
+  }
+}
+
+/* someone's profile: Wall-first two-column layout (Wall feed first, Linfa & connected apps sidebar on the right) */
+.uview-modal-card {
+  max-width: min(980px, calc(calc(100vw / var(--ui-zoom, 1)) - 100px)) !important;
+  width: 100%;
+}
+/* Same on every width, phone included: the aside (Linfa tree, connected apps) is never docked beside the
+   feed — a "🔗 Connections" tab swaps it in full-width, like every other tab, via uview-show-connections. */
+.uview-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.uview-wall-col {
+  min-width: 0;
+}
+.uview-aside-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: static;
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: contain;
+  padding-right: 0;
+  scrollbar-width: thin;
+}
+.uview-aside-col .uview-linfa,
+.uview-aside-col .uview-channel,
+.uview-aside-col .uview-blog,
+.uview-aside-col .uview-sites {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.uview-aside-col .linfa-panel {
+  padding: 12px 14px;
+  gap: 12px;
+  border-radius: 16px;
+}
+.uview-aside-col .linfa-pot {
+  flex: 0 0 130px;
+  width: 130px;
+  height: 130px;
+}
+.uview-aside-col .linfa-stage {
+  font-size: 1.2rem;
+}
+.uview-posts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.uview-post {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card-bg);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.uview-post:hover,
+.uview-post:focus-visible {
+  border-color: var(--primary);
+  outline: none;
+}
+.uview-post-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+.uview-post-author {
+  font-weight: 650;
+  color: var(--text-main);
+}
+.uview-post-time {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+.uview-post .uview-post-thumb {
+  width: 100%;
+  max-height: 280px;
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--border);
+}
+.uview-post .uview-post-thumb img {
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+  display: block;
+}
+.uview-post-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.uview-post-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.uview-post-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.uview-post-open {
+  color: var(--primary);
+  font-weight: 600;
+}
+.uview-post-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 1200px) {
+  .uview-modal-card {
+    max-width: min(920px, calc(calc(100vw / var(--ui-zoom, 1)) - 80px)) !important;
+    padding: 18px 20px;
+  }
+}
+.uview-tab-connections {
+  display: inline-flex;
+}
+.uview-layout:not(.uview-show-connections) .uview-aside-col {
+  display: none;
+}
+.uview-layout.uview-show-connections #uview-posts-gallery {
+  display: none;
+}
+
+/* long keys and names wrap: unbroken they widened the page on phones (the profile's ✕ and the bottom bar went off screen) */
+#uview-avatar + div {
+  min-width: 0;
+}
+#uview-key,
+#uview-name,
+#identity-persona-name {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+#uview-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.uview-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gram-caption code,
+.comment-item code,
+.uview-post-text code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.9em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--light);
+}
+

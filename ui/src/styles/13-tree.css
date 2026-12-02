@@ -1,0 +1,725 @@
+/* --- Living Tree (Albero di Radica) Visual Graph --- */
+.feed-tree-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.feed-tree-chip:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.tree-page-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1120px;
+}
+
+.tree-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tree-header-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-subtitle {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.tree-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tree-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.tree-pill-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--card-footer-bg);
+  border: 1px solid var(--border-light);
+}
+
+.tree-filter-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tree-filter-btn:hover {
+  color: var(--text-main);
+}
+
+.tree-filter-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.tree-comm-select,
+.tree-search-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-main);
+  font-size: 0.82rem;
+}
+
+.tree-search-input {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+
+.tree-growth-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--card-footer-bg);
+  border: 1px solid var(--border-light);
+}
+
+.tree-time-slider {
+  flex: 1;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.tree-repulsion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 200px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.tree-repulsion input {
+  flex: 1;
+  min-width: 70px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.tree-post-node {
+  touch-action: none; /* a drag on a bud moves it instead of scrolling */
+}
+
+.tree-time-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 82px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.tree-canvas-wrap {
+  position: relative;
+  min-height: 480px;
+  border-radius: 16px;
+  border: 1px solid var(--border-light);
+  overflow: hidden;
+  contain: layout style paint;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--linfa-leaf-1) 9%, var(--card-bg)) 0%,
+      var(--card-bg) 52%,
+      color-mix(in srgb, var(--linfa-soil) 22%, var(--card-bg)) 54%,
+      color-mix(in srgb, var(--linfa-soil) 40%, var(--bg)) 100%
+    );
+}
+
+.tree-canvas-wrap:active {
+  cursor: grabbing;
+}
+
+.tree-canvas-wrap.is-interacting .tree-pulse,
+.tree-canvas-wrap.is-interacting .tree-sap-filament {
+  animation-play-state: paused;
+}
+
+.tree-zoom-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
+  background: color-mix(in srgb, var(--card-bg) 86%, transparent);
+  backdrop-filter: blur(6px);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-light);
+}
+
+.tree-svg-container {
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  contain: layout style paint;
+}
+
+.radica-tree-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  will-change: transform;
+}
+
+.tree-soil-horizon {
+  fill: var(--linfa-soil);
+  opacity: 0.55;
+}
+
+.tree-horizon-line {
+  stroke: var(--linfa-root);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.5;
+}
+
+.tree-zone-label {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  fill: var(--text-muted);
+  opacity: 0.68;
+  pointer-events: none;
+}
+
+.tree-trunk-path {
+  fill: var(--linfa-bark);
+}
+
+.tree-trunk-vein {
+  fill: none;
+  stroke: color-mix(in srgb, var(--linfa-fresh) 60%, var(--linfa-bark));
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  opacity: 0.65;
+}
+
+.tree-bough {
+  fill: none;
+  stroke: var(--linfa-bark);
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+
+.tree-bough.selected {
+  stroke: var(--primary);
+}
+
+.tree-bough-pill {
+  fill: color-mix(in srgb, var(--card-bg) 92%, transparent);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.tree-bough-node.community .tree-bough-pill {
+  stroke: var(--linfa-leaf-2);
+}
+
+.tree-bough-node.selected .tree-bough-pill {
+  fill: var(--primary);
+  stroke: var(--primary);
+}
+
+.tree-bough-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  fill: var(--text-main);
+  pointer-events: none;
+}
+
+.tree-bough-node.selected .tree-bough-label {
+  fill: #fff;
+}
+
+.tree-post-branch {
+  fill: none;
+  stroke: var(--linfa-bark);
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+
+.tree-post-branch.fresh {
+  stroke: var(--linfa-leaf-1);
+}
+
+.tree-post-branch.matched,
+.tree-post-branch.selected {
+  stroke: var(--primary);
+  opacity: 1;
+}
+
+.tree-post-bud {
+  fill: var(--linfa-leaf-0);
+  stroke: var(--card-bg);
+  stroke-width: 1.4;
+  transition: transform 0.15s ease, fill 0.15s ease;
+}
+
+.tree-post-node.cat-moment .tree-post-bud {
+  fill: #e09145;
+}
+
+.tree-post-node.cat-event .tree-post-bud {
+  fill: #6366f1;
+}
+
+.tree-post-node.cat-poll .tree-post-bud {
+  fill: #ec4899;
+}
+
+.tree-post-node.fresh .tree-post-bud {
+  fill: var(--linfa-fresh);
+}
+
+.tree-post-node.matched .tree-post-bud,
+.tree-post-node.selected .tree-post-bud {
+  stroke: var(--primary);
+  stroke-width: 2.4;
+}
+
+.tree-post-count {
+  font-size: 7px;
+  font-weight: 700;
+  fill: #100e0b;
+  pointer-events: none;
+}
+
+.tree-comment-leaf .tree-leaf-shape {
+  fill: var(--linfa-leaf-2);
+  opacity: 0.9;
+  transition: transform 0.15s ease, fill 0.15s ease;
+}
+
+.tree-comment-leaf.fresh .tree-leaf-shape {
+  fill: var(--linfa-fresh);
+}
+
+.tree-comment-leaf.matched .tree-leaf-shape,
+.tree-comment-leaf.selected .tree-leaf-shape {
+  fill: var(--primary);
+  stroke: var(--text-main);
+  stroke-width: 0.9;
+}
+
+.tree-bloom-petal {
+  fill: var(--linfa-petal);
+}
+
+.tree-bloom-heart {
+  fill: var(--linfa-heart);
+}
+
+.tree-root-path {
+  fill: none;
+  stroke: var(--linfa-root);
+  stroke-linecap: round;
+  opacity: 0.72;
+}
+
+.tree-root-path.tier-1 {
+  stroke: var(--linfa-bark);
+  opacity: 0.9;
+}
+
+.tree-root-path.fresh {
+  stroke: var(--linfa-leaf-1);
+}
+
+.tree-root-path.matched {
+  stroke: var(--primary);
+  opacity: 1;
+}
+
+.tree-root-dot {
+  fill: var(--linfa-root);
+  stroke: var(--card-bg);
+  stroke-width: 1.4;
+}
+
+.tree-root-node.tier-1 .tree-root-dot {
+  fill: var(--linfa-leaf-0);
+}
+
+.tree-root-node.is-me .tree-root-dot {
+  fill: var(--primary);
+  stroke-width: 2;
+}
+
+.tree-root-node.fresh .tree-root-dot {
+  fill: var(--linfa-fresh);
+}
+
+.tree-root-node.matched .tree-root-dot,
+.tree-root-node.selected .tree-root-dot {
+  stroke: var(--primary);
+  stroke-width: 2.4;
+}
+
+.tree-supporter-ring {
+  fill: none;
+  stroke: var(--linfa-heart);
+  stroke-width: 1.4;
+}
+
+.tree-node-label {
+  font-size: 7.8px;
+  font-weight: 600;
+  fill: var(--text-main);
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--card-bg);
+  stroke-width: 2.2px;
+  stroke-linejoin: round;
+}
+
+.tree-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.tree-node:hover .tree-post-bud,
+.tree-node:focus-visible .tree-post-bud,
+.tree-node:hover .tree-root-dot,
+.tree-node:focus-visible .tree-root-dot {
+  filter: brightness(1.15);
+}
+
+.tree-pulse {
+  fill: none;
+  stroke: var(--linfa-fresh);
+  stroke-width: 1.4;
+  opacity: 0.65;
+  animation: tree-node-pulse 2.4s ease-out infinite;
+}
+
+@keyframes tree-node-pulse {
+  0% { opacity: 0.78; }
+  100% { opacity: 0.14; }
+}
+
+.tree-sap-filament {
+  fill: none;
+  stroke: var(--linfa-fresh);
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+  opacity: 0.92;
+  animation: tree-sap-flow 1.4s linear infinite;
+  pointer-events: none;
+}
+
+.tree-sap-filament.kind-comment {
+  stroke: var(--primary);
+}
+
+@keyframes tree-sap-flow {
+  from { stroke-dashoffset: 18; }
+  to { stroke-dashoffset: 0; }
+}
+
+.tree-inspector {
+  border-radius: 16px;
+  border: 1px solid var(--border-light);
+  background: var(--card-footer-bg);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.tree-insp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tree-insp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.tree-insp-kicker {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+
+.tree-insp-title {
+  margin: 2px 0 0;
+  font-size: 1.05rem;
+  line-height: 1.25;
+}
+
+.tree-insp-mono {
+  font-family: monospace;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.tree-insp-pill {
+  align-self: flex-start;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.tree-insp-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-insp-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border-light);
+  overflow: hidden;
+}
+
+.tree-insp-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--linfa-leaf-2), var(--linfa-fresh));
+}
+
+.tree-insp-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.tree-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.tree-stat-tile {
+  padding: 8px 6px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-light);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.tree-stat-tile b {
+  font-size: 0.98rem;
+  color: var(--text-main);
+}
+
+.tree-stat-tile span {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.tree-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-light);
+}
+
+.tree-legend > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tree-dot-sample {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tree-dot-sample.bud { background: var(--linfa-leaf-0); }
+.tree-dot-sample.leaf { background: var(--linfa-fresh); }
+.tree-dot-sample.root { background: var(--linfa-bark); }
+
+.tree-insp-body {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text-main);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tree-insp-quote {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  padding: 7px 9px;
+  border-left: 3px solid var(--primary);
+  background: var(--card-bg);
+  border-radius: 6px;
+}
+
+.tree-insp-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.tree-insp-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tree-insp-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.tree-insp-mini-plant {
+  width: 120px;
+  height: 120px;
+  margin: 0 auto;
+}
+
+.tree-insp-subhead {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.tree-insp-leaf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tree-insp-leaf-item {
+  border: 1px solid var(--border-light);
+  background: var(--card-bg);
+  border-radius: 10px;
+  padding: 7px 9px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tree-insp-leaf-item:hover {
+  border-color: var(--primary);
+}
+
+.tree-insp-leaf-who {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.tree-insp-leaf-text {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.tree-insp-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+@media (max-width: 768px) {
+  .tree-workspace {
+    grid-template-columns: 1fr;
+  }
+  .tree-canvas-wrap,
+  .tree-svg-container,
+  .radica-tree-svg {
+    min-height: 360px;
+  }
+  .tree-inspector {
+    max-height: none;
+  }
+  .tree-zoom-controls {
+    backdrop-filter: none;
+    background: var(--card-bg);
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .tree-pulse,
+  .tree-sap-filament {
+    animation: none;
+  }
+}
+

@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readStyleCss } from "./readStyleCss.ts";
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
@@ -44,12 +45,12 @@ test("templates: the check catches a button inside a button and a misplaced clos
 });
 
 test("layout: an open post-more menu lifts content-visibility paint containment on .gram-card", () => {
-  const css = read("../src/style.css");
+  const css = readStyleCss();
   assert.match(css, /\.gram-card:has\(\.post-more\[open\]\)\s*\{[^}]*content-visibility:\s*visible;[^}]*z-index:/);
 });
 
 test("layout: mobile comment form lets input shrink so Send button never clips off-screen", () => {
-  const css = read("../src/style.css");
+  const css = readStyleCss();
   assert.match(css, /\.comment-input-wrap\s*\{[^}]*min-width:\s*0;/);
   assert.match(css, /\.comment-input-wrap\s+\.comment-input\s*\{[^}]*min-width:\s*0;/);
   assert.match(css, /\.comment-submit-btn\s*\{[^}]*flex-shrink:\s*0;/);
@@ -69,13 +70,13 @@ test("layout: mobile & fullscreen chat tracks visualViewport so keyboard never c
 });
 
 test("layout: community banner actions wrap and never clip off-screen on mobile", () => {
-  const css = read("../src/style.css");
+  const css = readStyleCss();
   assert.match(css, /\.comm-banner-actions\s*\{[^}]*flex-wrap:\s*wrap;/);
   assert.match(css, /\.community-header-banner\s*\{[^}]*overflow:\s*hidden;/);
 });
 
 test("layout: full width mode expands container and preserves messenger chat responsiveness", () => {
-  const css = read("../src/style.css");
+  const css = readStyleCss();
   assert.match(css, /html\[data-fullwidth="true"\]\s+\.container\s*\{[^}]*max-width:\s*100%/);
   const chatCss = read("../src/messengerChat.css");
   assert.match(chatCss, /html\[data-fullwidth="true"\]\s+#chat-modal\s+\.rm-messages-track/);
@@ -90,14 +91,14 @@ test("layout: mobile mail is full screen and hides bottom rail like chat", () =>
   const mailCss = read("../src/mail.css");
   assert.match(mailCss, /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?#mail-modal\s*\{[^}]*position:\s*fixed/);
   assert.match(mailCss, /#mail-modal\s*\{[^}]*min\(var\(--rm-vvh,\s*calc\(100dvh \/ var\(--ui-zoom, 1\)\)\),\s*calc\(100dvh \/ var\(--ui-zoom, 1\)\)\)/);
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   assert.match(styleCss, /body\.mail-open\s+\.rail\s*\{[^}]*display:\s*none\s*!important/);
   const mainTs = read("../src/main.ts");
   assert.match(mainTs, /document\.body\.classList\.toggle\("mail-open",\s*mailOpen\)/);
 });
 
 test("typography: headings consistently render in Fraunces display font across all child elements", () => {
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   assert.match(styleCss, /--font-serif:\s*var\(--font-display\);/);
   assert.match(styleCss, /h1\s*\*,[\s\S]*?h2\s*\*,[\s\S]*?h3\s*\*[\s\S]*?font-family:\s*inherit/);
   assert.match(styleCss, /\.mail-title[\s\S]*?font-family:\s*var\(--font-display\)/);
@@ -160,7 +161,7 @@ test("ui consistency: sidebar rail icons match page and modal headers", () => {
 
 test("moments: header, composer, filter toolbar, and card grid styling", () => {
   const indexHtml = read("../index.html");
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   const mainTs = read("../src/main.ts");
 
   assert.match(indexHtml, /id="media-modal"[\s\S]*?class="moments-header"/);
@@ -191,7 +192,7 @@ test("moments: header, composer, filter toolbar, and card grid styling", () => {
 
 test("layout: desktop rail caps max-height across all tabs, prevents button flex-shrink, and groups utility pages", () => {
   const indexHtml = read("../index.html");
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   const mainTs = read("../src/main.ts");
 
   // Desktop rail cap & scrolling apply universally (not gated to body.chat-open / body.mail-open)
@@ -226,7 +227,7 @@ test("layout: desktop rail caps max-height across all tabs, prevents button flex
 
 test("layout: user profile modal puts the feed-style Wall first and includes Share Wall / View in Feed controls", () => {
   const indexHtml = read("../index.html");
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   const mainTs = read("../src/main.ts");
 
   const wallColIdx = indexHtml.indexOf('class="uview-wall-col"');
@@ -272,7 +273,7 @@ test("mail: contacts folder button, address book view, and contact management co
 
 test("ui improvements: clean Mail header, camera input, smooth tree, Markdown profile bio, Single Post View, and anchored deep links", () => {
   const indexHtml = read("../index.html");
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   const mailCss = read("../src/mail.css");
   const mainTs = read("../src/main.ts");
   const treePageTs = read("../src/treePage.ts");
@@ -311,7 +312,7 @@ test("ui improvements: clean Mail header, camera input, smooth tree, Markdown pr
 
 test("mobile polish: no sticky touch hover/active highlights and smooth mobile scrolling", () => {
   const chatCss = read("../src/messengerChat.css");
-  const styleCss = read("../src/style.css");
+  const styleCss = readStyleCss();
   const mainTs = read("../src/main.ts");
 
   assert.match(

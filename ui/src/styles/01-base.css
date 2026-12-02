@@ -1,0 +1,212 @@
+:root {
+  /* Radica "Radici": warm paper and soil, one living green for actions, amber for roots (communities, links) */
+  color-scheme: light;
+  --primary: #3e7a20;
+  --primary-hover: #346a1a;
+  --on-primary: #ffffff;
+  --primary-soft: rgba(62, 122, 32, 0.12);
+  --link: #8c5216;
+  --dark: #1e1a14;
+  --light: #ece4d5;
+  --bg: #f6f1e7;
+  --card-bg: #fbf8f2;
+  --card-header-bg: #fbf8f2;
+  --card-footer-bg: #f3ece0;
+  --border: #ddd3c2;
+  --border-light: #e8e0d1;
+  --text-main: #1e1a14;
+  --text-muted: #6b6152;
+  --accent: #3e7a20;
+  --danger: #c2410c;
+  --input-bg: #fbf8f2;
+  --input-border: #ddd3c2;
+  --input-text: #1e1a14;
+  --btn-secondary-bg: #ece4d5;
+  --btn-secondary-hover: #e2d7c3;
+  --btn-secondary-text: #1e1a14;
+  --bubble-theirs-bg: #ece4d5;
+  --bubble-theirs-text: #1e1a14;
+  --empty-state-bg: #fbf8f2;
+  --nav-bg: #f6f1e7;
+  --font: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Fraunces Variable", Georgia, "Times New Roman", serif;
+  --font-serif: var(--font-display);
+  --shadow: none;
+  --shadow-lg: 0 12px 28px -8px rgba(30, 26, 20, 0.25);
+  /* Astryx-inspired design tokens: spacing, radii, focus ring, motion */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--primary) 42%, transparent);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --gh-planned: #1f6392;
+  --gh-considering: #a16207;
+  --gh-done: #2f7d22;
+  --gh-archive: #7c7265;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark; /* native scrollbars and form controls follow the theme */
+  --primary: #9bd06f;
+  --primary-hover: #aedb86;
+  --on-primary: #13200b;
+  --primary-soft: rgba(155, 208, 111, 0.16);
+  --link: #e6a653;
+  --dark: #100e0b;
+  --light: #19160f;
+  --bg: #100e0b;
+  --card-bg: #19160f;
+  --card-header-bg: #19160f;
+  --card-footer-bg: #151209;
+  --border: #3a3326; /* lighter than --card-bg so boxes don't blend into the page in low brightness */
+  --border-light: #2f2a1f;
+  --text-main: #ede6da;
+  --text-muted: #a39a8a;
+  --accent: #9bd06f;
+  --danger: #f87171;
+  --input-bg: #151209;
+  --input-border: #2a251d;
+  --input-text: #ede6da;
+  --btn-secondary-bg: #2a2418;
+  --btn-secondary-hover: #3a3328;
+  --btn-secondary-text: #ede6da;
+  --bubble-theirs-bg: #2a2418;
+  --bubble-theirs-text: #ede6da;
+  --empty-state-bg: #19160f;
+  --nav-bg: #100e0b;
+  --shadow: none;
+  --shadow-lg: 0 16px 32px -6px rgba(0, 0, 0, 0.65);
+  --gh-planned: #7cc0ee;
+  --gh-considering: #eab308;
+  --gh-done: #86d46b;
+  --gh-archive: #968d7e;
+}
+
+/* Accent themes: the action colour changes (and the surfaces are tinted below), in light and dark. No attribute = Radici green. */
+[data-accent] {
+  --accent: var(--primary);
+  --primary-soft: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+[data-accent="ocean"] { --primary: #1f6392; --primary-hover: #1a547c; --on-primary: #ffffff; }
+[data-accent="plum"] { --primary: #7a3d8f; --primary-hover: #69337b; --on-primary: #ffffff; }
+[data-accent="cyan"] { --primary: #0e7490; --primary-hover: #0b5f77; --on-primary: #ffffff; }
+[data-accent="slate"] { --primary: #4a5059; --primary-hover: #3d424a; --on-primary: #ffffff; }
+[data-theme="dark"][data-accent="ocean"] { --primary: #7cc0ee; --primary-hover: #96cdf2; --on-primary: #0b1a26; }
+[data-theme="dark"][data-accent="plum"] { --primary: #cf9be6; --primary-hover: #dab0ec; --on-primary: #1f0f27; }
+[data-theme="dark"][data-accent="cyan"] { --primary: #38d9f0; --primary-hover: #5fe2f5; --on-primary: #062028; }
+[data-theme="dark"][data-accent="slate"] { --primary: #c3cad4; --primary-hover: #d3d9e1; --on-primary: #14171b; }
+
+/* The accent also tints the surfaces: the Radici paper/soil greys, mixed with a little of the accent. */
+[data-accent] {
+  --bg: color-mix(in srgb, var(--primary) 7%, #f6f1e7);
+  --nav-bg: var(--bg);
+  --card-bg: color-mix(in srgb, var(--primary) 4%, #fbf8f2);
+  --card-header-bg: var(--card-bg);
+  --input-bg: var(--card-bg);
+  --empty-state-bg: var(--card-bg);
+  --card-footer-bg: color-mix(in srgb, var(--primary) 9%, #f3ece0);
+  --light: color-mix(in srgb, var(--primary) 12%, #ece4d5);
+  --btn-secondary-bg: var(--light);
+  --bubble-theirs-bg: var(--light);
+  --btn-secondary-hover: color-mix(in srgb, var(--primary) 17%, #e2d7c3);
+  --border: color-mix(in srgb, var(--primary) 14%, #ddd3c2);
+  --input-border: var(--border);
+  --border-light: color-mix(in srgb, var(--primary) 10%, #e8e0d1);
+}
+[data-theme="dark"][data-accent] {
+  --bg: color-mix(in srgb, var(--primary) 7%, #100e0b);
+  --nav-bg: var(--bg);
+  --dark: var(--bg);
+  --card-bg: color-mix(in srgb, var(--primary) 7%, #19160f);
+  --card-header-bg: var(--card-bg);
+  --empty-state-bg: var(--card-bg);
+  --light: var(--card-bg);
+  --input-bg: color-mix(in srgb, var(--primary) 6%, #151209);
+  --card-footer-bg: var(--input-bg);
+  --btn-secondary-bg: color-mix(in srgb, var(--primary) 14%, #2a2418);
+  --bubble-theirs-bg: var(--btn-secondary-bg);
+  --btn-secondary-hover: color-mix(in srgb, var(--primary) 20%, #3a3328);
+  --border: color-mix(in srgb, var(--primary) 14%, #3a3326);
+  --input-border: var(--border);
+  --border-light: color-mix(in srgb, var(--primary) 10%, #2f2a1f);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font);
+}
+
+h1, h2, h3, .brand, .profile-name {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Ensure child text elements inside headings inherit the heading's display font */
+h1 *, h2 *, h3 *, .brand *, .profile-name * {
+  font-family: inherit;
+}
+
+/* Badges, code chips, keys, and hashes inside headings stay monospace */
+h1 code, h2 code, h3 code,
+h1 .identity-badge, h2 .identity-badge, h3 .identity-badge,
+h1 .mail-address-badge, h2 .mail-address-badge, h3 .mail-address-badge,
+h1 .mail-address-badge *, h2 .mail-address-badge *, h3 .mail-address-badge *,
+code, kbd, samp, pre {
+  font-family: monospace;
+}
+
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text-main);
+  min-height: calc(100vh / var(--ui-zoom, 1));
+  display: flex;
+  flex-direction: column;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* SVG Icon System */
+.svg-icon {
+  width: 1.1em;
+  height: 1.1em;
+  display: inline-block;
+  vertical-align: -0.18em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+.svg-icon.icon-fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+.icon-xs { width: 12px; height: 12px; }
+.icon-sm { width: 14px; height: 14px; }
+.icon-md { width: 16px; height: 16px; }
+.icon-lg { width: 20px; height: 20px; }
+.icon-xl { width: 24px; height: 24px; }
+
+.btn-icon-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+

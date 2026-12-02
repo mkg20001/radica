@@ -13,6 +13,7 @@ import {
   splitThreadTitleAndBody,
 } from "../src/communitiesPage.ts";
 import type { Post } from "../src/types.ts";
+import { readStyleCss } from "./readStyleCss.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const readUi = (rel: string) => fs.readFileSync(path.join(__dirname, rel), "utf8");
@@ -133,7 +134,7 @@ test("formatThreadComposeCaption joins title and body safely", () => {
 
 test("index.html and style.css wire the dedicated Communities Reddit page", () => {
   const html = readUi("../index.html");
-  const css = readUi("../src/style.css");
+  const css = readStyleCss();
 
   assert.match(html, /id="open-communities-btn"/);
   assert.match(html, /id="comm-reddit-view-btn"/);

@@ -8,7 +8,7 @@ import { mediaHashOf } from "./media.ts";
 import { compressPostImageFile } from "./avatar.ts";
 import { escapeHtml as esc } from "./html.ts";
 import { renderIcon } from "./icons.ts";
-import { analyzeImageFile, checkUploadImage, type ImageModerationResult } from "./moderation.ts";
+import { analyzeImageFile, checkUploadImage, NSFW_BLOCK, type ImageModerationResult } from "./moderation.ts";
 import { createFragmentedMp4Streamer, frameBlockReason, isFragmentedMp4 } from "./mediaStream.ts";
 import { getNativeVoiceBridge, type NativeVoiceBridge } from "./platformBridge.ts";
 import { encodeFEC, decodeFEC } from "freenet-blob";
@@ -1632,7 +1632,7 @@ export async function prepareChatVideoNote(
   }
 ): Promise<PreparedChatMedia> {
   const filename = file instanceof File ? file.name : "";
-  const stopAt = opts?.stopAt ?? 0.8;
+  const stopAt = opts?.stopAt ?? NSFW_BLOCK;
   let posterBlob: Blob | null = null;
   let duration = 0;
   let outBytes: Uint8Array | null = null;

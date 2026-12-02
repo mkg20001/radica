@@ -26,7 +26,7 @@ import { promptDialog, showToast } from "./dialogs.ts";
 import { escapeHtml, safeUrl } from "./html.ts";
 import { repostCard, repostRef, repostText, type RepostRef } from "./repost.ts";
 import { canEditCommunity, isPostDeletedInCommunity } from "./logfold";
-import { analyzeImageFile } from "./moderation";
+import { checkUploadImage } from "./moderation";
 import type { ModerationPolicy } from "./moderationPolicy.ts";
 import { buildCommentTree, flattenCommentTree } from "./commentThread.ts";
 import { renderIcon } from "./icons";
@@ -167,7 +167,6 @@ let redditComposeFlair: PostCategory = "thought";
 let redditSearchQuery = "";
 let redditStagedFile: File | null = null;
 let redditStagedBlobUrl: string | null = null;
-let redditStagedNsfw = false;
 let redditStagedNsfwScore = 0;
 const expandedRedditComments = new Set<string>();
 
@@ -177,7 +176,6 @@ function clearRedditStagedImage() {
     redditStagedBlobUrl = null;
   }
   redditStagedFile = null;
-  redditStagedNsfw = false;
   redditStagedNsfwScore = 0;
   redditPostFile.value = "";
   redditPostPreview.style.display = "none";
@@ -814,28 +812,21 @@ export function initCommunitiesRail(deps: CommunitiesRailDeps) {
       redditPostFile.value = "";
       return;
     }
+    const { block, score } = await checkUploadImage(file);
+    if (redditPostFile.files?.[0] !== file) return; // another pick superseded this scan
+    if (block) {
+      showToast(block, "error");
+      clearRedditStagedImage();
+      return;
+    }
     redditStagedFile = file;
     if (redditStagedBlobUrl) URL.revokeObjectURL(redditStagedBlobUrl);
     redditStagedBlobUrl = URL.createObjectURL(file);
     redditPostPreviewImg.src = redditStagedBlobUrl;
     redditPostPreview.style.display = "inline-block";
-    redditStagedNsfw = false;
-    redditStagedNsfwScore = 0;
+    redditStagedNsfwScore = score;
 
     if (redditComposeFlair === "thought") setRedditComposeFlair("moment");
-
-    try {
-      const res = await analyzeImageFile(file);
-      if (!redditStagedFile) return;
-      if (res.score >= NSFW_BLOCK) {
-        redditStagedNsfw = true;
-        showToast("Image blocked: explicit or adult content detected.", "error");
-      } else {
-        redditStagedNsfwScore = res.score;
-      }
-    } catch (err) {
-      console.warn("reddit image scan failed:", err);
-    }
   });
 
   redditPublishBtn.addEventListener("click", async () => {
@@ -853,7 +844,7 @@ export function initCommunitiesRail(deps: CommunitiesRailDeps) {
       showToast("Write a thread title or attach an image.", "warning");
       return;
     }
-    if (redditStagedNsfw || redditStagedNsfwScore >= NSFW_BLOCK) {
+    if (redditStagedNsfwScore >= NSFW_BLOCK) {
       showToast("Publishing prohibited: image flagged for adult content.", "error");
       return;
     }

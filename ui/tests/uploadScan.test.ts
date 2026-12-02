@@ -22,6 +22,12 @@ test("uploadScan: every image upload handler scans before compressing or staging
   gatedBefore("messengerChat.ts", 'avatarFileInput.addEventListener("change"', "compressAvatarFile(");
   gatedBefore("articlesPage.ts", "composeCoverInput.files?.[0]", "compressCoverImage(");
   gatedBefore("chatMedia.ts", "export async function prepareChatImageFile(", "compressPostImageFile(");
+  gatedBefore("communitiesRail.ts", 'redditPostFile.addEventListener("change"', "redditStagedFile = file");
+});
+
+test("uploadScan: video-note scan threshold is NSFW_BLOCK, not a literal", () => {
+  assert.ok(!src("messengerChat.ts").includes("stopAt: 0.8"), "messengerChat.ts: literal stopAt: 0.8");
+  assert.ok(!src("chatMedia.ts").includes("?? 0.8"), "chatMedia.ts: literal ?? 0.8");
 });
 
 test("uploadScan: every file that compresses an avatar also runs the upload gate", () => {

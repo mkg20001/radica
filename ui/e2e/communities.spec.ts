@@ -16,6 +16,19 @@ async function signIn(page: Page) {
   await expect(page.locator("#welcome-modal")).toBeHidden({ timeout: 15_000 });
 }
 
+/** The on-device scanner model can't run in the e2e build (fail closed = every image refused): serve a moderation.ts
+ *  whose analyzeImageFile returns `score`. e2e only; the production gate is untouched. */
+async function stubScan(page: Page, score: number) {
+  await page.route(/\/src\/moderation\.ts(\?.*)?$/, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text()).replace(
+      "export async function analyzeImageFile(",
+      `export async function analyzeImageFile() { return { isNSFW: ${score} >= 0.5, score: ${score}, label: "stub" }; }\nasync function realAnalyzeImageFile(`,
+    );
+    await route.fulfill({ response: res, body });
+  });
+}
+
 const hex = () => Array.from({ length: 64 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
 const tagOf = () => Math.random().toString(36).slice(2, 8).replace(/\d/g, "x");
 
@@ -43,18 +56,30 @@ test("a thread posted from an r/ page is published and shown once", async ({ pag
   await expect.poll(() => localPostsWith(page, tag).then((p) => p.length), { timeout: 10_000 }).toBe(1);
 });
 
+// a 1x1 PNG
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
 test("a thread with an image posted from an r/ page carries the uploaded media", async ({ page }) => {
+  await stubScan(page, 0.1);
   await signIn(page);
   await openRadicaCommunity(page);
   const tag = tagOf();
-  // a 1x1 PNG
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   await page.setInputFiles("#reddit-post-file", { name: "dot.png", mimeType: "image/png", buffer: png });
   await page.fill("#reddit-post-title", `rail image ${tag}`);
   await expect(page.locator("#reddit-publish-btn")).toBeEnabled({ timeout: 20_000 });
   await page.click("#reddit-publish-btn");
   await expect(page.locator(".reddit-post-card", { hasText: tag })).toHaveCount(1, { timeout: 30_000 });
   await expect.poll(async () => (await localPostsWith(page, tag))[0]?.media_uri ?? "", { timeout: 10_000 }).toMatch(/^radica-media:[0-9a-f]{64}$/);
+});
+
+test("a flagged image is refused in the r/ composer and removed from the box", async ({ page }) => {
+  await stubScan(page, 0.95);
+  await signIn(page);
+  await openRadicaCommunity(page);
+  await page.setInputFiles("#reddit-post-file", { name: "dot.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("Image flagged for adult content.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("#reddit-post-preview")).toBeHidden();
+  await expect(page.locator("#reddit-post-file")).toHaveValue("");
 });
 
 test("a stranger's thread card has Hide (drops it at once) and Report (asks why)", async ({ page }) => {

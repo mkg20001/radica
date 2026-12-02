@@ -63,7 +63,7 @@ import {
   type ChatMediaItem,
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
-import { analyzeImageFile, analyzeTextContent, checkUploadImage, maskProfanity } from "./moderation.ts";
+import { analyzeImageFile, analyzeTextContent, checkUploadImage, maskProfanity, NSFW_BLOCK } from "./moderation.ts";
 import { ROOM_DESCRIPTION_MAX } from "./privateRooms.ts";
 import { bridgeDisplayName, isBridgeSender, maskedRelay, roomBridges } from "./bridge.ts";
 import { freenet } from "./freenet.ts";
@@ -4275,7 +4275,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       const prep = await prepareChatVideoNote(file, {
         knownDurationSec,
         scan: analyzeImageFile,
-        stopAt: 0.8,
+        stopAt: NSFW_BLOCK,
         onProgress: (stage, pct) => {
           vnoteRecStatusEl.textContent =
             stage === "scan"

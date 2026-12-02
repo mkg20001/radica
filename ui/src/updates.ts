@@ -1,5 +1,6 @@
 // Newest first. Add an entry here with every user-visible release.
 export const UPDATES: { date: string; text: string }[] = [
+  { date: "2026-12-02", text: "Fixed: images in a **community** (r/…) thread are now checked on your device like other pictures, before you post. An adult image is refused and removed from the box; if the on-device check cannot run, the image is refused too." },
   { date: "2026-12-02", text: "Fixed: **profile pictures**, **group and channel images**, **chat photos**, **comment photos** and **article covers** are now checked on your device like feed pictures. An adult image is refused and your current picture stays; if the on-device check cannot run, the image is refused too." },
   { date: "2026-12-02", text: "Fixed threads posted from a **community** page (r/…): since mid-November they were cleared and lost, now they are published again, with their image and the anti-bot proof. Each community thread card also has **Report** and **Hide** (the author): a hidden author's threads leave the list at once." },
   { date: "2026-12-01", text: "Fixed the scrollbar of the **Chat** conversation list jumping while scrolling on a computer: it now moves smoothly and keeps its size." },

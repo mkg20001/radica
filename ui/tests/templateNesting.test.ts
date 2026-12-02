@@ -433,7 +433,6 @@ test("standalone messenger mode exposes identity, profile & settings menu items 
 });
 
 test("walkie-talkie push-to-talk and circular video message controls, styles, and Android permissions", () => {
-  const indexHtml = read("../index.html");
   const messengerTs = read("../src/messengerChat.ts");
   const mainTs = read("../src/main.ts");
   const chatCss = read("../src/messengerChat.css");
@@ -442,9 +441,6 @@ test("walkie-talkie push-to-talk and circular video message controls, styles, an
 
   for (const id of ["rm-btn-walkie", "rm-walkie-bar", "rm-btn-ptt", "rm-btn-vnote", "rm-vnote-recorder", "rm-file-video"]) {
     assert.ok(messengerTs.includes(`id="${id}"`), `Expected #${id} in messengerChat.ts`);
-  }
-  for (const id of ["chat-btn-walkie", "chat-walkie-bar", "chat-btn-ptt", "chat-btn-vnote", "chat-file-video"]) {
-    assert.ok(indexHtml.includes(`id="${id}"`), `Expected #${id} in index.html`);
   }
 
   assert.match(mainTs, /setVoiceEndedHandler/);

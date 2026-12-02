@@ -55,7 +55,6 @@ import {
   FREENET_MAIL_CONTAINER_KEY,
   type FreenetMailIdentity,
 } from "./freenetMail.ts";
-import "./chat.css";
 import { withBusy } from "./busy.ts";
 import "./messengerChat.css";
 import "./mail.css";

@@ -6,68 +6,8 @@
 
 /* ==========================================================================
    RADICA MESSENGER / SIGNAL CHAT INTERFACE (100% Live Freenet Integration)
-   Scoped to #chat-modal and .rm-messenger-card — preserves Classic River view
-   and lets the user switch seamlessly via [💬 Messenger | 🏛️ Classica].
+   Scoped to #chat-modal and .rm-messenger-card.
    ========================================================================== */
-
-/* Dual-Layout Visibility Toggle */
-#chat-modal[data-chat-layout="messenger"] > .chat-modal-card {
-  display: none !important;
-}
-
-#chat-modal:not([data-chat-layout="messenger"]) > .rm-messenger-card {
-  display: none !important;
-}
-
-/* Mode Switcher Pill (shared in both Messenger & Classic headers) */
-#chat-modal .chat-header {
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-#chat-modal .chat-header > div:last-child {
-  flex-wrap: wrap;
-}
-
-#chat-modal .rm-mode-switch {
-  display: inline-flex;
-  align-items: center;
-  background: var(--rv-surface, #ece4d5);
-  border: 1px solid var(--rv-border, #ddd3c2);
-  border-radius: 999px;
-  padding: 2px;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-#chat-modal .rm-mode-btn {
-  border: none;
-  background: transparent;
-  color: var(--rv-muted, #6b6152);
-  font-family: inherit;
-  font-size: 0.88rem;
-  line-height: 1;
-  width: 30px;
-  height: 26px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
-}
-
-#chat-modal .rm-mode-btn:hover {
-  color: var(--rv-text, #1e1a14);
-}
-
-#chat-modal .rm-mode-btn.active {
-  background: var(--rv-panel, #ffffff);
-  color: var(--rv-text, #1e1a14);
-  box-shadow: 0 1px 2px rgba(30, 26, 20, 0.08);
-}
 
 /* ==========================================================================
    MESSENGER ROOT CARD & PALETTE TOKENS
@@ -251,18 +191,6 @@ html:not([data-theme="dark"]) #chat-modal .rm-messenger-card[data-palette="signa
   --rm-bubble-theirs-quote: #262e3d;
 }
 
-#chat-modal .rm-messenger-card .rm-mode-switch {
-  background: var(--rm-bg-subtle);
-  border-color: var(--rm-border);
-}
-#chat-modal .rm-messenger-card .rm-mode-btn {
-  color: var(--rm-text-secondary);
-}
-#chat-modal .rm-messenger-card .rm-mode-btn.active {
-  background: var(--rm-bg-elevated);
-  color: var(--rm-text-main);
-  box-shadow: var(--rm-shadow-sm);
-}
 
 /* In the page the chat is an item of the main column (a column flexbox), where a 100% basis follows the content:
    a long thread grew the page, which then scrolled instead of the messages. Its own height decides here. */
@@ -2343,11 +2271,6 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
     display: inline-flex !important;
   }
 
-  #chat-modal .rm-inbox-actions .rm-narrow-only.rm-mode-btn {
-    border: 1px solid var(--rm-border);
-    background: var(--rm-bg-subtle);
-  }
-
   /* not enough room for a side panel: Info opens as a page over the chat, Back returns to it */
   #chat-modal .rm-drawer.open {
     position: absolute;
@@ -2426,11 +2349,6 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
     display: inline-flex !important;
   }
 
-  #chat-modal .rm-inbox-actions .rm-narrow-only.rm-mode-btn {
-    border: 1px solid var(--rm-border);
-    background: var(--rm-bg-subtle);
-  }
-
   /* not enough room for a side panel: Info opens as a page over the chat, Back returns to it */
   #chat-modal .rm-drawer.open {
     position: absolute;
@@ -2507,8 +2425,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
 
   #chat-modal .rm-messenger-card,
   #chat-modal:not(.fullscreen) .rm-messenger-card,
-  #chat-modal.fullscreen .rm-messenger-card,
-  #chat-modal .chat-modal-card {
+  #chat-modal.fullscreen .rm-messenger-card {
     width: 100% !important;
     height: 100% !important;
     max-height: 100% !important;
@@ -2548,21 +2465,18 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
 /* ==========================================================================
    ENCRYPTED MEDIA CARDS (Photos, Voice Notes & Audio Attachments)
    ========================================================================== */
-#chat-modal .cm-card,
-.chat-bubble .cm-card {
+#chat-modal .cm-card {
   margin-top: 6px;
   display: block;
 }
 
-#chat-modal .cm-img-card,
-.chat-bubble .cm-img-card {
+#chat-modal .cm-img-card {
   border-radius: 14px;
   overflow: hidden;
   max-width: 320px;
 }
 
-#chat-modal .cm-img-wrap,
-.chat-bubble .cm-img-wrap {
+#chat-modal .cm-img-wrap {
   width: 100%;
   max-width: 320px;
   max-height: 380px;
@@ -2577,8 +2491,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   position: relative;
 }
 
-#chat-modal .cm-img-wrap img,
-.chat-bubble .cm-img-wrap img {
+#chat-modal .cm-img-wrap img {
   width: 100%;
   height: 100%;
   max-height: 380px;
@@ -2588,13 +2501,11 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   transition: transform 0.16s ease;
 }
 
-#chat-modal .cm-img-wrap img:hover,
-.chat-bubble .cm-img-wrap img:hover {
+#chat-modal .cm-img-wrap img:hover {
   transform: scale(1.015);
 }
 
-#chat-modal .cm-img-status,
-.chat-bubble .cm-img-status {
+#chat-modal .cm-img-status {
   font-size: 0.74rem;
   font-weight: 600;
   color: var(--rm-text-muted, #7c7263);
@@ -2602,8 +2513,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   text-align: center;
 }
 
-#chat-modal .cm-retry-btn,
-.chat-bubble .cm-retry-btn {
+#chat-modal .cm-retry-btn {
   background: var(--rm-bg-subtle, #ece4d5);
   border: 1px solid var(--rm-border, #dfd6c5);
   color: var(--rm-text-main, #1e1a14);
@@ -2616,8 +2526,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
 }
 
 /* Audio & Voice Note Bubble Player */
-#chat-modal .cm-audio-card,
-.chat-bubble .cm-audio-card {
+#chat-modal .cm-audio-card {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2632,8 +2541,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   background: rgba(0, 0, 0, 0.14);
 }
 
-#chat-modal .cm-audio-play,
-.chat-bubble .cm-audio-play {
+#chat-modal .cm-audio-play {
   width: 38px;
   height: 38px;
   border-radius: 50%;
@@ -2654,13 +2562,11 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   color: var(--rm-accent, #3e7a20);
 }
 
-#chat-modal .cm-audio-play:hover,
-.chat-bubble .cm-audio-play:hover {
+#chat-modal .cm-audio-play:hover {
   transform: scale(1.08);
 }
 
-#chat-modal .cm-audio-main,
-.chat-bubble .cm-audio-main {
+#chat-modal .cm-audio-main {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2668,8 +2574,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   gap: 4px;
 }
 
-#chat-modal .cm-waveform,
-.chat-bubble .cm-waveform {
+#chat-modal .cm-waveform {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -2679,8 +2584,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   user-select: none;
 }
 
-#chat-modal .cm-wf-bar,
-.chat-bubble .cm-wf-bar {
+#chat-modal .cm-wf-bar {
   flex: 1;
   min-width: 2px;
   max-width: 4px;
@@ -2695,8 +2599,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   opacity: 1;
 }
 
-#chat-modal .cm-wf-bar.played,
-.chat-bubble .cm-wf-bar.played {
+#chat-modal .cm-wf-bar.played {
   background: var(--rm-accent, #3e7a20);
   opacity: 1;
 }
@@ -2706,8 +2609,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   opacity: 1;
 }
 
-#chat-modal .cm-audio-meta,
-.chat-bubble .cm-audio-meta {
+#chat-modal .cm-audio-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2721,8 +2623,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   color: rgba(255, 255, 255, 0.85);
 }
 
-#chat-modal .cm-speed-btn,
-.chat-bubble .cm-speed-btn {
+#chat-modal .cm-speed-btn {
   border: 1px solid var(--rm-border, #dfd6c5);
   background: var(--rm-bg-subtle, #ece4d5);
   color: var(--rm-text-secondary, #4a4237);
@@ -2742,8 +2643,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
 }
 
 /* Document & Generic File Bubble */
-#chat-modal .cm-file-card,
-.chat-bubble .cm-file-card {
+#chat-modal .cm-file-card {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2758,15 +2658,13 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   background: rgba(0, 0, 0, 0.14);
 }
 
-#chat-modal .cm-file-icon,
-.chat-bubble .cm-file-icon {
+#chat-modal .cm-file-icon {
   font-size: 1.55rem;
   line-height: 1;
   flex-shrink: 0;
 }
 
-#chat-modal .cm-file-info,
-.chat-bubble .cm-file-info {
+#chat-modal .cm-file-info {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2774,8 +2672,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   gap: 2px;
 }
 
-#chat-modal .cm-file-name,
-.chat-bubble .cm-file-name {
+#chat-modal .cm-file-name {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--rm-text-main, #1e1a14);
@@ -2788,8 +2685,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   color: #ffffff;
 }
 
-#chat-modal .cm-file-meta,
-.chat-bubble .cm-file-meta {
+#chat-modal .cm-file-meta {
   font-size: 0.69rem;
   color: var(--rm-text-muted, #7c7263);
 }
@@ -2798,8 +2694,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   color: rgba(255, 255, 255, 0.82);
 }
 
-#chat-modal .cm-file-download,
-.chat-bubble .cm-file-download {
+#chat-modal .cm-file-download {
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -2820,8 +2715,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   color: #ffffff;
 }
 
-#chat-modal .cm-file-download:hover,
-.chat-bubble .cm-file-download:hover {
+#chat-modal .cm-file-download:hover {
   transform: scale(1.08);
   background: var(--rm-accent, #3e7a20);
   border-color: var(--rm-accent, #3e7a20);
@@ -3301,15 +3195,13 @@ html[data-theme="light"] #chat-modal .rm-msg-row.theirs .rm-msg-ttl-tag {
   }
 }
 
-#chat-modal .rm-msg-ttl-tag.urgent,
-#chat-modal .rv-ttl-tag.urgent {
+#chat-modal .rm-msg-ttl-tag.urgent {
   animation: rmTtlUrgent 0.8s infinite ease-in-out;
   color: #fecaca !important;
   border-color: #f87171 !important;
 }
 
-html[data-theme="light"] #chat-modal .rm-msg-row.theirs .rm-msg-ttl-tag.urgent,
-html[data-theme="light"] #chat-modal .rv-ttl-tag.urgent {
+html[data-theme="light"] #chat-modal .rm-msg-row.theirs .rm-msg-ttl-tag.urgent {
   color: #991b1b !important;
   border-color: #dc2626 !important;
 }
@@ -3702,8 +3594,6 @@ html[data-app-mode="messenger"] .sidebar,
 html[data-app-mode="messenger"] .corner-btn,
 html[data-app-mode="messenger"] #rm-btn-close,
 html[data-app-mode="messenger"] #rm-btn-inbox-close,
-html[data-app-mode="messenger"] #chat-close-btn,
-html[data-app-mode="messenger"] #chat-modal .rm-mode-switch,
 html[data-app-mode="messenger"] #rm-btn-fullscreen,
 html[data-app-mode="messenger"] #rm-btn-fullwidth,
 html[data-app-mode="messenger"] #uview-open-wall-feed-btn,
@@ -4060,16 +3950,14 @@ html[data-app-mode="messenger"] .rail-page > .modal-card {
 }
 
 /* Circular Video Note Bubble & Progress Ring */
-#chat-modal .cm-vnote-card,
-.chat-bubble .cm-vnote-card {
+#chat-modal .cm-vnote-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
 }
 
-#chat-modal .cm-vnote-stage,
-.chat-bubble .cm-vnote-stage {
+#chat-modal .cm-vnote-stage {
   --vnote-size: 208px;
   --vnote-circle: 196px;
   position: relative;
@@ -4154,8 +4042,7 @@ progress.cm-vnote-ring {
   --track-color: rgba(255, 255, 255, 0.28);
 }
 
-#chat-modal .cm-vnote-circle,
-.chat-bubble .cm-vnote-circle {
+#chat-modal .cm-vnote-circle {
   position: absolute;
   width: var(--vnote-circle, 196px);
   height: var(--vnote-circle, 196px);
@@ -4167,8 +4054,7 @@ progress.cm-vnote-ring {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
 }
 
-#chat-modal .cm-vnote-video,
-.chat-bubble .cm-vnote-video {
+#chat-modal .cm-vnote-video {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -4176,8 +4062,7 @@ progress.cm-vnote-ring {
   border-radius: 50%;
 }
 
-#chat-modal .cm-vnote-overlay,
-.chat-bubble .cm-vnote-overlay {
+#chat-modal .cm-vnote-overlay {
   position: absolute;
   inset: 0;
   margin: auto;
@@ -4193,13 +4078,11 @@ progress.cm-vnote-ring {
   pointer-events: none;
 }
 
-#chat-modal .cm-vnote-card.playing .cm-vnote-overlay,
-.chat-bubble .cm-vnote-card.playing .cm-vnote-overlay {
+#chat-modal .cm-vnote-card.playing .cm-vnote-overlay {
   opacity: 0;
 }
 
-#chat-modal .cm-vnote-badge,
-.chat-bubble .cm-vnote-badge {
+#chat-modal .cm-vnote-badge {
   position: absolute;
   bottom: 10px;
   left: 50%;
@@ -4217,8 +4100,7 @@ progress.cm-vnote-ring {
   pointer-events: none;
 }
 
-#chat-modal .cm-vnote-controls,
-.chat-bubble .cm-vnote-controls {
+#chat-modal .cm-vnote-controls {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4263,8 +4145,7 @@ progress.cm-vnote-ring {
     text-overflow: ellipsis;
   }
 
-  #chat-modal .cm-vnote-stage,
-  .chat-bubble .cm-vnote-stage {
+  #chat-modal .cm-vnote-stage {
     --vnote-size: 188px;
     --vnote-circle: 176px;
   }

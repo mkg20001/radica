@@ -14,7 +14,7 @@ Goal: delete the dead Classic code so the remaining Messenger glue can later be 
 - `CONTEXT.md`: mark the decision done. `CHANGELOG.md` one line (internal cleanup). No `updates.ts` entry.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-02)
 
 ## Reality check (2026-12-02)
 Confirmed: `currentChatLayout()` (`ui/src/main.ts:7294`) returns `"messenger"` unconditionally; nothing reads `radica_chat_layout` (`CHAT_LAYOUT_KEY`, main.ts:7291), it is only *written* (7322, 7810, 12625, 12644). No other storage/backup/legacy list names the key (`legacy.ts` has nothing). A stored `"classic"` is already ignored. The whole Classic view is `#chat-modal > .chat-modal-card` (`index.html` 477-683), hidden by `messengerChat.css:14` (`[data-chat-layout="messenger"] > .chat-modal-card { display:none !important }`).
@@ -114,6 +114,7 @@ PR 1 (TS):
   > pass (2026-12-02): npm test 748/750 (2 known @noble/ed25519 failures), build clean, e2e 53/53, Messenger smoke old vs new identical on desktop + Pixel 7; `/` focuses `#rm-inbox-search` with chat open (feed search when closed). `graphify` not installed here: not run.
 
 PR 2 (markup + CSS), after PR 1 merged:
-- [ ] [ui] ui-1: `ui/index.html` delete `.chat-modal-card`; add a `hidden` holder in `#chat-modal` with `#new-private-room-btn`, `#new-channel-btn`, `#join-private-room-btn`, `#chat-invite-btn`, `#chat-fullscreen-btn`. after: test-1.
-- [ ] [ui] ui-2: `ui/src/chat.css`, `ui/src/style.css`, `ui/src/messengerChat.css` delete Classic selectors (grep-verified each); move any live survivor (`#chat-modal.fullscreen` box) into `messengerChat.css`; if `chat.css` ends empty delete it and its import (main.ts line 58: the only main.ts line in PR 2). after: ui-1.
-- [ ] [test] test-2: `ui/tests/templateNesting.test.ts` drop the Classic-id loop (446-448); `npm test`, `npm run build`, full e2e, same Messenger smoke as test-1 (desktop, phone, dark theme, fullscreen); `graphify update .`; `CHANGELOG.md` internal line; `CONTEXT.md` lines 8, 139, 153, 192 per Plan; close spec + `ISSUES.md` row. after: ui-1, ui-2.
+- [x] [ui] ui-1: `ui/index.html` delete `.chat-modal-card`; add a `hidden` holder in `#chat-modal` with `#new-private-room-btn`, `#new-channel-btn`, `#join-private-room-btn`, `#chat-invite-btn`, `#chat-fullscreen-btn`. after: test-1.
+- [x] [ui] ui-2: `ui/src/chat.css`, `ui/src/style.css`, `ui/src/messengerChat.css` delete Classic selectors (grep-verified each); move any live survivor (`#chat-modal.fullscreen` box) into `messengerChat.css`; if `chat.css` ends empty delete it and its import (main.ts line 58: the only main.ts line in PR 2). after: ui-1.
+- [x] [test] test-2: `ui/tests/templateNesting.test.ts` drop the Classic-id loop (446-448); `npm test`, `npm run build`, full e2e, same Messenger smoke as test-1 (desktop, phone, dark theme, fullscreen); `graphify update .`; `CHANGELOG.md` internal line; `CONTEXT.md` lines 8, 139, 153, 192 per Plan; close spec + `ISSUES.md` row. after: ui-1, ui-2.
+  > pass (2026-12-02): Classic-id loop (and the then-unused `indexHtml`) dropped from templateNesting.test.ts; npm test 748/750 (2 known: roomCryptoInterop, sharedProtocol), build clean, e2e 53/53; screenshots old vs new (30 shots: feed, phone scope nav, inbox, DM, fullscreen, room modal, profile, communities; 1280x800 + Pixel 7; light + dark): 26 identical, 4 differ by <=85 px in the same spots that also differ between two runs of the new build (render noise). `graphify` not installed: not run.

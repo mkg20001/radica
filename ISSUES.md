@@ -47,6 +47,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-037` | Move the Preferences block out of main.ts | 🟢 DONE (2026-12-01) | Low | [`tasks/037-extract-preferences.md`](tasks/037-extract-preferences.md) |
 | `TASK-038` | Move the Communities block out of main.ts | 🟢 DONE (2026-12-02) | Low | [`tasks/038-extract-communities.md`](tasks/038-extract-communities.md) |
 | `TASK-039` | Move the post-card actions out of main.ts | 🟢 DONE (2026-12-01) | Low | [`tasks/039-extract-post-actions.md`](tasks/039-extract-post-actions.md) |
+| `TASK-040` | Move the Living Tree block out of main.ts | 🟢 DONE | Low | [`tasks/040-extract-living-tree.md`](tasks/040-extract-living-tree.md) |
 | `TASK-041` | r/slug rail: Post Thread publishes nothing; cards lack Report / Hide Author | 🟢 DONE | High | [`tasks/041-rail-publish-and-report.md`](tasks/041-rail-publish-and-report.md) |
 
 ---

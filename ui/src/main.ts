@@ -229,8 +229,7 @@ import { WebOfTrust, type TrustBadgeInfo } from "./wot.ts";
 import { solvePoW, COMMENT_POW_BITS, POST_POW_BITS, POST_POW_SINCE, postHasPow, type PoWProof } from "./pow.ts";
 import { METRIC_LABELS, countsOf, nextUp, reached, type Counts } from "./milestones.ts";
 import { growRoots } from "./rootsfx.ts";
-import type { TreePeerInput } from "./treeGraph.ts";
-import { fillFreetunes, freetunesCard, freetunesProfileCard, fillFreetunesProfile, localFreetunesArtist, localFreetunesReleases, releaseTreePosts, FT_TREE_PREFIX, type FtReleaseItem } from "./freetunes.ts";
+import { fillFreetunes, freetunesCard, freetunesProfileCard, fillFreetunesProfile, localFreetunesArtist, localFreetunesReleases } from "./freetunes.ts";
 import { createPoll, fillFreepolls, freepollsCard, freepollsLink, type PollNet } from "./freepolls.ts";
 import { keepMedia, dataUrlBytes, mediaRef, mediaUrl, mediaUris, MEDIA_PREFIX } from "./media.ts";
 import { classifyMomentFile, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
@@ -238,6 +237,7 @@ import { LANGS, readerLang, translatableFrom, translateText } from "./translate.
 import { initPostActions, toggleCommentLikeFromButton, deleteCommentFromCard, modDeleteFromCard, deletePostFromCard, toggleLikeFromCard, toggleDislikeFromCard, submitCommentFromCard, openSharePostModal, reactionsByHtml, editingCommentsOf, collapsedKeysForPost, commentThreadStateOf, commentReplyBannerHtml, commentEditBtnHtml, commentEditorHtml } from "./postActions.ts";
 import { initCommunities, selectCommunity, renderCommunities, populateEventRoomPicker } from "./communities.ts";
 import { initCommunitiesRail, renderCommunitiesPage } from "./communitiesRail.ts";
+import { initLivingTree } from "./livingTree.ts";
 import { MASK_BAD_WORDS_KEY, initTheme, initFullWidth, applyFullWidth, setFullWidth, reapplyDurablePreferences, initPreferences } from "./preferences.ts";
 import { openGifPicker } from "./gifPicker.ts";
 import { cleanWallets, validateWalletForSave, WALLET_KINDS, walletUri, type Wallets } from "./wallets.ts";
@@ -7503,81 +7503,8 @@ function closeRailPages(except?: HTMLElement) {
   for (const [el] of railPages) if (el !== except && isOpen(el) && !isBaseLayer(el)) el.style.display = "none";
 }
 
-// ---- Living Tree (Albero di Radica): Interactive Botanical Network Graph ----
-const treeModal = document.getElementById("tree-modal") as HTMLElement;
+// ---- Living Tree: see livingTree.ts ----
 let treeExplorePosts: Post[] | null = null;
-/** FreeTunes directory releases, hung on the tree's Music bough (not post authors: they get no root). */
-let treeReleases: FtReleaseItem[] = [];
-
-function collectTreePosts(): Post[] {
-  const byKey = new Map<string, Post>();
-  const add = (p: Post) => {
-    if (!p || isHiddenAuthor(p.author)) return;
-    byKey.set(`${p.author}:${p.id}`, p);
-  };
-  for (const p of treeExplorePosts ?? []) add(p);
-  for (const p of timelinePosts) add(p);
-  for (const p of Object.values(freenet.peerCache || {})) add(p);
-  return [...byKey.values()];
-}
-
-function collectTreePeers(posts: Post[]): TreePeerInput[] {
-  const wot = getWebOfTrust();
-  const me = currentIdentity?.pubkey ?? "";
-  const now = Date.now();
-  const postCountBy = new Map<string, number>();
-  const commentCountBy = new Map<string, number>();
-  const firstSeenBy = new Map<string, number>();
-  const lastActiveBy = new Map<string, number>();
-
-  const noteActivity = (pk: string, ts: number) => {
-    if (!pk || !ts) return;
-    firstSeenBy.set(pk, Math.min(firstSeenBy.get(pk) ?? Infinity, ts));
-    lastActiveBy.set(pk, Math.max(lastActiveBy.get(pk) ?? 0, ts));
-  };
-
-  for (const p of posts) {
-    postCountBy.set(p.author, (postCountBy.get(p.author) ?? 0) + 1);
-    noteActivity(p.author, p.timestamp);
-    for (const c of Object.values(p.comments ?? {})) {
-      if (!c || c.text === "") continue;
-      commentCountBy.set(c.author, (commentCountBy.get(c.author) ?? 0) + 1);
-      noteActivity(c.author, c.timestamp);
-    }
-  }
-
-  const allKeys = new Set<string>([
-    ...(me ? [me] : []),
-    ...followingKeys,
-    ...Object.keys(freenet.knownPeers || {}),
-    ...postCountBy.keys(),
-    ...commentCountBy.keys(),
-  ]);
-
-  const supporterSet = new Set([...supporterKeys, ...ghostkeyKeys]);
-  const trustFn = (pk: string) => wot.trustTier(pk);
-
-  return [...allKeys]
-    .filter((pk) => pk && !isHiddenAuthor(pk))
-    .map((pk) => {
-      const postsCnt = postCountBy.get(pk) ?? 0;
-      const commentsCnt = commentCountBy.get(pk) ?? 0;
-      const lastActive = lastActiveBy.get(pk) ?? 0;
-      const joinedAt = firstSeenBy.get(pk) ?? 0;
-      const linfaTotal = postsCnt > 0 || commentsCnt > 0 ? linfaOf(posts, pk, trustFn, now).total : 0;
-      return {
-        pubkey: pk,
-        name: getAuthorDisplayName(pk),
-        trustTier: wot.trustTier(pk),
-        postCount: postsCnt,
-        commentCount: commentsCnt,
-        linfaTotal,
-        fresh: lastActive > 0 && now - lastActive <= 24 * 60 * 60 * 1000,
-        joinedAt: Number.isFinite(joinedAt) ? joinedAt : 0,
-        supporter: supporterSet.has(pk),
-      };
-    });
-}
 
 // Slim top bar while a lazy page chunk downloads (shown only after 150ms, so cached loads stay invisible).
 let pagesLoading = 0;
@@ -7593,73 +7520,24 @@ function withPageLoading<T>(p: Promise<T>): Promise<T> {
 }
 
 let treePageModP: Promise<typeof import("./treePage.ts")> | null = null;
-function loadTreePage() {
-  if (!treePageModP) {
-    treePageModP = withPageLoading(import("./treePage.ts")).then((m) => {
-      m.initTreePage({
-        getPosts: () => {
-          const posts = collectTreePosts();
-          return [...posts, ...releaseTreePosts(treeReleases.filter((r) => !isHiddenAuthor(r.owner)), posts)];
-        },
-        getCommunities: () => {
-          const hidden = hiddenCommunityIds();
-          return allCommunities.filter((c) => !hidden.has(c.id));
-        },
-        getPeers: () => collectTreePeers(collectTreePosts()),
-        getMyPubkey: () => currentIdentity?.pubkey ?? "",
-        getMyName: () => (currentIdentity ? getAuthorDisplayName(currentIdentity.pubkey) : "You"),
-        getDisplayName: getAuthorDisplayName,
-        refreshNetwork: async () => {
-          treeReleases = await freenet.freetunesDirectory();
-          treeExplorePosts = await freenet.getExploreTimeline(currentIdentity, {
-            prefer: currentIdentity
-              ? [...new Set([...getWebOfTrust().tier2, ...supporterKeys, ...ghostkeyKeys])]
-              : guestPreferKeys(RADICA_MAINTAINER, supporterKeys, ghostkeyKeys),
-            skip: isHiddenAuthor,
-          });
-        },
-        onOpenPost: (postId, author) => {
-          if (postId.startsWith(FT_TREE_PREFIX)) return openMusicBtn?.click(); // a FreeTunes release: play it in Music
-          closeRailPages();
-          void showMyPost(postId, author);
-        },
-        onOpenProfile: (pubkey) => {
-          void openUserProfile(pubkey);
-        },
-        onOpenCommunity: (commId) => {
-          const comm = allCommunities.find((c) => c.id === commId) ?? null;
-          closeRailPages();
-          showProfilePage(false);
-          selectCommunity(comm);
-        },
-        onOpenMilestones: async () => {
-          renderMilestones(networkCounts(await freenet.getExploreTimeline(currentIdentity)));
-          milestonesModal.style.display = "flex";
-          growRoots();
-        },
-      });
-      return m;
-    });
-  }
-  return treePageModP;
-}
+initLivingTree({
+  state: {
+    get currentIdentity() { return currentIdentity; },
+    get timelinePosts() { return timelinePosts; },
+    get allCommunities() { return allCommunities; },
+    get followingKeys() { return followingKeys; },
+    get supporterKeys() { return supporterKeys; },
+    get ghostkeyKeys() { return ghostkeyKeys; },
+    get treeExplorePosts() { return treeExplorePosts; },
+    set treeExplorePosts(v) { treeExplorePosts = v; },
+    get treePageModP() { return treePageModP; },
+    set treePageModP(v) { treePageModP = v; },
+  },
+  closeRailPages, getAuthorDisplayName, getWebOfTrust, hiddenCommunityIds, isHiddenAuthor, networkCounts, openUserProfile,
+  renderMilestones, showMyPost, showProfilePage, withPageLoading, milestonesModal, openMusicBtn,
+});
 
-document.getElementById("open-tree-btn")?.addEventListener("click", () => {
-  closeRailPages(treeModal);
-  void loadTreePage().then((m) => m.openTreePage());
-});
-document.getElementById("tree-close-btn")?.addEventListener("click", () => {
-  if (treeModal) treeModal.style.display = "none";
-});
-document.getElementById("feed-open-tree-btn")?.addEventListener("click", () => {
-  closeRailPages(treeModal);
-  void loadTreePage().then((m) => m.openTreePage());
-});
-document.getElementById("milestones-open-tree-btn")?.addEventListener("click", () => {
-  milestonesModal.style.display = "none";
-  closeRailPages(treeModal);
-  void loadTreePage().then((m) => m.openTreePage());
-});
+// ---- Rail pages, Back, Classic chat, private rooms ----
 let feedScrollY = 0; // where the feed was when a page covered it: closing the page returns there
 // pressing the button of the page that is open closes it again (before the button's own handler would reopen it)
 document.querySelector(".rail")?.addEventListener(

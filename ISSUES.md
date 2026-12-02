@@ -51,6 +51,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-041` | r/slug rail: Post Thread publishes nothing; cards lack Report / Hide Author | 🟢 DONE | High | [`tasks/041-rail-publish-and-report.md`](tasks/041-rail-publish-and-report.md) |
 | `TASK-042` | Move rail navigation / Back, Classic chat and private rooms out of main.ts | 🟢 DONE (2026-12-02; G4 chat wiring waits for the Classic-removal decision; room avatar Layer 1 gap needs its own spec) | Low | [`tasks/042-extract-nav-chat-rooms.md`](tasks/042-extract-nav-chat-rooms.md) |
 | `TASK-043` | Remove the retired Classic chat view | 🟡 IN_PROGRESS | Low | [`tasks/043-remove-classic-chat.md`](tasks/043-remove-classic-chat.md) |
+| `TASK-044` | CI runs twice on every PR push | 🟡 IN_PROGRESS | Low | [`tasks/044-ci-single-run.md`](tasks/044-ci-single-run.md) |
 
 ---
 

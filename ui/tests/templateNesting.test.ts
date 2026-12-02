@@ -60,8 +60,10 @@ test("layout: mobile & fullscreen chat tracks visualViewport so keyboard never c
   assert.match(chatCss, /#chat-modal\.fullscreen\s*\{[^}]*min\(var\(--rm-vvh,\s*calc\(100dvh \/ var\(--ui-zoom, 1\)\)\),\s*calc\(100dvh \/ var\(--ui-zoom, 1\)\)\)/);
   assert.match(chatCss, /@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?#chat-modal\s*\{[^}]*min\(var\(--rm-vvh,\s*calc\(100dvh \/ var\(--ui-zoom, 1\)\)\),\s*calc\(100dvh \/ var\(--ui-zoom, 1\)\)\)/);
   const mainTs = read("../src/main.ts");
-  assert.match(mainTs, /syncMobileViewport/);
+  const mobileNavTs = read("../src/mobileNav.ts");
+  assert.match(mobileNavTs, /syncMobileViewport/);
   assert.doesNotMatch(mainTs, /exitFullscreen\(\)[\s\S]*?exitingFullscreenForInput/);
+  assert.doesNotMatch(mobileNavTs, /exitFullscreen\(\)[\s\S]*?exitingFullscreenForInput/);
   const storageTs = read("../src/storage.ts");
   assert.equal(storageTs.includes("replaceState(null,"), false, "safeStorage must preserve history.state for mobile Back navigation");
 });
@@ -329,8 +331,8 @@ test("mobile polish: no sticky touch hover/active highlights and smooth mobile s
     /@media\s*\(max-width:\s*768px\),\s*\(pointer:\s*coarse\)[\s\S]*?\.gram-card[\s\S]*?content-visibility:\s*visible;/
   );
 
-  const syncFn = mainTs.match(/function\s+syncMobileViewport\(\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
-  assert.ok(syncFn.length > 0, "Expected syncMobileViewport() in main.ts");
+  const syncFn = read("../src/mobileNav.ts").match(/function\s+syncMobileViewport\(\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  assert.ok(syncFn.length > 0, "Expected syncMobileViewport() in mobileNav.ts");
   assert.match(syncFn, /currentUiZoom/);
   assert.doesNotMatch(syncFn, /getComputedStyle\s*\(/);
 

@@ -45,5 +45,5 @@ test("Android Back gesture integrates with Reels back stack and OnBackInvokedCal
   assert.ok(mainActivity.includes("setCanStepBack"), "NativeStorage exposes setCanStepBack");
   assert.ok(mainActivity.includes("radica_native_back"), "Android dispatches radica_native_back event");
   assert.ok(mainTs.includes('pushBackStep("reels")'), "Entering Reels pushes a dedicated back step");
-  assert.ok(mainTs.includes("radica_native_back"), "main.ts handles radica_native_back");
+  assert.ok(readFileSync(new URL("../src/mobileNav.ts", import.meta.url), "utf8").includes("radica_native_back"), "mobileNav.ts handles radica_native_back");
 });

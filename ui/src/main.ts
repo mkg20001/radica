@@ -20,7 +20,7 @@ import { anchorElementInViewport } from "./scrollAnchor.ts";
 import { initShortcuts, toggleShortcutsModal } from "./shortcuts";
 import { parseArticleCaption, renderArticleFeedCardHtml } from "./articles.ts";
 import { createReelsPlayer } from "./reelsPlayer.ts";
-import { isVideoReelPost, parseBlobVideoRef, resolveMomentsBackAction } from "./reels.ts";
+import { isVideoReelPost, parseBlobVideoRef } from "./reels.ts";
 import {
   addItemToBoard,
   boardPermalink,
@@ -159,7 +159,7 @@ import { commentsBy, type CommentEntry } from "./commentHistory.ts";
 import { buildCommentTree, flattenCommentTree, parseCommentReply } from "./commentThread.ts";
 import { likesBy, type LikeEntry } from "./likeHistory.ts";
 import { renderIcon, type IconName } from "./icons";
-import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl, syncNativeCanStepBack } from "./platformBridge.ts";
+import { getNativeAppMode, getNativeAppVersion, hasNativeBridge, openExternalUrl } from "./platformBridge.ts";
 import { safeStorage } from "./storage";
 import { FEED_BUDGET, FEED_SHOW, FEED_TARGET, feedBytes, formatBytes, oldestToFree } from "./feedsize";
 import { generateDefaultAvatar, compressAvatarFile, compressPostImageFile } from "./avatar";
@@ -247,6 +247,8 @@ import { yieldToMain } from "./limit.ts";
 import { playPopSound, isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
 import { startVersionCheck, checkNativeAppUpdate, getAppVersion, GITHUB_RELEASES_PAGE } from "./versionCheck.ts";
 import { guestPreferKeys, resolveFeedScope, shouldHideUnjoinedCommunityPost, shouldStartInGuestMode } from "./guestMode.ts";
+import { reconcile, reconcileItems, setHtmlIfChanged } from "./domPatch.ts";
+import { initMobileNav, scheduleSyncMobileViewport, syncBackBridge } from "./mobileNav.ts";
 
 let currentIdentity: UserIdentity | null = null;
 
@@ -7661,80 +7663,6 @@ function setReply(m: ChatMessage | null) {
   messengerChat.renderReplyBanner();
 }
 
-// Redraws by key: only new, changed or removed children touch the DOM, the rest keep their images, input text and scroll.
-// Children listen through delegation on the container. `nodeSrc` keeps the html a child was built from: its live
-// outerHTML differs (onerror rewrites src).
-const nodeSrc = new WeakMap<Element, string>();
-function reconcile(container: HTMLElement, html: string, keyOf: (el: HTMLElement) => string | undefined) {
-  const tpl = document.createElement("template");
-  tpl.innerHTML = html;
-  const next = Array.from(tpl.content.children) as HTMLElement[];
-  const cur = Array.from(container.children) as HTMLElement[];
-  const keyed = (l: HTMLElement[]) => l.length > 0 && l.every((n) => keyOf(n));
-  if (!keyed(next) || !keyed(cur)) {
-    // empty states and the like: plain redraw
-    container.replaceChildren(...Array.from(tpl.content.childNodes));
-    for (const n of Array.from(container.children)) nodeSrc.set(n, n.outerHTML);
-    return;
-  }
-  const old = new Map(cur.map((n) => [keyOf(n)!, n]));
-  const keep = new Set<Element>();
-  let cursor: Element | null = container.firstElementChild;
-  for (const n of next) {
-    const src = n.outerHTML;
-    const ex = old.get(keyOf(n)!);
-    const el = ex && nodeSrc.get(ex) === src ? ex : n;
-    nodeSrc.set(el, src);
-    keep.add(el);
-    if (el === cursor) cursor = cursor.nextElementSibling;
-    else {
-      const nextCur = cursor && cursor === ex ? cursor.nextElementSibling : cursor;
-      container.insertBefore(el, cursor);
-      cursor = nextCur;
-    }
-  }
-  for (const n of cur) if (!keep.has(n)) n.remove();
-}
-
-/** Same as `reconcile`, from html already split per child: an unchanged child is neither parsed nor serialized again. */
-function reconcileItems(container: HTMLElement, items: { key: string; html: string }[], keyOf: (el: HTMLElement) => string | undefined) {
-  const old = new Map<string, Element>();
-  for (const n of Array.from(container.children) as HTMLElement[]) {
-    const k = keyOf(n);
-    if (k) old.set(k, n);
-    else n.remove(); // an empty state drawn before
-  }
-  const keep = new Set<Element>();
-  let cursor: Element | null = container.firstElementChild;
-  for (const { key, html } of items) {
-    let el = old.get(key);
-    if (!el || nodeSrc.get(el) !== html) {
-      const tpl = document.createElement("template");
-      tpl.innerHTML = html;
-      el = tpl.content.firstElementChild!;
-      nodeSrc.set(el, html);
-    }
-    keep.add(el);
-    if (el === cursor) cursor = cursor.nextElementSibling;
-    else {
-      const ex = old.get(key);
-      const nextCur = cursor && cursor === ex ? cursor.nextElementSibling : cursor;
-      container.insertBefore(el, cursor);
-      cursor = nextCur;
-    }
-  }
-  for (const n of old.values()) if (!keep.has(n)) n.remove();
-}
-
-// For small lists whose rows get listeners after each draw: an identical draw is skipped (the DOM and its listeners stay).
-const lastHtml = new WeakMap<Element, string>();
-function setHtmlIfChanged(el: Element, html: string): boolean {
-  if (lastHtml.get(el) === html) return false;
-  lastHtml.set(el, html);
-  el.innerHTML = html;
-  return true;
-}
-
 function paintChat(html: string | (() => string)) {
   if (currentChatLayout() !== "classic") return;
   reconcile(chatMessagesList, typeof html === "function" ? html() : html, (el) => el.dataset.msgId);
@@ -8076,239 +8004,25 @@ async function reportChatMessage(author: string, msgId: string, reason: string):
   await rerenderChat();
 }
 
-const rmInfoDrawer = document.getElementById("rm-info-drawer");
-
-function canStepBackInRadica(): boolean {
-  if (activeVideoLightboxClose) return true;
-  if (Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).some(isOpen)) return true;
-  if (isOpen(chatModal)) {
-    if (currentChatLayout() === "messenger" && (messengerChat.isThreadOpenOnMobile() || rmInfoDrawer?.classList.contains("open"))) return true;
-    if (currentChatLayout() === "classic" && chatBody?.classList.contains("show-rooms")) return true;
-    if (!isMessengerApp) return true;
-  }
-  if (isOpen(mailModal)) return true;
-  if (isOpen(mediaModal) || document.body.classList.contains("reels-fullscreen-mobile")) return true;
-  return railPages.some(([el]) => isOpen(el) && !isBaseLayer(el));
-}
-
-function syncBackBridge(): void {
-  syncNativeCanStepBack(canStepBackInRadica());
-}
-
-// Back, one step at a time: popup -> chat drawer/thread -> chat/rail page -> feed.
-// Also works when Android's Back gesture exits HTML fullscreen (where browsers suppress popstate) or inside sandboxed iframes.
-function performStepBack(): boolean {
-  if (isPickingFile()) return false;
-  if (activeVideoLightboxClose) {
-    activeVideoLightboxClose();
-    return true;
-  }
-  const overlays = Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).filter(isOpen);
-  const topOverlay = overlays.pop();
-  if (topOverlay && closeModal(topOverlay)) return true;
-  if (isOpen(chatModal)) {
-    if (currentChatLayout() === "messenger" && messengerChat.stepBackOnMobile()) return true;
-    if (currentChatLayout() === "classic" && chatBody?.classList.contains("show-rooms")) {
-      chatBody.classList.remove("show-rooms");
-      return true;
-    }
-    if (isMessengerApp) return false;
-  }
-  if (isOpen(mailModal) && mailBodyContainer?.classList.contains("in-detail")) {
-    mailBodyContainer.classList.remove("in-detail");
-    if (mailContactsView) mailContactsView.style.display = "none";
-    if (mailReadView) mailReadView.style.display = "none";
-    if (mailComposeView) mailComposeView.style.display = "none";
-    if (mailEmptyView) mailEmptyView.style.display = "flex";
-    return true;
-  }
-  const momentsBack = resolveMomentsBackAction({
-    mediaOpen: isOpen(mediaModal),
-    filter: currentMomentsFilter,
-    bodyHasReelsClass: document.body.classList.contains("reels-fullscreen-mobile"),
-  });
-  if (momentsBack === "exit-reels") {
-    exitReelsToMoments(true);
-    if (history.state?.radica === "reels") {
-      try {
-        history.replaceState({ radica: "page" }, "");
-      } catch {}
-    }
-    return true;
-  }
-  if (momentsBack === "clear-stale-reels") {
-    exitReelsToMoments(false);
-  }
-  if (railPages.some(([el]) => isOpen(el) && !isBaseLayer(el))) {
-    closeRailPages();
-    return true;
-  }
-  return false;
-}
-function stepBackInRadica(): boolean {
-  const handled = performStepBack();
-  syncBackBridge();
-  return handled;
-}
-new MutationObserver(() => {
-  if (messengerChat.isThreadOpenOnMobile() && history.state?.radica !== "thread") pushBackStep("thread");
-  syncBackBridge();
-}).observe(document.getElementById("rm-workspace")!, { attributes: true, attributeFilter: ["class"] });
-if (rmInfoDrawer) {
-  new MutationObserver(() => {
-    if (rmInfoDrawer.classList.contains("open") && history.state?.radica !== "drawer") pushBackStep("drawer");
-    syncBackBridge();
-  }).observe(rmInfoDrawer, { attributes: true, attributeFilter: ["class"] });
-}
-if (chatBody) {
-  new MutationObserver(() => syncBackBridge()).observe(chatBody, { attributes: true, attributeFilter: ["class"] });
-}
-document.querySelectorAll<HTMLElement>(".modal-overlay").forEach((overlay) => {
-  new MutationObserver(() => syncBackBridge()).observe(overlay, {
-    attributes: true,
-    attributeFilter: ["style", "hidden", "class"],
-  });
-});
-syncBackBridge();
-let pendingFullscreenBack = false;
-handleFullscreenBackExit = () => {
-  if (isPickingFile()) return;
-  if (history.state?.radica) {
-    pendingFullscreenBack = true;
-    history.back();
-    setTimeout(() => {
-      if (pendingFullscreenBack) {
-        pendingFullscreenBack = false;
-        stepBackInRadica();
-      }
-    }, 50);
-  } else {
-    stepBackInRadica();
-  }
-};
-window.addEventListener("popstate", () => {
-  if (isPickingFile()) return;
-  pendingFullscreenBack = false;
-  stepBackInRadica();
-});
-window.addEventListener("message", (ev) => {
-  if (ev.data?.type === "radica_native_back") {
-    if (isPickingFile()) return;
-    pendingFullscreenBack = false;
-    stepBackInRadica();
-  }
-});
-
-// Keep #chat-modal sized to the visible area above the soft keyboard on phones via visualViewport / virtualKeyboard.
-const virtualKb = (
-  navigator as Navigator & {
-    virtualKeyboard?: {
-      overlaysContent: boolean;
-      boundingRect?: DOMRect;
-      addEventListener?: (type: string, listener: () => void) => void;
-    };
-  }
-).virtualKeyboard;
-// no overlaysContent: interactive-widget=resizes-content (and the Android app's own IME padding) already shrink the page;
-// overlaying on top of that made the keyboard count twice in the Android app and hid half the composer
-virtualKb?.addEventListener?.("geometrychange", syncMobileViewport);
-
+// ---- Back / step-back and mobile viewport: see mobileNav.ts ----
 let currentUiZoom = 1;
 let lastVvh: number | null = null;
 let lastVvt: number | null = null;
-let mobileViewportRaf = 0;
-
-function syncMobileViewport() {
-  const chatIsOpen = isOpen(chatModal);
-  const mailIsOpen = !!(mailModal && isOpen(mailModal));
-  const fsActive = !!document.fullscreenElement;
-  const textFocused = isMobileTextEntry(document.activeElement);
-  if (!chatIsOpen && !mailIsOpen && !fsActive && !textFocused) {
-    if (lastVvh !== null) {
-      document.documentElement.style.removeProperty("--rm-vvh");
-      lastVvh = null;
-    }
-    if (lastVvt !== null) {
-      document.documentElement.style.removeProperty("--rm-vvt");
-      lastVvt = null;
-    }
-    return;
-  }
-  const vv = window.visualViewport;
-  if (!vv || (vv.scale && Math.abs(vv.scale - 1) >= 0.05)) {
-    if (lastVvh !== null) {
-      document.documentElement.style.removeProperty("--rm-vvh");
-      lastVvh = null;
-    }
-    if (lastVvt !== null) {
-      document.documentElement.style.removeProperty("--rm-vvt");
-      lastVvt = null;
-    }
-    return;
-  }
-  const kbH = virtualKb?.boundingRect ? Math.round(virtualKb.boundingRect.height || 0) : 0;
-  let rawH = vv ? vv.height : window.innerHeight;
-  if (fsActive && textFocused && rawH >= window.innerHeight - 50) {
-    const isLandscape = window.innerWidth > window.innerHeight;
-    const ratio = isLandscape ? 0.50 : 0.42;
-    const est = Math.min(460, Math.max(280, Math.round(window.innerHeight * ratio)));
-    rawH = Math.max(180, window.innerHeight - est);
-  }
-  const h = Math.max(180, Math.round(kbH > 0 ? Math.min(rawH, window.innerHeight - kbH) : rawH));
-  const t = Math.max(0, Math.round(vv.offsetTop));
-  const zoom = currentUiZoom || 1; // Text Size zooms px too (cached in applyTextSize to avoid style recalc during scroll)
-  const heightChanged = h !== lastVvh;
-  if (heightChanged) {
-    document.documentElement.style.setProperty("--rm-vvh", `${h / zoom}px`);
-    lastVvh = h;
-  }
-  if (t !== lastVvt) {
-    document.documentElement.style.setProperty("--rm-vvt", `${t / zoom}px`);
-    lastVvt = t;
-  }
-  if (chatIsOpen && window.scrollY !== 0) window.scrollTo(0, 0);
-  if (chatIsOpen && heightChanged) messengerChat.onViewportResize(h);
-}
-
-function scheduleSyncMobileViewport() {
-  if (mobileViewportRaf) return;
-  mobileViewportRaf = requestAnimationFrame(() => {
-    mobileViewportRaf = 0;
-    syncMobileViewport();
-  });
-}
-
-window.visualViewport?.addEventListener("resize", scheduleSyncMobileViewport, { passive: true });
-window.visualViewport?.addEventListener("scroll", scheduleSyncMobileViewport, { passive: true });
-window.addEventListener("resize", scheduleSyncMobileViewport, { passive: true });
-document.addEventListener("fullscreenchange", () => {
-  syncMobileViewport();
-  setTimeout(syncMobileViewport, 80);
-  setTimeout(syncMobileViewport, 220);
+initMobileNav({
+  state: {
+    get activeVideoLightboxClose() { return activeVideoLightboxClose; },
+    get currentMomentsFilter() { return currentMomentsFilter; },
+    get handleFullscreenBackExit() { return handleFullscreenBackExit; },
+    set handleFullscreenBackExit(v) { handleFullscreenBackExit = v; },
+    get currentUiZoom() { return currentUiZoom; },
+    get lastVvh() { return lastVvh; },
+    set lastVvh(v) { lastVvh = v; },
+    get lastVvt() { return lastVvt; },
+    set lastVvt(v) { lastVvt = v; },
+  },
+  chatModal, chatBody, mailModal, mediaModal, mailBodyContainer, mailContactsView, mailReadView, mailComposeView, mailEmptyView,
+  isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, currentChatLayout, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat,
 });
-new MutationObserver(scheduleSyncMobileViewport).observe(chatModal, { attributes: true, attributeFilter: ["style", "class"] });
-if (mailModal) new MutationObserver(scheduleSyncMobileViewport).observe(mailModal, { attributes: true, attributeFilter: ["style", "class"] });
-document.addEventListener("focusin", (e) => {
-  const t = e.target as HTMLElement | null;
-  if (!isMobileTextEntry(t)) return;
-  requestAnimationFrame(() => {
-    syncMobileViewport();
-    if (!t.closest("#chat-modal")) {
-      t.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
-  });
-  setTimeout(syncMobileViewport, 80);
-  setTimeout(syncMobileViewport, 180);
-  setTimeout(syncMobileViewport, 340);
-});
-document.addEventListener("focusout", (e) => {
-  const t = e.target as HTMLElement | null;
-  if (isMobileTextEntry(t)) {
-    setTimeout(syncMobileViewport, 60);
-    setTimeout(syncMobileViewport, 140);
-  }
-});
-syncMobileViewport();
 
 
 freenet.onTyping((roomId, sender) => conversation.remoteTyping(roomId, sender));

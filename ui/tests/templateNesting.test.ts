@@ -295,7 +295,7 @@ test("ui improvements: clean Mail header, camera input, smooth tree, Markdown pr
     assert.ok(indexHtml.includes(`id="${id}"`), `Expected #${id} in index.html`);
   }
   assert.match(mainTs, /function\s+openSinglePostModal/);
-  assert.match(mainTs, /data-raction="open-single"/);
+  assert.match(read("../src/communitiesRail.ts"), /data-raction="open-single"/);
 
   // 5. Markdown + preserved newlines in profile bio (#pp-bio, #sidebar-bio, #uview-bio)
   assert.ok(indexHtml.includes('id="pp-bio"'));

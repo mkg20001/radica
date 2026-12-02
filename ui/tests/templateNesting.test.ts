@@ -219,9 +219,9 @@ test("layout: desktop rail caps max-height across all tabs, prevents button flex
     const matches = indexHtml.match(new RegExp(`id="${id}"`, "g")) ?? [];
     assert.equal(matches.length, 1, `Expected #settings-modal to contain unique #${id}`);
   }
-  assert.match(mainTs, /settings-to-blocklists-btn/);
-  assert.match(mainTs, /settings-to-updates-btn/);
-  assert.match(mainTs, /settings-to-guide-btn/);
+  assert.match(read("../src/identity.ts"), /settings-to-blocklists-btn/);
+  assert.match(read("../src/identity.ts"), /settings-to-updates-btn/);
+  assert.match(read("../src/identity.ts"), /settings-to-guide-btn/);
 });
 
 test("layout: user profile modal puts the feed-style Wall first and includes Share Wall / View in Feed controls", () => {
@@ -263,8 +263,8 @@ test("mail: contacts folder button, address book view, and contact management co
     assert.ok(indexHtml.includes(`id="${id}"`), `Expected #${id} in index.html`);
   }
 
-  assert.match(mainTs, /renderMailContacts/);
-  assert.match(mainTs, /deleteMailContact/);
+  assert.match(read("../src/mailGlue.ts"), /renderMailContacts/);
+  assert.match(read("../src/mailGlue.ts"), /deleteMailContact/);
   assert.match(mailCss, /\.mail-contact-card/);
   assert.match(mailCss, /\.mail-contact-del-btn/);
   assert.match(mailCss, /\.mail-suggestion-del-btn/);
@@ -421,7 +421,7 @@ test("standalone messenger mode exposes identity, profile & settings menu items 
   assert.match(mainTs, /const\s+isMessengerMode\s*=\s*\(/);
   assert.match(mainTs, /if\s*\(!isMessengerMode\(\)\)\s*\{[\s\S]*?modalDeltaInput\.value/);
   assert.match(mainTs, /const\s+messengerOnly\s*=\s*isMessengerMode\(\);/);
-  assert.match(mainTs, /if\s*\(!isMessengerMode\(\)\s*&&\s*currentIdentity/);
+  assert.match(read("../src/identity.ts"), /if\s*\(!isMessengerMode\(\)\s*&&\s*(?:S\.)?currentIdentity/);
   assert.match(mainTs, /if\s*\(!currentIdentity\s*\|\|\s*isMessengerMode\(\)\)\s*return;/);
   assert.match(mainTs, /const\s+hasReports\s*=\s*!isMessengerMode\(\)/);
 

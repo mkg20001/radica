@@ -24,7 +24,7 @@ import {
   type ArticleRef,
 } from "./articles.ts";
 import { loadMailContacts, sendMailMessage, isValidMailAddress } from "./mailClient.ts";
-import { analyzeImageFile, analyzeTextContent } from "./moderation.ts";
+import { analyzeTextContent, checkUploadImage, NSFW_SENSITIVE } from "./moderation.ts";
 import type { Post, UserIdentity } from "./types.ts";
 import type { FreenetMailIdentity } from "./freenetMail.ts";
 
@@ -775,12 +775,10 @@ export function createArticlesPage(deps: ArticlesPageDeps) {
       const file = composeCoverInput.files?.[0];
       if (!file) return;
       try {
-        const mod = await analyzeImageFile(file).catch(() => ({ isNSFW: false, score: 0, label: "safe" }));
-        composeIsNsfw = mod.isNSFW;
-        composeNsfwScore = mod.score;
-        if (mod.isNSFW) {
-          deps.showToast("Cover image flagged as NSFW by local moderation model.", false);
-        }
+        const { block, score } = await checkUploadImage(file);
+        if (block) { deps.showToast(block, true); composeCoverInput.value = ""; return; }
+        composeIsNsfw = score >= NSFW_SENSITIVE;
+        composeNsfwScore = score;
         composeCoverUri = await deps.compressCoverImage(file);
         renderCoverPreview();
         scheduleDraftSave();

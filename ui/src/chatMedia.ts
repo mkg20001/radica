@@ -8,7 +8,7 @@ import { mediaHashOf } from "./media.ts";
 import { compressPostImageFile } from "./avatar.ts";
 import { escapeHtml as esc } from "./html.ts";
 import { renderIcon } from "./icons.ts";
-import type { ImageModerationResult } from "./moderation.ts";
+import { analyzeImageFile, checkUploadImage, type ImageModerationResult } from "./moderation.ts";
 import { createFragmentedMp4Streamer, frameBlockReason, isFragmentedMp4 } from "./mediaStream.ts";
 import { getNativeVoiceBridge, type NativeVoiceBridge } from "./platformBridge.ts";
 import { encodeFEC, decodeFEC } from "freenet-blob";
@@ -824,10 +824,12 @@ function measureImageDimensions(src: string): Promise<{ width: number; height: n
   });
 }
 
-export async function prepareChatImageFile(file: File | Blob): Promise<PreparedChatMedia> {
+export async function prepareChatImageFile(file: File | Blob, scan = analyzeImageFile): Promise<PreparedChatMedia> {
   if (file.type && !file.type.startsWith("image/")) {
     throw new Error("Selected file is not an image.");
   }
+  const { block } = await checkUploadImage(file, scan);
+  if (block) throw new Error(block);
   let dataUri = await compressPostImageFile(file, 1280, 0.82);
   let decoded = dataUriToBytesAndMime(dataUri);
   if (!decoded || decoded.bytes.byteLength > MAX_CHAT_MEDIA_PLAIN) {

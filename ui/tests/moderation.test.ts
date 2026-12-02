@@ -112,3 +112,19 @@ test("moderation: index.html provides a single header refresh button for blockli
   assert.match(html, /id="blocklists-refresh-btn"/, "blocklists modal must have a header refresh button");
   assert.doesNotMatch(html, /id="mod-refresh-btn"/, "duplicate queue refresh button should not exist");
 });
+
+import { checkUploadImage, NSFW_BLOCK } from "../src/moderation.ts";
+
+test("checkUploadImage: blocks at NSFW_BLOCK and above, passes below, fails closed", async () => {
+  const img = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+  const stub = (r: { score: number; unverified?: boolean } | Error) => async () => {
+    if (r instanceof Error) throw r;
+    return { isNSFW: r.score >= 0.5, label: "x", ...r };
+  };
+  assert.equal(NSFW_BLOCK, 0.8);
+  assert.deepEqual(await checkUploadImage(img, stub({ score: 0.9 })), { block: "Image flagged for adult content.", score: 0.9 });
+  assert.equal((await checkUploadImage(img, stub({ score: 0.8 }))).block, "Image flagged for adult content.");
+  assert.deepEqual(await checkUploadImage(img, stub({ score: 0.3 })), { block: null, score: 0.3 });
+  assert.match((await checkUploadImage(img, stub({ score: 0, unverified: true }))).block ?? "", /scanner is unavailable/);
+  assert.match((await checkUploadImage(img, stub(new Error("model missing")))).block ?? "", /scanner is unavailable/);
+});

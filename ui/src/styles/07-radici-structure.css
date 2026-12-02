@@ -1,0 +1,728 @@
+/* ================= Radici structure: icon rail | feed | right panel ================= */
+.container {
+  max-width: 1280px;
+  grid-template-columns: 88px minmax(0, 1fr) 300px;
+  gap: 36px;
+}
+
+.rail {
+  position: sticky;
+  top: 84px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.rail-btn {
+  position: relative;
+  flex-shrink: 0;
+  width: 68px;
+  height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.rail-btn:hover,
+.rail-btn:focus-visible {
+  background: var(--btn-secondary-bg);
+  color: var(--text-main);
+  outline: none;
+}
+
+.rail-btn .svg-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.rail-btn .badge {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+}
+
+@media (max-width: 1100px) {
+  .container {
+    grid-template-columns: 80px minmax(0, 1fr) 260px;
+    gap: 24px;
+  }
+}
+
+/* phones: the rail becomes a bottom bar, the right panel stays hidden */
+@media (max-width: 768px) {
+  .container {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 90;
+    flex-direction: row;
+    justify-content: space-around;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    background: var(--nav-bg);
+    border-top: 1px solid var(--border);
+  }
+  .rail-btn {
+    width: auto;
+    flex: 1;
+    height: 56px;
+  }
+  body {
+    padding-bottom: 72px;
+  }
+  /* phones: when chat or mail is open, hide the bottom rail and remove body padding so it is 100% full screen */
+  body.chat-open,
+  body.chat-fullscreen,
+  body.mail-open {
+    padding-bottom: 0 !important;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body.chat-open .rail,
+  body.chat-fullscreen .rail,
+  body.mail-open .rail {
+    display: none !important;
+  }
+  body.chat-open .container,
+  body.chat-fullscreen .container,
+  body.mail-open .container {
+    margin-top: 0 !important;
+  }
+}
+
+/* On desktop the rail has the exact same compact geometry across every tab (Feed, Chat, Mail, etc.)
+   and caps its height to the viewport with internal scrolling so bottom buttons like Settings never clip off-screen. */
+@media (min-width: 769px) {
+  .rail {
+    top: 28px;
+    gap: 4px;
+    max-height: calc(calc(100dvh / var(--ui-zoom, 1)) - 36px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+  }
+  .rail::-webkit-scrollbar {
+    display: none;
+  }
+  .rail-btn {
+    width: 68px;
+    height: 52px;
+    gap: 3px;
+    font-size: 0.7rem;
+    flex-shrink: 0;
+  }
+  .rail-btn .svg-icon {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* ================= Radici, closer to the mockup: no top bar ================= */
+.container {
+  margin-top: 28px;
+}
+
+.rail-brand {
+  flex-shrink: 0;
+  color: var(--primary);
+  padding: 4px 0 8px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* theme switch: fixed in the top right corner */
+.corner-btn {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 95;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--card-bg);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+#width-toggle-btn {
+  right: 58px;
+}
+
+.corner-btn:hover,
+.corner-btn:focus-visible {
+  color: var(--text-main);
+  border-color: var(--primary);
+  outline: none;
+}
+
+/* ================= Full Width Layout Mode ================= */
+html[data-fullwidth="true"] .container {
+  max-width: 100% !important;
+  padding-left: clamp(16px, calc(2.5vw / var(--ui-zoom, 1)), 32px);
+  padding-right: clamp(16px, calc(2.5vw / var(--ui-zoom, 1)), 32px);
+  gap: clamp(20px, calc(2vw / var(--ui-zoom, 1)), 36px);
+}
+
+html[data-fullwidth="true"] #width-toggle-btn {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* my picture in the feed header opens the profile page */
+.head-avatar-btn {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.head-avatar-btn .avatar {
+  width: 40px;
+  height: 40px;
+  min-width: 40px; /* .avatar sets a 72px minimum */
+  min-height: 40px;
+  margin: 0;
+}
+
+.head-avatar-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.pp-back {
+  margin-bottom: 14px;
+}
+
+/* leave the corner switch room above the right panel */
+@media (min-width: 769px) {
+  .sidebar {
+    padding-top: 28px;
+  }
+}
+
+.rail-brand svg {
+  width: 34px;
+  height: 34px;
+}
+
+.rail-sep {
+  flex-shrink: 0;
+  width: 32px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+
+.rail-btn.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+/* feed head: big title, node state, search */
+.feed-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.feed-head > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.feed-title {
+  margin: 0;
+  font-size: 2.4rem;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+
+.feed-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.feed-head .feed-sub,
+.feed-head .feed-sub:has(.status-dot.online) {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.feed-head .nav-search-input {
+  width: 220px;
+  padding: 8px 14px;
+  border-radius: 999px;
+}
+
+/* categories: pills under the feed tabs */
+.main-feed .cat-filters {
+  display: flex;
+  flex-wrap: wrap;
+  flex-direction: row;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+
+.main-feed .cat-btn {
+  width: auto;
+  gap: 8px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.82rem;
+}
+
+.main-feed .cat-btn .svg-icon {
+  display: none;
+}
+
+.main-feed .cat-btn.active {
+  border-color: transparent;
+}
+
+/* composer: avatar beside the text, destination as a pill */
+.composer-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.composer-body .avatar,
+.profile-page-head .avatar {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 0;
+  margin: 0;
+  object-fit: cover;
+}
+
+.composer-body .composer-input {
+  flex: 1;
+}
+
+.composer-tabs {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.composer-tabs .composer-target-row {
+  margin: 0 0 0 auto;
+}
+
+.composer-tabs .composer-target-row select {
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* my profile page */
+.profile-page-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.profile-page-head {
+  flex-wrap: wrap;
+  gap: 22px;
+  margin-bottom: 26px;
+}
+
+.profile-page-head .avatar {
+  width: 96px;
+  height: 96px;
+  min-width: 96px;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.profile-page-head .avatar:hover {
+  transform: scale(1.03);
+  opacity: 0.92;
+}
+
+.profile-page-head h1 {
+  margin: 0;
+  font-size: 2.5rem;
+  letter-spacing: -0.02em;
+  transition: color 0.15s ease;
+}
+.profile-page-head h1:hover {
+  color: var(--primary);
+}
+
+.pp-meta {
+  margin: 2px 0 8px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.pp-counts {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.pp-counts b {
+  color: var(--text-main);
+}
+
+.pp-edit {
+  border-radius: 999px;
+  padding: 9px 18px;
+}
+
+.roots-panel {
+  background: var(--primary-soft);
+  border-radius: 22px;
+  padding: 22px 24px 10px;
+  margin-bottom: 24px;
+}
+
+.roots-panel h2 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.roots-panel p {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.feed-size-panel {
+  padding: 4px 0 20px;
+}
+
+.feed-size-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.feed-size-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+}
+
+#feed-size-bar {
+  width: 1%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.profile-page-head > div {
+  flex: 1;
+  text-align: left;
+}
+
+.roots-big {
+  margin: 12px 0 24px;
+}
+
+.profile-page .sidebar-card {
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .container {
+    margin-top: 8px;
+    padding: 0 12px;
+  }
+  .rail {
+    overflow-x: auto;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+  }
+  .rail-sep {
+    display: none;
+  }
+  .rail-btn {
+    min-width: 52px;
+    height: 52px;
+  }
+  /* the logo is the way back to the feed: on the bottom bar it sits with the other buttons */
+  .rail-brand {
+    flex: 1;
+    min-width: 52px;
+    height: 52px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .rail-brand svg {
+    width: 24px;
+    height: 24px;
+  }
+  .mobile-theme-btn {
+    display: flex;
+  }
+  /* phones: theme toggle lives in the More menu instead of a floating button over feed posts */
+  .corner-btn {
+    display: none !important;
+  }
+  #width-toggle-btn,
+  #rm-btn-fullwidth,
+  .identity-section:has(#layout-width-select) {
+    display: none !important;
+  }
+  body {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+  .feed-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px 8px;
+    margin-bottom: 10px;
+  }
+  .feed-head > div:first-child {
+    display: contents;
+  }
+  .feed-title {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 1.65rem;
+  }
+  .head-panel-btn {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 5px 10px;
+    font-size: 0.78rem;
+  }
+  .head-avatar-btn {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .feed-head .feed-sub {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    font-size: 0.78rem;
+    margin-top: -2px;
+    gap: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  #freenet-status-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .feed-head .nav-search-input {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    width: 100%;
+    margin-top: 2px;
+    padding: 7px 12px;
+    font-size: 0.88rem;
+  }
+  .main-feed .cat-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+    margin: 6px 0 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .main-feed .cat-filters::-webkit-scrollbar {
+    display: none;
+  }
+  .main-feed .cat-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 5px 11px;
+    font-size: 0.78rem;
+  }
+  .composer-card {
+    padding: 12px;
+    border-radius: 12px;
+  }
+  .composer-tabs {
+    gap: 4px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .composer-tab {
+    padding: 5px 10px;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .composer-tabs .composer-target-row {
+    width: 100%;
+    margin: 4px 0 0;
+  }
+  .composer-tabs .composer-target-row select {
+    width: 100%;
+  }
+  .gram-card {
+    padding: 6px 0 4px;
+  }
+  .gram-card-header {
+    padding: 8px 0 6px;
+    gap: 8px;
+  }
+  .gram-author-img {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .gram-author-name {
+    font-size: 0.96rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gram-author-badges {
+    gap: 3px;
+  }
+  .gram-author-badges .gram-trust-badge {
+    min-height: 20px;
+    padding: 0 5px;
+    font-size: 0.65rem;
+    gap: 2px;
+  }
+  .gram-author-badges .gram-trust-badge .badge-label,
+  .gram-author-badges .gram-trust-badge .badge-label-long {
+    display: none;
+  }
+  .gram-author-badges .gram-trust-badge.badge-github-poh,
+  .gram-author-badges .gram-trust-badge.badge-google-poh,
+  .gram-author-badges .gram-trust-badge.badge-trusted-supporter,
+  .gram-author-badges .gram-trust-badge.badge-ghostkey,
+  .gram-author-badges .gram-trust-badge.badge-poh-human {
+    min-width: 20px;
+    justify-content: center;
+  }
+  .gram-author-badges .gram-trust-badge .svg-icon {
+    width: 12px;
+    height: 12px;
+  }
+  .gram-header-meta {
+    gap: 4px;
+  }
+  .edit-post-btn,
+  .delete-post-btn {
+    padding: 4px;
+  }
+  .gram-caption {
+    font-size: 0.94rem;
+    line-height: 1.48;
+    margin-bottom: 8px;
+  }
+  .gram-actions {
+    padding: 4px 0 6px;
+    gap: 14px;
+  }
+  .gram-comments {
+    padding: 4px 0 10px;
+  }
+  .comm-banner-title-row h2 {
+    font-size: 1.2rem;
+  }
+  .comm-banner-actions {
+    gap: 6px;
+  }
+  .comm-banner-actions .btn-sm {
+    padding: 5px 10px;
+    font-size: 0.78rem;
+  }
+  #toast-container {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    left: 12px;
+    right: 12px;
+  }
+  .toast {
+    max-width: 100%;
+  }
+}
+
+#my-pubkey-badge[hidden] {
+  display: none;
+}
+
+.identity-panel {
+  padding: 18px 0 22px;
+  border-top: 1px solid var(--border);
+}
+
+.identity-panel h2 {
+  margin: 0 0 6px;
+  font-size: 1.25rem;
+}
+
+.identity-panel p {
+  margin: 0 0 14px;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.identity-panel button {
+  border-radius: 999px;
+  padding: 9px 18px;
+}
+
+@media (max-width: 768px) {
+  .feed-scope-nav {
+    overflow-x: auto; /* the feed tabs scroll instead of widening the page */
+    scrollbar-width: none;
+    gap: 14px;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+  .feed-scope-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .scope-btn {
+    padding: 9px 2px;
+    font-size: 0.84rem;
+    white-space: nowrap;
+  }
+}
+

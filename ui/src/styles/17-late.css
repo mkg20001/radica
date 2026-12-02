@@ -1,0 +1,446 @@
+/* ---- Single Post Detail Modal ---- */
+.single-post-modal {
+  z-index: 2200;
+}
+
+.single-post-card {
+  width: min(900px, calc(94vw / var(--ui-zoom, 1))); /* as wide as the feed's own reading column (.container), not a cramped dialog */
+  max-height: calc(92vh / var(--ui-zoom, 1));
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.single-post-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card-bg);
+  flex-shrink: 0;
+}
+
+.single-post-topbar-left,
+.single-post-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.single-post-context {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.single-post-body {
+  padding: 16px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.single-post-body .gram-card {
+  margin-bottom: 0;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  background: transparent;
+}
+
+.single-post-body .single-post-title {
+  margin: 0 0 10px;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  color: var(--text-main);
+}
+
+.gram-time {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.gram-time.open-single-post-trigger {
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  margin: 0;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  line-height: 1.2;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.gram-time.open-single-post-trigger:hover {
+  text-decoration: underline;
+  color: var(--primary);
+}
+
+@media (max-width: 768px) {
+  .single-post-modal {
+    padding: 0;
+  }
+  .single-post-card {
+    width: calc(100vw / var(--ui-zoom, 1));
+    max-width: calc(100vw / var(--ui-zoom, 1));
+    height: min(var(--rm-vvh, calc(100dvh / var(--ui-zoom, 1))), calc(100dvh / var(--ui-zoom, 1)));
+    max-height: min(var(--rm-vvh, calc(100dvh / var(--ui-zoom, 1))), calc(100dvh / var(--ui-zoom, 1)));
+    min-height: 0;
+    border-radius: 0;
+  }
+  .single-post-body {
+    padding: 12px;
+  }
+}
+
+/* Apps Launcher (#apps-modal) */
+.apps-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.apps-search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-main);
+  font-size: 0.88rem;
+}
+
+.apps-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.apps-chip.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.apps-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.apps-add-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.apps-add-fields input {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-size: 0.85rem;
+}
+
+.apps-add-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 12px;
+}
+
+.app-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.app-tile:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+.app-tile.is-pinned {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+}
+
+.app-tile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-tile-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.app-tile-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.app-tile-title-wrap {
+  min-width: 0;
+}
+
+.app-tile-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-tile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.app-tile-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.app-tile-pin-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  font-size: 0.95rem;
+  line-height: 1;
+  border-radius: 6px;
+}
+
+.app-tile-pin-btn.active {
+  color: var(--primary);
+}
+
+.app-tile-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  flex: 1;
+}
+
+.app-tile-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.app-tile-actions a {
+  text-decoration: none;
+}
+
+.apps-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 28px 12px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+/* Greenhouse proposal comments */
+.gh-comments { margin-top: 8px; font-size: 0.85rem; }
+.gh-comments > summary { cursor: pointer; color: var(--text-muted); }
+.gh-comment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 4px 0; overflow-wrap: anywhere; }
+.gh-comment-form { display: flex; gap: 6px; margin-top: 6px; }
+.gh-comment-form input { flex: 1; min-width: 0; }
+
+/* profile wallets: one chip per address, tap to copy */
+.wallet-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -8px 0 16px; }
+.wallet-chips:empty { display: none; }
+.wallet-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--card-bg); color: var(--text-main); font-size: 0.78rem; cursor: pointer; }
+.wallet-chip:hover { border-color: var(--primary); }
+.wallet-chip code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14ch; font-size: 0.74rem; color: var(--text-muted); }
+.wallet-chip a { color: var(--primary); text-decoration: none; }
+
+/* lazy page chunk downloading: indeterminate bar at the top (see withPageLoading in main.ts) */
+body.page-loading::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 40%;
+  background: var(--accent);
+  z-index: 10000;
+  animation: page-loading-bar 1s ease-in-out infinite;
+}
+
+@keyframes page-loading-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(260%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.page-loading::before {
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* Mobile & touch scroll smoothness: avoid content-visibility height recalculation jitter and costly backdrop blurs while scrolling */
+@media (max-width: 768px), (pointer: coarse) {
+  .gram-card,
+  .article-feed-card,
+  .music-release-card,
+  .comm-thread-card,
+  .moment-tile {
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+    transition: none;
+  }
+
+  #posts-container.media-grid .media-item,
+  #media-grid-container.media-grid .media-item {
+    transition: none;
+  }
+
+  #posts-container.media-grid .media-item .uview-post-thumb .video-load,
+  #media-grid-container.media-grid .uview-post-thumb .video-load,
+  #media-grid-container.media-grid .media-multi-badge,
+  #media-grid-container.media-grid .media-like-overlay,
+  .moments-preview-remove,
+  #comm-banner-desc .channel-invite-pill {
+    backdrop-filter: none;
+  }
+
+  #media-grid-container.media-grid .media-multi-badge,
+  #media-grid-container.media-grid .media-like-overlay {
+    background: rgba(16, 14, 11, 0.78);
+  }
+}
+
+/* A button busy with slow work (busy.ts) */
+.is-busy { pointer-events: none; opacity: 0.85; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.busy-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: busy-spin 0.7s linear infinite;
+}
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .busy-spinner { animation-duration: 2.4s; } }
+
+/* editing one of my comments in place (main.ts commentEditorHtml) */
+.comment-editing { display: flex; flex-direction: column; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.comment-edit-input { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border-color, #ccc); background: var(--input-bg, transparent); color: inherit; }
+.comment-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.comment-edit-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 2px 4px; }
+
+/* Event cards (TASK-009): capacity, RSVP bar, trusted attendee avatars */
+.event-details { display: flex; flex-direction: column; gap: 6px; }
+.event-cap { font-size: 0.78rem; font-weight: 600; }
+.event-cap.is-full { color: var(--danger, #ef4444); }
+.event-rsvp { display: flex; flex-wrap: wrap; gap: 6px; }
+.event-rsvp-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.event-rsvp-btn .action-count { opacity: 0.8; margin-left: 2px; }
+.event-rsvp-avatars { display: flex; }
+.event-rsvp-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 2px solid var(--card-bg, var(--bg)); margin-left: -6px; cursor: pointer; }
+.event-rsvp-avatar:first-child { margin-left: 0; }
+
+/* Read-only guest browse mode (TASK-015) */
+.guest-banner[hidden],
+#id-browse-readonly-btn[hidden] {
+  display: none;
+}
+
+.guest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  background: var(--card-bg);
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--card-bg));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 0.84rem;
+  line-height: 1.35;
+  color: var(--text-main);
+}
+
+.guest-banner-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.guest-banner .btn-primary {
+  flex-shrink: 0;
+}
+
+body.guest-mode #head-profile-btn,
+body.guest-mode #scope-following-btn,
+body.guest-mode #scope-myposts-btn,
+body.guest-mode #scope-saved-btn,
+body.guest-mode #feed-view > .composer-card:not(#events-upcoming),
+body.guest-mode .sidebar .profile-preview,
+body.guest-mode .sidebar .roots-card,
+body.guest-mode #media-quick-post,
+body.guest-mode #reddit-create-box,
+body.guest-mode #articles-new-btn,
+body.guest-mode .gh-comment-form {
+  display: none !important;
+}

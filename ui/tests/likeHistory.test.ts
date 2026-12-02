@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { likesBy } from "../src/likeHistory.ts";
 import type { Post } from "../src/types.ts";
+import { readStyleCss } from "./readStyleCss.ts";
 
 const liker = "aa".repeat(32);
 const other = "bb".repeat(32);
@@ -45,7 +46,7 @@ test("likeHistory: likesBy applies Layer 2 hidePost filter while keeping author'
 
 test("UI exposes Cyan colour theme and public Profile Likes tab", () => {
   const html = readFileSync(fileURLToPath(new URL("../index.html", import.meta.url)), "utf8");
-  const css = readFileSync(fileURLToPath(new URL("../src/style.css", import.meta.url)), "utf8");
+  const css = readStyleCss();
   assert.match(html, /id="accent-select"[\s\S]*?<option value="cyan">Cyan<\/option>/);
   assert.ok(css.includes('[data-accent="cyan"]'));
   assert.ok(css.includes('[data-theme="dark"][data-accent="cyan"]'));

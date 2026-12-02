@@ -82,8 +82,8 @@ test("layout: full width mode expands container and preserves messenger chat res
   const prefsTs = read("../src/preferences.ts");
   assert.match(prefsTs, /radica_fullwidth/);
   assert.match(prefsTs, /export function applyFullWidth/);
-  const mainTs = read("../src/main.ts");
-  assert.match(mainTs, /applyFullWidth/);
+  const chatGlueTs = read("../src/chatGlue.ts");
+  assert.match(chatGlueTs, /applyFullWidth/);
 });
 
 test("layout: mobile mail is full screen and hides bottom rail like chat", () => {
@@ -443,7 +443,7 @@ test("walkie-talkie push-to-talk and circular video message controls, styles, an
     assert.ok(messengerTs.includes(`id="${id}"`), `Expected #${id} in messengerChat.ts`);
   }
 
-  assert.match(mainTs, /setVoiceEndedHandler/);
+  assert.match(read("../src/chatGlue.ts"), /setVoiceEndedHandler/);
   assert.match(chatCss, /@property\s+--value/);
   assert.match(chatCss, /progress\.cm-vnote-ring/);
   assert.match(chatCss, /@supports\s+not\s*\(background-clip:\s*border-area\)/);

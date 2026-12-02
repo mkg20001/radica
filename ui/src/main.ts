@@ -87,18 +87,12 @@ import {
   type MailMessage,
   type MailFolder,
 } from "./mailClient.ts";
-import { createMessengerChat } from "./messengerChat.ts";
 import { shouldDeferBackgroundRender } from "./messengerLogic.ts";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
-import { createConversationState, dmPeerOf, tickBurnCountdowns, triggerRowBurnAnimation } from "./conversationState.ts";
 import {
   canUseLiveMediaCapture,
   fileExtensionIcon,
-  maskChatMediaTokens,
-  setVoiceEndedHandler,
-  syncMiniPlayerSlot,
 } from "./chatMedia.ts";
-import { shouldBlockRapidSend } from "./chatSend.ts";
 import {
   finishSignIn,
   startSignIn,
@@ -120,7 +114,6 @@ import { normalizeHandle } from "./handles.ts";
 import { dayKey, dueReminders, eventReminderId, eventsByDay, eventWindow, formatEventWhen, parseEventLine, rsvpSummary, upcomingEvents, withEventLine, zonedToUtc, type RsvpStatus, type UpcomingEvent } from "./events.ts";
 import { isPostDeletedInCommunity } from "./logfold";
 import { renderAnteBadgeHtml, renderPohProviderBadgesHtml, renderPostSubMetaHtml, renderTrustBadgeHtml } from "./badges.ts";
-import { isRoomMessageHidden } from "./bridge.ts";
 import { analyzeImageFile, analyzeTextContent, maskProfanity, personalDataIn, type ImageModerationResult, NSFW_SENSITIVE, NSFW_BLOCK, checkUploadImage } from "./moderation";
 import {
   HIDDEN_USERS_KEY,
@@ -189,7 +182,6 @@ import type {
   PostCategory,
   UserIdentity,
   ProfileInfo,
-  ChatMessage,
   NotificationItem,
   Community,
   PrivateRoom,
@@ -220,7 +212,11 @@ import { initCommunities, selectCommunity, renderCommunities, populateEventRoomP
 import { initCommunitiesRail, renderCommunitiesPage } from "./communitiesRail.ts";
 import { initLivingTree } from "./livingTree.ts";
 import { initRoomModals } from "./roomModals.ts";
-import { MASK_BAD_WORDS_KEY, initTheme, initFullWidth, applyFullWidth, setFullWidth, reapplyDurablePreferences, initPreferences } from "./preferences.ts";
+import {
+  initChatGlue, setChatFullscreen, showChat, openChatWithPeer, rerenderChat, openRoomId, conversation, messengerChat,
+  renderChatSidebar, toggleBlockAuthor, selectPrivateRoom, setChatStatus, selectChatPeer, updateChatBadge,
+} from "./chatGlue.ts";
+import { MASK_BAD_WORDS_KEY, initTheme, initFullWidth, reapplyDurablePreferences, initPreferences } from "./preferences.ts";
 import { openGifPicker } from "./gifPicker.ts";
 import { cleanWallets, validateWalletForSave, WALLET_KINDS, walletUri, type Wallets } from "./wallets.ts";
 import { mergeLoadedWalletInputs, PROFILE_EXTRA_LOGS, shouldPersistProfileField } from "./profileExtras.ts";
@@ -5017,8 +5013,6 @@ let recentPostContents: string[] = [];
 const POST_COOLDOWN_MS = 2000; // 2s cooldown between consecutive posts
 const MAX_POSTS_PER_MINUTE = 10; // Maximum 10 posts in 60s sliding window
 
-let lastChatSend: { time: number; text: string } | null = null;
-
 let cooldownTimer: any = null;
 let activeCooldownDurationMs = POST_COOLDOWN_MS;
 
@@ -7147,21 +7141,7 @@ uviewPostsGallery.addEventListener("keydown", (e) => {
   if ((e as KeyboardEvent).key === "Enter") openProfilePost(e);
 });
 
-// ---- P2P Chat & Community Chatrooms ----
-
-let chatOnlineState = false;
-
-function setChatFullscreen(on: boolean) {
-  chatModal.classList.toggle("fullscreen", on);
-  const isChatOpen = chatModal.style.display !== "none" && chatModal.style.display !== "";
-  document.body.classList.toggle("chat-fullscreen", on && isChatOpen);
-  document.getElementById("chat-fullscreen-btn")?.setAttribute("aria-pressed", String(on));
-  const rmFs = document.getElementById("rm-btn-fullscreen");
-  if (rmFs) {
-    rmFs.setAttribute("aria-pressed", String(on));
-    rmFs.title = on ? "Exit full screen" : "Full screen";
-  }
-}
+// ---- P2P Chat (Messenger glue): see chatGlue.ts ----
 
 window.addEventListener("message", (e) => {
   if (e.data && e.data.type === "radica_set_app_mode" && e.data.mode === "messenger") {
@@ -7177,94 +7157,25 @@ window.addEventListener("message", (e) => {
   }
 });
 
-/** Open the chat at once with a loading bar, draw the conversation after the open chat is painted, then drop the bar. */
-async function showChat(load: () => Promise<unknown>) {
-  chatModal.dataset.messengerReady = "1";
-  // full screen stays what the reader chose (the button); phones get the whole screen from body.chat-open
-  chatModal.style.display = "flex";
-  syncMiniPlayerSlot();
-  applyFullWidth(document.documentElement.getAttribute("data-fullwidth") === "true");
-  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // after the next paint
-  try {
-    await load();
-    messengerChat.showInboxOnMobileIfEmpty();
-  } finally {
-    syncMiniPlayerSlot();
-  }
-}
-
-function openChatWithPeer(peerPubkey?: string, focusThread = true, isSecret = false) {
-  if (!requireIdentity("use chat")) return;
-  if (peerPubkey) {
-    activeChatPeer = peerPubkey;
-    activeChatPrivateRoom = null;
-    activeChatSecret = isSecret;
-  }
-  void showChat(async () => {
-    if (activeChatPrivateRoom) await selectPrivateRoom(activeChatPrivateRoom);
-    else if (activeChatPeer) await selectChatPeer(activeChatPeer, activeChatSecret);
-    else if (allPrivateRooms.length > 0) await selectPrivateRoom(allPrivateRooms[0]);
-    else messengerChat.renderThread();
-    if (focusThread && peerPubkey) {
-      messengerChat.openThreadOnMobile();
-      const open = openRoomId(); // the select above ran behind the inbox on phones
-      if (open) markOpenRead(open);
-    }
-  });
-}
-
-openChatBtn.addEventListener("click", () => {
-  if (!requireIdentity("use chat")) return;
-  if (activeChatPrivateRoom) {
-    messengerChat.showInboxOnMobile(); // phones open on the conversations list, not on the last open room
-    void showChat(async () => {
-      await renderChatSidebar();
-      await selectPrivateRoom(activeChatPrivateRoom!);
-    });
-  } else {
-    const chatPeers = currentIdentity
-      ? freenet
-          .getChatPeers(currentIdentity.pubkey)
-          .filter((pk) => pk !== currentIdentity?.pubkey && !freenet.isChatPeerRemoved(currentIdentity!.pubkey, pk))
-      : [];
-    const discovered = currentIdentity ? freenet.getDiscoveredPeers(currentIdentity.pubkey).map((p) => p.pubkey) : [];
-    const validDiscovered = discovered.filter(
-      (pk) => pk !== currentIdentity?.pubkey && !freenet.isChatPeerRemoved(currentIdentity!.pubkey, pk)
-    );
-    const validFollowed = followingKeys.filter(
-      (pk) => pk !== currentIdentity?.pubkey && !freenet.isChatPeerRemoved(currentIdentity!.pubkey, pk)
-    );
-    messengerChat.showInboxOnMobile(); // phones open on the conversations list, not on the last or first chat
-    // the last conversation reopens as it was: a Secret Chat stays secret, not the plain DM with the same person
-    if (activeChatPeer) openChatWithPeer(activeChatPeer, false, activeChatSecret);
-    else openChatWithPeer(chatPeers[0] || validFollowed[0] || validDiscovered[0] || undefined, false);
-  }
-});
-
-// The chat is a page of the main column: open, it takes the place of the feed (and of the right panel on desktop).
-// While it is open the feeds are not fetched or redrawn; closing it catches up in one pass.
-new MutationObserver(() => {
-  const open = chatModal.style.display !== "none" && chatModal.style.display !== "";
-  document.body.classList.toggle("chat-open", open);
-  document.body.classList.toggle("chat-fullscreen", open && chatModal.classList.contains("fullscreen"));
-  syncMiniPlayerSlot();
-  if (!open) {
-    messengerChat.cancelActiveRecording();
-  }
-  if (open === freenet.feedsPaused) return;
-  freenet.feedsPaused = open;
-  if (!open && currentIdentity) {
-    renderFollowingList();
-    renderCommunities();
-    renderDiscoveredPeers();
-    void reloadPosts();
-  }
-}).observe(chatModal, { attributes: true, attributeFilter: ["style", "class"] });
-
-// full screen: the chat covers the rail and the page, and the conversations list opens with the Chats button
-document.getElementById("chat-fullscreen-btn")!.addEventListener("click", () => {
-  const on = !chatModal.classList.contains("fullscreen");
-  setChatFullscreen(on);
+initChatGlue({
+  state: {
+    get currentIdentity() { return currentIdentity; },
+    get followingKeys() { return followingKeys; },
+    get allCommunities() { return allCommunities; },
+    get activeChatPeer() { return activeChatPeer; },
+    set activeChatPeer(v) { activeChatPeer = v; },
+    get activeChatPrivateRoom() { return activeChatPrivateRoom; },
+    set activeChatPrivateRoom(v) { activeChatPrivateRoom = v; },
+    get activeChatSecret() { return activeChatSecret; },
+    set activeChatSecret(v) { activeChatSecret = v; },
+    get allPrivateRooms() { return allPrivateRooms; },
+    set allPrivateRooms(v) { allPrivateRooms = v; },
+  },
+  chatModal, openChatBtn, editProfileBtn, chatInviteBtn, newPrivateRoomBtn, newChannelBtn, joinPrivateRoomBtn,
+  isMessengerApp, isHiddenAuthor, isPickingFile, markPickingFile, clearPickingFile, pollNet, requireIdentity, getModerationPolicy,
+  refreshTrustedBlocklists, getAuthorDisplayName, getAuthorAvatarUrl, renderFollowingList, renderDiscoveredPeers, reloadPosts,
+  renderTimeline, okToPublish, openPostLink, hideAuthorWithToast, openUserProfile, markSeen, openIdentityModal, openSettingsModal,
+  inviteLinkOf,
 });
 
 // The rail's places are pages of the main column, one at a time: opening one closes the others, and with none open the
@@ -7393,192 +7304,6 @@ for (const [page, btnId] of railPages) {
   }).observe(page, { attributes: true, attributeFilter: ["style"] });
 }
 
-async function clearActiveChat() {
-  if (!currentIdentity) return;
-  if (activeChatPrivateRoom) {
-    if (!(await confirmDialog("Clear all messages in this private encrypted room?", { danger: true }))) return;
-    await freenet.clearChatRoom(activeChatPrivateRoom.id);
-    await selectPrivateRoom(activeChatPrivateRoom);
-  } else if (activeChatPeer) {
-    if (!(await confirmDialog("Clear this conversation history?", { danger: true }))) return;
-    const roomId = activeChatSecret
-      ? freenet.getSecretRoomId(currentIdentity.pubkey, activeChatPeer)
-      : freenet.getRoomId(currentIdentity.pubkey, activeChatPeer);
-    await freenet.clearChatRoom(roomId);
-    await selectChatPeer(activeChatPeer, activeChatSecret);
-  }
-}
-
-// The message I am answering, and the messages on screen (to find it again by id).
-let replyingTo: ChatMessage | null = null;
-let shownMessages: ChatMessage[] = [];
-
-function setReply(m: ChatMessage | null) {
-  replyingTo = m;
-  messengerChat.renderReplyBanner();
-}
-
-/** Draw the open conversation again, keeping the reader's place. */
-async function rerenderChat() {
-  if (activeChatPrivateRoom) await selectPrivateRoom(activeChatPrivateRoom);
-  else if (activeChatPeer) await selectChatPeer(activeChatPeer, activeChatSecret);
-}
-
-function openRoomId(): string | null {
-  if (!currentIdentity) return null;
-  if (activeChatPrivateRoom) return activeChatPrivateRoom.id;
-  if (activeChatPeer) {
-    return activeChatSecret
-      ? freenet.getSecretRoomId(currentIdentity.pubkey, activeChatPeer)
-      : freenet.getRoomId(currentIdentity.pubkey, activeChatPeer);
-  }
-  return null;
-}
-
-const conversation = createConversationState({
-  me: () => currentIdentity?.pubkey,
-  secretRooms: () => {
-    const me = currentIdentity?.pubkey;
-    if (!me) return [];
-    return freenet.storedSecretChatPeers(me).map((peer) => {
-      const roomId = freenet.getSecretRoomId(me, peer);
-      return { roomId, messages: freenet.visibleChat(roomId) };
-    });
-  },
-  burn: async (roomId, msgId) => {
-    shownMessages = shownMessages.filter((m) => m.id !== msgId);
-    const row = chatModal.querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`) as HTMLElement | null;
-    if (row && !row.dataset.burning) {
-      triggerRowBurnAnimation(row);
-    }
-    await freenet.burnSecretMessage(roomId, msgId, dmPeerOf(roomId, currentIdentity?.pubkey ?? "") ?? undefined, { localOnly: true });
-    void messengerChat.refreshInbox();
-  },
-  sendTyping: (roomId) => freenet.sendTyping(roomId),
-  readStore: safeStorage,
-  logReadMarks: () => freenet.readMarks(),
-  countSince: (roomId, since) => freenet.unreadCount(roomId, currentIdentity?.pubkey ?? "", since),
-  publishRead: (roomId, upto) => void freenet.markRoomRead(roomId, upto),
-});
-
-const messengerChat = createMessengerChat({
-  conversation,
-  rootEl: document.getElementById("rm-messenger-card") as HTMLElement,
-  pollNet,
-  isVisible: () => chatModal.style.display !== "none",
-  getIdentity: () => currentIdentity,
-  getAllPrivateRooms: () => allPrivateRooms,
-  getAllCommunities: () => allCommunities,
-  getFollowingKeys: () => followingKeys,
-  getActiveState: () => ({
-    peer: activeChatPeer,
-    isSecret: activeChatSecret,
-    privateRoom: activeChatPrivateRoom,
-    shownMessages,
-    replyingTo,
-    online: chatOnlineState,
-  }),
-  openRoomId,
-  getAuthorDisplayName,
-  getAuthorAvatarUrl,
-  onSelectPeer: selectChatPeer,
-  onSelectPrivateRoom: selectPrivateRoom,
-  onSendMessage: sendActiveChatText,
-  onSetReply: setReply,
-  onReactMessage: async (roomId, msgId, emoji, peer) => {
-    try {
-      await freenet.reactToChatMessage(roomId, msgId, emoji, peer);
-    } catch (err: any) {
-      showToast(`Could not react: ${err.message || err}`, "error");
-    }
-    await rerenderChat();
-  },
-  onDeleteMessage: async (roomId, msgId) => {
-    if (!(await confirmDialog("Delete this message?", { danger: true }))) return;
-    shownMessages = shownMessages.filter((m) => m.id !== msgId);
-    messengerChat.renderThread();
-    void messengerChat.refreshInbox();
-    const deleteAction = freenet.isSecretRoomId(roomId)
-      ? freenet.burnSecretMessage(roomId, msgId, activeChatPeer ?? undefined)
-      : freenet.deleteChatMessage(roomId, msgId);
-    deleteAction.catch((err) => {
-      showToast(`Could not delete: ${err.message || err}`, "error");
-      void rerenderChat();
-    });
-  },
-  onEditMessage: async (roomId, msgId, newText) => {
-    try {
-      await freenet.editChatMessage(roomId, msgId, newText);
-      await rerenderChat();
-      showToast("Message edited", "info");
-    } catch (err: any) {
-      showToast(`Could not edit message: ${err.message || err}`, "error");
-    }
-  },
-  onPinMessage: async (roomId, msgId) => {
-    if (!currentIdentity) return;
-    try {
-      await freenet.setRoomPinnedMessage(currentIdentity, roomId, msgId);
-      await rerenderChat();
-      showToast(msgId ? "Message pinned 📌" : "Message unpinned", "info");
-    } catch (err: any) {
-      showToast(`Could not pin message: ${err.message || err}`, "error");
-    }
-  },
-  onClearActiveChat: clearActiveChat,
-  onRemovePeer: (peer, secret) => removePeerFromRecent(peer, secret ?? (activeChatSecret && activeChatPeer === peer)),
-  isPeerBlocked: (pk) => isHiddenAuthor(pk),
-  onToggleBlockPeer: (pk) => toggleBlockAuthor(pk).then(() => {}),
-  onLeavePrivateRoom: leaveActivePrivateRoom,
-  onOpenCreateRoomModal: () => newPrivateRoomBtn?.click(),
-  onOpenCreateChannelModal: () => newChannelBtn?.click(),
-  onOpenJoinRoomModal: () => joinPrivateRoomBtn?.click(),
-  onOpenInviteRoomModal: () => chatInviteBtn?.click(),
-  onGetInviteLink: inviteLinkOf,
-  onOpenUserProfile: (pk) => void openUserProfile(pk),
-  onOpenPostLink: (e, anchor) => openPostLink.call(anchor, e),
-  onCreatePollLink: (question, options, multi) =>
-    createPoll(
-      { question: question.slice(0, 300), options: options.map((o) => o.slice(0, 200)), multi },
-      pollNet,
-      nodeOrigin()
-    ),
-  onToggleFullWidth: () => {
-    const current = document.documentElement.getAttribute("data-fullwidth") === "true";
-    setFullWidth(!current);
-  },
-  onToggleFullscreen: () => document.getElementById("chat-fullscreen-btn")?.click(),
-  onCloseChat: () => {
-    if (isMessengerApp) return;
-    chatModal.style.display = "none";
-  },
-  onOpenIdentity: openIdentityModal,
-  onOpenEditProfile: () => editProfileBtn?.click(),
-  onOpenBlocklists: () => document.getElementById("blocklists-open-btn")?.click(),
-  onOpenSettings: openSettingsModal,
-  isPickingFile: () => isPickingFile(),
-  markPickingFile: (ms?: number) => markPickingFile(ms),
-  clearPickingFile: (delayMs?: number) => clearPickingFile(delayMs),
-  showToast: (msg, type = "info") => showToast(msg, type),
-  maskBadWords: () => safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0",
-  onHideAuthor: hideChatAuthor,
-  onReportMessage: reportChatMessage,
-  isRoomContentHidden: (room, author, id) =>
-    isRoomMessageHidden({ id, sender: author }, room, { policy: getModerationPolicy([]), held: freenet.aiHeldTargets(), me: currentIdentity?.pubkey }),
-});
-
-function hideChatAuthor(pk: string): void {
-  hideAuthorWithToast(pk);
-  void rerenderChat();
-}
-
-async function reportChatMessage(author: string, msgId: string, reason: string): Promise<void> {
-  if (!requireIdentity("report content")) return;
-  // private-room content: my blocklist only, not the public moderators' queue
-  await freenet.reportPost(author, msgId, reason);
-  await rerenderChat();
-}
-
 // ---- Back / step-back and mobile viewport: see mobileNav.ts ----
 let currentUiZoom = 1;
 let lastVvh: number | null = null;
@@ -7599,316 +7324,12 @@ initMobileNav({
   isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat,
 });
 
-
-freenet.onTyping((roomId, sender) => conversation.remoteTyping(roomId, sender));
-
-// the burn countdown; burning the messages themselves is conversation.sweepBurns()'s job
-setInterval(() => {
-  if (chatModal && chatModal.style.display !== "none" && !document.hidden) {
-    if (!messengerChat.hasBurnCountdowns()) return;
-    tickBurnCountdowns(chatModal);
-  }
-}, 500);
 startVersionCheck();
-
-/** Read as of now, unless it sits behind the inbox on phones: the inbox-row tap marks it read when shown. */
-function markOpenRead(roomId: string) {
-  if (messengerChat.isThreadVisible()) conversation.markRead(roomId);
-  updateChatBadge();
-}
-
-async function renderChatSidebar() {
-  if (!currentIdentity) return;
-
-  // the conversation on screen is read as of now
-  const open = openRoomId();
-  if (open) markOpenRead(open);
-
-  allPrivateRooms = await freenet.getPrivateRooms(currentIdentity);
-  void messengerChat.refreshInbox();
-}
-
-async function removePeerFromRecent(peer: string, secret = false) {
-  if (!currentIdentity || !(await confirmDialog(`Remove ${secret ? "the Secret Chat with " : ""}@${shortenKey(peer)} from recent chats list?`, { danger: true }))) return;
-  if (secret) freenet.removeSecretChatPeer(currentIdentity.pubkey, peer);
-  else freenet.removeChatPeer(currentIdentity.pubkey, peer);
-  if (activeChatPeer === peer) {
-    activeChatPeer = null;
-    shownMessages = [];
-    setReply(null);
-    messengerChat.renderThread();
-    messengerChat.refreshDrawer();
-  }
-  void renderChatSidebar();
-}
-
-async function toggleBlockAuthor(peer: string): Promise<boolean> {
-  if (!requireIdentity("block users") || !currentIdentity) return false;
-  const me = currentIdentity.pubkey;
-  const isBlocked = freenet.blockedBy(me).has(peer);
-  const willBlock = !isBlocked;
-  if (willBlock) {
-    const name = getAuthorDisplayName(peer);
-    if (!(await confirmDialog(`Block @${name} (${shortenKey(peer)})?\n\nThey will be added to your blocklist: their feed posts and comments will be hidden, and direct messages & notifications will be blocked.`, { danger: true }))) return false;
-  }
-  await freenet.setBlocked(peer, willBlock);
-  if (willBlock) {
-    freenet.removeChatPeer(me, peer);
-    if (activeChatPeer === peer) {
-      activeChatPeer = null;
-      shownMessages = [];
-      setReply(null);
-      messengerChat.renderThread();
-      messengerChat.refreshDrawer();
-    }
-  }
-  refreshTrustedBlocklists();
-  renderTimeline();
-  void renderChatSidebar();
-  messengerChat.renderThread();
-  messengerChat.refreshDrawer();
-  void messengerChat.refreshInbox();
-  showToast(willBlock ? `Contact blocked and added to blocklist 🚫` : `Contact removed from blocklist`, "info");
-  return willBlock;
-}
-
-async function leaveActivePrivateRoom(room: PrivateRoom) {
-  if (!currentIdentity) return;
-  const roomName = await freenet.getPrivateRoomDecryptedName(currentIdentity, room);
-  const mine = room.creator === currentIdentity.pubkey;
-  const text = mine
-    ? `Remove "${roomName}" from your list?\n\nYou made it, so it cannot be deleted from the network: its members keep it and can still chat, but nobody can invite new people. It disappears from your list on all your devices. An invite link brings it back.`
-    : `Leave "${roomName}"?\n\nIt disappears from your list. You can join again with an invite link. Messages you already read stay readable on this device.`;
-  if (!(await confirmDialog(text, { danger: true }))) return;
-  try {
-    await freenet.leavePrivateRoom(currentIdentity, room.id);
-  } catch (err: any) {
-    showToast(`Could not leave the room: ${err.message || err}`, "error");
-    return;
-  }
-  activeChatPrivateRoom = null;
-  shownMessages = [];
-  setReply(null);
-  messengerChat.renderThread();
-  messengerChat.refreshDrawer();
-  void renderChatSidebar();
-}
-
-async function selectPrivateRoom(room: PrivateRoom, preserveScroll = false) {
-  if (!currentIdentity) return;
-  markChatSeen((n) => n.linkRoomId === room.id);
-  activeChatPrivateRoom = room;
-  activeChatPeer = null;
-
-  const me = currentIdentity.pubkey;
-  const roomId = room.id;
-  markOpenRead(roomId);
-
-  // River rooms are River's: Radica cannot drop a sender there, but hides what my blocks (and the blocklists I follow) cover
-  const messages = (await freenet.getPrivateRoomChatMessages(currentIdentity, room)).filter((m) => !isRoomMessageHidden(m, room, { policy: getModerationPolicy([]), held: freenet.aiHeldTargets(), me }));
-  shownMessages = messages;
-
-  if (replyingTo && replyingTo.room_id !== roomId) setReply(null); // another conversation
-  messengerChat.renderThread(!preserveScroll);
-  messengerChat.refreshDrawer();
-  void messengerChat.refreshInbox(!preserveScroll);
-
-  freenet.warmPeers([...new Set(messages.map((x) => x.sender))]);
-}
-
-function setChatStatus(online: boolean) {
-  chatOnlineState = online;
-  messengerChat.updateStatusBanner();
-}
 
 commBannerDesc.addEventListener("click", (e) => {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>(".post-link");
   if (a) openPostLink.call(a, e);
 });
-
-let deferredInboxRefreshTimer: number | null = null;
-function scheduleChatInboxRefresh(skipHydrate = true) {
-  if (deferredInboxRefreshTimer !== null) return;
-  deferredInboxRefreshTimer = window.setTimeout(() => {
-    deferredInboxRefreshTimer = null;
-    void messengerChat.refreshInbox(skipHydrate);
-  }, 0);
-}
-
-/** Append a single message bubble to the chat view without rebuilding the whole message list. */
-function appendChatMessageToView(msg: ChatMessage) {
-  shownMessages.push(msg);
-  messengerChat.renderThread(true);
-  scheduleChatInboxRefresh(true);
-}
-
-async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScroll = false) {
-  if (!currentIdentity) return;
-  markChatSeen((n) => n.from === peerPubkey && !!n.isSecret === isSecret && !(n.linkRoomId && !n.linkRoomId.includes(":"))); // a room id without ":" is a private room, not a DM
-  activeChatPeer = peerPubkey;
-  activeChatSecret = isSecret;
-  activeChatPrivateRoom = null;
-
-  const roomId = isSecret
-    ? freenet.getSecretRoomId(currentIdentity.pubkey, peerPubkey)
-    : freenet.getRoomId(currentIdentity.pubkey, peerPubkey);
-
-  markOpenRead(roomId);
-
-  const messages = isSecret
-    ? await freenet.getSecretChatMessages(currentIdentity, peerPubkey)
-    : await freenet.getChatMessages(currentIdentity, peerPubkey);
-  shownMessages = messages;
-  if (isSecret) conversation.sweepBurns();
-
-  if (replyingTo && replyingTo.room_id !== roomId) setReply(null); // another conversation
-  messengerChat.renderThread(!preserveScroll);
-  messengerChat.refreshDrawer();
-  void messengerChat.refreshInbox(!preserveScroll);
-
-  freenet.warmPeers([...new Set(messages.map((x) => x.sender))]);
-}
-
-async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAccepted?: () => void): Promise<boolean> {
-  if (!currentIdentity) return false;
-  const text = rawText.trim();
-  if (!text) return false;
-  if (!activeChatPrivateRoom && !activeChatPeer) return false;
-
-  if (activeChatPeer && isHiddenAuthor(activeChatPeer)) {
-    showToast("Cannot send message: this contact is blocked.", "warning");
-    return false;
-  }
-
-  // Attachment tokens and 64-hex persona keys are left out of the check: their digit runs look like phone numbers
-  if (!(await okToPublish(maskChatMediaTokens(text).masked.replace(/\b@?[0-9a-f]{64}\b/gi, "")))) return false;
-
-  const now = Date.now();
-  if (shouldBlockRapidSend(lastChatSend, { time: now, text })) {
-    return false;
-  }
-  lastChatSend = { time: now, text };
-
-  const finalText = sourceBox ? withMentionKeys(sourceBox, text) : text;
-  onAccepted?.();
-
-  const replyTo = replyingTo && replyingTo.room_id === openRoomId() ? replyingTo.id : undefined;
-  setReply(null);
-
-  const resolveOptimistic = (optId: string, sentMsg: ChatMessage, roomKey?: string) => {
-    // a Secret Chat message keeps the placeholder's id: storage already holds just the real one
-    const sameId = optId === sentMsg.id;
-    if (roomKey && !sameId) {
-      const current: ChatMessage[] = JSON.parse(safeStorage.getItem(roomKey) || "[]");
-      safeStorage.setItem(roomKey, JSON.stringify(current.filter((m) => m.id !== optId)));
-    }
-    // a reload while sending may already show the real message: then drop the placeholder instead of showing it twice
-    if (!sameId && shownMessages.some((m) => m.id === sentMsg.id)) {
-      shownMessages = shownMessages.filter((m) => m.id !== optId);
-    } else {
-      shownMessages = shownMessages.map((m) => (m.id === optId ? { ...sentMsg, text: finalText } : m));
-    }
-    messengerChat.renderThread();
-    scheduleChatInboxRefresh(true);
-  };
-
-  const rejectOptimistic = (optId: string, roomKey?: string) => {
-    if (roomKey) {
-      const current = JSON.parse(safeStorage.getItem(roomKey) || "[]").filter((m: ChatMessage) => m.id !== optId);
-      safeStorage.setItem(roomKey, JSON.stringify(current));
-    }
-    shownMessages = shownMessages.filter((m) => m.id !== optId);
-    messengerChat.renderThread();
-    scheduleChatInboxRefresh(true);
-  };
-
-  if (activeChatPrivateRoom) {
-    const room = activeChatPrivateRoom;
-    const roomId = room.id;
-    const roomKey = `freenet_chat_${roomId}`;
-    const optId = `msg_opt_${Date.now()}`;
-    const optMsg: ChatMessage = {
-      id: optId,
-      room_id: roomId,
-      private_room_id: roomId,
-      sender: currentIdentity.pubkey,
-      text: finalText,
-      timestamp: Date.now(),
-      sig: "",
-      ...(replyTo ? { reply_to: replyTo } : {}),
-    };
-    if (!room.river) {
-      const raw = safeStorage.getItem(roomKey);
-      const list: ChatMessage[] = raw ? JSON.parse(raw) : [];
-      list.push(optMsg);
-      safeStorage.setItem(roomKey, JSON.stringify(list));
-    }
-    appendChatMessageToView(optMsg);
-    freenet.sendPrivateRoomChatMessage(currentIdentity, room, finalText, replyTo).then((sentMsg) => {
-      if (room.river) {
-        if (activeChatPrivateRoom?.id === room.id) void selectPrivateRoom(room);
-        else void messengerChat.refreshInbox();
-      }
-      else resolveOptimistic(optId, sentMsg, roomKey);
-    }).catch((err) => {
-      console.error("Private room chat error:", err);
-      showToast(`Chat error: ${err.message || err}`, "error");
-      rejectOptimistic(optId, room.river ? undefined : roomKey);
-    });
-    return true;
-  }
-
-  if (activeChatPeer) {
-    const peer = activeChatPeer;
-    const roomId = activeChatSecret
-      ? freenet.getSecretRoomId(currentIdentity.pubkey, peer)
-      : freenet.getRoomId(currentIdentity.pubkey, peer);
-    const roomKey = `freenet_chat_${roomId}`;
-    const raw = safeStorage.getItem(roomKey);
-    const list: ChatMessage[] = raw ? JSON.parse(raw) : [];
-    // a Secret Chat message is stored before it is delivered: with the placeholder's id it replaces it, not doubles it
-    const optId = activeChatSecret ? `scmsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` : `msg_opt_${Date.now()}`;
-    const effectiveTtl = activeChatSecret ? freenet.getSecretChatTTL(roomId) : undefined;
-    const burnAt = effectiveTtl && effectiveTtl > 0 ? (Date.now() + effectiveTtl * 1000) : undefined;
-    const optMsg: ChatMessage = {
-      id: optId,
-      room_id: roomId,
-      sender: currentIdentity.pubkey,
-      recipient: peer,
-      text: finalText,
-      timestamp: Date.now(),
-      sig: "",
-      enc_pub: currentIdentity.encPub,
-      is_secret: activeChatSecret,
-      ttl_seconds: effectiveTtl,
-      burn_at: burnAt,
-      ...(replyTo ? { reply_to: replyTo } : {}),
-    };
-    list.push(optMsg);
-    safeStorage.setItem(roomKey, JSON.stringify(list));
-    appendChatMessageToView(activeChatSecret ? { ...optMsg, pending: true } : optMsg); // a Secret Chat placeholder has its real id: say it is still sealing
-
-    const sendPromise = activeChatSecret
-      ? freenet.sendSecretChatMessage(currentIdentity, peer, finalText, effectiveTtl, replyTo, optId)
-      : freenet.sendChatMessage(currentIdentity, peer, finalText, replyTo);
-
-    sendPromise.then((sentMsg) => {
-      resolveOptimistic(optId, sentMsg, roomKey);
-      if (activeChatSecret && effectiveTtl && effectiveTtl > 0) {
-        conversation.sweepBurns();
-      }
-    }).catch((err) => {
-      console.error(activeChatSecret ? "Secret chat error:" : "Direct chat error:", err);
-      showToast(`Could not send message: ${err.message || err}`, "error");
-      rejectOptimistic(optId, roomKey);
-    });
-    return true;
-  }
-
-  return false;
-}
-
-setVoiceEndedHandler((endedHash) => messengerChat.onVoiceEnded(endedHash));
 
 // ---- Private room / channel modals: see roomModals.ts ----
 initRoomModals({
@@ -8314,29 +7735,6 @@ function alertUnread(notifs: NotificationItem[], unreadCount: number) {
   }
 }
 
-const chatBadge = document.getElementById("chat-badge") as HTMLElement;
-let prevChatUnread = -1;
-/** Unread messages on the Chat button: every DM conversation (one never opened counts from its start) and the rooms
- *  already opened once (a room I never read would count its whole history). */
-function updateChatBadge() {
-  if (!currentIdentity) return;
-  const me = currentIdentity.pubkey;
-  const read = conversation.readMarks();
-  let n = 0;
-  // count only what the chat list shows, so every badge unit has a pill to clear (blocked/removed peers are hidden there; secret chats are listed)
-  for (const peer of freenet.getChatPeers(me)) {
-    if (peer !== me && !isHiddenAuthor(peer) && !freenet.isChatPeerRemoved(me, peer)) n += conversation.unread(freenet.getRoomId(me, peer), read);
-  }
-  for (const peer of freenet.getSecretChatPeers(me)) if (peer && peer !== me) n += conversation.unread(freenet.getSecretRoomId(me, peer), read);
-  for (const r of allPrivateRooms) n += conversation.unread(r.id, read);
-  chatBadge.textContent = n > 99 ? "99+" : String(n);
-  chatBadge.style.display = n ? "inline-block" : "none";
-  if (prevChatUnread !== -1 && n > prevChatUnread) {
-    playPopSound();
-  }
-  prevChatUnread = n;
-}
-
 /** Opening what a notification is about reads it: mark the unread ones that match, and redraw the bell and the list. */
 function markSeen(matches: (n: NotificationItem) => boolean): void {
   if (!currentIdentity) return;
@@ -8344,11 +7742,6 @@ function markSeen(matches: (n: NotificationItem) => boolean): void {
   void updateNotificationsBadge();
   for (const n of shownNotifs) if (!n.read && matches(n)) n.read = true;
   if (notifsModal.style.display !== "none") void renderNotifs(shownNotifs);
-}
-
-/** The same for a conversation, only while the chat is on screen: a background sync that reselects a room has not shown it. */
-function markChatSeen(matches: (n: NotificationItem) => boolean): void {
-  if (chatModal.style.display !== "none" && !document.hidden) markSeen((n) => n.type === "chat" && matches(n));
 }
 
 function syncMailNotifications() {

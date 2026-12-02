@@ -55,6 +55,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-045` | Avatar uploads skip the on-device NSFW scan | 🟢 DONE (2026-12-02) | High | [`tasks/045-avatar-nsfw-scan.md`](tasks/045-avatar-nsfw-scan.md) |
 | `TASK-046` | r/slug image fails open without scanner; video-note threshold literal | 🟢 DONE (2026-12-02) | Medium | [`tasks/046-rail-scan-fail-closed.md`](tasks/046-rail-scan-fail-closed.md) |
 | `TASK-047` | Move the remaining chat (Messenger) glue out of main.ts | 🟢 DONE (2026-12-02) | Low | [`tasks/047-extract-chat-glue.md`](tasks/047-extract-chat-glue.md) |
+| `TASK-048` | Move the Identity & Key Management block out of main.ts | 🟢 DONE (2026-12-02) | Low | [`tasks/048-extract-identity.md`](tasks/048-extract-identity.md) |
 
 ---
 

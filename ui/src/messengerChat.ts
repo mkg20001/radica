@@ -81,7 +81,6 @@ import { draftTranslateHtml, draftTranslatedTo, undoDraftTranslate } from "./com
 /** Chat messages translated on this device this session, by message id; "" while in progress. */
 const chatTranslations = new Map<string, string>();
 
-export type ChatLayoutMode = "messenger" | "classic";
 
 export interface MessengerActiveState {
   peer: string | null;
@@ -130,7 +129,6 @@ export interface MessengerDeps {
   onOpenUserProfile: (pubkey: string) => void;
   onOpenPostLink: (e: Event, anchor: HTMLAnchorElement) => void;
   onCreatePollLink: (question: string, options: string[], multi: boolean) => Promise<string>;
-  onSwitchLayout: (mode: ChatLayoutMode) => void;
   onToggleFullscreen: () => void;
   onToggleFullWidth?: () => void;
   onCloseChat: () => void;
@@ -1112,7 +1110,7 @@ export function createMessengerChat(deps: MessengerDeps) {
   const pollMultiEl = rootEl.querySelector("#rm-poll-multi") as HTMLInputElement;
   const pollSubmitBtnEl = rootEl.querySelector("#rm-poll-submit") as HTMLButtonElement;
 
-  // Lift modals to chatModal parent so both Messenger & Classic views can use them seamlessly
+  // Lift modals to the chatModal parent, outside the Messenger card
   if (rootEl.parentElement) {
     if (safetyModalEl) rootEl.parentElement.appendChild(safetyModalEl);
     if (newChatModalEl) rootEl.parentElement.appendChild(newChatModalEl);
@@ -3155,14 +3153,6 @@ export function createMessengerChat(deps: MessengerDeps) {
   document.addEventListener("click", closeMenus);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeMenus();
-  });
-
-  // Mode Switcher inside Messenger header
-  rootEl.querySelectorAll<HTMLButtonElement>("[data-layout-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const mode = btn.dataset.layoutMode as ChatLayoutMode;
-      deps.onSwitchLayout(mode);
-    });
   });
 
   // Inbox Search & Filter Chips

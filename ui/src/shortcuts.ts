@@ -604,7 +604,7 @@ export function stepChatConversation(direction: "next" | "prev"): boolean {
   const modal = document.getElementById("chat-modal");
   if (!modal || modal.style.display === "none") return false;
 
-  const items = Array.from(modal.querySelectorAll<HTMLElement>(".rm-conv-item, .chat-peer-item"));
+  const items = Array.from(modal.querySelectorAll<HTMLElement>(".rm-conv-item"));
   if (items.length === 0) return false;
 
   const activeIdx = items.findIndex((it) => it.classList.contains("active") || it.getAttribute("aria-selected") === "true");
@@ -792,19 +792,16 @@ export function handleKeyboardShortcut(e: KeyboardEvent): boolean {
       }
       if (e.key === "/") {
         e.preventDefault();
-        const searchInput = document.getElementById("chat-thread-search-input") || document.getElementById("rm-search-input") || document.getElementById("chat-search-btn");
+        const searchInput = document.getElementById("rm-inbox-search");
         if (searchInput instanceof HTMLInputElement) {
           searchInput.focus();
           searchInput.select();
-          return true;
-        } else if (searchInput instanceof HTMLElement) {
-          searchInput.click();
           return true;
         }
       }
       if (e.key === "n") {
         e.preventDefault();
-        const newChatBtn = document.getElementById("rm-btn-new-chat") || document.getElementById("chat-new-btn");
+        const newChatBtn = document.getElementById("rm-btn-new-chat");
         newChatBtn?.click();
         return true;
       }

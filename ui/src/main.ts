@@ -36,7 +36,7 @@ import {
   type CuratedBoard,
 } from "./boards.ts";
 import { getIdentity, personaName } from "./crypto";
-import { plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, renderChatText, trendingTags } from "./caption.ts";
+import { plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, trendingTags } from "./caption.ts";
 import { deltaPrefixOf, pageHref, deltaCard, fillDelta } from "./delta.ts";
 import { ortoCard, fillOrto, ortoPostHref, ORTO_SITE } from "./orto.ts";
 import { asocialCard, fillAsocial, asocialPersonOf, asocialProfileCard } from "./asocial.ts";
@@ -88,34 +88,17 @@ import {
   type MailMessage,
   type MailFolder,
 } from "./mailClient.ts";
-import { createMessengerChat, type ChatLayoutMode } from "./messengerChat.ts";
+import { createMessengerChat } from "./messengerChat.ts";
 import { shouldDeferBackgroundRender } from "./messengerLogic.ts";
-import { formatTtlLabel } from "./secretChat.ts";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
-import { burnAtOf, checksHtml, createConversationState, deliveryOf, dmPeerOf, nextTtl, tickBurnCountdowns, triggerRowBurnAnimation } from "./conversationState.ts";
+import { createConversationState, dmPeerOf, tickBurnCountdowns, triggerRowBurnAnimation } from "./conversationState.ts";
 import {
-  canCaptureVideoNote,
-  canRecordVoice,
   canUseLiveMediaCapture,
-  chatMediaCardsHtml,
   fileExtensionIcon,
-  fillChatMedia,
-  formatMediaDuration,
   maskChatMediaTokens,
-  MAX_VNOTE_BYTES,
-  normalizeVideoMime,
-  parseChatMedia,
-  prepareChatAudioFile,
-  prepareChatDocFile,
-  prepareChatImageFile,
-  prepareChatVideoNote,
-  sendChatAttachment,
   setVoiceEndedHandler,
-  summarizeChatMediaText,
   syncMiniPlayerSlot,
-  type PreparedChatMedia,
 } from "./chatMedia.ts";
-import { createChatVoiceController } from "./chatVoiceController.ts";
 import { shouldBlockRapidSend } from "./chatSend.ts";
 import {
   finishSignIn,
@@ -130,16 +113,15 @@ import {
 } from "./whoiam";
 import { resolveLocalSeedInput } from "./nostrImport";
 import { freenet } from "./freenet";
-import { hasLanMesh } from "./lanMesh.ts";
 import { linfaOf, linfaGreenhouseWeight, stageOf } from "./linfa.ts";
 import { linfaPanel } from "./plant.ts";
 import { repostBody, repostCaption, repostCard, repostLink, repostRef, repostText, repostCountsOf, hasUserReposted, type RepostRef } from "./repost.ts";
 import { durable } from "./durable.ts";
 import { normalizeHandle } from "./handles.ts";
 import { dayKey, dueReminders, eventReminderId, eventsByDay, eventWindow, formatEventWhen, parseEventLine, rsvpSummary, upcomingEvents, withEventLine, zonedToUtc, type RsvpStatus, type UpcomingEvent } from "./events.ts";
-import { CHAT_REACTIONS, isPostDeletedInCommunity } from "./logfold";
+import { isPostDeletedInCommunity } from "./logfold";
 import { renderAnteBadgeHtml, renderPohProviderBadgesHtml, renderPostSubMetaHtml, renderTrustBadgeHtml } from "./badges.ts";
-import { isRoomMessageHidden, maskedRelay } from "./bridge.ts";
+import { isRoomMessageHidden } from "./bridge.ts";
 import { analyzeImageFile, analyzeTextContent, maskProfanity, personalDataIn, type ImageModerationResult } from "./moderation";
 import {
   HIDDEN_USERS_KEY,
@@ -248,7 +230,7 @@ import { yieldToMain } from "./limit.ts";
 import { playPopSound, isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
 import { startVersionCheck, checkNativeAppUpdate, getAppVersion, GITHUB_RELEASES_PAGE } from "./versionCheck.ts";
 import { guestPreferKeys, resolveFeedScope, shouldHideUnjoinedCommunityPost, shouldStartInGuestMode } from "./guestMode.ts";
-import { reconcile, reconcileItems, setHtmlIfChanged } from "./domPatch.ts";
+import { reconcileItems, setHtmlIfChanged } from "./domPatch.ts";
 import { initMobileNav, scheduleSyncMobileViewport, syncBackBridge } from "./mobileNav.ts";
 
 let currentIdentity: UserIdentity | null = null;
@@ -816,130 +798,9 @@ const uviewCloseBtn = document.getElementById("uview-close-btn") as HTMLButtonEl
 
 // Chat Modal Elements
 const chatModal = document.getElementById("chat-modal") as HTMLElement;
-const chatBody = document.getElementById("chat-body") as HTMLElement | null;
-const chatPeerInfo = document.getElementById("chat-peer-info") as HTMLElement;
-const chatSecretList = document.getElementById("chat-secret-list") as HTMLElement | null;
-const chatPeersList = document.getElementById("chat-peers-list") as HTMLElement;
-const newSecretChatBtn = document.getElementById("new-secret-chat-btn") as HTMLButtonElement | null;
-const newDirectChatBtn = document.getElementById("new-direct-chat-btn") as HTMLButtonElement | null;
-const chatTtlBtn = document.getElementById("chat-ttl-btn") as HTMLButtonElement | null;
-const chatClassicTypingBar = document.getElementById("chat-classic-typing-bar") as HTMLElement | null;
-const chatClassicTypingText = document.getElementById("chat-classic-typing-text") as HTMLElement | null;
-const chatMessagesList = document.getElementById("chat-messages-list") as HTMLElement;
-const chatSendForm = document.getElementById("chat-send-form") as HTMLFormElement;
-const chatMessageInput = document.getElementById("chat-message-input") as HTMLTextAreaElement;
-// the message box grows with what is written (CSS caps it, then it scrolls); Enter sends, Shift+Enter starts a new line
-const fitChatInput = () => {
-  chatMessageInput.style.height = "auto";
-  chatMessageInput.style.height = `${chatMessageInput.scrollHeight}px`;
-  const openId = openRoomId();
-  if (openId) conversation.localTyping(openId);
-};
-chatMessageInput.addEventListener("input", fitChatInput);
-chatMessageInput.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-  e.preventDefault();
-  chatSendForm.requestSubmit();
-});
-const chatReplyBar = document.getElementById("chat-reply-bar") as HTMLElement;
-const chatReplyText = document.getElementById("chat-reply-text") as HTMLElement;
-const chatReplyCancel = document.getElementById("chat-reply-cancel") as HTMLButtonElement;
-const chatCloseBtn = document.getElementById("chat-close-btn") as HTMLButtonElement;
-const chatClearBtn = document.getElementById("chat-clear-btn") as HTMLButtonElement;
 const chatInviteBtn = document.getElementById("chat-invite-btn") as HTMLButtonElement | null;
-const chatParticipantsToggleBtn = document.getElementById("chat-participants-toggle-btn") as HTMLButtonElement | null;
-const chatParticipantsHeaderCount = document.getElementById("chat-participants-header-count") as HTMLElement | null;
-const chatParticipantsSidebar = document.getElementById("chat-participants-sidebar") as HTMLElement | null;
-const chatParticipantsTitle = document.getElementById("chat-participants-title") as HTMLElement | null;
-const chatParticipantsCount = document.getElementById("chat-participants-count") as HTMLElement | null;
-const chatParticipantsList = document.getElementById("chat-participants-list") as HTMLElement | null;
-const chatPrivateRoomsList = document.getElementById("chat-private-rooms-list") as HTMLElement | null;
 const newPrivateRoomBtn = document.getElementById("new-private-room-btn") as HTMLButtonElement | null;
-const chatChannelsList = document.getElementById("chat-channels-list") as HTMLElement | null;
 const newChannelBtn = document.getElementById("new-channel-btn") as HTMLButtonElement | null;
-const chatSearchBtn = document.getElementById("chat-search-btn") as HTMLButtonElement | null;
-const chatSafetyBtn = document.getElementById("chat-safety-btn") as HTMLButtonElement | null;
-const chatThreadSearchBar = document.getElementById("chat-thread-search-bar") as HTMLElement | null;
-const chatThreadSearchInput = document.getElementById("chat-thread-search-input") as HTMLInputElement | null;
-const chatThreadSearchClose = document.getElementById("chat-thread-search-close") as HTMLButtonElement | null;
-const chatMediaStage = document.getElementById("chat-media-stage") as HTMLElement | null;
-const chatMediaStagePreview = document.getElementById("chat-media-stage-preview") as HTMLElement | null;
-const chatMediaStageLabel = document.getElementById("chat-media-stage-label") as HTMLElement | null;
-const chatMediaStageCancel = document.getElementById("chat-media-stage-cancel") as HTMLButtonElement | null;
-const chatFileImage = document.getElementById("chat-file-image") as HTMLInputElement | null;
-const chatFileAudio = document.getElementById("chat-file-audio") as HTMLInputElement | null;
-const chatFileVideo = document.getElementById("chat-file-video") as HTMLInputElement | null;
-const chatFileDoc = document.getElementById("chat-file-doc") as HTMLInputElement | null;
-const chatAttachMenu = document.getElementById("chat-attach-menu") as HTMLElement | null;
-const chatBtnAttach = document.getElementById("chat-btn-attach") as HTMLButtonElement | null;
-const chatAttachRoomLink = document.getElementById("chat-attach-room-link") as HTMLElement | null;
-const chatPinBtn = document.getElementById("chat-pin-btn") as HTMLButtonElement | null;
-const chatPinIcon = document.getElementById("chat-pin-icon") as HTMLElement | null;
-const chatPinLabel = document.getElementById("chat-pin-label") as HTMLElement | null;
-const chatWalkieBtn = document.getElementById("chat-btn-walkie") as HTMLButtonElement | null;
-const chatWalkieBar = document.getElementById("chat-walkie-bar") as HTMLElement | null;
-const chatWalkieText = document.getElementById("chat-walkie-text") as HTMLElement | null;
-const chatWalkieResumeBtn = document.getElementById("chat-walkie-resume") as HTMLButtonElement | null;
-const chatWalkieOffBtn = document.getElementById("chat-walkie-off") as HTMLButtonElement | null;
-const chatPttBar = document.getElementById("chat-ptt-bar") as HTMLElement | null;
-const chatPttTimer = document.getElementById("chat-ptt-timer") as HTMLElement | null;
-const chatPttMeterBars = Array.from(document.querySelectorAll<HTMLElement>("#chat-ptt-meter span"));
-const chatPttHint = document.getElementById("chat-ptt-hint") as HTMLElement | null;
-const chatPttCancelBtn = document.getElementById("chat-ptt-cancel") as HTMLButtonElement | null;
-const chatPttSendBtn = document.getElementById("chat-ptt-send") as HTMLButtonElement | null;
-const chatVnoteBtn = document.getElementById("chat-btn-vnote") as HTMLButtonElement | null;
-const chatPttBtn = document.getElementById("chat-btn-ptt") as HTMLButtonElement | null;
-
-let lastClassicRoomId = "";
-
-function getActiveChatConvKey(): string | null {
-  if (activeChatPrivateRoom) return `priv:${activeChatPrivateRoom.id}`;
-  if (activeChatPeer) return `${activeChatSecret ? "secret" : "dm"}:${activeChatPeer}`;
-  return null;
-}
-
-function getPinnedSet(): Set<string> {
-  const me = currentIdentity?.pubkey;
-  if (!me) return new Set();
-  try {
-    const list = JSON.parse(safeStorage.getItem(`radica_pinned_chats_${me}`) || "[]");
-    return new Set(Array.isArray(list) ? list : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function updateChatPinBtnUI() {
-  if (!chatPinBtn) return;
-  const key = getActiveChatConvKey();
-  if (!key) {
-    chatPinBtn.style.display = "none";
-    return;
-  }
-  chatPinBtn.style.display = "inline-flex";
-  const pinned = getPinnedSet().has(key);
-  if (chatPinIcon) chatPinIcon.textContent = pinned ? "📌" : "📍";
-  if (chatPinLabel) chatPinLabel.textContent = pinned ? "Pinned" : "Pin";
-  chatPinBtn.title = pinned ? "Unpin this conversation" : "Pin this conversation to top";
-  chatPinBtn.classList.toggle("btn-active", pinned);
-}
-
-chatPinBtn?.addEventListener("click", () => {
-  const key = getActiveChatConvKey();
-  const me = currentIdentity?.pubkey;
-  if (!key || !me) return;
-  const pins = getPinnedSet();
-  const isPinned = pins.has(key);
-  if (isPinned) pins.delete(key);
-  else pins.add(key);
-  safeStorage.setItem(`radica_pinned_chats_${me}`, JSON.stringify([...pins]));
-  safeStorage.flush();
-  void durable.flush();
-  updateChatPinBtnUI();
-  void renderChatSidebar();
-  void messengerChat.refreshInbox();
-  showToast(isPinned ? "Conversation unpinned" : "Conversation pinned to top 📌", "info");
-});
 
 // Join Private Room button (also passed to createMessengerChat; its modal lives in roomModals.ts)
 const joinPrivateRoomBtn = document.getElementById("join-private-room-btn") as HTMLButtonElement | null;
@@ -948,7 +809,7 @@ installModalDismiss(); // Escape or a click outside closes the top popup
 initShortcuts(); // Keyboard shortcuts across feed, posts, audio, and navigation
 
 // "@" in the post box, comment box, or chat composer lists people I know of: those I follow first
-attachMentionPicker("#post-caption, .comment-input, .comment-edit-input, #chat-message-input, #rm-composer-input", (q) => {
+attachMentionPicker("#post-caption, .comment-input, .comment-edit-input, #rm-composer-input", (q) => {
   const me = currentIdentity?.pubkey;
   const query = q.toLowerCase();
   return Object.entries(freenet.knownPeers)
@@ -7288,20 +7149,7 @@ uviewPostsGallery.addEventListener("keydown", (e) => {
 
 // ---- P2P Chat & Community Chatrooms ----
 
-const CHAT_LAYOUT_KEY = "radica_chat_layout";
 let chatOnlineState = false;
-
-function currentChatLayout(): ChatLayoutMode {
-  return "messenger"; // the Classic view is retired: a stored "classic" choice is ignored, its code goes next
-}
-
-function applyChatLayoutAttr(mode: ChatLayoutMode) {
-  chatModal.dataset.chatLayout = mode;
-  chatModal.querySelectorAll<HTMLButtonElement>("[data-layout-mode]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.layoutMode === mode);
-  });
-  syncMiniPlayerSlot();
-}
 
 function setChatFullscreen(on: boolean) {
   chatModal.classList.toggle("fullscreen", on);
@@ -7319,7 +7167,6 @@ window.addEventListener("message", (e) => {
   if (e.data && e.data.type === "radica_set_app_mode" && e.data.mode === "messenger") {
     document.documentElement.setAttribute("data-app-mode", "messenger");
     document.title = "Radica Messenger";
-    safeStorage.setItem(CHAT_LAYOUT_KEY, "messenger");
     setChatFullscreen(true);
     if (isOpen(identityModal)) renderIdentityModal();
     paintModButton();
@@ -7333,9 +7180,7 @@ window.addEventListener("message", (e) => {
 /** Open the chat at once with a loading bar, draw the conversation after the open chat is painted, then drop the bar. */
 async function showChat(load: () => Promise<unknown>) {
   chatModal.dataset.messengerReady = "1";
-  applyChatLayoutAttr(currentChatLayout());
   // full screen stays what the reader chose (the button); phones get the whole screen from body.chat-open
-  chatModal.classList.add("chat-loading");
   chatModal.style.display = "flex";
   syncMiniPlayerSlot();
   applyFullWidth(document.documentElement.getAttribute("data-fullwidth") === "true");
@@ -7344,7 +7189,6 @@ async function showChat(load: () => Promise<unknown>) {
     await load();
     messengerChat.showInboxOnMobileIfEmpty();
   } finally {
-    chatModal.classList.remove("chat-loading");
     syncMiniPlayerSlot();
   }
 }
@@ -7357,10 +7201,6 @@ function openChatWithPeer(peerPubkey?: string, focusThread = true, isSecret = fa
     activeChatSecret = isSecret;
   }
   void showChat(async () => {
-    const isMessenger = currentChatLayout() === "messenger";
-    if (!isMessenger) {
-      await renderChatSidebar();
-    }
     if (activeChatPrivateRoom) await selectPrivateRoom(activeChatPrivateRoom);
     else if (activeChatPeer) await selectChatPeer(activeChatPeer, activeChatSecret);
     else if (allPrivateRooms.length > 0) await selectPrivateRoom(allPrivateRooms[0]);
@@ -7410,7 +7250,6 @@ new MutationObserver(() => {
   syncMiniPlayerSlot();
   if (!open) {
     messengerChat.cancelActiveRecording();
-    classicVoice.cancelVoiceRec();
   }
   if (open === freenet.feedsPaused) return;
   freenet.feedsPaused = open;
@@ -7426,12 +7265,6 @@ new MutationObserver(() => {
 document.getElementById("chat-fullscreen-btn")!.addEventListener("click", () => {
   const on = !chatModal.classList.contains("fullscreen");
   setChatFullscreen(on);
-  chatBody?.classList.remove("show-rooms");
-});
-
-chatCloseBtn.addEventListener("click", () => {
-  if (isMessengerApp) return;
-  chatModal.style.display = "none";
 });
 
 // The rail's places are pages of the main column, one at a time: opening one closes the others, and with none open the
@@ -7504,7 +7337,7 @@ initLivingTree({
   renderMilestones, showMyPost, showProfilePage, withPageLoading, milestonesModal, openMusicBtn,
 });
 
-// ---- Rail pages, Back, Classic chat, private rooms ----
+// ---- Rail pages, Back, private rooms ----
 let feedScrollY = 0; // where the feed was when a page covered it: closing the page returns there
 // pressing the button of the page that is open closes it again (before the button's own handler would reopen it)
 document.querySelector(".rail")?.addEventListener(
@@ -7560,20 +7393,6 @@ for (const [page, btnId] of railPages) {
   }).observe(page, { attributes: true, attributeFilter: ["style"] });
 }
 
-// phones: the conversations list is an overlay; picking a conversation closes it
-document.getElementById("chat-rooms-btn")?.addEventListener("click", () => chatBody?.classList.toggle("show-rooms"));
-document.querySelector(".chat-peers-sidebar")?.addEventListener("click", (e) => {
-  const t = e.target as HTMLElement;
-  if (!t.closest(".remove-peer-btn") && t.closest("[data-peer], [data-comm-id], [data-privroom-id]")) chatBody?.classList.remove("show-rooms");
-});
-
-if (chatParticipantsToggleBtn && chatBody) {
-  chatParticipantsToggleBtn.addEventListener("click", () => {
-    // on phones the members panel opens over the conversation, so it starts closed there
-    chatBody.classList.toggle(matchMedia("(max-width: 768px)").matches ? "show-members" : "hide-participants");
-  });
-}
-
 async function clearActiveChat() {
   if (!currentIdentity) return;
   if (activeChatPrivateRoom) {
@@ -7590,208 +7409,19 @@ async function clearActiveChat() {
   }
 }
 
-chatClearBtn.addEventListener("click", () => void clearActiveChat());
-
-chatTtlBtn?.addEventListener("click", () => {
-  if (!activeChatSecret || !activeChatPeer || !currentIdentity) return;
-  const roomId = freenet.getSecretRoomId(currentIdentity.pubkey, activeChatPeer);
-  const next = { seconds: nextTtl(freenet.getSecretChatTTL(roomId)), label: "" };
-  next.label = formatTtlLabel(next.seconds);
-  freenet.setSecretChatTTL(roomId, next.seconds);
-  chatTtlBtn.innerHTML = `<span>⏱️ ${next.label}</span>`;
-  chatTtlBtn.title = `Disappearing messages timer: ${next.label}`;
-  showToast(`Disappearing timer set to ${next.label}`, "info");
-  messengerChat.renderThread();
-});
-
-newSecretChatBtn?.addEventListener("click", () => {
-  messengerChat.openNewChatModal(true);
-});
-newDirectChatBtn?.addEventListener("click", () => {
-  messengerChat.openNewChatModal(false);
-});
-
 // The message I am answering, and the messages on screen (to find it again by id).
 let replyingTo: ChatMessage | null = null;
 let shownMessages: ChatMessage[] = [];
 
-/** A bridge's relay line as `{name, text}`, masked per the reader's setting (layer 1); null for anyone else. */
-function chatRelayOf(m: ChatMessage, room: PrivateRoom | null = activeChatPrivateRoom): { name: string; text: string } | null {
-  return maskedRelay(m, room, safeStorage.getItem(MASK_BAD_WORDS_KEY) !== "0" ? maskProfanity : null);
-}
-
 function setReply(m: ChatMessage | null) {
   replyingTo = m;
-  chatReplyBar.style.display = m ? "flex" : "none";
-  const relay = m ? chatRelayOf(m) : null;
-  if (m) chatReplyText.textContent = `Replying to ${m.sender === currentIdentity?.pubkey ? "yourself" : relay ? relay.name : getAuthorDisplayName(m.sender)}: ${chatExcerpt(relay ? relay.text : m.text)}`;
   messengerChat.renderReplyBanner();
-}
-
-function paintChat(html: string | (() => string)) {
-  if (currentChatLayout() !== "classic") return;
-  reconcile(chatMessagesList, typeof html === "function" ? html() : html, (el) => el.dataset.msgId);
-  fillChatMedia(chatMessagesList, (h) => freenet.getMedia(h));
-  fillFreepolls(chatMessagesList, pollNet);
-  fillFreetunes(chatMessagesList, (id) => freenet.appContract(id), nodeOrigin(), (pk) => freenet.freetunesArtist(pk));
-  fillFreenames(chatMessagesList, freenet);
-  fillDelta(chatMessagesList, freenet);
-  fillOrto(chatMessagesList);
-  fillAsocial(chatMessagesList);
-  fillFh(chatMessagesList, freenet, nodeOrigin());
-  fillWormhole(chatMessagesList);
 }
 
 /** Draw the open conversation again, keeping the reader's place. */
 async function rerenderChat() {
-  const top = chatMessagesList.scrollTop;
   if (activeChatPrivateRoom) await selectPrivateRoom(activeChatPrivateRoom);
   else if (activeChatPeer) await selectChatPeer(activeChatPeer, activeChatSecret);
-  chatMessagesList.scrollTop = top;
-}
-
-let classicReactPicker: HTMLElement | null = null;
-const closeClassicReactPicker = () => {
-  classicReactPicker?.remove();
-  classicReactPicker = null;
-};
-
-function openClassicReactPicker(msgId: string, roomId: string, anchorEl: HTMLElement) {
-  if (classicReactPicker && classicReactPicker.dataset.forMsg === msgId) {
-    closeClassicReactPicker();
-    return;
-  }
-  closeClassicReactPicker();
-  const picker = document.createElement("div");
-  picker.className = "rv-react-picker";
-  picker.dataset.forMsg = msgId;
-  picker.setAttribute("role", "dialog");
-  picker.setAttribute("aria-label", "Reactions");
-  picker.innerHTML = `
-    <div class="rv-react-grid">
-      ${CHAT_REACTIONS.map((emoji) => `<button type="button" class="rv-react-opt" data-react-opt="${emoji}" title="${emoji}">${emoji}</button>`).join("")}
-    </div>
-  `;
-  document.body.appendChild(picker);
-  classicReactPicker = picker;
-
-  const rect = anchorEl.getBoundingClientRect();
-  const pWidth = 168;
-  const pHeight = 176;
-
-  let left = rect.left;
-  if (left + pWidth > window.innerWidth - 12) {
-    left = window.innerWidth - pWidth - 12;
-  }
-  if (left < 12) left = 12;
-
-  let top = rect.top - pHeight - 6;
-  if (top < 10) {
-    top = rect.bottom + 6;
-  }
-  picker.style.left = `${Math.round(left)}px`;
-  picker.style.top = `${Math.round(top)}px`;
-
-  picker.addEventListener("click", async (ev) => {
-    const btn = (ev.target as HTMLElement).closest<HTMLElement>("[data-react-opt]");
-    if (!btn) return;
-    const emoji = btn.dataset.reactOpt;
-    if (!emoji) return;
-    closeClassicReactPicker();
-    try {
-      await freenet.reactToChatMessage(
-        roomId,
-        msgId,
-        emoji,
-        activeChatPrivateRoom ? undefined : activeChatPeer ?? undefined
-      );
-    } catch (err: any) {
-      showToast(`Could not react: ${err.message || err}`, "error");
-    }
-    await rerenderChat();
-  });
-}
-
-document.addEventListener("pointerdown", (e) => {
-  if (!(e.target as HTMLElement).closest(".rv-react-picker, .rv-open-react-btn")) {
-    closeClassicReactPicker();
-  }
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeClassicReactPicker();
-});
-chatMessagesList.addEventListener("scroll", closeClassicReactPicker, { passive: true });
-
-chatReplyCancel.addEventListener("click", () => setReply(null));
-
-chatMessagesList.addEventListener("click", async (e) => {
-  const t = e.target as HTMLElement;
-  const openReact = t.closest<HTMLElement>(".rv-open-react-btn");
-  if (openReact) {
-    e.stopPropagation();
-    openClassicReactPicker(openReact.dataset.msgId!, openReact.dataset.roomId!, openReact);
-    return;
-  }
-  const react = t.closest<HTMLElement>("[data-react]");
-  if (react) {
-    try {
-      await freenet.reactToChatMessage(react.dataset.roomId!, react.dataset.msgId!, react.dataset.react!, activeChatPrivateRoom ? undefined : activeChatPeer ?? undefined);
-    } catch (err: any) {
-      showToast(`Could not react: ${err.message || err}`, "error");
-    }
-    await rerenderChat();
-    return;
-  }
-  const delBtn = t.closest<HTMLElement>(".chat-bubble-del");
-  if (delBtn) {
-    e.stopPropagation();
-    const roomId = delBtn.dataset.roomId!;
-    const msgId = delBtn.dataset.msgId!;
-    if (await confirmDialog("Delete this message?", { danger: true })) {
-      shownMessages = shownMessages.filter((m) => m.id !== msgId);
-      const bubble = chatMessagesList.querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`);
-      bubble?.remove();
-      messengerChat.renderThread();
-      void messengerChat.refreshInbox();
-      freenet.deleteChatMessage(roomId, msgId).catch((err) => {
-        showToast(`Could not delete: ${err.message || err}`, "error");
-        void rerenderChat();
-      });
-    }
-    return;
-  }
-  const reportBridged = t.closest<HTMLElement>(".rv-report-bridged-btn");
-  if (reportBridged) {
-    e.stopPropagation();
-    const reason = await promptDialog("Report this bridged message. Reason (optional):", { placeholder: "spam, abuse…", okLabel: "Report" });
-    if (reason === null) return;
-    try {
-      await withBusy(reportBridged, "", () => reportChatMessage(reportBridged.dataset.sender!, reportBridged.dataset.msgId!, reason.trim() || "Reported from a bridged room"));
-      showToast("Message reported: hidden for you and whoever trusts your list.", "info");
-    } catch (err: any) {
-      showToast(`Could not report: ${err.message || err}`, "error");
-    }
-    return;
-  }
-  const hideBridge = t.closest<HTMLElement>(".rv-hide-bridge-btn");
-  if (hideBridge) {
-    e.stopPropagation();
-    if (!(await confirmDialog("Hide this Matrix bridge on this device? Every message it relays (all Matrix users) disappears for you.", { okLabel: "Hide bridge", danger: true }))) return;
-    hideChatAuthor(hideBridge.dataset.sender!);
-    return;
-  }
-  const reply = t.closest<HTMLElement>(".rv-reply-btn");
-  if (reply) {
-    setReply(shownMessages.find((m) => m.id === reply.dataset.msgId) ?? null);
-    chatMessageInput.focus();
-    return;
-  }
-  const jump = t.closest<HTMLElement>(".rv-quote");
-  if (jump) chatMessagesList.querySelector(`[data-msg-id="${CSS.escape(jump.dataset.jump!)}"]`)?.scrollIntoView({ block: "center" });
-});
-
-function attachBubbleDeleteListeners() {
-  // Delegated to chatMessagesList click listener for maximum performance
 }
 
 function openRoomId(): string | null {
@@ -7803,24 +7433,6 @@ function openRoomId(): string | null {
       : freenet.getRoomId(currentIdentity.pubkey, activeChatPeer);
   }
   return null;
-}
-
-function switchChatLayout(mode: ChatLayoutMode) {
-  if (isMessengerApp) mode = "messenger";
-  safeStorage.setItem(CHAT_LAYOUT_KEY, mode);
-  applyChatLayoutAttr(mode);
-  if (mode === "messenger") {
-    void messengerChat.refreshInbox();
-    messengerChat.renderThread();
-    messengerChat.refreshDrawer();
-    messengerChat.showInboxOnMobileIfEmpty();
-  } else {
-    void renderChatSidebar();
-    renderChatParticipants();
-    if (activeChatPrivateRoom || activeChatPeer) {
-      void rerenderChat();
-    }
-  }
 }
 
 const conversation = createConversationState({
@@ -7853,7 +7465,7 @@ const messengerChat = createMessengerChat({
   conversation,
   rootEl: document.getElementById("rm-messenger-card") as HTMLElement,
   pollNet,
-  isVisible: () => chatModal.style.display !== "none" && currentChatLayout() === "messenger",
+  isVisible: () => chatModal.style.display !== "none",
   getIdentity: () => currentIdentity,
   getAllPrivateRooms: () => allPrivateRooms,
   getAllCommunities: () => allCommunities,
@@ -7884,7 +7496,6 @@ const messengerChat = createMessengerChat({
   onDeleteMessage: async (roomId, msgId) => {
     if (!(await confirmDialog("Delete this message?", { danger: true }))) return;
     shownMessages = shownMessages.filter((m) => m.id !== msgId);
-    chatMessagesList.querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`)?.remove();
     messengerChat.renderThread();
     void messengerChat.refreshInbox();
     const deleteAction = freenet.isSecretRoomId(roomId)
@@ -7932,7 +7543,6 @@ const messengerChat = createMessengerChat({
       pollNet,
       nodeOrigin()
     ),
-  onSwitchLayout: switchChatLayout,
   onToggleFullWidth: () => {
     const current = document.documentElement.getAttribute("data-fullwidth") === "true";
     setFullWidth(!current);
@@ -7985,42 +7595,25 @@ initMobileNav({
     get lastVvt() { return lastVvt; },
     set lastVvt(v) { lastVvt = v; },
   },
-  chatModal, chatBody, mailModal, mediaModal, mailBodyContainer, mailContactsView, mailReadView, mailComposeView, mailEmptyView,
-  isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, currentChatLayout, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat,
+  chatModal, mailModal, mediaModal, mailBodyContainer, mailContactsView, mailReadView, mailComposeView, mailEmptyView,
+  isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat,
 });
 
 
 freenet.onTyping((roomId, sender) => conversation.remoteTyping(roomId, sender));
-conversation.onTypingChange((roomId) => {
-  if (roomId !== openRoomId() || !chatClassicTypingBar || !chatClassicTypingText) return;
-  const typers = conversation.typersIn(roomId);
-  chatClassicTypingText.textContent = typers.length ? `${typers.map((s) => getAuthorDisplayName(s)).join(", ")} is typing...` : "";
-  chatClassicTypingBar.style.display = typers.length ? "flex" : "none";
-});
 
-// one countdown for both chat views; burning the messages themselves is conversation.sweepBurns()'s job
+// the burn countdown; burning the messages themselves is conversation.sweepBurns()'s job
 setInterval(() => {
   if (chatModal && chatModal.style.display !== "none" && !document.hidden) {
-    if (currentChatLayout() === "messenger" && !messengerChat.hasBurnCountdowns()) return;
+    if (!messengerChat.hasBurnCountdowns()) return;
     tickBurnCountdowns(chatModal);
   }
 }, 500);
 startVersionCheck();
 
-applyChatLayoutAttr(currentChatLayout());
-document.querySelector(".chat-header")?.addEventListener("click", (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-layout-mode]");
-  if (!btn?.dataset.layoutMode) return;
-  switchChatLayout(btn.dataset.layoutMode as ChatLayoutMode);
-});
-function unreadBadge(roomId: string, read: Record<string, number>): string {
-  const n = conversation.unread(roomId, read);
-  return n ? `<span class="chat-unread-badge" title="${n} unread">${n > 99 ? "99+" : n}</span>` : "";
-}
-
 /** Read as of now, unless it sits behind the inbox on phones: the inbox-row tap marks it read when shown. */
 function markOpenRead(roomId: string) {
-  if (currentChatLayout() !== "messenger" || messengerChat.isThreadVisible()) conversation.markRead(roomId);
+  if (messengerChat.isThreadVisible()) conversation.markRead(roomId);
   updateChatBadge();
 }
 
@@ -8030,225 +7623,8 @@ async function renderChatSidebar() {
   // the conversation on screen is read as of now
   const open = openRoomId();
   if (open) markOpenRead(open);
-  const read = conversation.readMarks();
 
-  // 0. Render Private Rooms & Broadcast Channels
   allPrivateRooms = await freenet.getPrivateRooms(currentIdentity);
-  if (currentChatLayout() === "messenger") {
-    void messengerChat.refreshInbox();
-    return;
-  }
-
-  const pins = getPinnedSet();
-
-  const channelRooms = allPrivateRooms.filter((r) => r.is_channel);
-  channelRooms.sort((a, b) => {
-    const aPin = pins.has(`priv:${a.id}`);
-    const bPin = pins.has(`priv:${b.id}`);
-    if (aPin !== bPin) return Number(bPin) - Number(aPin);
-    return (b.created_at || 0) - (a.created_at || 0);
-  });
-
-  const groupRooms = allPrivateRooms.filter((r) => !r.is_channel);
-  groupRooms.sort((a, b) => {
-    const aPin = pins.has(`priv:${a.id}`);
-    const bPin = pins.has(`priv:${b.id}`);
-    if (aPin !== bPin) return Number(bPin) - Number(aPin);
-    return (b.created_at || 0) - (a.created_at || 0);
-  });
-
-  // 0a. Render Broadcast Channels
-  if (chatChannelsList) {
-    if (channelRooms.length === 0) {
-      setHtmlIfChanged(chatChannelsList, `<div style="font-size: 0.72rem; color: var(--text-muted); padding: 4px;">No broadcast channels yet.<br/>Click <strong>+</strong> above to start a channel.</div>`);
-    } else {
-      const channelItems = await Promise.all(
-        channelRooms.map(async (r) => {
-          const isActive = activeChatPrivateRoom?.id === r.id;
-          const isPinned = pins.has(`priv:${r.id}`);
-          const name = await freenet.getPrivateRoomDecryptedName(currentIdentity!, r).catch(() => `Channel (${r.id.slice(9, 15)})`);
-          return `
-            <div class="chat-privroom-item ${isActive ? "active" : ""}" data-privroom-id="${escapeHtml(r.id)}" title="Enter ${escapeHtml(name)}">
-              <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
-                <span>${isPinned ? "📌 " : ""}📢</span>
-                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(name)}</span>
-              </div>
-              <span>${unreadBadge(r.id, read)}<span class="chat-privroom-badge">${r.members.length}</span></span>
-            </div>
-          `;
-        })
-      );
-      const paintedChannels = setHtmlIfChanged(chatChannelsList, channelItems.join(""));
-      if (paintedChannels) chatChannelsList.querySelectorAll(".chat-privroom-item").forEach((el) => {
-        el.addEventListener("click", () => {
-          const rId = (el as HTMLElement).dataset.privroomId!;
-          const found = allPrivateRooms.find((r) => r.id === rId);
-          if (found) selectPrivateRoom(found);
-        });
-      });
-    }
-  }
-
-  // 0b. Render Private Groups
-  if (chatPrivateRoomsList) {
-    if (groupRooms.length === 0) {
-      setHtmlIfChanged(chatPrivateRoomsList, `<div style="font-size: 0.72rem; color: var(--text-muted); padding: 4px;">No private groups yet.<br/>Click <strong>+</strong> to start an E2EE group.</div>`);
-    } else {
-      const roomItems = await Promise.all(
-        groupRooms.map(async (r) => {
-          const isActive = activeChatPrivateRoom?.id === r.id;
-          const isPinned = pins.has(`priv:${r.id}`);
-          // one room that cannot be read must not leave the whole list (and the ones below it) empty
-          const name = await freenet.getPrivateRoomDecryptedName(currentIdentity!, r).catch(() => `Private Room (${r.id.slice(9, 15)})`);
-          return `
-            <div class="chat-privroom-item ${isActive ? "active" : ""}" data-privroom-id="${escapeHtml(r.id)}" title="Enter ${escapeHtml(name)}">
-              <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
-                <span>${isPinned ? "📌 " : ""}${renderIcon("lock", { className: "icon-xs" })}</span>
-                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(name)}</span>
-              </div>
-              <span>${unreadBadge(r.id, read)}<span class="chat-privroom-badge">${r.members.length}</span></span>
-            </div>
-          `;
-        })
-      );
-      const paintedRooms = setHtmlIfChanged(chatPrivateRoomsList, roomItems.join(""));
-
-      if (paintedRooms) chatPrivateRoomsList.querySelectorAll(".chat-privroom-item").forEach((el) => {
-        el.addEventListener("click", () => {
-          const rId = (el as HTMLElement).dataset.privroomId!;
-          const found = allPrivateRooms.find((r) => r.id === rId);
-          if (found) selectPrivateRoom(found);
-        });
-      });
-    }
-  }
-
-  const me = currentIdentity!.pubkey;
-  const myBlocked = freenet.blockedBy(me);
-  const localHidden = new Set(hiddenUsers());
-
-  // 1b. Render Secret Chats (PFS)
-  if (chatSecretList) {
-    const secretPeers = freenet.getSecretChatPeers(currentIdentity.pubkey)
-      .filter((pk) => pk && pk !== me && !myBlocked.has(pk) && !localHidden.has(pk));
-
-    if (secretPeers.length === 0) {
-      setHtmlIfChanged(chatSecretList, `<div style="font-size: 0.72rem; color: var(--text-muted); padding: 4px;">No secret chats yet.<br/>Click <strong>+</strong> to start an ephemeral PFS chat.</div>`);
-    } else {
-      secretPeers.sort((a, b) => {
-        const aPin = pins.has(`secret:${a}`);
-        const bPin = pins.has(`secret:${b}`);
-        if (aPin !== bPin) return Number(bPin) - Number(aPin);
-        return getAuthorDisplayName(a).localeCompare(getAuthorDisplayName(b));
-      });
-
-      setHtmlIfChanged(
-        chatSecretList,
-        secretPeers
-          .map((pk) => {
-            const displayName = getAuthorDisplayName(pk);
-            const secretRoomId = freenet.getSecretRoomId(me, pk);
-            const isActive = activeChatPeer === pk && activeChatSecret && !activeChatPrivateRoom;
-            const isPinned = pins.has(`secret:${pk}`);
-            return `
-              <div class="chat-secret-item ${isActive ? "active" : ""}" data-secret-peer="${escapeHtml(pk)}" title="Secret Chat with ${escapeHtml(displayName)} (PFS)">
-                <div style="display: flex; align-items: center; gap: 6px; overflow: hidden; flex: 1;">
-                  <img src="${safeUrl(getAuthorAvatarUrl(pk))}" loading="lazy" decoding="async" style="width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex-shrink: 0;" onerror="this.onerror=null; this.src='${generateDefaultAvatar(pk)}'" />
-                  <span style="overflow: hidden; min-width: 0;">
-                    <span style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${isPinned ? "📌 " : ""}${escapeHtml(displayName)}</span>
-                  </span>
-                </div>
-                ${unreadBadge(secretRoomId, read)}
-                <span class="chat-secret-badge">🔐</span>
-                <button class="remove-secret-peer-btn" data-secret-peer="${escapeHtml(pk)}" title="Remove secret chat from list" style="background: transparent; border: none; cursor: pointer; color: var(--rv-muted); padding: 2px 4px;">${renderIcon("x", { className: "icon-xs" })}</button>
-              </div>
-            `;
-          })
-          .join("")
-      );
-
-      if (!chatSecretList.dataset.bound) {
-        chatSecretList.dataset.bound = "1";
-        chatSecretList.addEventListener("click", (e) => {
-          const target = e.target as HTMLElement;
-          const rm = target.closest<HTMLElement>(".remove-secret-peer-btn");
-          const peer = (rm ?? target.closest<HTMLElement>("[data-secret-peer]"))?.dataset.secretPeer;
-          if (!peer) return;
-          if (!rm) return void selectChatPeer(peer, true);
-          e.stopPropagation();
-          freenet.removeSecretChatPeer(me, peer);
-          renderChatSidebar();
-        });
-      }
-    }
-  }
-
-  // 2. Render Direct Message contacts (excluding self!)
-  const rawPeers = Array.from(
-    new Set([
-      ...freenet.getChatPeers(currentIdentity.pubkey),
-      ...followingKeys,
-      ...(activeChatPeer && !activeChatSecret ? [activeChatPeer] : []), // an open Secret Chat does not list the plain DM
-    ])
-  );
-  // a conversation I removed stays out of the list (followed or discovered people too) until I open it again
-  freenet.warmPeers(rawPeers);
-  const knownPeers = rawPeers.filter(
-    (pk) => pk && pk !== me && !myBlocked.has(pk) && !localHidden.has(pk) && ((pk === activeChatPeer && !activeChatSecret) || !freenet.isChatPeerRemoved(me, pk))
-  );
-
-  if (knownPeers.length === 0) {
-    setHtmlIfChanged(chatPeersList, `<div style="font-size: 0.75rem; color: var(--text-muted); padding: 4px;">No direct messages yet.</div>`);
-    void messengerChat.refreshInbox();
-    return;
-  }
-
-  // two contacts can share a name (a Radica one, a River one): tell them apart by key
-  const nameCount = new Map<string, number>();
-  for (const pk of knownPeers) nameCount.set(getAuthorDisplayName(pk), (nameCount.get(getAuthorDisplayName(pk)) ?? 0) + 1);
-
-  knownPeers.sort((a, b) => {
-    const aPin = pins.has(`dm:${a}`);
-    const bPin = pins.has(`dm:${b}`);
-    if (aPin !== bPin) return Number(bPin) - Number(aPin);
-    return getAuthorDisplayName(a).localeCompare(getAuthorDisplayName(b));
-  });
-
-  setHtmlIfChanged(chatPeersList, knownPeers
-    .map((pk) => {
-      const displayName = getAuthorDisplayName(pk);
-      const dup = (nameCount.get(displayName) ?? 0) > 1 ? ` <span class="peer-key">${escapeHtml(pk.slice(0, 4))}</span>` : "";
-      const isActive = activeChatPeer === pk && !activeChatPrivateRoom;
-      const isPinned = pins.has(`dm:${pk}`);
-      return `
-    <div class="chat-peer-item ${isActive ? "active" : ""}" data-peer="${escapeHtml(pk)}" title="${escapeHtml(pk)}">
-      <div style="display: flex; align-items: center; gap: 6px; overflow: hidden; flex: 1;">
-        <img src="${safeUrl(getAuthorAvatarUrl(pk))}" loading="lazy" decoding="async" style="width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex-shrink: 0;" onerror="this.onerror=null; this.src='${generateDefaultAvatar(pk)}'" />
-        <span style="overflow: hidden; min-width: 0;">
-          <span style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${isPinned ? "📌 " : ""}${escapeHtml(displayName)}${dup}</span>
-        </span>
-      </div>
-      ${unreadBadge(freenet.getRoomId(currentIdentity!.pubkey, pk), read)}
-      <button class="remove-peer-btn" data-peer="${escapeHtml(pk)}" title="Remove conversation from list">${renderIcon("x", { className: "icon-xs" })}</button>
-    </div>
-  `;
-    })
-    .join(""));
-
-  // one delegated listener, bound once, instead of two per row on every render
-  if (!chatPeersList.dataset.bound) {
-    chatPeersList.dataset.bound = "1";
-    chatPeersList.addEventListener("click", (e) => {
-      const target = e.target as HTMLElement;
-      const rm = target.closest<HTMLElement>(".remove-peer-btn");
-      const peer = (rm ?? target.closest<HTMLElement>(".chat-peer-item"))?.dataset.peer;
-      if (!peer) return;
-      if (!rm) return void selectChatPeer(peer);
-      e.stopPropagation();
-      removePeerFromRecent(peer);
-    });
-  }
-
   void messengerChat.refreshInbox();
 }
 
@@ -8260,9 +7636,6 @@ async function removePeerFromRecent(peer: string, secret = false) {
     activeChatPeer = null;
     shownMessages = [];
     setReply(null);
-    chatPeerInfo.textContent = "Select conversation";
-    chatClearBtn.style.display = "none";
-    paintChat(`<div class="empty-state" style="padding: 20px;">Conversation removed. Select another room or peer.</div>`);
     messengerChat.renderThread();
     messengerChat.refreshDrawer();
   }
@@ -8285,9 +7658,6 @@ async function toggleBlockAuthor(peer: string): Promise<boolean> {
       activeChatPeer = null;
       shownMessages = [];
       setReply(null);
-      chatPeerInfo.textContent = "Select conversation";
-      chatClearBtn.style.display = "none";
-      paintChat(`<div class="empty-state" style="padding: 20px;">Contact blocked. Select another room or peer.</div>`);
       messengerChat.renderThread();
       messengerChat.refreshDrawer();
     }
@@ -8300,218 +7670,6 @@ async function toggleBlockAuthor(peer: string): Promise<boolean> {
   void messengerChat.refreshInbox();
   showToast(willBlock ? `Contact blocked and added to blocklist 🚫` : `Contact removed from blocklist`, "info");
   return willBlock;
-}
-
-function renderChatParticipants() {
-  if (!chatParticipantsList || !chatParticipantsTitle || !chatParticipantsCount || !currentIdentity) return;
-  if (currentChatLayout() === "messenger") {
-    messengerChat.refreshDrawer();
-    return;
-  }
-  messengerChat.refreshDrawer();
-
-  if (activeChatPrivateRoom) {
-    const room = activeChatPrivateRoom;
-    const members = [...new Set(room.members)];
-    const creator = room.creator;
-    chatParticipantsTitle.innerHTML = `<span class="btn-icon-text">${renderIcon("lock", { className: "icon-sm" })} <span>Room Members</span></span>`;
-    chatParticipantsCount.textContent = members.length.toString();
-    if (chatParticipantsHeaderCount) {
-      chatParticipantsHeaderCount.textContent = members.length.toString();
-    }
-
-    const isRoomCreator = currentIdentity.pubkey === creator;
-    const roomMods = room.moderators ?? [];
-    const iAmRoomMod = roomMods.includes(currentIdentity.pubkey);
-
-    const items = members.map((memberPk) => {
-      const isCreator = memberPk === creator;
-      const isYou = memberPk === currentIdentity!.pubkey;
-      const isRoomMod = roomMods.includes(memberPk);
-      const canKick = !isYou && !isCreator && (isRoomCreator || (iAmRoomMod && !isRoomMod));
-      const peerProfile = freenet.knownPeers[memberPk];
-      const displayName = peerProfile?.display_name || personaName(memberPk);
-      const shortPk = shortenKey(memberPk);
-      const avatarUrl =
-        peerProfile?.avatar_url || generateDefaultAvatar(memberPk);
-
-      return `
-        <div class="chat-participant-item" data-pubkey="${escapeHtml(memberPk)}" title="Public Key: ${escapeHtml(memberPk)}">
-          <img src="${safeUrl(avatarUrl)}" loading="lazy" decoding="async" class="chat-participant-avatar" onerror="this.onerror=null; this.src='${generateDefaultAvatar(memberPk)}'" />
-          <div class="chat-participant-details">
-            <div class="chat-participant-name">
-              <span>${escapeHtml(displayName)}</span>
-              ${isCreator ? `<span class="chat-participant-tag creator btn-icon-text">${renderIcon("crown", { className: "icon-xs" })} <span>Creator</span></span>` : ""}
-              ${isRoomMod ? `<span class="chat-participant-tag mod btn-icon-text" title="Moderator of this room"><span>🛡 Moderator</span></span>` : ""}
-              ${isYou ? `<span class="chat-participant-tag you">You</span>` : ""}
-            </div>
-            <div class="chat-participant-key">@${shortPk}</div>
-          </div>
-          <div class="chat-participant-actions">
-            ${!isYou ? `<button type="button" class="btn-secondary btn-sm chat-part-dm-btn" data-pubkey="${escapeHtml(memberPk)}" title="Send Direct Message" style="padding: 2px 6px; font-size: 0.7rem;">${renderIcon("chat", { className: "icon-xs" })}</button>` : ""}
-            <button type="button" class="btn-secondary btn-sm chat-part-copy-btn" data-pubkey="${escapeHtml(memberPk)}" title="Copy Public Key" style="padding: 2px 6px; font-size: 0.7rem;">${renderIcon("copy", { className: "icon-xs" })}</button>
-            ${isRoomCreator && !isYou && !isCreator ? `<button type="button" class="btn-secondary btn-sm chat-part-mod-btn" data-pubkey="${escapeHtml(memberPk)}" data-on="${isRoomMod ? "0" : "1"}" title="${isRoomMod ? "Remove moderator" : "Let this member kick others"}" style="padding: 2px 6px; font-size: 0.7rem;">${isRoomMod ? "Unmod" : "Make mod"}</button>` : ""}
-            ${canKick ? `<button type="button" class="btn-secondary btn-sm chat-part-kick-btn btn-icon-text" data-pubkey="${escapeHtml(memberPk)}" title="Kick member from private room" style="padding: 2px 6px; font-size: 0.7rem; color: var(--danger);">${renderIcon("userX", { className: "icon-xs" })} <span>Kick</span></button>` : ""}
-          </div>
-        </div>
-      `;
-    });
-
-    const bottomActions = `
-      <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px;">
-        <button type="button" class="btn-primary btn-sm btn-icon-text" id="part-invite-btn" style="width: 100%; font-size: 0.75rem; justify-content: center;">
-          ${renderIcon("plus", { className: "icon-xs" })}
-          <span>Invite to Room</span>
-        </button>
-        <button type="button" class="btn-secondary btn-sm btn-icon-text" id="part-copy-link-btn" style="width: 100%; font-size: 0.75rem; justify-content: center;">
-          ${renderIcon("share2", { className: "icon-xs" })}
-          <span>Share Invite Link</span>
-        </button>
-        <button type="button" class="btn-secondary btn-sm btn-icon-text" id="part-leave-btn" style="width: 100%; font-size: 0.75rem; justify-content: center; color: var(--danger);">${renderIcon("userX", { className: "icon-xs" })}<span>${isRoomCreator ? "Remove Room" : "Leave Room"}</span></button>
-      </div>
-    `;
-
-    if (!setHtmlIfChanged(chatParticipantsList, items.join("") + bottomActions)) return; // nothing changed: the rows and their listeners stay
-
-    // Attach listeners for member actions
-    chatParticipantsList.querySelectorAll(".chat-part-dm-btn").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const pk = (btn as HTMLElement).dataset.pubkey;
-        if (pk) selectChatPeer(pk);
-      });
-    });
-
-    chatParticipantsList.querySelectorAll(".chat-part-copy-btn").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const pk = (btn as HTMLElement).dataset.pubkey;
-        if (pk) {
-          navigator.clipboard.writeText(pk);
-          showToast(`Public key for member copied to clipboard:\n${pk}`, "info");
-        }
-      });
-    });
-
-    chatParticipantsList.querySelectorAll(".chat-part-mod-btn").forEach((btn) => {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const el = btn as HTMLElement;
-        const pk = el.dataset.pubkey;
-        if (!pk || !currentIdentity || !activeChatPrivateRoom) return;
-        try {
-          const updated = await freenet.setPrivateRoomModerator(currentIdentity, activeChatPrivateRoom.id, pk, el.dataset.on === "1");
-          await selectPrivateRoom(updated);
-        } catch (err: any) {
-          showToast(`Could not change moderators: ${err.message || err}`, "error");
-        }
-      });
-    });
-
-    chatParticipantsList.querySelectorAll(".chat-part-kick-btn").forEach((btn) => {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const pk = (btn as HTMLElement).dataset.pubkey;
-        if (!pk || !currentIdentity || !activeChatPrivateRoom) return;
-        const p = freenet.knownPeers[pk];
-        const name = p?.display_name || `@${shortenKey(pk)}`;
-        if (
-          !(await confirmDialog(
-            `Are you sure you want to kick ${name} from this private room?\n\nThey will be removed, the room encryption key will be rotated for remaining members, and they will lose access.`, { danger: true }
-          ))
-        ) {
-          return;
-        }
-        try {
-          const updated = await freenet.kickMemberFromPrivateRoom(
-            currentIdentity,
-            activeChatPrivateRoom.id,
-            pk
-          );
-          await selectPrivateRoom(updated);
-          showToast(`User ${name} was kicked from the private room.`, "info");
-        } catch (err: any) {
-          showToast(`Could not kick member: ${err.message || err}`, "error");
-        }
-      });
-    });
-
-    const partInviteBtn = chatParticipantsList.querySelector("#part-invite-btn");
-    if (partInviteBtn && chatInviteBtn) {
-      partInviteBtn.addEventListener("click", () => {
-        chatInviteBtn.click();
-      });
-    }
-
-    chatParticipantsList.querySelector("#part-leave-btn")?.addEventListener("click", () => {
-      if (activeChatPrivateRoom) void leaveActivePrivateRoom(activeChatPrivateRoom);
-    });
-
-    const partCopyLinkBtn = chatParticipantsList.querySelector("#part-copy-link-btn");
-    if (partCopyLinkBtn) {
-      partCopyLinkBtn.addEventListener("click", async () => {
-        const roomName = await freenet.getPrivateRoomDecryptedName(currentIdentity!, room);
-        const link = await inviteLinkOf(room);
-        if (link) {
-          await navigator.clipboard.writeText(link);
-          showToast(`Zero-knowledge invite link copied to clipboard!\n\nAnyone opening this link can decrypt and join "${roomName}".`, "info", 6000);
-        }
-      });
-    }
-  } else if (activeChatPeer) {
-    const peerPk = activeChatPeer;
-    chatParticipantsTitle.innerHTML = `<span class="btn-icon-text">${renderIcon("lock", { className: "icon-sm" })} <span>Direct Chat</span></span>`;
-    chatParticipantsCount.textContent = "2";
-    if (chatParticipantsHeaderCount) {
-      chatParticipantsHeaderCount.textContent = "2";
-    }
-
-    const participants = [currentIdentity.pubkey, peerPk];
-    const items = participants.map((pk) => {
-      const isYou = pk === currentIdentity!.pubkey;
-      const peerProfile = freenet.knownPeers[pk];
-      const displayName = peerProfile?.display_name || personaName(pk);
-      const shortPk = shortenKey(pk);
-      const avatarUrl =
-        peerProfile?.avatar_url || generateDefaultAvatar(pk);
-
-      return `
-        <div class="chat-participant-item" data-pubkey="${escapeHtml(pk)}" title="Public Key: ${escapeHtml(pk)}">
-          <img src="${safeUrl(avatarUrl)}" loading="lazy" decoding="async" class="chat-participant-avatar" onerror="this.onerror=null; this.src='${generateDefaultAvatar(pk)}'" />
-          <div class="chat-participant-details">
-            <div class="chat-participant-name">
-              <span>${escapeHtml(displayName)}</span>
-              ${isYou ? `<span class="chat-participant-tag you">You</span>` : ""}
-            </div>
-            <div class="chat-participant-key">@${shortPk}</div>
-          </div>
-          <div class="chat-participant-actions">
-            <button type="button" class="btn-secondary btn-sm chat-part-copy-btn" data-pubkey="${escapeHtml(pk)}" title="Copy Public Key" style="padding: 2px 6px; font-size: 0.7rem;">${renderIcon("copy", { className: "icon-xs" })}</button>
-          </div>
-        </div>
-      `;
-    });
-
-    if (!setHtmlIfChanged(chatParticipantsList, items.join(""))) return; // nothing changed: the rows and their listeners stay
-
-    chatParticipantsList.querySelectorAll(".chat-part-copy-btn").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const pk = (btn as HTMLElement).dataset.pubkey;
-        if (pk) {
-          navigator.clipboard.writeText(pk);
-          showToast(`Public key copied to clipboard:\n${pk}`, "info");
-        }
-      });
-    });
-  } else {
-    chatParticipantsTitle.innerHTML = `<span class="btn-icon-text">${renderIcon("users", { className: "icon-sm" })} <span>Participants</span></span>`;
-    chatParticipantsCount.textContent = "0";
-    if (chatParticipantsHeaderCount) {
-      chatParticipantsHeaderCount.textContent = "0";
-    }
-    setHtmlIfChanged(chatParticipantsList, `<div style="font-size: 0.75rem; color: var(--text-muted); padding: 8px;">Select a conversation to view members.</div>`);
-  }
 }
 
 async function leaveActivePrivateRoom(room: PrivateRoom) {
@@ -8531,23 +7689,9 @@ async function leaveActivePrivateRoom(room: PrivateRoom) {
   activeChatPrivateRoom = null;
   shownMessages = [];
   setReply(null);
-  chatPeerInfo.textContent = "Select conversation";
-  chatClearBtn.style.display = "none";
-  if (chatInviteBtn) chatInviteBtn.style.display = "none";
-  paintChat(`<div class="empty-state" style="padding: 20px;">The room is gone from your list. Select another room or peer.</div>`);
-  if (chatParticipantsList) setHtmlIfChanged(chatParticipantsList, "");
   messengerChat.renderThread();
   messengerChat.refreshDrawer();
   void renderChatSidebar();
-}
-
-let classicThreadQuery = "";
-function filterClassicMessages(msgs: ChatMessage[]): ChatMessage[] {
-  if (!classicThreadQuery) return msgs;
-  const q = classicThreadQuery.toLowerCase();
-  return msgs.filter((m) => {
-    return m.text.toLowerCase().includes(q) || getAuthorDisplayName(m.sender).toLowerCase().includes(q);
-  });
 }
 
 async function selectPrivateRoom(room: PrivateRoom, preserveScroll = false) {
@@ -8555,65 +7699,8 @@ async function selectPrivateRoom(room: PrivateRoom, preserveScroll = false) {
   markChatSeen((n) => n.linkRoomId === room.id);
   activeChatPrivateRoom = room;
   activeChatPeer = null;
-  updateChatPinBtnUI();
-
-  const decryptedName = await freenet.getPrivateRoomDecryptedName(currentIdentity, room);
-  const isChannel = !!room.is_channel;
-  const memberCount = () => room.members.length;
-  const gardenerActive =
-    !room.river &&
-    !isChannel &&
-    !!AI_REPORTERS[0] &&
-    room.members.some((m) => m.toLowerCase() === AI_REPORTERS[0].toLowerCase());
-  const badgeHtml = (isChannel
-    ? `<span class="chat-security-badge e2ee btn-icon-text" title="Broadcast Channel (Read-Only for Subscribers)"><span>📢</span> <span>Broadcast Channel</span></span>`
-    : `<span class="chat-security-badge e2ee btn-icon-text" title="On-device AES-256-GCM + X25519 ECIES">${renderIcon("lock", { className: "icon-xs" })} <span>E2EE Group</span></span>`) +
-    (gardenerActive ? ` <span class="chat-security-badge" title="Moderated by 🌱 The Gardener (AI moderation helper)">🌱 AI Mod</span>` : "");
-  let linkedBtnHtml = "";
-  if (room.linked_room_id) {
-    linkedBtnHtml = ` <button type="button" class="btn-secondary btn-sm" id="chat-linked-comments-btn" style="padding: 2px 8px; font-size: 0.72rem; margin-left: 6px; cursor: pointer;">${isChannel ? "💬 Comments Room" : "📢 Main Channel"}</button>`;
-  }
-  chatPeerInfo.innerHTML = `<strong>${escapeHtml(decryptedName)}</strong> (${memberCount()} ${isChannel ? "subscribers" : "members"}) ${badgeHtml}${linkedBtnHtml}`;
 
   const me = currentIdentity.pubkey;
-  const isOwner = me === room.creator;
-  const isMod = (room.moderators ?? []).includes(me);
-  const canPost = !room.river && (!isChannel || isOwner || isMod);
-  if (chatTtlBtn) chatTtlBtn.style.display = "none";
-  chatMessageInput.disabled = !canPost;
-  chatMessageInput.placeholder = canPost
-    ? (isChannel ? "Broadcast a message to subscribers… (Shift+Enter: new line)" : "Type a message… (Shift+Enter: new line)")
-    : "Broadcast channel: only administrators can post messages";
-  const chatSendBtn = document.getElementById("chat-send-btn") as HTMLButtonElement | null;
-  if (chatSendBtn) chatSendBtn.disabled = !canPost;
-  if (chatBtnAttach) chatBtnAttach.disabled = !canPost;
-  const allowVoice = canRecordVoice();
-  const allowVnote = canCaptureVideoNote();
-  if (chatPttBtn) {
-    chatPttBtn.hidden = !allowVoice;
-    chatPttBtn.disabled = !canPost || !allowVoice;
-  }
-  if (chatVnoteBtn) {
-    chatVnoteBtn.hidden = !allowVnote;
-    chatVnoteBtn.disabled = !canPost || !allowVnote;
-  }
-  if (chatWalkieBtn) chatWalkieBtn.disabled = false;
-  const chatSendForm = document.getElementById("chat-send-form") as HTMLFormElement | null;
-  if (chatSendForm) chatSendForm.style.display = canPost ? "flex" : "none";
-  if (chatSafetyBtn) chatSafetyBtn.style.display = "inline-flex";
-  
-  if (chatInviteBtn) {
-    chatInviteBtn.style.display = "inline-block";
-  }
-  chatClearBtn.style.display = "inline-block";
-  chatClearBtn.title = "Delete entire room conversation history";
-
-  const isMessenger = currentChatLayout() === "messenger";
-  if (!isMessenger) {
-    renderChatSidebar();
-    renderChatParticipants();
-  }
-
   const roomId = room.id;
   markOpenRead(roomId);
 
@@ -8621,157 +7708,23 @@ async function selectPrivateRoom(room: PrivateRoom, preserveScroll = false) {
   const messages = (await freenet.getPrivateRoomChatMessages(currentIdentity, room)).filter((m) => !isRoomMessageHidden(m, room, { policy: getModerationPolicy([]), held: freenet.aiHeldTargets(), me }));
   shownMessages = messages;
 
-  if (!isMessenger) {
-    const wasNearBottom = chatMessagesList.scrollHeight - chatMessagesList.scrollTop - chatMessagesList.clientHeight < 90;
-    if (room.river) {
-      // reading the room told us who is in it
-      renderChatParticipants();
-      const count = chatPeerInfo.querySelector("strong")?.nextSibling;
-      if (count) count.textContent = ` (${memberCount()} ${isChannel ? "subscribers" : "members"}) `;
-    }
-
-    const visibleMessages = filterClassicMessages(messages);
-    if (visibleMessages.length === 0) {
-      paintChat(classicThreadQuery ? `<div class="empty-state" style="padding: 20px;">No messages matching "${escapeHtml(classicThreadQuery)}".</div>` : `<div class="empty-state" style="padding: 20px;">Welcome to <strong>${escapeHtml(decryptedName)}</strong>!<br/>This room is end-to-end encrypted with an on-device symmetric AES key. Only authorized members can decrypt messages.</div>`);
-    } else {
-      paintChat(() => visibleMessages
-        .map((msg, i) =>
-          renderChatMessage({
-            msg,
-            prev: visibleMessages[i - 1],
-            all: visibleMessages,
-            roomId,
-            isMine: msg.sender === currentIdentity!.pubkey,
-            senderName: getAuthorDisplayName(msg.sender),
-            badge: msg.sender === room.creator ? `<span class="rv-badge">${renderIcon("crown", { className: "icon-xs" })}</span>` : "",
-            canDelete: !room.river,
-          })
-        )
-        .join(""));
-    }
-    attachBubbleDeleteListeners();
-    if (!preserveScroll || wasNearBottom) chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
-    const switchedClassic = roomId !== lastClassicRoomId;
-    if (switchedClassic) {
-      lastClassicRoomId = roomId;
-      classicVoice.resetRoomWalkie(roomId, messages);
-    } else {
-      classicVoice.ingestRoomMessages(
-        roomId,
-        messages,
-        me,
-        isHiddenAuthor,
-        (sender, caption) => caption.split("\n").find((l) => l.trim())?.trim().slice(0, 80) || getAuthorDisplayName(sender)
-      );
-      classicVoice.syncWalkieUi();
-    }
-  }
-
   if (replyingTo && replyingTo.room_id !== roomId) setReply(null); // another conversation
-  if (room.linked_room_id) {
-    document.getElementById("chat-linked-comments-btn")?.addEventListener("click", () => {
-      const targetRoom = allPrivateRooms.find((r) => r.id === room.linked_room_id);
-      if (targetRoom) void selectPrivateRoom(targetRoom);
-      else showToast("Linked discussion room not found locally.", "warning");
-    });
-  }
-
-  if (isMessenger) {
-    messengerChat.renderThread(!preserveScroll);
-    messengerChat.refreshDrawer();
-    void messengerChat.refreshInbox(!preserveScroll);
-  }
+  messengerChat.renderThread(!preserveScroll);
+  messengerChat.refreshDrawer();
+  void messengerChat.refreshInbox(!preserveScroll);
 
   freenet.warmPeers([...new Set(messages.map((x) => x.sender))]);
 }
 
 function setChatStatus(online: boolean) {
   chatOnlineState = online;
-  document.getElementById("chat-status-pill")?.classList.toggle("online", online);
-  const t = document.getElementById("chat-status-text");
-  if (t) t.textContent = online ? "Connected" : hasLanMesh() ? "Local network" : "Offline";
   messengerChat.updateStatusBanner();
 }
 
-chatMessagesList.addEventListener("click", (e) => {
-  const a = (e.target as HTMLElement).closest<HTMLAnchorElement>(".post-link");
-  if (a) openPostLink.call(a, e);
-});
 commBannerDesc.addEventListener("click", (e) => {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>(".post-link");
   if (a) openPostLink.call(a, e);
 });
-
-document.getElementById("chat-join-code-btn")?.addEventListener("click", () => document.getElementById("join-private-room-btn")?.click());
-
-/** Time of a chat message the way River shows it: the clock for today, the date for older ones. */
-function chatTime(ts: number): string {
-  const d = new Date(ts);
-  const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? clock : `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${clock}`;
-}
-
-const chatExcerpt = (t: string) => (t.length > 80 ? t.slice(0, 80) + "\u2026" : t).replace(/\s+/g, " ");
-
-/** One chat message: author and time above a rounded bubble; the author is left out when the previous message is theirs and close in time.
- * `all` (the room's messages) lets a reply show what it answers; reactions show as chips under the bubble. */
-function renderChatMessage(opts: { msg: ChatMessage; prev?: ChatMessage; all?: ChatMessage[]; roomId: string; isMine: boolean; badge?: string; canDelete: boolean; senderName: string }): string {
-  const { msg, prev, all, roomId, isMine, badge, canDelete, senderName } = opts;
-  const me = currentIdentity?.pubkey ?? "";
-  if (msg.system_event === "join") {
-    const members = msg.join_members && msg.join_members.length > 0 ? msg.join_members : [msg.sender];
-    const names = members.map((pk) => (pk === me ? "You" : getAuthorDisplayName(pk)));
-    let joinText = "";
-    if (names.length === 1) joinText = `${escapeHtml(names[0])} joined`;
-    else if (names.length === 2) joinText = `${escapeHtml(names[0])} and ${escapeHtml(names[1])} joined`;
-    else if (names.length <= 4) joinText = `${escapeHtml(names.slice(0, -1).join(", "))} and ${escapeHtml(names[names.length - 1])} joined`;
-    else joinText = `${names.length} people joined`;
-    return `<div class="rm-system-event-row" data-msg-id="${escapeHtml(msg.id)}"><span class="rm-system-icon">→]</span> <span class="rm-system-text">${joinText}</span> <span class="rm-system-time">· ${escapeHtml(chatTime(msg.timestamp))}</span></div>`;
-  }
-  // bridged line: show the Matrix-side name and text, not the relay bot's
-  const bridgeRoom = activeChatPrivateRoom?.id === roomId ? activeChatPrivateRoom : null;
-  const relay = chatRelayOf(msg, bridgeRoom);
-  const grouped = !relay && !!prev && prev.sender === msg.sender && msg.timestamp - prev.timestamp < 5 * 60 * 1000;
-
-  // Read receipt checkmarks (Classic view)
-  const peerPk = dmPeerOf(roomId, me);
-  const readReceiptHtml = isMine ? checksHtml(deliveryOf(msg, peerPk ? freenet.getPeerReadUpto(roomId, peerPk) : 0, freenet.isOnNetwork(msg.id)), "rv") : "";
-
-  // TTL Disappearing timer badge (Classic view)
-  let ttlTagHtml = "";
-  const burnAt = burnAtOf(msg);
-  if (burnAt) {
-    ttlTagHtml = `<span class="rv-ttl-tag" data-burn-at="${burnAt}" data-msg-id="${escapeHtml(msg.id)}" title="Disappearing message">⏱️ <span class="rv-ttl-val"></span></span>`;
-  }
-
-  const metaHtml = `<span class="rv-time">${chatTime(msg.timestamp)}${ttlTagHtml}${readReceiptHtml}</span>`;
-  const head = grouped
-    ? (ttlTagHtml || readReceiptHtml ? `<div class="rv-msg-head grouped">${metaHtml}</div>` : "")
-    : `<div class="rv-msg-head"><span class="rv-author">${escapeHtml(isMine ? "You" : relay ? relay.name : senderName)}</span>${relay ? `<span class="rv-badge" title="Relayed from a Matrix room by the room's bridge">via Matrix</span>` : ""}${badge ?? ""}${metaHtml}</div>`;
-  const del = canDelete
-    ? `<button class="chat-bubble-del" data-room-id="${escapeHtml(roomId)}" data-msg-id="${escapeHtml(msg.id)}" title="Delete message">${renderIcon("trash2", { className: "icon-xs" })}</button>`
-    : "";
-  const ids = `data-room-id="${escapeHtml(roomId)}" data-msg-id="${escapeHtml(msg.id)}"`;
-  const bridgeActions = relay
-    ? `<button type="button" class="rv-report-bridged-btn" data-sender="${escapeHtml(msg.sender)}" data-msg-id="${escapeHtml(msg.id)}" title="Report message" aria-label="Report message">${renderIcon("alertTriangle", { size: 13, className: "icon-xs" })}</button><button type="button" class="rv-hide-bridge-btn" data-sender="${escapeHtml(msg.sender)}" title="Hide bridge (hides every message it relays)" aria-label="Hide bridge">${renderIcon("userX", { size: 13, className: "icon-xs" })}</button>`
-    : "";
-  const actions = `<div class="rv-actions"><button type="button" class="rv-reply-btn" ${ids} title="Reply" aria-label="Reply">\u21A9</button><button type="button" class="rv-open-react-btn" ${ids} title="Add reaction" aria-label="Add reaction">☺</button>${bridgeActions}</div>`;
-  const original = msg.reply_to ? all?.find((m) => m.id === msg.reply_to) : undefined;
-  const origRelay = original ? chatRelayOf(original, bridgeRoom) : null;
-  const quote = msg.reply_to
-    ? `<div class="rv-quote" data-jump="${escapeHtml(msg.reply_to)}"><b>${original ? escapeHtml(original.sender === me ? "You" : origRelay ? origRelay.name : getAuthorDisplayName(original.sender)) : "Message"}</b> ${original ? escapeHtml(chatExcerpt(summarizeChatMediaText(origRelay ? origRelay.text : original.text))) : "not available"}</div>`
-    : "";
-  const chips = Object.entries(msg.reactions ?? {})
-    .filter(([e, who]) => CHAT_REACTIONS.includes(e) && who.length)
-    .map(([e, who]) => `<button type="button" class="rv-chip${who.includes(me) ? " mine" : ""}" data-react="${e}" ${ids} title="${escapeHtml(who.map((w) => (w === me ? "You" : getAuthorDisplayName(w))).join(", "))}">${e} ${who.length}</button>`)
-    .join("");
-  const face = isMine || grouped ? "" : `<img class="rv-avatar" alt="" loading="lazy" decoding="async" src="${safeUrl(getAuthorAvatarUrl(msg.sender))}" onerror="this.onerror=null; this.src='${generateDefaultAvatar(msg.sender)}'" />`;
-  const { items: mediaItems, caption: textWithoutMedia } = parseChatMedia(relay ? relay.text : msg.text);
-  const mediaCards = chatMediaCardsHtml(mediaItems, textWithoutMedia);
-  const embeddedCards = freetunesCard(textWithoutMedia) + freepollsCard(textWithoutMedia) + freenamesCard(textWithoutMedia) + deltaCard(textWithoutMedia) + ortoCard(textWithoutMedia) + asocialCard(textWithoutMedia) + fhCard(textWithoutMedia, nodeOrigin()) + wormholeCard(textWithoutMedia, nodeOrigin()) + freetreeCard(textWithoutMedia, nodeOrigin()) + sporeRadioCard(textWithoutMedia);
-  const bodyText = textWithoutMedia ? renderChatText(textWithoutMedia, getAuthorDisplayName) : "";
-  return `<div class="chat-bubble ${isMine ? "mine" : "theirs"}${grouped ? " grouped" : ""}" data-msg-id="${escapeHtml(msg.id)}">${face}${head}<div class="rv-bubble">${del}${actions}${quote}${bodyText}${embeddedCards}${mediaCards}</div>${chips ? `<div class="rv-chips">${chips}</div>` : ""}</div>`;
-}
 
 let deferredInboxRefreshTimer: number | null = null;
 function scheduleChatInboxRefresh(skipHydrate = true) {
@@ -8783,36 +7736,8 @@ function scheduleChatInboxRefresh(skipHydrate = true) {
 }
 
 /** Append a single message bubble to the chat view without rebuilding the whole message list. */
-function appendChatMessageToView(opts: {
-  msg: ChatMessage;
-  prev?: ChatMessage;
-  all?: ChatMessage[];
-  roomId: string;
-  isMine: boolean;
-  badge?: string;
-  canDelete: boolean;
-  senderName: string;
-}) {
-  if (currentChatLayout() === "classic") {
-    chatMessagesList.querySelector(".empty-state")?.remove();
-    chatMessagesList.insertAdjacentHTML("beforeend", renderChatMessage(opts));
-    tickBurnCountdowns(chatMessagesList);
-    fillChatMedia(chatMessagesList, (h) => freenet.getMedia(h));
-    fillFreepolls(chatMessagesList, pollNet);
-    fillFreetunes(chatMessagesList, (id) => freenet.appContract(id), nodeOrigin(), (pk) => freenet.freetunesArtist(pk));
-    fillFreenames(chatMessagesList, freenet);
-    fillDelta(chatMessagesList, freenet);
-    fillOrto(chatMessagesList);
-    fillAsocial(chatMessagesList);
-    fillFh(chatMessagesList, freenet, nodeOrigin());
-    fillWormhole(chatMessagesList);
-  }
-
-
-
-
-  shownMessages.push(opts.msg);
-  chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
+function appendChatMessageToView(msg: ChatMessage) {
+  shownMessages.push(msg);
   messengerChat.renderThread(true);
   scheduleChatInboxRefresh(true);
 }
@@ -8823,50 +7748,6 @@ async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScro
   activeChatPeer = peerPubkey;
   activeChatSecret = isSecret;
   activeChatPrivateRoom = null;
-  updateChatPinBtnUI();
-  if (chatInviteBtn) chatInviteBtn.style.display = "none";
-  if (chatSafetyBtn) chatSafetyBtn.style.display = "inline-flex";
-  if (chatBtnAttach) chatBtnAttach.disabled = false;
-  const allowVoice = canRecordVoice();
-  const allowVnote = canCaptureVideoNote();
-  if (chatPttBtn) {
-    chatPttBtn.hidden = !allowVoice;
-    chatPttBtn.disabled = !allowVoice;
-  }
-  if (chatVnoteBtn) {
-    chatVnoteBtn.hidden = !allowVnote;
-    chatVnoteBtn.disabled = !allowVnote;
-  }
-  if (chatWalkieBtn) chatWalkieBtn.disabled = false;
-  const chatSendFormPeer = document.getElementById("chat-send-form") as HTMLFormElement | null;
-  if (chatSendFormPeer) chatSendFormPeer.style.display = "flex";
-
-  const name = getAuthorDisplayName(peerPubkey);
-  const badgeHtml = isSecret
-    ? `<span class="chat-security-badge e2ee btn-icon-text" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4);" title="Protected by ephemeral ratchet keys (Forward Secrecy). Stored on this device only.">${renderIcon("lock", { className: "icon-xs" })} <span>🔐 Secret Chat</span></span>`
-    : `<span class="chat-security-badge e2ee btn-icon-text" title="End-to-End Encrypted via X25519 ECDH + AES-256-GCM">${renderIcon("lock", { className: "icon-xs" })} <span>E2EE Private</span></span>`;
-  chatPeerInfo.innerHTML = `<strong>${escapeHtml(name)}</strong> <span style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">(@${shortenKey(personaName(peerPubkey))})</span> ${badgeHtml}`;
-  if (chatTtlBtn) {
-    if (isSecret) {
-      const curTtl = freenet.getSecretChatTTL(freenet.getSecretRoomId(currentIdentity.pubkey, peerPubkey));
-      const ttlLabel = formatTtlLabel(curTtl);
-      chatTtlBtn.style.display = "inline-flex";
-      chatTtlBtn.innerHTML = `<span>⏱️ ${ttlLabel}</span>`;
-      chatTtlBtn.title = `Disappearing messages timer: ${ttlLabel}`;
-      chatMessageInput.placeholder = `Secret message to ${name} (ephemeral)… (Shift+Enter: new line)`;
-    } else {
-      chatTtlBtn.style.display = "none";
-      chatMessageInput.placeholder = "Type a message... (Shift+Enter: new line)";
-    }
-  }
-  chatClearBtn.style.display = "inline-block";
-  chatClearBtn.title = "Delete entire conversation history";
-
-  const isMessenger = currentChatLayout() === "messenger";
-  if (!isMessenger) {
-    renderChatSidebar();
-    renderChatParticipants();
-  }
 
   const roomId = isSecret
     ? freenet.getSecretRoomId(currentIdentity.pubkey, peerPubkey)
@@ -8880,56 +7761,10 @@ async function selectChatPeer(peerPubkey: string, isSecret = false, preserveScro
   shownMessages = messages;
   if (isSecret) conversation.sweepBurns();
 
-  if (!isMessenger) {
-    const wasNearBottom = chatMessagesList.scrollHeight - chatMessagesList.scrollTop - chatMessagesList.clientHeight < 90;
-    const visibleMessages = filterClassicMessages(messages);
-    if (visibleMessages.length === 0) {
-      paintChat(classicThreadQuery ? `<div class="empty-state" style="padding: 20px;">No messages matching "${escapeHtml(classicThreadQuery)}".</div>` : (isSecret ? `<div class="empty-state" style="padding: 20px;">🔒 Secret Chat started. Messages use ephemeral ratchet keys (Forward Secrecy), exist only on this device, and can auto-destruct.</div>` : `<div class="empty-state" style="padding: 20px;">No messages yet. Direct messages are End-to-End Encrypted (E2EE).</div>`));
-    } else {
-      paintChat(() => visibleMessages
-        .map((msg, i) =>
-          renderChatMessage({
-            msg,
-            prev: visibleMessages[i - 1],
-            all: visibleMessages,
-            roomId,
-            isMine: msg.sender === currentIdentity!.pubkey,
-            senderName: getAuthorDisplayName(msg.sender),
-            canDelete: true,
-          })
-        )
-        .join(""));
-      tickBurnCountdowns(chatMessagesList);
-    }
-    attachBubbleDeleteListeners();
-    chatMessageInput.disabled = false;
-    chatMessageInput.placeholder = "Type a message… (Shift+Enter: new line)";
-    const chatSendBtn = document.getElementById("chat-send-btn") as HTMLButtonElement | null;
-    if (chatSendBtn) chatSendBtn.disabled = false;
-    if (!preserveScroll || wasNearBottom) chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
-    const switchedClassic = roomId !== lastClassicRoomId;
-    if (switchedClassic) {
-      lastClassicRoomId = roomId;
-      classicVoice.resetRoomWalkie(roomId, messages);
-    } else {
-      classicVoice.ingestRoomMessages(
-        roomId,
-        messages,
-        currentIdentity!.pubkey,
-        isHiddenAuthor,
-        (sender, caption) => caption.split("\n").find((l) => l.trim())?.trim().slice(0, 80) || getAuthorDisplayName(sender)
-      );
-      classicVoice.syncWalkieUi();
-    }
-  }
-
   if (replyingTo && replyingTo.room_id !== roomId) setReply(null); // another conversation
-
-  if (isMessenger) {
-    messengerChat.renderThread(!preserveScroll);
-    messengerChat.refreshDrawer();
-    void messengerChat.refreshInbox(!preserveScroll);
-  }
+  messengerChat.renderThread(!preserveScroll);
+  messengerChat.refreshDrawer();
+  void messengerChat.refreshInbox(!preserveScroll);
 
   freenet.warmPeers([...new Set(messages.map((x) => x.sender))]);
 }
@@ -8967,13 +7802,10 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAc
       const current: ChatMessage[] = JSON.parse(safeStorage.getItem(roomKey) || "[]");
       safeStorage.setItem(roomKey, JSON.stringify(current.filter((m) => m.id !== optId)));
     }
-    const bubble = chatMessagesList.querySelector(`[data-msg-id="${optId}"]`);
     // a reload while sending may already show the real message: then drop the placeholder instead of showing it twice
     if (!sameId && shownMessages.some((m) => m.id === sentMsg.id)) {
-      bubble?.remove();
       shownMessages = shownMessages.filter((m) => m.id !== optId);
     } else {
-      bubble?.setAttribute("data-msg-id", sentMsg.id);
       shownMessages = shownMessages.map((m) => (m.id === optId ? { ...sentMsg, text: finalText } : m));
     }
     messengerChat.renderThread();
@@ -8985,7 +7817,6 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAc
       const current = JSON.parse(safeStorage.getItem(roomKey) || "[]").filter((m: ChatMessage) => m.id !== optId);
       safeStorage.setItem(roomKey, JSON.stringify(current));
     }
-    chatMessagesList.querySelector(`[data-msg-id="${optId}"]`)?.remove();
     shownMessages = shownMessages.filter((m) => m.id !== optId);
     messengerChat.renderThread();
     scheduleChatInboxRefresh(true);
@@ -9012,15 +7843,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAc
       list.push(optMsg);
       safeStorage.setItem(roomKey, JSON.stringify(list));
     }
-    appendChatMessageToView({
-      msg: optMsg,
-      prev: shownMessages[shownMessages.length - 1],
-      all: shownMessages,
-      roomId,
-      isMine: true,
-      canDelete: true,
-      senderName: "You",
-    });
+    appendChatMessageToView(optMsg);
     freenet.sendPrivateRoomChatMessage(currentIdentity, room, finalText, replyTo).then((sentMsg) => {
       if (room.river) {
         if (activeChatPrivateRoom?.id === room.id) void selectPrivateRoom(room);
@@ -9063,15 +7886,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAc
     };
     list.push(optMsg);
     safeStorage.setItem(roomKey, JSON.stringify(list));
-    appendChatMessageToView({
-      msg: activeChatSecret ? { ...optMsg, pending: true } : optMsg, // a Secret Chat placeholder has its real id: say it is still sealing
-      prev: shownMessages[shownMessages.length - 1],
-      all: shownMessages,
-      roomId,
-      isMine: true,
-      canDelete: true,
-      senderName: "You",
-    });
+    appendChatMessageToView(activeChatSecret ? { ...optMsg, pending: true } : optMsg); // a Secret Chat placeholder has its real id: say it is still sealing
 
     const sendPromise = activeChatSecret
       ? freenet.sendSecretChatMessage(currentIdentity, peer, finalText, effectiveTtl, replyTo, optId)
@@ -9093,398 +7908,7 @@ async function sendActiveChatText(rawText: string, sourceBox?: HTMLElement, onAc
   return false;
 }
 
-let classicStagedMedia: PreparedChatMedia | null = null;
-function setClassicStagedMedia(next: PreparedChatMedia | null) {
-  if (classicStagedMedia?.previewUrl && classicStagedMedia.previewUrl !== next?.previewUrl) {
-    try {
-      URL.revokeObjectURL(classicStagedMedia.previewUrl);
-    } catch {}
-  }
-  classicStagedMedia = next;
-  if (!chatMediaStage || !chatMediaStagePreview || !chatMediaStageLabel) return;
-  if (!next) {
-    chatMediaStage.classList.remove("open");
-    chatMediaStage.style.display = "none";
-    chatMediaStagePreview.innerHTML = "";
-    chatMediaStageLabel.textContent = "";
-    return;
-  }
-  chatMediaStage.classList.add("open");
-  chatMediaStage.style.display = "flex";
-  if (next.kind === "img" && next.previewUrl) {
-    chatMediaStagePreview.innerHTML = `<img src="${next.previewUrl}" alt="" style="max-height: 48px; border-radius: 6px;" />`;
-    chatMediaStageLabel.textContent = `Photo · ${next.width || "?"}×${next.height || "?"} · ${formatBytes(next.sizeBytes || 0)}`;
-  } else if (next.kind === "vnote") {
-    chatMediaStagePreview.innerHTML = next.previewUrl
-      ? `<img src="${next.previewUrl}" alt="" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover;" />`
-      : `<span style="display:grid;place-items:center;">${renderIcon("video", { size: 20 })}</span>`;
-    chatMediaStageLabel.textContent = `Video message · ${formatMediaDuration(next.durationSec)} · ${formatBytes(next.sizeBytes || 0)}`;
-  } else if ((next.kind === "audio" || next.kind === "voice") && next.previewUrl) {
-    chatMediaStagePreview.innerHTML = `<span style="display:grid;place-items:center;">${renderIcon("music", { size: 20 })}</span>`;
-    chatMediaStageLabel.textContent = `Audio memo · ${formatBytes(next.sizeBytes || 0)}`;
-  } else {
-    chatMediaStagePreview.innerHTML = `<span style="display:grid;place-items:center;">${renderIcon("fileText", { size: 20 })}</span>`;
-    chatMediaStageLabel.textContent = `${next.filename || "File"} · ${formatBytes(next.sizeBytes || 0)}`;
-  }
-}
-
-function isClassicChatVisible(): boolean {
-  return (
-    currentChatLayout() === "classic" &&
-    chatModal.style.display !== "none" &&
-    chatModal.style.display !== ""
-  );
-}
-
-async function sendClassicPreparedImmediate(prep: PreparedChatMedia) {
-  if (chatMessageInput.disabled || (!activeChatPeer && !activeChatPrivateRoom)) {
-    if (prep.previewUrl) {
-      try {
-        URL.revokeObjectURL(prep.previewUrl);
-      } catch {}
-    }
-    return;
-  }
-  try {
-    const token = await sendChatAttachment(prep, (b) => freenet.putMedia(b));
-    await sendActiveChatText(token, chatMessageInput);
-  } catch (err: any) {
-    showToast(`Could not send media: ${err.message || err}`, "error");
-  } finally {
-    if (prep.previewUrl) {
-      try {
-        URL.revokeObjectURL(prep.previewUrl);
-      } catch {}
-    }
-  }
-}
-
-const classicVoice = createChatVoiceController({
-  store: safeStorage,
-  elements: {
-    walkieBtn: chatWalkieBtn,
-    walkieBar: chatWalkieBar,
-    walkieText: chatWalkieText,
-    walkieResumeBtn: chatWalkieResumeBtn,
-    walkieOffBtn: chatWalkieOffBtn,
-    pttBtn: chatPttBtn,
-    pttBar: chatPttBar,
-    pttTimer: chatPttTimer,
-    pttHint: chatPttHint,
-    pttSendBtn: chatPttSendBtn,
-    pttCancelBtn: chatPttCancelBtn,
-    pttMeterBars: chatPttMeterBars,
-  },
-  isVisible: isClassicChatVisible,
-  hasConversation: () => Boolean(activeChatPeer || activeChatPrivateRoom),
-  isComposerDisabled: () => chatMessageInput.disabled,
-  openRoomId: () => openRoomId() || "",
-  getShownMessages: () => shownMessages,
-  getDraftText: () => chatMessageInput.value,
-  focusComposer: () => chatMessageInput.focus(),
-  getMessagesContainer: () => chatMessagesList,
-  onStagePrepared: (prep) => setClassicStagedMedia(prep),
-  onSendPrepared: (prep) => sendClassicPreparedImmediate(prep),
-  onFallbackAudioPicker: () => {
-    if (chatFileAudio) {
-      chatFileAudio.value = "";
-      chatFileAudio.click();
-    }
-  },
-  showToast: (msg, type) => showToast(msg, type),
-});
-classicVoice.bindEvents();
-
-setVoiceEndedHandler((endedHash) => {
-  if (currentChatLayout() === "messenger") messengerChat.onVoiceEnded(endedHash);
-  else classicVoice.onVoiceEnded(endedHash);
-});
-
-async function processClassicVideoNote(file: File | Blob) {
-  if (chatMessageInput.disabled || (!activeChatPeer && !activeChatPrivateRoom)) return;
-  try {
-    showToast("Preparing circular video note (checking frames on device)…", "info");
-    const prep = await prepareChatVideoNote(file, {
-      scan: analyzeImageFile,
-      stopAt: NSFW_BLOCK,
-    });
-    setClassicStagedMedia(prep);
-    chatMessageInput.focus();
-  } catch (err: any) {
-    showToast(err.message || String(err), "error");
-  }
-}
-
-chatVnoteBtn?.addEventListener("click", () => {
-  if (chatFileVideo) {
-    chatFileVideo.value = "";
-    chatFileVideo.click();
-  }
-});
-
-chatFileVideo?.addEventListener("change", async () => {
-  const f = chatFileVideo.files?.[0];
-  if (!f) return;
-  await processClassicVideoNote(f);
-});
-
-chatMediaStageCancel?.addEventListener("click", () => setClassicStagedMedia(null));
-
-// File Pickers for Classic Chat
-chatFileImage?.addEventListener("change", async () => {
-  const f = chatFileImage.files?.[0];
-  if (!f) return;
-  try {
-    showToast("Optimizing photo for Freenet…", "info");
-    const prep = await prepareChatImageFile(f);
-    setClassicStagedMedia(prep);
-    chatMessageInput.focus();
-  } catch (err: any) {
-    showToast(err.message || String(err), "error");
-  }
-});
-
-chatFileAudio?.addEventListener("change", async () => {
-  const f = chatFileAudio.files?.[0];
-  if (!f) return;
-  try {
-    showToast("Preparing audio file…", "info");
-    const prep = await prepareChatAudioFile(f, "audio");
-    setClassicStagedMedia(prep);
-    chatMessageInput.focus();
-  } catch (err: any) {
-    showToast(err.message || String(err), "error");
-  }
-});
-
-chatFileDoc?.addEventListener("change", async () => {
-  const f = chatFileDoc.files?.[0];
-  if (!f) return;
-  try {
-    showToast("Preparing document file…", "info");
-    const prep = await prepareChatDocFile(f);
-    setClassicStagedMedia(prep);
-    chatMessageInput.focus();
-  } catch (err: any) {
-    showToast(err.message || String(err), "error");
-  }
-});
-
-// Attachment plus button & popover menu for Classic Chat
-chatBtnAttach?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  const vBtn = chatAttachMenu?.querySelector<HTMLElement>('[data-chat-attach="voice"]');
-  if (vBtn) vBtn.style.display = canRecordVoice() ? "flex" : "none";
-  const vnBtn = chatAttachMenu?.querySelector<HTMLElement>('[data-chat-attach="vnote"]');
-  if (vnBtn) vnBtn.style.display = canCaptureVideoNote() ? "flex" : "none";
-  chatAttachMenu?.classList.toggle("open");
-});
-document.addEventListener("click", () => chatAttachMenu?.classList.remove("open"));
-
-chatAttachMenu?.addEventListener("click", async (e) => {
-  e.stopPropagation();
-  const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-chat-attach]");
-  if (!btn) return;
-  chatAttachMenu?.classList.remove("open");
-  const kind = btn.dataset.chatAttach;
-  if (!currentIdentity) return;
-
-  if (kind === "image") {
-    if (chatFileImage) {
-      chatFileImage.value = "";
-      chatFileImage.click();
-    }
-  } else if (kind === "audio") {
-    if (chatFileAudio) {
-      chatFileAudio.value = "";
-      chatFileAudio.click();
-    }
-  } else if (kind === "voice") {
-    if (canRecordVoice()) void classicVoice.startPtt(true, null);
-  } else if (kind === "vnote") {
-    if (!canCaptureVideoNote()) return;
-    if (chatFileVideo) {
-      chatFileVideo.value = "";
-      chatFileVideo.click();
-    }
-  } else if (kind === "file") {
-    if (chatFileDoc) {
-      chatFileDoc.value = "";
-      chatFileDoc.click();
-    }
-  } else if (kind === "mention") {
-    chatMessageInput.value += (chatMessageInput.value && !chatMessageInput.value.endsWith(" ") ? " " : "") + "@";
-    fitChatInput();
-    chatMessageInput.focus();
-    chatMessageInput.dispatchEvent(new Event("input", { bubbles: true }));
-  } else if (kind === "my-key") {
-    chatMessageInput.value += (chatMessageInput.value ? "\n" : "") + currentIdentity.pubkey;
-    fitChatInput();
-    chatMessageInput.focus();
-  } else if (kind === "room-link") {
-    const room = activeChatPrivateRoom ?? allPrivateRooms[0];
-    if (!room) {
-      showToast("You don't have any private rooms to share yet.", "warning");
-      return;
-    }
-    const link = await inviteLinkOf(room);
-    if (link) {
-      const rName = await freenet.getPrivateRoomDecryptedName(currentIdentity, room);
-      chatMessageInput.value += (chatMessageInput.value ? "\n" : "") + `Invite to "${rName}": ${link}`;
-      fitChatInput();
-      chatMessageInput.focus();
-    }
-  } else if (kind === "poll") {
-    if (!openRoomId()) {
-      showToast("Select a conversation first.", "warning");
-      return;
-    }
-    messengerChat.openPollModal();
-  }
-});
-
-// Drag and drop support on Classic Chat composer
-const handleClassicDropFiles = async (files: FileList | null) => {
-  if (!files || !files.length) return;
-  const file = files[0];
-  try {
-    if (file.type.startsWith("image/")) {
-      showToast("Optimizing dropped photo…", "info");
-      const prep = await prepareChatImageFile(file);
-      setClassicStagedMedia(prep);
-      chatMessageInput.focus();
-    } else if (file.type.startsWith("audio/")) {
-      showToast("Preparing dropped audio…", "info");
-      const prep = await prepareChatAudioFile(file, "audio");
-      setClassicStagedMedia(prep);
-      chatMessageInput.focus();
-    } else if ((file.type.startsWith("video/") || normalizeVideoMime(file.type, file.name)) && file.size <= MAX_VNOTE_BYTES) {
-      await processClassicVideoNote(file);
-    } else {
-      showToast("Preparing dropped document…", "info");
-      const prep = await prepareChatDocFile(file);
-      setClassicStagedMedia(prep);
-      chatMessageInput.focus();
-    }
-  } catch (err: any) {
-    showToast(err.message || String(err), "error");
-  }
-};
-
-chatSendForm.addEventListener("dragover", (e) => {
-  e.preventDefault();
-  chatSendForm.style.borderColor = "var(--rv-accent)";
-});
-chatSendForm.addEventListener("dragleave", () => {
-  chatSendForm.style.borderColor = "var(--border)";
-});
-chatSendForm.addEventListener("drop", (e) => {
-  e.preventDefault();
-  chatSendForm.style.borderColor = "var(--border)";
-  void handleClassicDropFiles(e.dataTransfer?.files ?? null);
-});
-
-chatMessageInput.addEventListener("paste", async (e) => {
-  const items = e.clipboardData?.items;
-  if (!items) return;
-  for (const item of Array.from(items)) {
-    if (item.type.startsWith("image/")) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      e.preventDefault();
-      try {
-        showToast("Processing pasted image…", "info");
-        const prep = await prepareChatImageFile(file);
-        setClassicStagedMedia(prep);
-        chatMessageInput.focus();
-      } catch (err: any) {
-        showToast(err.message || String(err), "error");
-      }
-      return;
-    }
-  }
-});
-
-// In-thread Search listeners for Classic Chat
-let classicSearchTimer = 0;
-chatSearchBtn?.addEventListener("click", () => {
-  if (!chatThreadSearchBar) return;
-  const isHidden = chatThreadSearchBar.style.display === "none";
-  chatThreadSearchBar.style.display = isHidden ? "flex" : "none";
-  if (isHidden) {
-    chatThreadSearchInput?.focus();
-  } else {
-    clearTimeout(classicSearchTimer);
-    classicThreadQuery = "";
-    if (chatThreadSearchInput) chatThreadSearchInput.value = "";
-    void rerenderChat();
-  }
-});
-
-chatThreadSearchInput?.addEventListener("input", () => {
-  classicThreadQuery = (chatThreadSearchInput.value || "").trim().toLowerCase();
-  clearTimeout(classicSearchTimer);
-  classicSearchTimer = window.setTimeout(() => void rerenderChat(), 120);
-});
-
-chatThreadSearchClose?.addEventListener("click", () => {
-  clearTimeout(classicSearchTimer);
-  classicThreadQuery = "";
-  if (chatThreadSearchInput) chatThreadSearchInput.value = "";
-  if (chatThreadSearchBar) chatThreadSearchBar.style.display = "none";
-  void rerenderChat();
-});
-
-// Safety Number Verification button for Classic Chat
-chatSafetyBtn?.addEventListener("click", () => {
-  messengerChat.openSafetyModal();
-});
-
-chatSendForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  let text = chatMessageInput.value;
-  if (!text.trim() && !classicStagedMedia) return;
-
-  const chatSendBtn = document.getElementById("chat-send-btn") as HTMLButtonElement | null;
-  const prevBtnHtml = chatSendBtn ? chatSendBtn.innerHTML : "Send";
-
-  if (classicStagedMedia) {
-    if (chatSendBtn) {
-      chatSendBtn.disabled = true;
-      chatSendBtn.innerHTML = `<span style="font-size:0.75rem;">🔒…</span>`;
-    }
-    try {
-      showToast("Encrypting media for Freenet…", "info");
-      const token = await sendChatAttachment(classicStagedMedia, (b) => freenet.putMedia(b), (done, total) => {
-        if (chatSendBtn) chatSendBtn.innerHTML = `<span style="font-size:0.75rem;">🔒 ${total > 1 ? `${done}/${total}` : "…"}</span>`;
-      });
-      text = text ? `${text}\n${token}` : token;
-      setClassicStagedMedia(null);
-    } catch (err: any) {
-      showToast(`Could not send media: ${err.message || err}`, "error");
-      if (chatSendBtn) {
-        chatSendBtn.disabled = false;
-        chatSendBtn.innerHTML = prevBtnHtml;
-      }
-      return;
-    } finally {
-      if (chatSendBtn) {
-        chatSendBtn.disabled = false;
-        chatSendBtn.innerHTML = prevBtnHtml;
-      }
-    }
-  }
-
-  let cleared = false;
-  const clearClassicComposer = () => {
-    if (cleared) return;
-    cleared = true;
-    chatMessageInput.value = "";
-    fitChatInput();
-  };
-  const sent = await sendActiveChatText(text, chatMessageInput, clearClassicComposer);
-  if (sent) clearClassicComposer();
-});
+setVoiceEndedHandler((endedHash) => messengerChat.onVoiceEnded(endedHash));
 
 // ---- Private room / channel modals: see roomModals.ts ----
 initRoomModals({
@@ -12491,7 +10915,7 @@ async function init() {
     void (async () => {
       try {
         await freenet.syncCommentedPosts(currentIdentity!);
-        const activeRoom = chatModal.style.display !== "none" && !document.hidden && (currentChatLayout() !== "messenger" || messengerChat.isThreadVisible()) ? openRoomId() : null;
+        const activeRoom = chatModal.style.display !== "none" && !document.hidden && messengerChat.isThreadVisible() ? openRoomId() : null;
         await freenet.syncPrivateRooms(currentIdentity!, activeRoom);
         await updateNotificationsBadge();
         updateChatBadge();
@@ -12622,7 +11046,6 @@ async function init() {
   if (postLink) void checkUrlPostHash(postLink);
 
   if (isMessengerApp) {
-    safeStorage.setItem(CHAT_LAYOUT_KEY, "messenger");
     setChatFullscreen(true);
     if (!isOpen(chatModal)) openChatBtn.click();
     hideBoot();
@@ -12641,7 +11064,6 @@ async function init() {
 
   if (safeStorage.getItem("radica_open_chat_on_boot") === "1" || queryParams.get("chat") === "messenger") {
     safeStorage.removeItem("radica_open_chat_on_boot");
-    safeStorage.setItem(CHAT_LAYOUT_KEY, "messenger");
     openChatBtn.click();
   }
 }

@@ -29,7 +29,7 @@ function nestingProblems(html: string): string[] {
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("templates: the Messenger shell nests its tags correctly", () => {
-  const shell = read("../src/messengerChat.ts").match(/rootEl\.innerHTML = `([\s\S]*?)`;/)?.[1];
+  const shell = read("../src/messengerShell.ts").match(/return `([\s\S]*?)`;/)?.[1];
   assert.ok(shell, "Messenger shell template not found");
   assert.deepEqual(nestingProblems(shell.replace(/\$\{[^}]*\}/g, "")), []);
 });
@@ -117,7 +117,7 @@ function extractSvgInner(html: string, markerRegex: RegExp): string {
 
 test("ui consistency: sidebar rail icons match page and modal headers", () => {
   const indexHtml = read("../index.html");
-  const messengerTs = read("../src/messengerChat.ts");
+  const messengerTs = read("../src/messengerShell.ts");
   const mainTs = read("../src/main.ts");
 
   const pairs: Array<[string, RegExp, string, RegExp]> = [
@@ -352,11 +352,12 @@ test("mobile polish: no sticky touch hover/active highlights and smooth mobile s
 
 test("standalone messenger mode exposes identity, profile & settings menu items and hides social chrome", () => {
   const messengerTs = read("../src/messengerChat.ts");
+  const shellTs = read("../src/messengerShell.ts");
   const chatCss = read("../src/messengerChat.css");
   const mainTs = read("../src/main.ts");
 
   for (const id of ["rm-btn-identity", "rm-btn-edit-profile", "rm-btn-settings"]) {
-    assert.ok(messengerTs.includes(`id="${id}"`), `Expected #${id} in messengerChat.ts`);
+    assert.ok(shellTs.includes(`id="${id}"`), `Expected #${id} in messengerShell.ts`);
   }
   assert.match(messengerTs, /onOpenIdentity/);
   assert.match(messengerTs, /onOpenEditProfile/);
@@ -371,8 +372,8 @@ test("standalone messenger mode exposes identity, profile & settings menu items 
   assert.match(chatCss, /html\[data-app-mode="messenger"\]\s+#chat-modal\s*\{[^}]*display:\s*flex\s*!important;/s);
 
   // Messenger-mode branding, .messenger-hide / .messenger-only rules, and .rail-page stacking/centering
-  assert.match(messengerTs, /rm-title-icon-messenger/);
-  assert.match(messengerTs, /<span class="rm-title-text-full">Messages<\/span><span class="rm-title-text-messenger">Radica<\/span>/);
+  assert.match(shellTs, /rm-title-icon-messenger/);
+  assert.match(shellTs, /<span class="rm-title-text-full">Messages<\/span><span class="rm-title-text-messenger">Radica<\/span>/);
   assert.match(chatCss, /html\[data-app-mode="messenger"\]\s+#chat-modal\s+\.rm-title-icon-full/);
   assert.match(chatCss, /html\[data-app-mode="messenger"\]\s+#chat-modal\s+\.rm-title-text-messenger/);
   assert.match(chatCss, /html\[data-app-mode="messenger"\]\s+\.messenger-hide\s*\{[^}]*display:\s*none\s*!important;/);
@@ -434,14 +435,14 @@ test("standalone messenger mode exposes identity, profile & settings menu items 
 });
 
 test("walkie-talkie push-to-talk and circular video message controls, styles, and Android permissions", () => {
-  const messengerTs = read("../src/messengerChat.ts");
+  const shellTs = read("../src/messengerShell.ts");
   const mainTs = read("../src/main.ts");
   const chatCss = read("../src/messengerChat.css");
   const androidManifest = read("../../apps/android/src/main/AndroidManifest.xml");
   const mainActivity = read("../../apps/android/src/main/java/org/freenet/radica/MainActivity.java");
 
   for (const id of ["rm-btn-walkie", "rm-walkie-bar", "rm-btn-ptt", "rm-btn-vnote", "rm-vnote-recorder", "rm-file-video"]) {
-    assert.ok(messengerTs.includes(`id="${id}"`), `Expected #${id} in messengerChat.ts`);
+    assert.ok(shellTs.includes(`id="${id}"`), `Expected #${id} in messengerShell.ts`);
   }
 
   assert.match(read("../src/chatGlue.ts"), /setVoiceEndedHandler/);

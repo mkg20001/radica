@@ -3,6 +3,7 @@
 import { freenet } from "./freenet";
 import { withBusy } from "./busy.ts";
 import { showToast } from "./dialogs.ts";
+import { checkUploadImage } from "./moderation.ts";
 import { compressAvatarFile } from "./avatar";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
 import type { ParsedRoomInvite } from "./nativeRooms.ts";
@@ -114,6 +115,8 @@ export function initRoomModals(deps: RoomModalsDeps) {
     privroomAvatarInput.addEventListener("change", async () => {
       const file = privroomAvatarInput.files?.[0];
       if (!file) return;
+      const { block } = await checkUploadImage(file);
+      if (block) { showToast(block, "error"); privroomAvatarInput.value = ""; return; }
       try {
         const dataUrl = await compressAvatarFile(file, 96, 0.6);
         privroomAvatarData = dataUrl;

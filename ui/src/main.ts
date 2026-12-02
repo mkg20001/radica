@@ -121,7 +121,7 @@ import { dayKey, dueReminders, eventReminderId, eventsByDay, eventWindow, format
 import { isPostDeletedInCommunity } from "./logfold";
 import { renderAnteBadgeHtml, renderPohProviderBadgesHtml, renderPostSubMetaHtml, renderTrustBadgeHtml } from "./badges.ts";
 import { isRoomMessageHidden } from "./bridge.ts";
-import { analyzeImageFile, analyzeTextContent, maskProfanity, personalDataIn, type ImageModerationResult } from "./moderation";
+import { analyzeImageFile, analyzeTextContent, maskProfanity, personalDataIn, type ImageModerationResult, NSFW_SENSITIVE, NSFW_BLOCK, checkUploadImage } from "./moderation";
 import {
   HIDDEN_USERS_KEY,
   TRUSTED_BLOCKLISTS_KEY,
@@ -261,9 +261,6 @@ let currentFeedSort: FeedSort = "recent";
 let currentFeedScope: "explore" | "following" | "myposts" | "saved" | "media" = "explore";
 let feedAuthor: string | null = null; // "myposts" showing someone else's posts (opened from their profile)
 let currentMediaNsfw = false;
-// the scanner misreads pale animals and faces (seal 70%, ferret 71%, a clothed face 53%): 50-80% posts blurred, 80%+ is refused
-const NSFW_SENSITIVE = 0.5;
-const NSFW_BLOCK = 0.8;
 let currentMediaNsfwScore = 0;
 /** A moment video, scanned and encoded, waiting for "Plant post". */
 let stagedVideo: Uint8Array | null = null;
@@ -2819,6 +2816,8 @@ async function stageCommentFile(postId: string, file: File) {
     showToast("GIF is too large (maximum 750 KB for decentralized storage).", "error");
     return;
   }
+  const { block } = await checkUploadImage(file);
+  if (block) { showToast(block, "error"); return; }
   removeStagedCommentMedia(postId);
   const previewUrl = URL.createObjectURL(file);
   stagedCommentMedia.set(postId, {
@@ -5704,6 +5703,8 @@ editProfileBtn.addEventListener("click", () => {
 modalAvatarFileInput.addEventListener("change", async () => {
   const file = modalAvatarFileInput.files?.[0];
   if (!file) return;
+  const { block } = await checkUploadImage(file);
+  if (block) { showToast(block, "error"); modalAvatarFileInput.value = ""; return; }
   try {
     const compressed = await compressAvatarFile(file);
     modalAvatarInput.value = compressed;

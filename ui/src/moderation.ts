@@ -100,6 +100,21 @@ export async function analyzeImageFile(
   }
 }
 
+// the scanner misreads pale animals and faces (seal 70%, ferret 71%, a clothed face 53%): 50-80% posts blurred, 80%+ is refused
+export const NSFW_SENSITIVE = 0.5;
+export const NSFW_BLOCK = 0.8;
+
+/** Upload image gate. `block` null = the image may be uploaded; otherwise the toast text explaining why not. Fails closed. */
+export async function checkUploadImage(
+  file: Blob,
+  scan: (f: Blob) => Promise<ImageModerationResult> = analyzeImageFile,
+): Promise<{ block: string | null; score: number }> {
+  const res = await scan(file).catch(() => null);
+  if (!res || res.unverified) return { block: "The on-device scanner is unavailable, so this image cannot be verified.", score: 0 };
+  if (res.score >= NSFW_BLOCK) return { block: "Image flagged for adult content.", score: res.score };
+  return { block: null, score: res.score };
+}
+
 export interface TextCensorshipResult {
   censoredText: string;
   hasCensoredPII: boolean;

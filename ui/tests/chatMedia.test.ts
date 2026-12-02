@@ -601,3 +601,14 @@ test("chatMedia: native __radicaNative voice bridge records, streams ticks, and 
     else delete (globalThis as any).__radicaNative;
   }
 });
+
+import { prepareChatImageFile } from "../src/chatMedia.ts";
+
+test("prepareChatImageFile: a flagged image is refused before any canvas work", async () => {
+  const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+  // no DOM under Node: reaching compressPostImageFile would throw a different error
+  await assert.rejects(prepareChatImageFile(png, async () => ({ isNSFW: true, score: 0.95, label: "porn" })), {
+    message: "Image flagged for adult content.",
+  });
+  await assert.rejects(prepareChatImageFile(png, async () => ({ isNSFW: false, score: 0, label: "", unverified: true })), /scanner is unavailable/);
+});

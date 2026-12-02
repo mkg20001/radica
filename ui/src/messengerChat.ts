@@ -63,7 +63,7 @@ import {
   type ChatMediaItem,
 } from "./chatMedia.ts";
 import { createChatVoiceController } from "./chatVoiceController.ts";
-import { analyzeImageFile, analyzeTextContent, maskProfanity } from "./moderation.ts";
+import { analyzeImageFile, analyzeTextContent, checkUploadImage, maskProfanity } from "./moderation.ts";
 import { ROOM_DESCRIPTION_MAX } from "./privateRooms.ts";
 import { bridgeDisplayName, isBridgeSender, maskedRelay, roomBridges } from "./bridge.ts";
 import { freenet } from "./freenet.ts";
@@ -2964,6 +2964,8 @@ export function createMessengerChat(deps: MessengerDeps) {
         avatarFileInput.addEventListener("change", async () => {
           const file = avatarFileInput.files?.[0];
           if (!file || !st.privateRoom) return;
+          const { block } = await checkUploadImage(file);
+          if (block) { deps.showToast(block, "error"); avatarFileInput.value = ""; return; }
           try {
             deps.showToast("Compressing and updating group image…", "info");
             const dataUrl = await compressAvatarFile(file, 96, 0.6);

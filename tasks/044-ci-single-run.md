@@ -11,7 +11,7 @@ Maintainer report (2026-12-02, screenshot of PR #476): "CI / test (push)" and "C
 - `CHANGELOG.md` one line (CI). No `updates.ts`.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-02)
 
 ## Reality check (2026-12-02)
 - Still true: `.github/workflows/nodejs.yml` has `on: [push, pull_request]`, no `concurrency`. Only other workflows (`desktop.yml`, `donate-pages.yml`) already filter triggers.
@@ -40,5 +40,7 @@ concurrency:
 
 ## Tasks
 - [x] [core] core-1 Edit `.github/workflows/nodejs.yml` to the YAML in Plan (triggers + `concurrency`), steps untouched; add the `CHANGELOG.md` CI line.
-- [ ] [test] test-1 (after: core-1) Parse the YAML (`node -e "require('yaml')"` or `python3 -c "import yaml"`), run `ui/tests/templateNesting.test.ts`, check the CHANGELOG line; after pushing the PR branch confirm only `CI / test (pull_request)` starts (no `(push)` run).
+- [x] [test] test-1 (after: core-1) Parse the YAML (`node -e "require('yaml')"` or `python3 -c "import yaml"`), run `ui/tests/templateNesting.test.ts`, check the CHANGELOG line; after pushing the PR branch confirm only `CI / test (pull_request)` starts (no `(push)` run).
   > local part done 2026-12-02: diff touches only `on:` + `concurrency:` (jobs block byte-identical, 16/16 steps), YAML parses, templateNesting 19/19 pass, CHANGELOG line present. Open: orchestrator verifies after push that only the `pull_request` run starts.
+
+> verified (orchestrator, 2026-12-02): on PR #477 head efaee7b GitHub Actions shows only `CI pull_request`, no `push` run.

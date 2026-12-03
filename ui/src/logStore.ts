@@ -133,25 +133,35 @@ export class LogStore {
   }
 
   /** Sign `body` as a new entry of log `name`, store and apply locally, and send or queue for retry. */
-  public async append(name: string, body: object, opts?: { flush?: boolean }): Promise<void> {
+  public append(name: string, body: object, opts?: { flush?: boolean }): Promise<void> {
+    return this.appendMany(name, [body], opts);
+  }
+
+  /** `append` for several bodies at once: signed one by one, but stored, applied and sent once. */
+  public async appendMany(name: string, bodies: object[], opts?: { flush?: boolean }): Promise<void> {
     const me = this.deps.identity();
     if (!me) throw new Error("No identity to sign with");
-    // State entries (read marks, hidden rooms...) go under one id per subject: the log keeps only the newest.
-    const id =
-      stateSlotFor(body as Record<string, unknown>) ??
-      this.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    const e: LogEntry = { author: me.pubkey, id, ts: this.now(), body: JSON.stringify(body), sig: "", v: 2, nonce: 0 };
-    // The log contract requires PoW from everyone except an owner-scoped log's owner (`<name>/<my key>`).
-    if (name.split("/").pop() !== me.pubkey || !name.includes("/")) {
-      e.nonce = this.grind((n) => logMsg2(name, e.author, e.id, e.ts, e.body, n));
+    if (bodies.length === 0) return;
+    const added: LogEntry[] = [];
+    for (const body of bodies) {
+      // State entries (read marks, hidden rooms...) go under one id per subject: the log keeps only the newest.
+      const id =
+        stateSlotFor(body as Record<string, unknown>) ??
+        this.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const e: LogEntry = { author: me.pubkey, id, ts: this.now(), body: JSON.stringify(body), sig: "", v: 2, nonce: 0 };
+      // The log contract requires PoW from everyone except an owner-scoped log's owner (`<name>/<my key>`).
+      if (name.split("/").pop() !== me.pubkey || !name.includes("/")) {
+        e.nonce = this.grind((n) => logMsg2(name, e.author, e.id, e.ts, e.body, n));
+      }
+      e.sig = await me.sign(logMsg2(name, e.author, e.id, e.ts, e.body, e.nonce!));
+      if (me.cert) e.cert = me.cert;
+      added.push(e);
     }
-    e.sig = await me.sign(logMsg2(name, e.author, e.id, e.ts, e.body, e.nonce!));
-    if (me.cert) e.cert = me.cert;
-    this.save(name, [...this.entries(name), e]);
+    this.save(name, [...this.entries(name), ...added]);
     this.deps.onApplied(name);
     if (this.deps.isConnected()) {
-      if (opts?.flush) await this.push(name, [e]);
-      else void this.push(name, [e]);
+      if (opts?.flush) await this.push(name, added);
+      else void this.push(name, added);
     } else {
       this.unsentLogs.add(name);
       this.retryUnsent(name);

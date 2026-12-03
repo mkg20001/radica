@@ -602,3 +602,100 @@ test("normalizeMailAddress: accepts valid 3- or 6-word BIP-39 verify clause and 
   assert.equal(normalizeMailAddress(`${alice.inboxAddress} verify: notaword-bogus-fake`), "");
   assert.equal(normalizeMailAddress(`${alice.inboxAddress} verify: ${alice.fingerprintWords.slice(0, 2).join("-")}`), "");
 });
+
+// TASK-053: a fake node holding `mailbox/<me>`; `loaded` mimics `hasLoadedLog`
+function fakeMailboxNode(pubkey: string, inbox: () => Promise<Uint8Array | null>) {
+  const entries: { author: string; id: string; ts: number; body: string; sig: string }[] = [];
+  const node = {
+    loaded: false,
+    refreshes: 0,
+    entries,
+    getByInstance: inbox,
+    refreshLog: async () => void node.refreshes++,
+    hasLoadedLog: (name: string) => node.loaded && name === `mailbox/${pubkey}`,
+    mailboxEntries: () => entries,
+    appends: 0,
+    appendMailbox: async (bodies: { slot: string }[]) => {
+      node.appends++;
+      for (const body of bodies) {
+        const i = entries.findIndex((e) => JSON.parse(e.body).slot === body.slot);
+        const e = { author: pubkey, id: body.slot, ts: Date.now(), body: JSON.stringify(body), sig: "" };
+        if (i >= 0) entries[i] = e;
+        else entries.push(e);
+      }
+    },
+  };
+  return node;
+}
+
+test("syncFreenetMailInbox: folder sync runs even when the inbox is empty or unreadable", async () => {
+  const { sealMailRecord, mailRecord } = await import("../src/mailSync.ts");
+  const bob = deriveMailIdentity("bob", new Uint8Array(32).fill(33));
+  for (const [pubkey, inbox] of [
+    ["pk-sync-empty", async () => new TextEncoder().encode(JSON.stringify({ messages: [] }))],
+    ["pk-sync-throw", async () => { throw new Error("timed out"); }],
+    ["pk-sync-null", async () => null],
+  ] as const) {
+    const node = fakeMailboxNode(pubkey, inbox);
+    node.loaded = true;
+    const remote: MailMessage = { id: "mail_remote_1", from: "bob", fromAddress: `bob@${bob.inboxAddress}`, to: "x@y", subject: "S", content: "C", timestamp: 5, read: true, folder: "sent" };
+    const body = await sealMailRecord(bob, mailRecord("sent", remote));
+    node.entries.push({ author: pubkey, id: body!.slot, ts: 5, body: JSON.stringify(body), sig: "" });
+    const r = await syncFreenetMailInbox(pubkey, bob, node);
+    assert.equal(r.foldersChanged, true, pubkey);
+    assert.equal(node.refreshes, 1);
+    assert.ok(loadMailStore(pubkey, bob).messages.some((m) => m.id === "mail_remote_1"), pubkey);
+  }
+});
+
+test("syncFreenetMailInbox: local records are uploaded only after the mailbox log is loaded", async () => {
+  const { openMailRecord } = await import("../src/mailSync.ts");
+  const pubkey = "pk-sync-migrate";
+  const bob = deriveMailIdentity("bob", new Uint8Array(32).fill(44));
+  const store = loadMailStore(pubkey, bob);
+  store.messages.push({ id: "draft_old", from: "bob", fromAddress: "bob@x", to: "a@b", subject: "D", content: "draft", timestamp: 7, read: true, folder: "drafts" });
+  saveMailStore(pubkey, store);
+  saveMailContact(pubkey, { name: "Carol", address: `carol@${bob.inboxAddress}` });
+  const node = fakeMailboxNode(pubkey, async () => null);
+
+  const before = await syncFreenetMailInbox(pubkey, bob, node);
+  assert.equal(node.entries.length, 0); // log not fetched yet: nothing merged, nothing uploaded
+  assert.equal(before.foldersChanged, undefined);
+
+  node.loaded = true;
+  await syncFreenetMailInbox(pubkey, bob, node);
+  const kinds = (await Promise.all(node.entries.map((e) => openMailRecord(bob, e, pubkey)))).map((r) => r && `${r.kind}:${r.id}`).sort();
+  assert.ok(kinds.includes("drafts:draft_old"));
+  assert.ok(kinds.includes(`contacts:carol@${bob.inboxAddress.toLowerCase()}`));
+  const n = node.entries.length;
+  await syncFreenetMailInbox(pubkey, bob, node); // up to date: no re-upload
+  assert.equal(node.entries.length, n);
+});
+
+test("syncFreenetMailInbox: entries by another author in my mailbox log are ignored", async () => {
+  const { sealMailRecord, mailRecord } = await import("../src/mailSync.ts");
+  const pubkey = "pk-sync-foreign";
+  const bob = deriveMailIdentity("bob", new Uint8Array(32).fill(55));
+  const node = fakeMailboxNode(pubkey, async () => null);
+  node.loaded = true;
+  const body = await sealMailRecord(bob, mailRecord("contacts", { name: "Mallory", address: "mallory@evil", addedAt: 1 }));
+  node.entries.push({ author: "pk-mallory", id: body!.slot, ts: 1, body: JSON.stringify(body), sig: "" });
+  await syncFreenetMailInbox(pubkey, bob, node);
+  assert.equal(loadMailContacts(pubkey).some((c) => c.address === "mallory@evil"), false);
+});
+
+test("syncFreenetMailInbox: a first sync of many records is published in a bounded number of batches", async () => {
+  const { PUBLISH_BATCH, SYNC_CAPS } = await import("../src/mailSync.ts");
+  const pubkey = "pk-sync-batch";
+  const bob = deriveMailIdentity("bob", new Uint8Array(32).fill(55));
+  const store = loadMailStore(pubkey, bob);
+  for (let i = 0; i < 300; i++) {
+    store.messages.push({ id: `mail_b${i}`, from: "bob", fromAddress: "bob@x", to: "a@b", subject: "S", content: "C", timestamp: i + 1, read: true, folder: "sent" });
+  }
+  saveMailStore(pubkey, store);
+  const node = fakeMailboxNode(pubkey, async () => null);
+  node.loaded = true;
+  await syncFreenetMailInbox(pubkey, bob, node);
+  assert.equal(node.entries.length, SYNC_CAPS.sent);
+  assert.equal(node.appends, Math.ceil(SYNC_CAPS.sent / PUBLISH_BATCH));
+});

@@ -937,6 +937,17 @@ export class FreenetClient {
     return this.logs.hasLoaded(name);
   }
 
+  /** My Mail sync log (TASK-053, `mailSync.ts`): only my own entries, each a sealed `mail_item`. */
+  public mailboxEntries(): LogEntry[] {
+    return this.me ? this.logEntries(`mailbox/${this.me}`).filter((e) => e.author === this.me) : [];
+  }
+
+  /** Append sealed `mail_item`s to my Mail sync log, stored and sent as one update; offline they are kept and retried. */
+  public appendMailbox(bodies: { type: "mail_item"; slot: string; data: string }[]): Promise<void> {
+    if (!this.me) return Promise.reject(new Error("No identity to sign with"));
+    return this.logs.appendMany(`mailbox/${this.me}`, bodies);
+  }
+
   private async writeOwnProfileExtra(kind: ProfileExtraKind, body: object): Promise<void> {
     if (!this.me) throw new Error("No identity to sign with");
     const logName = `${kind}/${this.me}`;

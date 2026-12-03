@@ -23,4 +23,4 @@ export const LEGACY: Record<keyof typeof CURRENT, string[]> = {
  *  they skip the lookup. Only list a log here if no build before v2 ever wrote it. */
 const BORN_AFTER_V2 = ["log:handles"];
 
-export const canHaveLegacy = (id: string): boolean => !BORN_AFTER_V2.includes(id);
+export const canHaveLegacy = (id: string): boolean => !BORN_AFTER_V2.includes(id) && !id.startsWith("log:mailbox/"); // Mail sync logs: TASK-053

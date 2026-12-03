@@ -3,7 +3,7 @@
 import { nodeOrigin } from "./caption.ts";
 import { downloadIdentityBackup, FREENET_MAIL_CONTAINER_KEY, type FreenetMailIdentity } from "./freenetMail.ts";
 import { confirmDialog, promptDialog, showToast } from "./dialogs.ts";
-import { loadMailStore, filterMailMessages, getUnreadMailCount, sendMailMessage, saveDraftMessage, deleteMailMessage, setMailReadStatus, formatMailDate, normalizeMailAddress, buildReplyDraft, loadMailContacts, saveMailContact, deleteMailContact, parseFmailContactInput, getRecipientSuggestions, syncFreenetMailInbox, mailSenderKey, blockedMailSenders, blockMailSender, unblockMailSender, type MailMessage, type MailFolder } from "./mailClient.ts";
+import { loadMailStore, filterMailMessages, getUnreadMailCount, sendMailMessage, saveDraftMessage, deleteMailMessage, setMailReadStatus, formatMailDate, normalizeMailAddress, buildReplyDraft, loadMailContacts, contactNameFor, saveMailContact, deleteMailContact, parseFmailContactInput, getRecipientSuggestions, syncFreenetMailInbox, mailSenderKey, blockedMailSenders, blockMailSender, unblockMailSender, type MailMessage, type MailFolder } from "./mailClient.ts";
 import { publishMailItem, publishMailTombstone, type MailSyncKind } from "./mailSync.ts";
 import { escapeHtml } from "./html.ts";
 import { freenet } from "./freenet";
@@ -223,16 +223,17 @@ export function renderMailList() {
     return;
   }
 
+  const contacts = loadMailContacts(S.currentIdentity.pubkey);
   mailList.innerHTML = filtered
     .map((m) => {
       const isUnread = !m.read && m.folder === "inbox";
       const isActive = m.id === activeMailId;
       let peer = "";
       if (m.folder === "sent") {
-        const toClean = m.to.includes("<") ? m.to.split("<")[0].trim() : m.to;
+        const toClean = contactNameFor(m.to, contacts) || (m.to.includes("<") ? m.to.split("<")[0].trim() : m.to);
         peer = `To: ${escapeHtml(toClean)}`;
       } else {
-        const fromClean = m.from.includes("<") ? m.from.split("<")[0].trim() : (m.from || m.fromAddress);
+        const fromClean = contactNameFor(m.fromAddress || m.from, contacts) || (m.from.includes("<") ? m.from.split("<")[0].trim() : (m.from || m.fromAddress));
         peer = escapeHtml(fromClean);
       }
       const timeStr = formatMailDate(m.timestamp);
@@ -298,8 +299,13 @@ export function selectMail(m: MailMessage) {
   }
 
   if (mailReadSubject) mailReadSubject.textContent = m.subject || "(No subject)";
-  if (mailReadFrom) mailReadFrom.textContent = m.from || m.fromAddress;
-  if (mailReadTo) mailReadTo.textContent = m.to;
+  const contacts = loadMailContacts(S.currentIdentity!.pubkey);
+  const withName = (raw: string) => {
+    const name = contactNameFor(raw, contacts);
+    return name ? `${name} <${normalizeMailAddress(raw)}>` : raw;
+  };
+  if (mailReadFrom) mailReadFrom.textContent = withName(m.fromAddress || m.from);
+  if (mailReadTo) mailReadTo.textContent = withName(m.to);
   if (mailReadTime) mailReadTime.textContent = new Date(m.timestamp).toLocaleString();
   if (mailReadBody) {
     mailReadBody.innerHTML = formatMailContent(m.content);

@@ -64,6 +64,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-054` | Support page lists Viso PoH | 🟢 DONE (2026-12-03) | Low | [`tasks/054-support-page-viso-poh.md`](tasks/054-support-page-viso-poh.md) |
 | `TASK-055` | Clover Search and Fedlink in the ecosystem | 🟢 DONE (2026-12-03) | Low | [`tasks/055-clover-apps.md`](tasks/055-clover-apps.md) |
 | `TASK-056` | Fedlink Portal in the ecosystem | 🟢 DONE (2026-12-03) | Low | [`tasks/056-fedlink-portal.md`](tasks/056-fedlink-portal.md) |
+| `TASK-057` | Mail list shows saved contact names | 🟢 DONE (2026-12-03) | Low | [`tasks/057-mail-contact-names.md`](tasks/057-mail-contact-names.md) |
 
 ---
 

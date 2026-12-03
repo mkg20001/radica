@@ -209,6 +209,13 @@ export function getContactsStorageKey(pubkey: string): string {
   return `${CONTACTS_STORAGE_PREFIX}${pubkey || "anon"}`;
 }
 
+/** The saved contact's name for an address ("Alice <a@…>" or "a@…"), or "" when the address is not a contact. */
+export function contactNameFor(raw: string, contacts: MailContact[]): string {
+  const addr = normalizeMailAddress(raw || "");
+  if (!addr) return "";
+  return contacts.find((c) => c.name.trim() && normalizeMailAddress(c.address) === addr)?.name.trim() || "";
+}
+
 export function loadMailContacts(pubkey: string): MailContact[] {
   const key = getContactsStorageKey(pubkey);
   const raw = safeStorage.getItem(key);

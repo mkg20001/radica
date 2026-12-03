@@ -19,7 +19,7 @@ test("uploadScan: every image upload handler scans before compressing or staging
   gatedBefore("main.ts", 'modalAvatarFileInput.addEventListener("change"', "compressAvatarFile(");
   gatedBefore("main.ts", "async function stageCommentFile(", "stagedCommentMedia.set(");
   gatedBefore("roomModals.ts", 'privroomAvatarInput.addEventListener("change"', "compressAvatarFile(");
-  gatedBefore("messengerChat.ts", 'avatarFileInput.addEventListener("change"', "compressAvatarFile(");
+  gatedBefore("messengerDrawer.ts", 'avatarFileInput.addEventListener("change"', "compressAvatarFile(");
   gatedBefore("articlesPage.ts", "composeCoverInput.files?.[0]", "compressCoverImage(");
   gatedBefore("chatMedia.ts", "export async function prepareChatImageFile(", "compressPostImageFile(");
   gatedBefore("communitiesRail.ts", 'redditPostFile.addEventListener("change"', "redditStagedFile = file");

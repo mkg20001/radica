@@ -1,4 +1,4 @@
-// TASK-050: mentions and the new-chat modal moved out of messengerChat.ts. They are DOM factories (their logic is
+// TASK-050: mentions, the new-chat modal and the room drawer moved out of messengerChat.ts. They are DOM factories (their logic is
 // covered by messengerLogic tests); what the move must keep is listener order, pinned here on the source text.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 const chat = readFileSync(new URL("../src/messengerChat.ts", import.meta.url), "utf8");
 const mentions = readFileSync(new URL("../src/messengerMentions.ts", import.meta.url), "utf8");
 const newChat = readFileSync(new URL("../src/messengerNewChat.ts", import.meta.url), "utf8");
+const drawer = readFileSync(new URL("../src/messengerDrawer.ts", import.meta.url), "utf8");
 
 function at(src: string, needle: string): number {
   const i = src.indexOf(needle);
@@ -34,4 +35,16 @@ test("new-chat listeners bind at the old spot: after createNewChat, before the T
 test("new-chat module writes mobileShowThread only through S (the factory let)", () => {
   assert.equal(newChat.match(/S\.mobileShowThread = true;/g)?.length, 4);
   assert.doesNotMatch(newChat.replace(/S\.mobileShowThread/g, ""), /mobileShowThread\s*=/);
+});
+
+test("drawer listeners bind at the old spot: after createDrawer, before the pinned bar listener", () => {
+  const create = at(chat, "createDrawer(");
+  const bind = at(chat, "bindDrawerEvents();");
+  assert.ok(create < bind);
+  assert.ok(bind < at(chat, "// Pinned bar interactions"));
+});
+
+test("drawer module only reads drawerOpen through S; setDrawer in messengerChat.ts stays the only writer", () => {
+  assert.match(drawer, /S\.drawerOpen/);
+  assert.doesNotMatch(drawer, /drawerOpen\s*=[^=]/);
 });

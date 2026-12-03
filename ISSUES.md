@@ -63,6 +63,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-053` | Mail Sent, Drafts and Contacts only on the device that made them | 🟢 DONE (2026-12-03) | Medium | [`tasks/053-mail-sync-sent-contacts.md`](tasks/053-mail-sync-sent-contacts.md) |
 | `TASK-054` | Support page lists Viso PoH | 🟢 DONE (2026-12-03) | Low | [`tasks/054-support-page-viso-poh.md`](tasks/054-support-page-viso-poh.md) |
 | `TASK-055` | Clover Search and Fedlink in the ecosystem | 🟢 DONE (2026-12-03) | Low | [`tasks/055-clover-apps.md`](tasks/055-clover-apps.md) |
+| `TASK-056` | Fedlink Portal in the ecosystem | 🟢 DONE (2026-12-03) | Low | [`tasks/056-fedlink-portal.md`](tasks/056-fedlink-portal.md) |
 
 ---
 

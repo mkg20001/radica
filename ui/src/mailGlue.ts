@@ -4,6 +4,7 @@ import { nodeOrigin } from "./caption.ts";
 import { downloadIdentityBackup, FREENET_MAIL_CONTAINER_KEY, type FreenetMailIdentity } from "./freenetMail.ts";
 import { confirmDialog, promptDialog, showToast } from "./dialogs.ts";
 import { loadMailStore, filterMailMessages, getUnreadMailCount, sendMailMessage, saveDraftMessage, deleteMailMessage, setMailReadStatus, formatMailDate, normalizeMailAddress, buildReplyDraft, loadMailContacts, saveMailContact, deleteMailContact, parseFmailContactInput, getRecipientSuggestions, syncFreenetMailInbox, mailSenderKey, blockedMailSenders, blockMailSender, unblockMailSender, type MailMessage, type MailFolder } from "./mailClient.ts";
+import { publishMailItem, publishMailTombstone, type MailSyncKind } from "./mailSync.ts";
 import { escapeHtml } from "./html.ts";
 import { freenet } from "./freenet";
 import { durable } from "./durable.ts";
@@ -99,7 +100,7 @@ function watchOwnInbox(fmail: FreenetMailIdentity): void {
   freenet.watchMailInbox(fmail.inboxAddress, () => {
     if (S.currentIdentity?.pubkey !== me) return; // signed out or switched persona since
     void syncFreenetMailInbox(me, fmail, freenet).then((r) => {
-      if (r.newCount <= 0) return;
+      if (r.newCount <= 0 && !r.foldersChanged) return;
       updateMailBadges();
       void updateNotificationsBadge();
       if (mailModal.style.display !== "none") renderMailList();
@@ -108,6 +109,25 @@ function watchOwnInbox(fmail: FreenetMailIdentity): void {
 }
 
 let prevMailUnread = -1;
+
+/** Publish a mutation to the mail sync log so other devices of this identity get it; offline retries live in logStore. */
+function syncMailItem(kind: "drafts" | "contacts", item: Parameters<typeof publishMailItem>[3]): void {
+  const fmail = getOrDeriveFmailIdentity();
+  if (fmail) void publishMailItem(freenet, fmail, kind, item).catch(() => {});
+}
+function syncMailDelete(kind: MailSyncKind, id: string): void {
+  const fmail = getOrDeriveFmailIdentity();
+  if (fmail) void publishMailTombstone(freenet, fmail, kind, id).catch(() => {});
+}
+/** deleteMailMessage + a tombstone of the message's folder. */
+function deleteMailAndSync(pubkey: string, id: string): void {
+  const folder = loadMailStore(pubkey).messages.find((m) => m.id === id)?.folder;
+  if (deleteMailMessage(pubkey, id) && folder && folder !== "contacts") syncMailDelete(folder, id);
+}
+function deleteContactAndSync(pubkey: string, addr: string): void {
+  deleteMailContact(pubkey, addr);
+  syncMailDelete("contacts", addr);
+}
 
 export function updateMailBadges() {
   if (!S.currentIdentity || isMessengerMode()) return;
@@ -308,6 +328,7 @@ export function selectMail(m: MailMessage) {
         name: aliasName || "Contact",
         address: rawAddr,
       });
+      syncMailItem("contacts", saved);
       safeStorage.flush();
       void durable.flush();
       mailAddContactBtn.style.display = "none";
@@ -416,7 +437,7 @@ function renderMailToSuggestions(filter = "") {
       e.stopPropagation();
       const addr = btn.dataset.delAddr;
       if (!addr || !S.currentIdentity) return;
-      deleteMailContact(S.currentIdentity.pubkey, addr);
+      deleteContactAndSync(S.currentIdentity.pubkey, addr);
       updateMailBadges();
       renderMailToSuggestions(mailToInput?.value || "");
       if (activeMailFolder === "contacts") renderMailContacts();
@@ -442,7 +463,7 @@ export function openMailModal() {
   const fmail = getOrDeriveFmailIdentity();
   if (fmail)
     void syncFreenetMailInbox(S.currentIdentity.pubkey, fmail, freenet).then((r) => {
-      if (r.newCount > 0) {
+      if (r.newCount > 0 || r.foldersChanged) {
         renderMailList();
         updateMailBadges();
       }
@@ -551,7 +572,7 @@ function renderMailContacts() {
     btn.addEventListener("click", () => {
       const addr = btn.dataset.addr || "";
       if (!addr || !S.currentIdentity) return;
-      deleteMailContact(S.currentIdentity.pubkey, addr);
+      deleteContactAndSync(S.currentIdentity.pubkey, addr);
       renderMailContacts();
       showToast("Contact removed.", "info");
     });
@@ -693,6 +714,7 @@ export function initMailGlue(deps: MailGlueDeps) {
           } else {
             showToast("✓ Mailbox refreshed", "info");
           }
+          if (syncRes.foldersChanged) updateMailBadges();
         }
       }
       renderMailList();
@@ -859,7 +881,7 @@ export function initMailGlue(deps: MailGlueDeps) {
       if (!S.currentIdentity || !activeMailId) return;
       if (await confirmDialog("Delete this message?", { danger: true })) {
         freenet.dismissNotification(S.currentIdentity, `notif_mail_${activeMailId}`);
-        deleteMailMessage(S.currentIdentity.pubkey, activeMailId);
+        deleteMailAndSync(S.currentIdentity.pubkey, activeMailId);
         activeMailId = null;
         renderMailList();
         void updateNotificationsBadge();
@@ -904,7 +926,7 @@ export function initMailGlue(deps: MailGlueDeps) {
         }
 
         if (activeDraftId) {
-          deleteMailMessage(S.currentIdentity.pubkey, activeDraftId);
+          deleteMailAndSync(S.currentIdentity.pubkey, activeDraftId);
           activeDraftId = null;
         }
 
@@ -939,7 +961,8 @@ export function initMailGlue(deps: MailGlueDeps) {
       const subject = mailSubjectInput?.value || "";
       const content = mailContentInput?.value || "";
 
-      saveDraftMessage(S.currentIdentity.pubkey, fmail, to, subject, content, activeDraftId || undefined);
+      const draft = saveDraftMessage(S.currentIdentity.pubkey, fmail, to, subject, content, activeDraftId || undefined);
+      syncMailItem("drafts", draft);
       showToast("✓ Draft saved", "info");
       activeMailFolder = "drafts";
       renderMailList();
@@ -1019,6 +1042,7 @@ export function initMailGlue(deps: MailGlueDeps) {
         name: parsed.name,
         address: parsed.address,
       });
+      syncMailItem("contacts", saved);
       safeStorage.flush();
       void durable.flush();
       mailContactModal.style.display = "none";

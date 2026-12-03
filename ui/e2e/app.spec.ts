@@ -587,3 +587,45 @@ test("desktop sidebar (.rail) stays at the same coordinates across Feed, Chat, M
   expect(Math.abs(backOnFeed.left - onFeed.left)).toBeLessThanOrEqual(1);
   expect(Math.abs(backOnFeed.top - onFeed.top)).toBeLessThanOrEqual(1);
 });
+
+test("More → Support opens the Support page, Escape closes it", async ({ page }) => {
+  await signIn(page);
+  await page.click("#rail-more-btn");
+  await page.click("#open-support-btn");
+  const support = page.locator("#support-page");
+  await expect(support).toBeVisible();
+  await expect(support.getByText("Where the money goes")).toBeVisible();
+  await expect(page.locator("#support-open-identity-btn")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(support).toBeHidden();
+});
+
+test("the Updates teaser opens the Support page and closes Updates", async ({ page }) => {
+  await signIn(page);
+  await page.click("#rail-more-btn");
+  await page.click("#updates-open-btn");
+  await expect(page.locator("#updates-modal")).toBeVisible();
+  await page.click("#updates-teaser-open-eco-btn");
+  await expect(page.locator("#support-page")).toBeVisible();
+  await expect(page.locator("#updates-modal")).toBeHidden();
+});
+
+test("the Support page is readable in the dark theme", async ({ page }) => {
+  await signIn(page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.locator("#open-support-btn").evaluate((b: HTMLElement) => b.click());
+  const section = page.locator("#support-page-body section").first();
+  await expect(section).toBeVisible();
+  const lum = (c: string) => { const [r, g, b] = c.match(/\d+/g)!.map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const { bg, fg } = await section.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el.querySelector("h4")!).color }));
+  expect(lum(bg)).toBeLessThan(80);
+  expect(lum(fg)).toBeGreaterThan(160);
+});
+
+test("in Messenger mode the Support page hides the Identity button", async ({ page }) => {
+  await signIn(page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-app-mode", "messenger"));
+  await page.locator("#open-support-btn").evaluate((b: HTMLElement) => b.click());
+  await expect(page.locator("#support-page")).toBeVisible();
+  await expect(page.locator("#support-open-identity-btn")).toBeHidden();
+});

@@ -852,6 +852,57 @@
 .sidebar-footer a.eco-link:hover {
   color: var(--text);
 }
+/* a <button> that opens the Support page, drawn like the links around it */
+button.eco-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+button.eco-link:hover {
+  color: var(--text);
+}
+.sidebar-footer button.eco-supporter {
+  font-weight: 600;
+}
+
+/* #support-page: one light block per section */
+.support-page-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+.support-page-body section {
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.support-page-body h4 {
+  margin: 0 0 6px;
+}
+.support-page-body p,
+.support-page-body ul {
+  margin: 0 0 8px;
+}
+.support-page-body section > :last-child {
+  margin-bottom: 0;
+}
+.support-page-body ul {
+  padding-left: 20px;
+}
+.support-page-body a.btn-primary,
+.support-page-body a.btn-secondary {
+  text-decoration: none;
+}
+
 .sidebar-footer a.eco-support {
   font-weight: 600;
   color: var(--accent);

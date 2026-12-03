@@ -59,6 +59,8 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-049` | Split ui/src/style.css by area | 🟢 DONE (2026-12-02) | Low | [`tasks/049-split-style-css.md`](tasks/049-split-style-css.md) |
 | `TASK-050` | Split ui/src/messengerChat.ts | 🟢 DONE (2026-12-03) | Low | [`tasks/050-split-messengerchat.md`](tasks/050-split-messengerchat.md) |
 | `TASK-051` | Inbox previews ignore room moderation (hidden / reported / held) | 🟢 DONE (2026-12-03) | Medium | [`tasks/051-inbox-preview-moderation.md`](tasks/051-inbox-preview-moderation.md) |
+| `TASK-052` | Support Radica page (why, costs, how to donate) | 🟢 DONE (2026-12-03) | Low | [`tasks/052-support-page.md`](tasks/052-support-page.md) |
+| `TASK-053` | Mail Sent, Drafts and Contacts only on the device that made them | 🟡 IN PROGRESS | Medium | [`tasks/053-mail-sync-sent-contacts.md`](tasks/053-mail-sync-sent-contacts.md) |
 
 ---
 

@@ -6,6 +6,8 @@ import {
   ecosystemFooter,
   ecosystemCard,
   SUPPORT_URL,
+  DONATE_URL,
+  supportPageHtml,
   ORTO_SITE,
   hrefOf,
   appId,
@@ -84,10 +86,14 @@ test("ecosystem: links use nodeOrigin for known contracts and repos for others",
   assert.ok(footer.includes(SUPPORT_URL));
   assert.ok(footer.includes("Support Radica"));
   assert.ok(footer.includes("Aula"));
+  assert.ok(footer.includes("data-open-support"), "Become a Supporter opens the Support page");
+  assert.ok(!footer.includes(DONATE_URL), "the footer no longer links out to the donate page");
 
   const card = ecosystemCard(origin);
   assert.ok(card.includes("Works with"));
-  assert.ok(card.includes("Buy me a coffee"));
+  assert.ok(!card.includes("Buy me a coffee"), "support moved to its own page");
+  assert.ok(!card.includes("eco-support-box"));
+  assert.ok(!card.includes("eco-open-identity-support-btn"));
   assert.ok(card.includes("9eBjDkH6ZXA6ehUyWBBjT6Xg4tQE4ALZjSsgXERds4yZ"));
   assert.ok(card.includes("by @scobru"));
   assert.ok(card.includes("Freenet core"));
@@ -170,4 +176,18 @@ test("ecosystem launcher: Orto mini-apps open one part of Orto with ?app= and ke
   assert.deepEqual(filterLauncherApps(LAUNCHER_APPS, { filter: "pinned", pinned }).map((a) => a.name), ["Orto Calendar"]);
   // Pinning the Organizer pins only the Organizer, not its mini-apps.
   assert.deepEqual(filterLauncherApps(LAUNCHER_APPS, { filter: "pinned", pinned: new Set([ORTO_SITE]) }).map((a) => a.name), ["Orto"]);
+});
+
+test("support page: why, real costs, how, perks, transparency, Identity button", () => {
+  const html = supportPageHtml();
+  for (const s of [DONATE_URL, SUPPORT_URL, "https://github.com/scobru/radica", "no ads", "open source",
+    "Freenet node", "attester", "OpenRouter", "The Gardener", "Development time", "companion apps",
+    "testnet-note", "Base Sepolia", "zero-knowledge", "Supporter badge", "Greenhouse", "Instant trust",
+    "not a purchase", "not refundable", "public log", 'id="support-open-identity-btn"']) {
+    assert.ok(html.includes(s), `missing: ${s}`);
+  }
+  assert.ok(!html.includes("Matrix"), "the Matrix bridge is not a listed cost");
+  assert.doesNotMatch(html, /\$\s?\d|\d\s?(USD|EUR|€)/, "no amounts");
+  assert.equal((html.match(/target="_blank"/g) || []).length, 3, "donate, coffee, GitHub open outside");
+  assert.equal(supportPageHtml(), html, "static: same text every call");
 });

@@ -400,7 +400,7 @@
   }
 }
 
-/* Supporters run on Base Sepolia for now. shortcut: remove every .testnet-note (index.html) and this rule at the mainnet switch */
+/* Supporters run on Base Sepolia for now. shortcut: remove every .testnet-note (index.html, supportPageHtml() in ecosystem.ts) and this rule at the mainnet switch */
 .testnet-note {
   font-size: 0.82rem;
   margin: 0 0 12px;

@@ -1,5 +1,5 @@
-// The Freenet apps Radica works with, and how to support its development: a quiet footer in the right panel and a
-// card on the Updates page. Apps with a known site key open on the reader's own node; the others on their repository.
+// The Freenet apps Radica works with, and how to support its development: a quiet footer in the right panel, a
+// card on the Updates page and the Support Radica page. Apps with a known site key open on the reader's own node; the others on their repository.
 import type { IconName } from "./icons.ts";
 import { FREEPOLLS_SITE } from "./freepolls.ts";
 import { FREENAMES_KEY } from "./freenames.ts";
@@ -199,10 +199,10 @@ const link = (href: string, label: string, cls: string, title = "") =>
 /** One quiet line under the right panel: the apps, then the support links. */
 export function ecosystemFooter(origin: string): string {
   const apps = ECOSYSTEM.map((a) => link(hrefOf(a, origin), a.name, "eco-link", a.what)).join(`<span aria-hidden="true"> · </span>`);
-  return `<div>Built on Freenet with ${apps}</div><div>${link(DONATE_URL, "🌱 Become a Supporter", "eco-link eco-supporter")} <span aria-hidden="true">·</span> ${link(SUPPORT_URL, "\u2615 Support Radica (Coffee)", "eco-link eco-support")}</div>`;
+  return `<div>Built on Freenet with ${apps}</div><div><button type="button" class="eco-link eco-supporter" data-open-support>🌱 Become a Supporter</button> <span aria-hidden="true">·</span> ${link(SUPPORT_URL, "\u2615 Support Radica (Coffee)", "eco-link eco-support")}</div>`;
 }
 
-/** The longer version for the Updates page: what each app does, and the support options. */
+/** The longer version for the Updates page: what each app does. */
 export function ecosystemCard(origin: string): string {
   const rows = ECOSYSTEM.map((a) => {
     const isScobru = a.author === "by @scobru";
@@ -214,31 +214,60 @@ export function ecosystemCard(origin: string): string {
     return `<li>${link(hrefOf(a, origin), a.name, "eco-name")}${authorBadge}${typeBadge} <span class="eco-what">${esc(a.what)}</span></li>`;
   }).join("");
   return `
-    <div class="eco-support-box">
-      <h4>Support Radica</h4>
-      <p class="eco-note">Radica is 100% decentralized, open-source and maintained independently. You can support its development in two ways:</p>
-      <div class="eco-support-options">
-        <div class="eco-support-card">
-          <div class="eco-support-card-title">🌱 Become a Radica Supporter</div>
-          <p class="eco-support-card-desc">Support on Base with USDC. Get an on-chain zero-knowledge proof unlocking the <b>✨ Supporter badge</b>, voting rights in <b>🌱 Greenhouse</b>, and instant Web-of-Trust verification without anti-bot delays.</p>
-          <div class="eco-support-card-actions">
-            <a class="btn-primary btn-sm eco-donate-btn" href="${esc(DONATE_URL)}" target="_blank" rel="noopener noreferrer">🌱 Donate on Base &amp; get proof</a>
-            <button type="button" class="btn-secondary btn-sm" id="eco-open-identity-support-btn">Manage badge / GhostKey</button>
-          </div>
-        </div>
-        <div class="eco-support-card">
-          <div class="eco-support-card-title">☕ Buy me a coffee</div>
-          <p class="eco-support-card-desc">Quick fiat donation to fuel independent development and ongoing improvements.</p>
-          <div class="eco-support-card-actions">
-            ${link(SUPPORT_URL, "\u2615 Buy me a coffee", "btn-secondary btn-sm eco-support-btn")}
-          </div>
-        </div>
-      </div>
-    </div>
     <div class="eco-apps-box">
       <h4>Works with &amp; Affiliated Apps</h4>
       <p class="eco-note">Radica connects seamlessly with these decentralized apps on Freenet, alongside affiliated sovereign desktop and companion dApps created by Radica's creator (@scobru) and community contributors:</p>
       <ul class="eco-list">${rows}</ul>
     </div>
+  `;
+}
+
+/** The Support Radica page: why, where the money goes, how, what you get, transparency. Static text, no amounts. */
+export function supportPageHtml(): string {
+  return `
+    <section class="support-why">
+      <h4>Why support Radica</h4>
+      <p>Radica has no ads, sells no data and has no company behind it. It is open source and maintained independently. Your support is what keeps it going.</p>
+    </section>
+    <section class="support-costs">
+      <h4>Where the money goes</h4>
+      <p>Only real running costs:</p>
+      <ul>
+        <li><b>Development time</b> on Radica and its companion apps.</li>
+        <li><b>A server (VPS)</b> that runs a Freenet node and the attester bot, which checks donations and activates Supporter badges.</li>
+        <li><b>An AI subscription (OpenRouter)</b> behind the moderation helper <b>🌱 The Gardener</b>.</li>
+      </ul>
+    </section>
+    <section class="support-how">
+      <h4>How to support</h4>
+      <p class="testnet-note">⚠️ <b>In testing.</b> Donations run on a test network (Base Sepolia, free test USDC) for now: badges and receipts made now may be reset when Radica moves to Base mainnet.</p>
+      <p><b>🌱 USDC on Base.</b> Donate in USDC on Base and get a zero-knowledge proof. It gives you the Supporter badge without revealing which wallet paid.</p>
+      <p>${link(DONATE_URL, "🌱 Donate on Base and get a proof", "btn-primary btn-sm eco-donate-btn")}</p>
+      <p><b>☕ Buy me a coffee.</b> A quick card donation, no badge.</p>
+      <p>${link(SUPPORT_URL, "\u2615 Buy me a coffee", "btn-secondary btn-sm eco-support-btn")}</p>
+    </section>
+    <section class="support-perks">
+      <h4>What you get</h4>
+      <ul>
+        <li>The <b>✨ Supporter badge</b> on your profile.</li>
+        <li>A vote in the <b>🌱 Greenhouse</b>.</li>
+        <li>Instant trust: no anti-bot waiting time.</li>
+      </ul>
+      <p>A donation is a gift, not a purchase. It is not refundable.</p>
+    </section>
+    <section class="support-transparency">
+      <h4>Transparency</h4>
+      <ul>
+        <li>Donations go through a contract nobody can change.</li>
+        <li>The attester never learns which wallet paid.</li>
+        <li>Every badge claim is written to a public log.</li>
+        <li>All the code is on ${link("https://github.com/scobru/radica", "GitHub", "eco-link")}.</li>
+      </ul>
+    </section>
+    <section class="support-redeem">
+      <h4>Already donated?</h4>
+      <p>Paste your proof in Identity: the badge is tied to your key.</p>
+      <button type="button" class="btn-secondary btn-sm" id="support-open-identity-btn">Open Identity to paste the proof</button>
+    </section>
   `;
 }

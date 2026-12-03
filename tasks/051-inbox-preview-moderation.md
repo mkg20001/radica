@@ -62,3 +62,5 @@ Note: TASK-050 is splitting `messengerChat.ts`; this fix lands in place, the spl
   > done (tester): fail-before, with `ui/src/messengerLogic.ts` + `messengerChat.ts` stashed: `SyntaxError: The requested module '../src/messengerLogic.ts' does not provide an export named 'cachedPreviewUsable'` (pass 0, fail 1). After: 6/6 pass; `messengerChat.test.ts` roomMetaOf expectations gain `lastId`.
 - [x] [test] test-2 (after: core-2, ui-1): `npm test`, `npm run build`, e2e `moderation.spec.ts`, `chat-modals.spec.ts`, `mobile.spec.ts` (inbox rows), `graphify update .`; `CHANGELOG.md` fix entry; tick tasks, set status, update `ISSUES.md` row.
   > done (tester): `npm test` 773/773 pass (after `npm ci` in `attester/`); `npm run build` OK; e2e moderation + chat-modals + mobile 18/18 pass; `graphify` not installed here, `graphify update .` not run.
+
+> merge (2026-12-03): TASK-050 PR 4 moved the inbox to `ui/src/messengerInbox.ts`; the core-2 changes were re-applied there unchanged (`messengerChat.ts` takes master). `npm test` 776/776, `npm run build` ok, e2e moderation/chat-modals/mobile 18/18.

@@ -57,7 +57,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-047` | Move the remaining chat (Messenger) glue out of main.ts | 🟢 DONE (2026-12-02) | Low | [`tasks/047-extract-chat-glue.md`](tasks/047-extract-chat-glue.md) |
 | `TASK-048` | Move the Identity & Key Management block out of main.ts | 🟢 DONE (2026-12-02) | Low | [`tasks/048-extract-identity.md`](tasks/048-extract-identity.md) |
 | `TASK-049` | Split ui/src/style.css by area | 🟢 DONE (2026-12-02) | Low | [`tasks/049-split-style-css.md`](tasks/049-split-style-css.md) |
-| `TASK-050` | Split ui/src/messengerChat.ts | 🟡 IN_PROGRESS | Low | [`tasks/050-split-messengerchat.md`](tasks/050-split-messengerchat.md) |
+| `TASK-050` | Split ui/src/messengerChat.ts | 🟢 DONE (2026-12-03) | Low | [`tasks/050-split-messengerchat.md`](tasks/050-split-messengerchat.md) |
 | `TASK-051` | Inbox previews ignore room moderation (hidden / reported / held) | 🟢 DONE (2026-12-03) | Medium | [`tasks/051-inbox-preview-moderation.md`](tasks/051-inbox-preview-moderation.md) |
 
 ---

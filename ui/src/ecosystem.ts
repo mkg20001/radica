@@ -236,6 +236,7 @@ export function supportPageHtml(): string {
         <li><b>Development time</b> on Radica and its companion apps.</li>
         <li><b>A server (VPS)</b> that runs a Freenet node and the attester bot, which checks donations and activates Supporter badges.</li>
         <li><b>An AI subscription (OpenRouter)</b> behind the moderation helper <b>🌱 The Gardener</b>.</li>
+        <li><b>Viso PoH</b>, the service that makes the anonymous zero-knowledge proofs behind the <b>Verified GitHub</b> and <b>Verified Google</b> badges.</li>
       </ul>
     </section>
     <section class="support-how">

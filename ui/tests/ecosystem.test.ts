@@ -181,7 +181,7 @@ test("ecosystem launcher: Orto mini-apps open one part of Orto with ?app= and ke
 test("support page: why, real costs, how, perks, transparency, Identity button", () => {
   const html = supportPageHtml();
   for (const s of [DONATE_URL, SUPPORT_URL, "https://github.com/scobru/radica", "no ads", "open source",
-    "Freenet node", "attester", "OpenRouter", "The Gardener", "Development time", "companion apps",
+    "Freenet node", "attester", "OpenRouter", "The Gardener", "Viso PoH", "Verified GitHub", "Verified Google", "Development time", "companion apps",
     "testnet-note", "Base Sepolia", "zero-knowledge", "Supporter badge", "Greenhouse", "Instant trust",
     "not a purchase", "not refundable", "public log", 'id="support-open-identity-btn"']) {
     assert.ok(html.includes(s), `missing: ${s}`);

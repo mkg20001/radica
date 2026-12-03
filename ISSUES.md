@@ -61,6 +61,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-051` | Inbox previews ignore room moderation (hidden / reported / held) | 🟢 DONE (2026-12-03) | Medium | [`tasks/051-inbox-preview-moderation.md`](tasks/051-inbox-preview-moderation.md) |
 | `TASK-052` | Support Radica page (why, costs, how to donate) | 🟢 DONE (2026-12-03) | Low | [`tasks/052-support-page.md`](tasks/052-support-page.md) |
 | `TASK-053` | Mail Sent, Drafts and Contacts only on the device that made them | 🟢 DONE (2026-12-03) | Medium | [`tasks/053-mail-sync-sent-contacts.md`](tasks/053-mail-sync-sent-contacts.md) |
+| `TASK-054` | Support page lists Viso PoH | 🟢 DONE (2026-12-03) | Low | [`tasks/054-support-page-viso-poh.md`](tasks/054-support-page-viso-poh.md) |
 
 ---
 

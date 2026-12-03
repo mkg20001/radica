@@ -699,3 +699,17 @@ test("syncFreenetMailInbox: a first sync of many records is published in a bound
   assert.equal(node.entries.length, SYNC_CAPS.sent);
   assert.equal(node.appends, Math.ceil(SYNC_CAPS.sent / PUBLISH_BATCH));
 });
+
+test("contactNameFor: a saved contact's name replaces its address, other addresses stay as they are", async () => {
+  const { contactNameFor } = await import("../src/mailClient.ts");
+  const addr = "user@656oPP4XWZiuGKr3QLCcWn61pJWeVDtVXjK27X446437";
+  const contacts = [
+    { name: "Clover", address: addr, addedAt: 1 },
+    { name: "  ", address: "nameless@AbbTkm2YaEEPUVFf9wxGXDAbZ1A1wH3UsvqQmeZQYzL", addedAt: 2 },
+  ];
+  assert.equal(contactNameFor(addr, contacts), "Clover");
+  assert.equal(contactNameFor(`Someone <${addr}>`, contacts), "Clover");
+  assert.equal(contactNameFor("nameless@AbbTkm2YaEEPUVFf9wxGXDAbZ1A1wH3UsvqQmeZQYzL", contacts), "");
+  assert.equal(contactNameFor("other@6U86EJE8R5ai8E6qzbR5EADrPgZHaDd4YUR4KK9CsFRS", contacts), "");
+  assert.equal(contactNameFor("", contacts), "");
+});

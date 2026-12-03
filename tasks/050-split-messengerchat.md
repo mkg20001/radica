@@ -11,7 +11,7 @@ Maintainer request (2026-12-02): after `main.ts` and `style.css`, split `ui/src/
 - No `updates.ts` entry.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-03)
 
 ## Reality check (2026-12-02)
 Base: `fe7ab9d` (after TASK-049). `ui/src/messengerChat.ts` is 5,095 lines; TypeScript AST scan (statement-level, closure refs = names declared in the factory body, plus `deps`). Nothing of this split has shipped; no `updates.ts` entry needed (pure refactor).
@@ -148,6 +148,105 @@ Base: master `d0f6844` (PR 1 and 2 merged), `ui/src/messengerChat.ts` 4,001 line
 
 `CONTEXT.md`: line 177 "Owner & Moderator The Gardener" says `[data-room-gardener]` is in `ui/src/messengerChat.ts`; change it to `ui/src/messengerDrawer.ts` (core-3). No new terms. No `updates.ts`, `#guide-modal`, `README.md`, `CHANGELOG.md` entry.
 
+## Plan PR 4
+Base: master `df2f78f` (PR 1-3 merged), `ui/src/messengerChat.ts` 3,298 lines. Ranges below are in that file and were checked with a TypeScript AST scan (names used in the moved ranges and declared outside them, and the reverse). Rules from `## Plan` apply: pure move, no id / CSS / wire / storage change, no `legacy.ts` work, `createMessengerChat` exports unchanged, `chatGlue.ts` / `mobileNav.ts` / e2e untouched. **Moved lines stay byte-identical and are not re-indented.** The module body and the nested `bindEvents` keep the factory's 2-space base indent. This matters most in the conv-row HTML templates (1037-1112: empty state, avatar wraps, `inner`): their whitespace goes into `convRowInner` / `lastConvListHtml` and the row `innerHTML`, so a re-indent would redraw every row once and change the DOM text.
+
+**What moves into `ui/src/messengerInbox.ts` (new).** Header line: `// Messenger inbox: conversation list, previews, search and filters (moved from messengerChat.ts, TASK-050).`
+- `export interface UnifiedConversation` = lines 152-172 (only change: the `export ` prefix). messengerChat.ts no longer names the type after the cut. Delete 152-173 there, including the blank line.
+- `export interface InboxCtx` (below).
+- `export function createInbox(ctx: InboxCtx)`. The body, in this order, verbatim:
+  1. `const { deps, NOTES_NAME, convListEl, chipUnreadCountEl, nodePillEl, nodeLabelEl, inboxSearchEl, inboxSearchClearEl, filterBarEl, isVisible, activeConvKey, pinnedSet, isThreadVisible, roomNameCache, relayOf } = ctx;`
+  2. 177-178 (`activeFilter`, `inboxQuery`).
+  3. 186-217 and 219. 218 `let hasRenderedBurnTags` stays in messengerChat.ts: thread render and `hasBurnCountdowns` own it. This block holds `previewCache`, `getCachedPreview`, `setCachedPreview`, `hydratedStamp`, `hydrating`, `lastConvs`, `inboxRunning`, `inboxQueued`, `lastConvListHtml` and `convRowInner`.
+  4. 391-416, the inbox touch deferral: `isInboxTouching`, `isInboxMomentum`, `inboxIdleTimer`, `pendingInboxRefresh`, `pendingInboxSkipHydrate`, `flushPendingInboxRefresh`, the `convListEl` `touchstart` / `touchend` / `touchcancel` listeners, and `endInboxTouch`. `clearInboxRowFocus` (386-390) stays: the conv menu, the conv click and the returned API use it.
+  5. 683-695 (`roomMetaCache`, `storedRoomMeta`).
+  6. 702-1165 (`formatPreviewLine`, `buildUnifiedConversations`, `hydrateClosedPreviews`, `refreshInbox`, `updateStatusBanner`).
+  7. `  function bindEvents() {` + 1940-1964 (`// Inbox Search & Filter Chips`, `let inboxSearchTimer`, `inboxSearchEl` `input`, `inboxSearchClearEl` `click`, `filterBarEl` `click`) + `  }`.
+  8. `return { refreshInbox, flushPendingInboxRefresh, updateStatusBanner, bindEvents, I: { get lastConvs() { return lastConvs; }, get isInboxMomentum() { return isInboxMomentum; }, set isInboxMomentum(v: boolean) { isInboxMomentum = v; }, get inboxIdleTimer() { return inboxIdleTimer; }, set inboxIdleTimer(v: number) { inboxIdleTimer = v; } } };`
+- The module owns this state. Nothing outside it reads `activeFilter`, `inboxQuery`, the preview caches, `hydrating`, `inboxRunning` / `inboxQueued`, `lastConvListHtml`, `convRowInner`, `isInboxTouching` or `pendingInbox*`. The scan found no outside use.
+- There are no text changes inside the moved lines, apart from the `export ` on the interface.
+
+**ctx (15)**, interface `InboxCtx`. Each member is typed as it is declared in the factory:
+- `deps: MessengerDeps`
+- `NOTES_NAME: string`. It goes through ctx for the same reason as in PR 3: importing it would create a runtime import cycle.
+- Elements, all `HTMLElement` unless noted: `convListEl` (314), `chipUnreadCountEl` (313), `nodePillEl` (308), `nodeLabelEl` (309), `inboxSearchEl: HTMLInputElement` (310), `inboxSearchClearEl: HTMLButtonElement` (311), `filterBarEl` (312).
+- `isVisible: () => boolean` (221).
+- `activeConvKey: () => string | null` (hoisted function).
+- `pinnedSet: () => Set<string>` (hoisted function).
+- `isThreadVisible: () => boolean`. It is a `const` at 1378, below the call, so it is passed as a **lazy wrapper**: `isThreadVisible: () => isThreadVisible()`. `buildUnifiedConversations` is the only caller, and it never runs during init.
+- `roomNameCache: Map<string, string>` (224).
+- `relayOf: (m: { sender: string; text: string }, room: PrivateRoom | null | undefined) => { name: string; text: string } | null`. It is a hoisted function at 697-700 and **stays in messengerChat.ts**: header and thread render use it at 1364, 1598, 1670 and 1711.
+
+The ~14 in the outline grew to 15: the status banner needs `nodePillEl` and `nodeLabelEl`, search / filter need 3 elements, and `NOTES_NAME` is used at 815.
+
+**Imports in messengerInbox.ts** (every name the scan found):
+- `roomMetaOf`, `shouldDeferBackgroundRender`, `shouldHydratePreview`, `shouldUpdateCachedPreview`, `type PreviewItem`, `type RoomMeta` (`messengerLogic.ts`)
+- `formatInboxTime`, `makeMonogram` (`messengerFormat.ts`)
+- `plainMentions` (`caption.ts`), `safeStorage` (`storage.ts`), `durable` (`durable.ts`), `generateDefaultAvatar` (`avatar.ts`), `summarizeChatMediaText` (`chatMedia.ts`), `freenet` (`freenet.ts`), `hasLanMesh` (`lanMesh.ts`), `escapeHtml`, `safeUrl` (`html.ts`), `renderIcon` (`icons.ts`), `type PrivateRoom` (`types.ts`)
+- `import type { MessengerDeps } from "./messengerChat.ts"`. This is type-only, so it adds no runtime cycle.
+
+Check with `tsc`.
+
+**Call sites in messengerChat.ts**
+- Delete 152-173, 177-178, 186-217, 219, 391-416 and 683-696 (`roomMetaCache` / `storedRoomMeta` plus their trailing blank line). Keep `relayOf` 697-701 where it is.
+- 702-1165 become one line at that spot, after `relayOf` and before `sharedSpacesWithPeer`:
+  `  const { refreshInbox, flushPendingInboxRefresh, updateStatusBanner, bindEvents: bindInboxEvents, I } = createInbox({ deps, NOTES_NAME, convListEl, chipUnreadCountEl, nodePillEl, nodeLabelEl, inboxSearchEl, inboxSearchClearEl, filterBarEl, isVisible, activeConvKey, pinnedSet, isThreadVisible: () => isThreadVisible(), roomNameCache, relayOf });`
+- 1940-1964 become `  bindInboxEvents();` at that spot: after the `[data-menu]` wiring and the `document` `keydown` Escape (ends 1938), before `// Long press (touch or mouse) or right click on a conversation` (1966). The blank lines at 1939 and 1965 stay.
+- The only text changes outside the moved lines are 5 lines. They are the get/set object `I`, the outline's `S`, named `I` so it reads apart from PR 2 / 3. `I` is free in the factory (grep).
+  - 1972 `const c = lastConvs.find(` -> `const c = I.lastConvs.find(`
+  - 2099 `isInboxMomentum = true;` -> `I.isInboxMomentum = true;`
+  - 2100 `clearTimeout(inboxIdleTimer);` -> `clearTimeout(I.inboxIdleTimer);`
+  - 2101 `inboxIdleTimer = window.setTimeout(` -> `I.inboxIdleTimer = window.setTimeout(`
+  - 2102 `isInboxMomentum = false;` -> `I.isInboxMomentum = false;`
+
+  The setter writes the module's own `let`, so `refreshInbox`'s `shouldDeferBackgroundRender({ isMomentum: isInboxMomentum })` sees a scroll at once.
+- **Listener order.**
+  - The `convListEl` touch listeners now register at the `createInbox` call (old 702 spot) instead of at 404. No `convListEl` listener registers between those two points. The next ones are `pointerdown` (2007), `pointermove` / `pointerup` / `pointercancel` / `contextmenu`, `scroll` (2095) and `click` (2112), all later and of other event types. So the per-target, per-type order is unchanged.
+  - The search / filter listeners are the only listeners on `inboxSearchEl`, `inboxSearchClearEl` and `filterBarEl`, and they keep their spot through `bindInboxEvents()`.
+- **What stays in messengerChat.ts, and why.**
+  - The **conv long-press / context menu** (`pressTimer`, `pressAt`, `suppressClick`, `closeConvMenu`, `openConvMenu`, pointer and contextmenu listeners, 1966-2034) stays. `suppressClick` is shared with the conv-list `click` (2116-2120), and `closeConvMenu` with the `document` `pointerdown` / `keydown` handlers next to `closeReactPicker` and with the conv-list `scroll`. Moving it would need a second shared state object. It reads `I.lastConvs`.
+  - The conv-list `scroll` listener (2094-2106) stays because it calls `closeConvMenu`.
+  - The conv-list `click` (open conversation) stays: it writes `reopenPending` and `mobileShowThread` and drives the thread.
+- **Returned API used by the rest of the factory:**
+  - `refreshInbox`: `createDrawer` ctx (1885), search / filter (now internal), conv menu (2004), TTL selector (3144), returned API (3208).
+  - `flushPendingInboxRefresh`: the scroll listener (2103).
+  - `updateStatusBanner`: returned API (3214).
+  - `I`: conv menu and scroll listener.
+  - `bindEvents`.
+- **TDZ.**
+  - `refreshInbox`, `updateStatusBanner` and `flushPendingInboxRefresh` change from hoisted functions / a const at 396 into consts at the call spot (~605 after the cut). The scan shows every outside use is below the call and inside closures that run after init. Builder: grep confirms nothing above the call references them.
+  - `isThreadVisible` gets the lazy wrapper (above).
+  - `activeConvKey`, `pinnedSet` and `relayOf` are hoisted function declarations. The elements, `isVisible` and `roomNameCache` are declared above the call.
+  - The `createInbox` body runs no inbox refresh at creation. It only declares state and adds the 3 touch listeners.
+
+**messengerChat.ts imports after the cut**:
+- Drop `roomMetaOf` and `type RoomMeta` (messengerLogic block), `formatInboxTime` (line 21) and the whole `hasLanMesh` line (70). Add `import { createInbox } from "./messengerInbox.ts";` beside the other `create*` imports.
+- Keep `shouldHydratePreview`, `shouldUpdateCachedPreview` and `type PreviewItem`: line 20 re-exports them. Also keep everything else the scan shows is still used: `shouldDeferBackgroundRender` (1388), `makeMonogram`, `plainMentions`, `summarizeChatMediaText`, `safeStorage`, `durable`, `generateDefaultAvatar`, `escapeHtml`, `safeUrl`, `renderIcon`, `maskedRelay`, `maskProfanity`, `type PrivateRoom`.
+- Result: about 2,715 lines in messengerChat.ts and about 630 in messengerInbox.ts.
+
+**Moderation in the inbox, 3 layers: unchanged, moved verbatim.**
+- Layer 1 (client):
+  - Bridge relay previews: `formatPreviewLine` (702-713) runs every preview through `relayOf`, which applies `maskedRelay` + `maskProfanity` when `deps.maskBadWords` is on, and shows the relayed name. `relayOf` itself does not move and comes in through ctx.
+  - Blocked peers are dropped from the DM list (`isBlockedPeer` 800-804, via `deps.isPeerBlocked` or `freenet.blockedBy`), and removed peers too (`isChatPeerRemoved`).
+  - River hydrate drops blocked senders (936).
+  - Previews never show ciphertext (the `secret:v|e2e:|sym:` guards at 764-873 and 960).
+- Layers 2 / 3: no code here. Hide author and held targets reach chat only through the `deps` callbacks (`isRoomContentHidden`) in thread render, and Report is in the message actions. Neither is touched.
+- Pre-existing gap, not fixed here (a pure move): an inbox preview does not check `deps.isRoomContentHidden`, so the last line of a hidden author can show in the group preview. If wanted, it is a new spec.
+- Data shape / signed messages / wire format / storage keys (`radica_preview_*`, `freenet_chat_*`, `freenet_chat_cleared_*`): none.
+
+**Tests that read these parts**:
+- `templateNesting.test.ts` reads the shell (`messengerShell.ts`) and the `onOpen*` deps: no change.
+- `uploadScan.test.ts` (drawer avatar, video note): no change.
+- `noNativeDialogs.test.ts` scans all of `src/`. The inbox has no dialog: no change.
+- `e2e/chat-modals.spec.ts` "the chat list keeps a steady scroll height while scrolling on a computer" (TASK-036, 40 DMs, scroll by 25 px, `scrollHeight` constant) drives the moved render path at runtime. It must stay green unchanged.
+- `e2e/app.spec.ts` (`reconcileRows` import, `.rm-conv-item` clicks), `mobile.spec.ts`, `moderation.spec.ts` and `names.spec.ts` click `.rm-conv-item`: unchanged.
+- Extend `ui/tests/messengerSplit.test.ts`:
+  - In messengerChat.ts, `createInbox(` < `bindInboxEvents();` < `// Long press (touch or mouse)`, and `bindInboxEvents();` comes after `if (e.key === "Escape") closeMenus();`.
+  - messengerChat.ts reaches the inbox state only through `I.`: no `\bisInboxMomentum\s*=`, `\binboxIdleTimer\s*=` or `\blastConvs\b` without the `I.` prefix.
+  - messengerInbox.ts has `set isInboxMomentum(` and `set inboxIdleTimer(`, and no `addEventListener("scroll"`.
+
+`CONTEXT.md` (close-out): in "Splitting messengerChat.ts", say the inbox is in `messengerInbox.ts` (`createInbox`, state owned by the module, `I` get/set for `lastConvs` / `isInboxMomentum` / `inboxIdleTimer`, conv long-press menu kept in messengerChat.ts) and that the split stops here. No new domain terms. No `updates.ts`, `#guide-modal` or `README.md` entry. `CHANGELOG.md` gets one `**INTERNAL**` line for the whole of TASK-050 at close-out (maintainer request; Requirements said none per PR).
+
 ## Tasks
 PR 1 (base `fe7ab9d`):
 - [x] [core] core-1: create `ui/src/messengerFormat.ts`, `ui/src/messengerShell.ts`, `ui/src/messengerDrawer.ts` per Plan PR 1 and cut `ui/src/messengerChat.ts` (delete 175-297 and 2452-2616, shell 429-773 -> `rootEl.innerHTML = messengerShellHtml();`, 3 imports, `export { reconcileRows };`, drop unused imports); `npm run build` passes. Owns the 4 files.
@@ -179,6 +278,29 @@ PR 3 (base `d0f6844`):
   Close PR 3: tick the tasks and note the results here.
   > result (2026-12-02): (1) moved lines: 1886-2256 identical in `messengerDrawer.ts` except `S.drawerOpen` x1 (line 46 of the run), 2951-3283 `cmp` identical; old minus the 2 ranges vs new messengerChat.ts differs only in 5 import lines (`GARDENER_PK`, `renderSharedMediaDrawerSection` -> `createDrawer`, `compressAvatarFile`, `analyzeTextContent`/`checkUploadImage` + `ROOM_DESCRIPTION_MAX` line, `RADICA_MAINTAINER`) and the 2 call lines; `descEdit`, `fillRoomDescription`, `refreshDrawer` each declared once. (2) `uploadScan.test.ts` 22 -> `messengerDrawer.ts`; `messengerSplit.test.ts` +2 tests (6/6). (3) `npm test` 762/764 (only roomCryptoInterop, sharedProtocol), `npm run build` ok, `npx playwright test --trace off` 54/54, `graphify` not installed (skipped). (4) Smoke old (d0f6844 worktree, removed) vs new, desktop 1280x800 + phone 390x844: 44 `#rm-drawer-content` innerHTML snapshots byte-identical after normalising keys / data URLs / own handle (DM, Notes, group, channel, Secret Chat; media tabs; pin / unpin; block; description edit / cancel / save with the profanity and PII confirms (masked on save); avatar with stubbed scanner: flagged refused with toast + input cleared, clean accepted, remove; mod / unmod; member block / unblock; bridge add (confirm text) / remove; kick (confirm + rotate); channel discussion create + jump). Same toasts (only expiry timing differs), dialog texts, clipboard (key, link, Group ID), safety modal from Verify, header trigger / toggle / x close, phone Back closes the drawer then the thread, leave closes the drawer, wipe notes / clear chat confirms (cancelled). Same console errors (offline WebSocket, fake-key "bad point") except a 403 asset load only in the old worktree (gitignored file). Not exercised: Report / Hide author on someone else's description (needs a description signed by another key), Gardener (needs the maintainer key), invite modal (click left only the drawer open in both). Remove peer leaves the drawer open on "Details" in both old and new (pre-existing, not a regression).
 
-Later PRs (outline; the architect details each after the previous one merges):
-- [ ] [core] PR 4: inbox into `messengerInbox.ts` (`createInbox` + `bindEvents`, ctx ~14, `I.` get/set for `lastConvs`, `isInboxMomentum`, `inboxIdleTimer`). [test]: inbox smoke: filters, search, previews hydrate for closed rooms, unread chip, pin / unpin from the long-press menu, touch-scroll deferral on phone.
-- Stop after PR 4 (see Plan).
+PR 4 (base `df2f78f`, last PR; the split stops here, see Plan):
+- [x] [core] core-4: create `ui/src/messengerInbox.ts` per Plan PR 4. It gets `export interface UnifiedConversation` (152-172) and `InboxCtx`. `createInbox` = 177-178, 186-217, 219, 391-416, 683-695, 702-1165, verbatim and not re-indented; its nested `bindEvents` = 1940-1964, same rules. It returns `{ refreshInbox, flushPendingInboxRefresh, updateStatusBanner, bindEvents, I }`, and the module needs its imports. In `ui/src/messengerChat.ts`: delete 152-173, 177-178, 186-217, 219, 391-416 and 683-696; replace 702-1165 with the `createInbox({...})` call (lazy `isThreadVisible` wrapper) and 1940-1964 with `bindInboxEvents();`; switch to `I.` at 1972 and 2099-2102 (5 lines); add the `createInbox` import and drop `roomMetaOf`, `type RoomMeta`, `formatInboxTime` and the `hasLanMesh` line. `npm run build` passes. Owns messengerInbox.ts and messengerChat.ts.
+- [x] [test] test-7 (after: core-4):
+  1. Moved-lines check against `git show df2f78f:ui/src/messengerChat.ts`. The runs 152-172, 177-178, 186-217 + 219, 391-416, 683-695, 702-1165 and 1940-1964 are byte-identical (`cmp`, no whitespace normalisation, conv-row templates included) to the matching runs in `messengerInbox.ts`, except the `export ` on the interface. The old file minus those ranges vs the new messengerChat.ts may differ only in imports, the `createInbox` line, `bindInboxEvents();` and the 5 `I.` lines. Each moved name is declared once (`grep -c`).
+  2. Extend `ui/tests/messengerSplit.test.ts` with the 3 invariants in Plan PR 4.
+  3. Run `npm test` (baseline: only roomCryptoInterop and sharedProtocol fail), `npm run build`, `npm run e2e` full (incl. `chat-modals.spec.ts` "steady scroll height" TASK-036, `app.spec.ts` `reconcileRows`, `mobile.spec.ts`, `moderation.spec.ts`), and `graphify update .` (skip if not installed and say so).
+  4. Smoke old (`df2f78f`) vs new, desktop 1280x800 and phone 390x844, with a seeded inbox of 40+ DMs, groups, channels, a Secret Chat and Notes. Compare these old vs new:
+     - Inbox render: the `#rm-conv-list` innerHTML is identical after normalising keys / data URLs / times.
+     - Filter chips All / Unread / DMs / Groups / Channels; the unread counts (row pill, `99+`, `#rm-chip-unread-count`).
+     - Search: typing narrows the list (120 ms debounce), the clear button, the empty "No conversations match" state.
+     - Closed-room previews hydrate.
+     - Pin / unpin from the long-press menu (phone touch hold) and from right click (desktop). Clear, Remove and Leave from the same menu.
+     - On phone, scroll the list while a new message arrives: the redraw is deferred until the scroll settles (~180 ms), then the row shows.
+     - On phone, Back to the inbox from a thread (the row loses focus).
+     - Status banner online / offline text.
+     - A Matrix-bridged group's preview shows the relayed name, with profanity masked when "mask bad words" is on and unmasked when off.
+     - A blocked peer is not listed.
+     - Same behaviour, same logs, no new console errors.
+
+  Note the results here.
+  > result (2026-12-03): (1) moved lines: 152-172 (`export ` only), 177-178, 186-217, 219, 391-416, 683-695, 702-1165 and 1940-1964 each byte-identical and found once in `messengerInbox.ts`; the `createInbox` body is exactly those runs in plan order plus blank separators, the `bindEvents` wrapper and the `return`. Old minus the ranges vs new messengerChat.ts differs only in the import lines (`roomMetaOf`, `type RoomMeta`, `formatInboxTime`, `hasLanMesh` dropped; `createInbox` added), the `createInbox` line, `bindInboxEvents();` and the 5 `I.` lines. 28 moved names declared once, in messengerInbox.ts only. (2) `messengerSplit.test.ts` +3 tests (9/9). (3) `npm test` 765/767 (only roomCryptoInterop, sharedProtocol), `npm run build` ok, `npx playwright test --trace off` 54/54 (incl. chat-modals steady scroll height), `graphify` not installed (skipped). (4) Smoke old (df2f78f worktree, removed) vs new, desktop 1280x800 + Pixel 7 phone, seeded 42 DMs + one 105-unread DM, 2 groups, a channel, a bridged group, a Secret Chat, Notes and a blocked peer: all 70 (desktop) / 72 (phone) snapshots identical, including `#rm-conv-list` innerHTML after normalising own key / room ids / data URLs / times: initial list (`99+` pill, `#rm-chip-unread-count` 42), the 5 filter chips, search narrow / "No conversations match" / clear, pin / unpin / clear / remove / leave from right click (desktop) and long-press (phone), status `Local archive · Offline`, blocked peer not listed, bridged preview `fuckface: what the **** is this` masked and unmasked with mask off, a message arriving while scrolling stays off the list until the scroll settles then shows, phone Back closes the thread. Console: same messages except the old-only 403 asset load (gitignored file) and a varying count of offline WebSocket errors (timing). Phone: the first row tap after a CDP long-press is swallowed by `suppressClick` in old and new alike.
+- [x] [test] test-8 close-out (after: test-7):
+  - Tick core-4 / test-7.
+  - Add one `**INTERNAL**` line for TASK-050 under the current `CHANGELOG.md` heading. It should say: messengerChat.ts split into `messengerFormat`, `messengerShell`, `messengerMentions`, `messengerNewChat`, `messengerDrawer` and `messengerInbox`, pure moves, ~5,100 -> ~2,715 lines, no visible / wire / storage change. List the files and tests touched.
+  - Update the `CONTEXT.md` "Splitting messengerChat.ts" entry as described in Plan PR 4.
+  - Set Status to `🟢 DONE` here and in the `ISSUES.md` row for TASK-050.

@@ -75,11 +75,13 @@ test("ecosystem: includes all requested projects", () => {
   const clover = ECOSYSTEM.find((e) => e.name === "Clover Search");
   assert.equal(clover?.launcherLabel, "Search");
   assert.equal(clover?.author, "by clover");
+  assert.equal(clover?.repo, "https://github.com/free-network/clover-search");
   assert.equal(hrefOf(clover!, "http://127.0.0.1:7509"), "http://127.0.0.1:7509/v1/contract/web/933fpshxJ83kA3CAPRqLqqPJge1bbdbZtqLwDAfZsEvN/#/");
 
   const fedlink = ECOSYSTEM.find((e) => e.name === "Fedlink");
   assert.equal(fedlink?.key, undefined);
   assert.equal(fedlink?.author, "by clover");
+  assert.equal(fedlink?.repo, "https://github.com/free-network/fedlink");
   assert.equal(hrefOf(fedlink!, "http://127.0.0.1:7509"), "https://radica.freenet-fedlink.com");
   assert.match(ecosystemCard("http://127.0.0.1:7509"), /Fedlink<\/a>.*Outside Freenet/);
   assert.doesNotMatch(ecosystemCard("http://127.0.0.1:7509"), /Clover Search<\/a>[^<]*<span[^>]*>by clover<\/span><span class="eco-type-badge eco-type-web"/);

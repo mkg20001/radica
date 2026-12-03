@@ -4,6 +4,8 @@ import {
   shouldDeferBackgroundRender,
   shouldHydratePreview,
   shouldUpdateCachedPreview,
+  lastVisibleMessage,
+  cachedPreviewUsable,
   type PreviewItem,
   type RoomMeta,
 } from "./messengerLogic.ts";
@@ -84,6 +86,14 @@ export function createInbox(ctx: InboxCtx) {
     } catch {}
     return undefined;
   }
+
+  function dropCachedPreview(roomId: string) {
+    previewCache.delete(roomId);
+    try { safeStorage.removeItem(`radica_preview_${roomId}`); } catch {}
+  }
+
+  /** Layer 2 for a room's preview: same rule as the thread (`me` stays visible). */
+  const hiddenIn = (r: PrivateRoom) => (sender: string, id: string) => deps.isRoomContentHidden?.(r, sender, id) ?? false;
 
   function setCachedPreview(roomId: string, preview: PreviewItem) {
     previewCache.set(roomId, preview);
@@ -173,12 +183,12 @@ export function createInbox(ctx: InboxCtx) {
         sender: last.sender,
         timestamp: last.timestamp,
         optimistic: last.id.startsWith("msg_opt_"),
+        id: last.id,
       });
       const openStoredTs = storedRoomMeta(openId).lastTs;
       if (openStoredTs) hydratedStamp.set(openId, openStoredTs);
     } else if (openId && st.shownMessages.length === 0) {
-      previewCache.delete(openId);
-      try { safeStorage.removeItem(`radica_preview_${openId}`); } catch {}
+      dropCachedPreview(openId);
     }
 
     const items: UnifiedConversation[] = [];
@@ -194,16 +204,25 @@ export function createInbox(ctx: InboxCtx) {
 
         const unread = seenId === r.id ? 0 : deps.conversation.unread(r.id, read);
         const meta = storedRoomMeta(r.id);
-        const cached = getCachedPreview(r.id);
+        const hide = hiddenIn(r);
+        let cached = getCachedPreview(r.id);
+        if (cached && !cachedPreviewUsable(cached, meta, hide)) {
+          // stale or now hidden: evict and let the next hydrate re-pick the last visible message
+          dropCachedPreview(r.id);
+          hydratedStamp.delete(r.id);
+          cached = undefined;
+        }
         const lastTs = Math.max(cached?.timestamp ?? 0, meta.lastTs, r.created_at || 0);
 
         let previewText = "No messages · E2EE encrypted room";
         let previewMine = false;
         let previewOptimistic = false;
-        if (cached && cached.timestamp >= meta.lastTs) {
+        if (cached) {
           previewMine = cached.sender === me;
           previewOptimistic = !!cached.optimistic;
           previewText = formatPreviewLine(cached.text, cached.sender, me, "priv", r);
+        } else if (meta.lastId && hide(meta.lastSender, meta.lastId)) {
+          previewText = "Hidden message";
         } else if (meta.count > 0) {
           previewMine = meta.lastSender === me;
           previewOptimistic = meta.optimistic;
@@ -375,16 +394,20 @@ export function createInbox(ctx: InboxCtx) {
 
         try {
           if (c.type === "priv" && c.privateRoom?.river) {
-            const msgs = (await freenet.getPrivateRoomChatMessages(identity, c.privateRoom)).filter((m) => !(deps.isPeerBlocked?.(m.sender) ?? false));
+            const hide = hiddenIn(c.privateRoom);
+            const msgs = await freenet.getPrivateRoomChatMessages(identity, c.privateRoom);
+            const last = lastVisibleMessage(msgs, (m) => (deps.isPeerBlocked?.(m.sender) ?? false) || hide(m.sender, m.id));
             const afterTs = storedRoomMeta(c.roomId).lastTs;
             if (afterTs) hydratedStamp.set(c.roomId, afterTs);
-            if (msgs.length > 0 && deps.openRoomId() !== c.roomId) {
-              const last = msgs[msgs.length - 1];
+            if (!last) {
+              if (getCachedPreview(c.roomId)) { dropCachedPreview(c.roomId); changed = true; }
+            } else if (deps.openRoomId() !== c.roomId) {
               const nextPreview: PreviewItem = {
                 text: last.text,
                 sender: last.sender,
                 timestamp: last.timestamp,
                 optimistic: last.id.startsWith("msg_opt_"),
+                id: last.id,
               };
               const prev = getCachedPreview(c.roomId);
               if (shouldUpdateCachedPreview(prev, nextPreview)) {
@@ -398,7 +421,14 @@ export function createInbox(ctx: InboxCtx) {
               hydratedStamp.set(c.roomId, stamp || 1);
               continue;
             }
-            const rawLast = visible[visible.length - 1];
+            const room = c.type === "priv" ? c.privateRoom : undefined;
+            const hide = room ? hiddenIn(room) : null;
+            // sender and id are clear before decrypting, so hidden ones are skipped unread
+            const rawLast = hide ? lastVisibleMessage(visible, (m) => hide(m.sender, m.id)) : visible[visible.length - 1];
+            if (!rawLast) {
+              if (getCachedPreview(c.roomId)) { dropCachedPreview(c.roomId); changed = true; }
+              continue;
+            }
             const last = await freenet.decryptChatMessage(identity, rawLast, c.peerPk, c.roomId);
             const afterTs = last.timestamp || meta.lastTs;
             if (afterTs) hydratedStamp.set(c.roomId, afterTs);
@@ -409,6 +439,7 @@ export function createInbox(ctx: InboxCtx) {
                 sender: last.sender,
                 timestamp: last.timestamp,
                 optimistic: last.id.startsWith("msg_opt_"),
+                id: last.id,
               };
               const prev = getCachedPreview(c.roomId);
               if (shouldUpdateCachedPreview(prev, nextPreview)) {

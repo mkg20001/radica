@@ -298,9 +298,9 @@ test("room join events: computeLogJoins groups joins within 5 minutes into River
 test("roomMetaOf: a cleared chat has no last message, a newer one shows again", () => {
   const msg = (id: string, timestamp: number) => ({ id, room_id: "r", sender: "a", text: `t${timestamp}`, timestamp });
   const raw = JSON.stringify([msg("m1", 100), msg("msg_opt_2", 200)]);
-  assert.deepEqual(roomMetaOf(raw, 0), { lastTs: 200, lastSender: "a", rawText: "t200", count: 2, optimistic: true });
+  assert.deepEqual(roomMetaOf(raw, 0), { lastTs: 200, lastSender: "a", lastId: "msg_opt_2", rawText: "t200", count: 2, optimistic: true });
   assert.equal(roomMetaOf(raw, 100).count, 1);
-  assert.deepEqual(roomMetaOf(raw, 200), { lastTs: 0, lastSender: "", rawText: "", count: 0, optimistic: false });
+  assert.deepEqual(roomMetaOf(raw, 200), { lastTs: 0, lastSender: "", lastId: "", rawText: "", count: 0, optimistic: false });
   assert.equal(roomMetaOf(null, 0).count, 0);
   assert.equal(roomMetaOf("not json", 0).count, 0);
 });

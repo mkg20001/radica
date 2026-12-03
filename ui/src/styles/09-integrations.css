@@ -1013,6 +1013,12 @@ button.eco-link:hover {
   border-color: rgba(139, 92, 246, 0.25);
   font-weight: 600;
 }
+.eco-type-badge.eco-type-web {
+  background: rgba(245, 158, 11, 0.12);
+  color: #d97706;
+  border-color: rgba(245, 158, 11, 0.3);
+  font-weight: 600;
+}
 .updates-eco-section .eco-what {
   color: var(--text-muted);
 }

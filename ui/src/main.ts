@@ -797,6 +797,8 @@ function renderAppsLauncher(): void {
       const url = hrefOf(app, origin);
       const kindBadge = app.custom
         ? "Custom site"
+        : app.web
+          ? "⚠ Outside Freenet"
         : app.builtInBtn
           ? "Built-in"
           : app.key
@@ -804,7 +806,7 @@ function renderAppsLauncher(): void {
             : "Desktop / Repo";
       const primaryAction = app.builtInBtn
         ? `<button type="button" class="btn-primary btn-xs" data-app-builtin="${escapeHtml(app.builtInBtn)}">Open</button>`
-        : `<a class="btn-primary btn-xs" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${app.key ? "Launch ↗" : "Repo ↗"}</a>`;
+        : `<a class="btn-primary btn-xs" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${app.key ? "Launch ↗" : app.web ? "Open website ↗" : "Repo ↗"}</a>`;
       const secondaryExternal = app.builtInBtn && app.key
         ? `<a class="btn-secondary btn-xs" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">External App ↗</a>`
         : "";

@@ -22,6 +22,7 @@ import {
 import { fromBase58, toBase58 } from "./whoiam.ts";
 import { ContractKey } from "@freenetorg/freenet-stdlib";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { syncMailFolders, publishMailItem } from "./mailSync.ts";
 
 export type MailFolder = "inbox" | "sent" | "drafts" | "contacts";
 
@@ -76,7 +77,7 @@ export function getMailStorageKey(pubkey: string): string {
 const DELETED_KEY = (pubkey: string) => `radica_fmail_deleted_${pubkey || "anon"}`;
 
 /** Messages deleted locally: a sync must not bring them back from the still-holding network inbox contract. */
-function deletedMailIds(pubkey: string): Set<string> {
+export function deletedMailIds(pubkey: string): Set<string> {
   try {
     return new Set(JSON.parse(safeStorage.getItem(DELETED_KEY(pubkey)) || "[]"));
   } catch {
@@ -84,9 +85,9 @@ function deletedMailIds(pubkey: string): Set<string> {
   }
 }
 
-function rememberDeletedMailId(pubkey: string, id: string): void {
+export function rememberDeletedMailId(pubkey: string, ...newIds: string[]): void {
   const ids = deletedMailIds(pubkey);
-  ids.add(id);
+  for (const id of newIds) ids.add(id);
   safeStorage.setItem(DELETED_KEY(pubkey), JSON.stringify([...ids].slice(-500)));
   safeStorage.flush();
 }
@@ -220,6 +221,11 @@ export function loadMailContacts(pubkey: string): MailContact[] {
   }
 }
 
+export function saveMailContacts(pubkey: string, contacts: MailContact[]): void {
+  safeStorage.setItem(getContactsStorageKey(pubkey), JSON.stringify(contacts));
+  safeStorage.flush();
+}
+
 export function saveMailContact(
   pubkey: string,
   contact: { name: string; address: string; handle?: string; pubkey?: string }
@@ -246,16 +252,13 @@ export function saveMailContact(
     contacts.push(newContact);
   }
 
-  safeStorage.setItem(getContactsStorageKey(pubkey), JSON.stringify(contacts));
-  safeStorage.flush();
+  saveMailContacts(pubkey, contacts);
   return newContact;
 }
 
 export function deleteMailContact(pubkey: string, address: string): void {
   const cleanAddr = normalizeMailAddress(address).toLowerCase();
-  const contacts = loadMailContacts(pubkey).filter((c) => c.address.toLowerCase() !== cleanAddr);
-  safeStorage.setItem(getContactsStorageKey(pubkey), JSON.stringify(contacts));
-  safeStorage.flush();
+  saveMailContacts(pubkey, loadMailContacts(pubkey).filter((c) => c.address.toLowerCase() !== cleanAddr));
 }
 
 /**
@@ -740,9 +743,10 @@ export async function sendMailMessage(
   store.messages.push(sentMessage);
 
   // Auto-learn contact if not already saved
+  let learned: MailContact | null = null;
   if (cleanTo.includes("@") && !cleanTo.endsWith("@official") && cleanTo !== myFullAddress) {
     const aliasPart = cleanTo.split("@")[0];
-    saveMailContact(pubkey, {
+    learned = saveMailContact(pubkey, {
       name: resolved?.displayName || aliasPart,
       address: cleanTo,
     });
@@ -766,6 +770,9 @@ export async function sendMailMessage(
   }
 
   saveMailStore(pubkey, store);
+  // other devices of this identity get the Sent copy and the learned contact (TASK-053); offline: queued by the log store
+  void publishMailItem(freenet, identity, "sent", sentMessage).catch(() => {});
+  if (learned) void publishMailItem(freenet, identity, "contacts", learned).catch(() => {});
 
   // Attempt real network delivery if sending to a native Freenet Mail contract (32-byte Base58 = 43..44 chars)
   let targetContractId = cleanTo;
@@ -861,9 +868,21 @@ export async function sendMailMessage(
 }
 
 /**
- * Sync incoming messages from the native Freenet Mail inbox contract on the network.
+ * Sync Sent, Drafts, Contacts and deletions with this identity's other devices (`mailSync.ts`), then incoming
+ * messages from the native Freenet Mail inbox contract. Folders first and in sequence: both write the same store,
+ * and a deletion made elsewhere must be known before the inbox is read. `foldersChanged`: rerender lists and badges.
  */
 export async function syncFreenetMailInbox(
+  pubkey: string,
+  identity: FreenetMailIdentity,
+  freenet: any
+): Promise<{ newCount: number; error?: string; foldersChanged?: boolean }> {
+  const folders = await syncMailFolders(pubkey, identity, freenet).catch(() => ({ changed: false }));
+  const res = await syncInbox(pubkey, identity, freenet);
+  return folders.changed ? { ...res, foldersChanged: true } : res;
+}
+
+async function syncInbox(
   pubkey: string,
   identity: FreenetMailIdentity,
   freenet: any

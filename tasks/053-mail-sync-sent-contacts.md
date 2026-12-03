@@ -62,7 +62,7 @@ Approach: a new owner log `mailbox/<me>` on the existing log contract (no new co
   > note (builder): use `publishMailItem(freenet, fmail, "drafts" | "contacts", item)` and `publishMailTombstone(freenet, fmail, kind, id)` from `mailSync.ts` (contacts: pass the address as `id`); `sendMailMessage` already publishes Sent + the learned contact. `syncFreenetMailInbox` now returns `foldersChanged: true` when Sent/Drafts/Contacts changed: rerender then. A `mailbox/<me>` change pushed by the node is merged on the next `syncFreenetMailInbox`, not live.
 - [x] [ui] ui-2: `#guide-modal` Mail section: Sent, Drafts and Contacts follow you to every device with the same identity, sealed to you; very long mails sync cut short; `ui/src/updates.ts` entry (2026-12-03 or ship date); `CHANGELOG.md`; `README.md` Radica Mail line.
 - [x] [test] test-1 (after: core-1): `ui/tests/mailSync.test.ts`: seal/open round trip; another identity's seeds cannot open and its entries are ignored; slot and body leak no id/address/subject; LWW (newer draft wins, older ignored); tombstone removes and lands in deleted ids; tombstone older than a re-added contact loses; sent never overwritten; deleted id never re-added; oversized content truncated under 64 KiB body with `truncated`; caps (200/50/500).
-- [ ] [test] test-2 (after: core-3, ui-1): extend `ui/tests/mailClient.test.ts`: `syncFreenetMailInbox` with a fake `freenet` runs the folder sync even when the inbox is empty or unreadable; migration uploads local records only after the log is loaded. Run `npm test`, `npm run build`, `graphify update .`; grep that no `console.*` in `mailSync.ts` prints records or keys; check guide, updates, CHANGELOG, README; close the spec.
+- [x] [test] test-2 (after: core-3, ui-1): extend `ui/tests/mailClient.test.ts`: `syncFreenetMailInbox` with a fake `freenet` runs the folder sync even when the inbox is empty or unreadable; migration uploads local records only after the log is loaded. Run `npm test`, `npm run build`, `graphify update .`; grep that no `console.*` in `mailSync.ts` prints records or keys; check guide, updates, CHANGELOG, README; close the spec.
 
 ## Decisions (user, 2026-12-03)
 1. Inbox deletions sync: yes.
@@ -75,4 +75,4 @@ Approach: a new owner log `mailbox/<me>` on the existing log contract (no new co
 3. Caps 200 Sent / 50 Drafts / 500 Contacts / 28 KB per mail: OK?
 
 ## Status
-🟡 IN PROGRESS
+🟢 DONE (2026-12-03)

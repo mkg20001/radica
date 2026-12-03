@@ -72,6 +72,20 @@ test("ecosystem: includes all requested projects", () => {
   assert.equal(hive?.author, "by @holdmylatte");
   assert.equal(hrefOf(hive!, "http://127.0.0.1:7509"), "http://127.0.0.1:7509/v1/contract/web/AqiX61ZEVgTVWudkbTqDv8w57vsQ24ZhjytEGVwzas7A/#/");
 
+  const clover = ECOSYSTEM.find((e) => e.name === "Clover Search");
+  assert.equal(clover?.launcherLabel, "Search");
+  assert.equal(clover?.author, "by clover");
+  assert.equal(clover?.repo, "https://github.com/free-network/clover-search");
+  assert.equal(hrefOf(clover!, "http://127.0.0.1:7509"), "http://127.0.0.1:7509/v1/contract/web/933fpshxJ83kA3CAPRqLqqPJge1bbdbZtqLwDAfZsEvN/#/");
+
+  const fedlink = ECOSYSTEM.find((e) => e.name === "Fedlink");
+  assert.equal(fedlink?.key, undefined);
+  assert.equal(fedlink?.author, "by clover");
+  assert.equal(fedlink?.repo, "https://github.com/free-network/fedlink");
+  assert.equal(hrefOf(fedlink!, "http://127.0.0.1:7509"), "https://radica.freenet-fedlink.com");
+  assert.match(ecosystemCard("http://127.0.0.1:7509"), /Fedlink<\/a>.*Outside Freenet/);
+  assert.doesNotMatch(ecosystemCard("http://127.0.0.1:7509"), /Clover Search<\/a>[^<]*<span[^>]*>by clover<\/span><span class="eco-type-badge eco-type-web"/);
+
   assert.ok(names.includes("Atlas"));
   const atlas = ECOSYSTEM.find((e) => e.name === "Atlas");
   assert.equal(atlas?.key, "771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9");
@@ -181,7 +195,7 @@ test("ecosystem launcher: Orto mini-apps open one part of Orto with ?app= and ke
 test("support page: why, real costs, how, perks, transparency, Identity button", () => {
   const html = supportPageHtml();
   for (const s of [DONATE_URL, SUPPORT_URL, "https://github.com/scobru/radica", "no ads", "open source",
-    "Freenet node", "attester", "OpenRouter", "The Gardener", "Development time", "companion apps",
+    "Freenet node", "attester", "OpenRouter", "The Gardener", "Viso PoH", "Verified GitHub", "Verified Google", "Development time", "companion apps",
     "testnet-note", "Base Sepolia", "zero-knowledge", "Supporter badge", "Greenhouse", "Instant trust",
     "not a purchase", "not refundable", "public log", 'id="support-open-identity-btn"']) {
     assert.ok(html.includes(s), `missing: ${s}`);

@@ -20,6 +20,8 @@ export const AULA_SITE = "GbG8dmva2QsVJMqCnv9iTXwwdbVjKMfZcTRCF94oTUes";
 export const HIVE_SITE = "AqiX61ZEVgTVWudkbTqDv8w57vsQ24ZhjytEGVwzas7A";
 export const ATLAS_SITE = "771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9";
 export const FOLIO_SITE = "pzYToSx8kK9xZmc1a5A4nvwy1npgcMMedA4xj7cLaqK";
+export const CLOVER_SEARCH_SITE = "933fpshxJ83kA3CAPRqLqqPJge1bbdbZtqLwDAfZsEvN";
+export const FEDLINK_WEB = "https://radica.freenet-fedlink.com";
 export { FREEHOLE_SITE, FREEHOLE_REPO, WORMHOLE_SITE, WORMHOLE_REPO } from "./wormhole.ts";
 export { FREETREE_SITE, FREETREE_REPO } from "./freetree.ts";
 
@@ -57,6 +59,8 @@ export interface EcosystemApp {
   launcherLabel?: string;
   /** Query string (no leading `?`, e.g. "app=calendar") placed before the hash when opening on the node. */
   query?: string;
+  /** Web address of an app that runs on the open web, outside Freenet (used when there is no site key). */
+  web?: string;
 }
 
 export const ECOSYSTEM: EcosystemApp[] = [
@@ -76,6 +80,8 @@ export const ECOSYSTEM: EcosystemApp[] = [
   { name: "Hive", launcherLabel: "Git", what: "decentralized Git & code collaboration on Freenet", key: HIVE_SITE, repo: "", author: "by @holdmylatte", category: "affiliated", group: "tools", icon: "folder" },
   { name: "Atlas", launcherLabel: "Web App", what: "companion Freenet web app launched directly on your local node", key: ATLAS_SITE, repo: "", category: "affiliated", group: "tools", icon: "globe" },
   { name: "Folio", launcherLabel: "Write Article", what: "account-free Markdown writer: get a radica-article: token to paste into any post", key: FOLIO_SITE, repo: "", author: "by @scobru", category: "integrated", group: "media", icon: "fileText" },
+  { name: "Clover Search", launcherLabel: "Search", what: "search engine for Freenet sites", key: CLOVER_SEARCH_SITE, repo: "https://github.com/free-network/clover-search", author: "by clover", category: "affiliated", group: "tools", icon: "search" },
+  { name: "Fedlink", launcherLabel: "Fediverse Bridge", what: "bridge between Radica and ActivityPub (Mastodon & the Fediverse); a website outside Freenet", web: FEDLINK_WEB, repo: "https://github.com/free-network/fedlink", author: "by clover", category: "affiliated", group: "communication", icon: "share2" },
 ];
 
 export const RADICA_BUILTIN_APPS: EcosystemApp[] = [
@@ -140,7 +146,7 @@ export const LAUNCHER_APPS: EcosystemApp[] = [
 ];
 
 export const hrefOf = (app: EcosystemApp, origin: string): string =>
-  app.key ? `${origin}/v1/contract/web/${app.key}/${app.query ? `?${app.query}` : ""}#/` : app.repo;
+  app.key ? `${origin}/v1/contract/web/${app.key}/${app.query ? `?${app.query}` : ""}#/` : app.web || app.repo;
 
 /** Keyed on the contract key; `?query` only when set, so the Organizer card and saved pins keep their id. */
 export function appId(app: Pick<EcosystemApp, "name" | "key" | "query">): string {
@@ -211,7 +217,8 @@ export function ecosystemCard(origin: string): string {
     const typeBadge = a.category === "affiliated"
       ? `<span class="eco-type-badge eco-type-affiliated" title="Autonomous sovereign dApp in the Freenet ecosystem">Affiliated App</span>`
       : "";
-    return `<li>${link(hrefOf(a, origin), a.name, "eco-name")}${authorBadge}${typeBadge} <span class="eco-what">${esc(a.what)}</span></li>`;
+    const webBadge = a.web ? `<span class="eco-type-badge eco-type-web" title="Runs on the open web, not on Freenet: the site sees your IP address like any website">Outside Freenet</span>` : "";
+    return `<li>${link(hrefOf(a, origin), a.name, "eco-name")}${authorBadge}${typeBadge}${webBadge} <span class="eco-what">${esc(a.what)}</span></li>`;
   }).join("");
   return `
     <div class="eco-apps-box">
@@ -236,6 +243,7 @@ export function supportPageHtml(): string {
         <li><b>Development time</b> on Radica and its companion apps.</li>
         <li><b>A server (VPS)</b> that runs a Freenet node and the attester bot, which checks donations and activates Supporter badges.</li>
         <li><b>An AI subscription (OpenRouter)</b> behind the moderation helper <b>🌱 The Gardener</b>.</li>
+        <li><b>Viso PoH</b>, the service that makes the anonymous zero-knowledge proofs behind the <b>Verified GitHub</b> and <b>Verified Google</b> badges.</li>
       </ul>
     </section>
     <section class="support-how">

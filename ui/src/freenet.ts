@@ -942,10 +942,10 @@ export class FreenetClient {
     return this.me ? this.logEntries(`mailbox/${this.me}`).filter((e) => e.author === this.me) : [];
   }
 
-  /** Append a sealed `mail_item` to my Mail sync log; offline it is kept and retried by the log store. */
-  public appendMailbox(body: { type: "mail_item"; slot: string; data: string }): Promise<void> {
+  /** Append sealed `mail_item`s to my Mail sync log, stored and sent as one update; offline they are kept and retried. */
+  public appendMailbox(bodies: { type: "mail_item"; slot: string; data: string }[]): Promise<void> {
     if (!this.me) return Promise.reject(new Error("No identity to sign with"));
-    return this.logAppend(`mailbox/${this.me}`, body);
+    return this.logs.appendMany(`mailbox/${this.me}`, bodies);
   }
 
   private async writeOwnProfileExtra(kind: ProfileExtraKind, body: object): Promise<void> {

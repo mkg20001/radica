@@ -212,6 +212,29 @@ describe("LogStore stateful engine", () => {
     store.dispose();
   });
 
+  it("appendMany signs every body but stores, applies and pushes once", async () => {
+    const storage = makeMemoryStorage();
+    let writes = 0;
+    const pushes: number[] = [];
+    const applied: string[] = [];
+    const store = new LogStore({
+      storage: { getItem: storage.getItem, setItem: (k, v) => (writes++, storage.setItem(k, v)) },
+      net: { get: async () => null, push: async (_id, v) => void pushes.push(Object.keys((v as { entries: object }).entries).length), liveAge: () => null },
+      isConnected: () => true,
+      identity: () => ({ pubkey: "me", sign: async (m) => `sig:${m.length}` }),
+      onApplied: (n) => applied.push(n),
+      onChanged: () => {},
+    });
+    const bodies = Array.from({ length: 120 }, (_, i) => ({ type: "mail_item", slot: `s${i}`, data: "sym:x" }));
+    await store.appendMany("mailbox/me", bodies, { flush: true });
+    assert.equal(writes, 1);
+    assert.deepEqual(pushes, [120]);
+    assert.deepEqual(applied, ["mailbox/me"]);
+    assert.equal(store.entries("mailbox/me").length, 120);
+    await store.appendMany("mailbox/me", []);
+    assert.equal(writes, 1);
+  });
+
   it("verifies ingress on take, skips forged entries, pushes newer local missing entries, and suppresses no-op notifications", async () => {
     const storage = makeMemoryStorage();
     const pushed: Record<string, LogEntry>[] = [];

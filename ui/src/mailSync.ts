@@ -45,6 +45,8 @@ export const MAX_RECORD_BYTES = 28_000;
 const MAX_FIELD = 2_000;
 /** Uploaded on migration/reconcile; every later mutation is published regardless. */
 export const SYNC_CAPS = { sent: 200, drafts: 50, contacts: 500 } as const;
+/** Records per `appendMailbox` call during a sync. */
+export const PUBLISH_BATCH = 50;
 
 const enc = new TextEncoder();
 const keyCache = new WeakMap<FreenetMailIdentity, { enc: Uint8Array; mac: Uint8Array }>();
@@ -131,9 +133,16 @@ export function fitMailRecord(rec: MailSyncRecord): MailSyncRecord | null {
   const excess = utf8Len(JSON.stringify(r)) - MAX_RECORD_BYTES;
   if (excess <= 0) return r;
   if (r.kind === "contacts" || !r.item) return null;
-  // every char costs >= 1 JSON byte, so dropping `excess` chars (+ room for the flag) is enough
-  const cut = cutTo(r, (r.item as MailMessage).content.length - excess - 32);
-  return utf8Len(JSON.stringify(cut)) <= MAX_RECORD_BYTES ? cut : null;
+  // a char costs 1..6 JSON bytes (escapes, multi-byte UTF-8): binary search the longest prefix that fits
+  const fits = (n: number) => utf8Len(JSON.stringify(cutTo(r, n))) <= MAX_RECORD_BYTES;
+  let lo = 0;
+  let hi = (r.item as MailMessage).content.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  return fits(lo) ? cutTo(r, lo) : null;
 }
 
 /** Seal a record into a `mail_item` entry body, or null if it fails the shape checks. */
@@ -264,14 +273,14 @@ export async function publishMailItem(
 ): Promise<void> {
   if (!freenet?.appendMailbox) return;
   const body = await sealMailRecord(identity, mailRecord(kind, item));
-  if (body) await freenet.appendMailbox(body);
+  if (body) await freenet.appendMailbox([body]);
 }
 
 /** Publish a deletion. `id`: message id, or the contact's address. */
 export async function publishMailTombstone(freenet: any, identity: FreenetMailIdentity, kind: MailSyncKind, id: string): Promise<void> {
   if (!freenet?.appendMailbox) return;
   const body = await sealMailRecord(identity, mailTombstone(kind, id));
-  if (body) await freenet.appendMailbox(body);
+  if (body) await freenet.appendMailbox([body]);
 }
 
 const inflight = new Map<string, Promise<{ changed: boolean }>>();
@@ -309,9 +318,11 @@ async function runSync(pubkey: string, identity: FreenetMailIdentity, freenet: a
     saveMailContacts(pubkey, res.contacts);
   }
   if (res.newlyDeleted.length) rememberDeletedMailId(pubkey, ...res.newlyDeleted);
-  for (const r of res.toPublish) {
-    const body = await sealMailRecord(identity, r);
-    if (body) await freenet.appendMailbox(body);
+  const bodies = (await Promise.all(res.toPublish.map((r) => sealMailRecord(identity, r)))).filter((b): b is MailItemBody => b !== null);
+  // first sync can hold ~1,250 records: one store write and one network update per batch, yielding between
+  for (let i = 0; i < bodies.length; i += PUBLISH_BATCH) {
+    await freenet.appendMailbox(bodies.slice(i, i + PUBLISH_BATCH));
+    if (i + PUBLISH_BATCH < bodies.length) await new Promise((r) => setTimeout(r, 0));
   }
   return { changed: res.changed };
 }

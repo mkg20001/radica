@@ -614,11 +614,15 @@ function fakeMailboxNode(pubkey: string, inbox: () => Promise<Uint8Array | null>
     refreshLog: async () => void node.refreshes++,
     hasLoadedLog: (name: string) => node.loaded && name === `mailbox/${pubkey}`,
     mailboxEntries: () => entries,
-    appendMailbox: async (body: { slot: string }) => {
-      const i = entries.findIndex((e) => JSON.parse(e.body).slot === body.slot);
-      const e = { author: pubkey, id: body.slot, ts: Date.now(), body: JSON.stringify(body), sig: "" };
-      if (i >= 0) entries[i] = e;
-      else entries.push(e);
+    appends: 0,
+    appendMailbox: async (bodies: { slot: string }[]) => {
+      node.appends++;
+      for (const body of bodies) {
+        const i = entries.findIndex((e) => JSON.parse(e.body).slot === body.slot);
+        const e = { author: pubkey, id: body.slot, ts: Date.now(), body: JSON.stringify(body), sig: "" };
+        if (i >= 0) entries[i] = e;
+        else entries.push(e);
+      }
     },
   };
   return node;
@@ -678,4 +682,20 @@ test("syncFreenetMailInbox: entries by another author in my mailbox log are igno
   node.entries.push({ author: "pk-mallory", id: body!.slot, ts: 1, body: JSON.stringify(body), sig: "" });
   await syncFreenetMailInbox(pubkey, bob, node);
   assert.equal(loadMailContacts(pubkey).some((c) => c.address === "mallory@evil"), false);
+});
+
+test("syncFreenetMailInbox: a first sync of many records is published in a bounded number of batches", async () => {
+  const { PUBLISH_BATCH, SYNC_CAPS } = await import("../src/mailSync.ts");
+  const pubkey = "pk-sync-batch";
+  const bob = deriveMailIdentity("bob", new Uint8Array(32).fill(55));
+  const store = loadMailStore(pubkey, bob);
+  for (let i = 0; i < 300; i++) {
+    store.messages.push({ id: `mail_b${i}`, from: "bob", fromAddress: "bob@x", to: "a@b", subject: "S", content: "C", timestamp: i + 1, read: true, folder: "sent" });
+  }
+  saveMailStore(pubkey, store);
+  const node = fakeMailboxNode(pubkey, async () => null);
+  node.loaded = true;
+  await syncFreenetMailInbox(pubkey, bob, node);
+  assert.equal(node.entries.length, SYNC_CAPS.sent);
+  assert.equal(node.appends, Math.ceil(SYNC_CAPS.sent / PUBLISH_BATCH));
 });

@@ -78,6 +78,10 @@ test("ecosystem: includes all requested projects", () => {
   assert.equal(clover?.repo, "https://github.com/free-network/clover-search");
   assert.equal(hrefOf(clover!, "http://127.0.0.1:7509"), "http://127.0.0.1:7509/v1/contract/web/933fpshxJ83kA3CAPRqLqqPJge1bbdbZtqLwDAfZsEvN/#/");
 
+  const portal = ECOSYSTEM.find((e) => e.name === "Fedlink Portal");
+  assert.equal(portal?.web, undefined);
+  assert.equal(hrefOf(portal!, "http://127.0.0.1:7509"), "http://127.0.0.1:7509/v1/contract/web/5XYeLigeakxWuvqwm31ejFjvv1Mb1oKFoEfxY7FWT5TM/#/");
+
   const fedlink = ECOSYSTEM.find((e) => e.name === "Fedlink");
   assert.equal(fedlink?.key, undefined);
   assert.equal(fedlink?.author, "by clover");

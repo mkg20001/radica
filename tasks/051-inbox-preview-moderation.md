@@ -15,7 +15,7 @@ Inbox code: `ui/src/messengerChat.ts` (`buildUnifiedConversations`, `hydrateClos
 - `updates.ts` + `CHANGELOG.md` fix entry. No guide entry (no new capability).
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-03)
 
 ## Reality check (2026-12-03)
 Real, reproduced from the code (no prior fix in `git log` / `updates.ts`). All paths in `ui/src/messengerChat.ts` unless noted.
@@ -54,8 +54,11 @@ Docs: `updates.ts` + `CHANGELOG.md` fix entry; no `#guide-modal`, no README (no 
 Note: TASK-050 is splitting `messengerChat.ts`; this fix lands in place, the split moves it later.
 
 ## Tasks
-- [ ] [core] core-1: `ui/src/messengerLogic.ts`: `PreviewItem.id?`, `RoomMeta.lastId` in `roomMetaOf`, `lastVisibleMessage`, `cachedPreviewUsable` (JSDoc one line each, shortcut comment as in Plan). Re-export the two helpers from `messengerChat.ts` line 20 only if the tests need it (they import from `messengerLogic.ts`, so no).
-- [ ] [core] core-2 (after: core-1): `ui/src/messengerChat.ts`: `hiddenIn`, open-room cache `id`, priv render guard + eviction + `hydratedStamp.delete`, `Hidden message` meta placeholder, River and non-River hydrate via `lastVisibleMessage`, evict when none visible, `id` on cache writes.
-- [ ] [ui] ui-1: `ui/src/updates.ts`: entry at top, date `2026-12-03`: "Messenger: conversation previews now hide what the thread hides (hidden authors, reported or held messages); they show the last message you can see, or Hidden message." No other files.
-- [ ] [test] test-1 (after: core-1): `ui/tests/inboxPreviewModeration.test.ts` (fails before: helpers and `lastId` do not exist): `roomMetaOf` returns `lastId`; `lastVisibleMessage` skips trailing hidden, returns undefined when all hidden, keeps `me` via a predicate built on `isRoomMessageHidden` (`bridge.ts`) with a fake policy (hidden author, reported `<sender>:<id>`, held set); `cachedPreviewUsable`: hidden author cache -> false, reported/held id -> false, old entry without `id` by hidden author -> false, own message -> true, older cache while stored last hidden -> true, older cache after unhide -> false, newer clean cache -> true.
-- [ ] [test] test-2 (after: core-2, ui-1): `npm test`, `npm run build`, e2e `moderation.spec.ts`, `chat-modals.spec.ts`, `mobile.spec.ts` (inbox rows), `graphify update .`; `CHANGELOG.md` fix entry; tick tasks, set status, update `ISSUES.md` row.
+- [x] [core] core-1: `ui/src/messengerLogic.ts`: `PreviewItem.id?`, `RoomMeta.lastId` in `roomMetaOf`, `lastVisibleMessage`, `cachedPreviewUsable` (JSDoc one line each, shortcut comment as in Plan). Re-export the two helpers from `messengerChat.ts` line 20 only if the tests need it (they import from `messengerLogic.ts`, so no).
+- [x] [core] core-2 (after: core-1): `ui/src/messengerChat.ts`: `hiddenIn`, open-room cache `id`, priv render guard + eviction + `hydratedStamp.delete`, `Hidden message` meta placeholder, River and non-River hydrate via `lastVisibleMessage`, evict when none visible, `id` on cache writes.
+- [x] [ui] ui-1: `ui/src/updates.ts`: entry at top, date `2026-12-03`: "Messenger: conversation previews now hide what the thread hides (hidden authors, reported or held messages); they show the last message you can see, or Hidden message." No other files.
+- [x] [test] test-1 (after: core-1): `ui/tests/inboxPreviewModeration.test.ts` (fails before: helpers and `lastId` do not exist): `roomMetaOf` returns `lastId`; `lastVisibleMessage` skips trailing hidden, returns undefined when all hidden, keeps `me` via a predicate built on `isRoomMessageHidden` (`bridge.ts`) with a fake policy (hidden author, reported `<sender>:<id>`, held set); `cachedPreviewUsable`: hidden author cache -> false, reported/held id -> false, old entry without `id` by hidden author -> false, own message -> true, older cache while stored last hidden -> true, older cache after unhide -> false, newer clean cache -> true.
+  > note (builder): `RoomMeta` gained `lastId`, so the existing deepEqual in `ui/tests/messengerChat.test.ts:298` ("roomMetaOf: a cleared chat...") now fails on the extra `lastId: 'msg_opt_2'` (and `lastId: ""` for the none case); update its expected objects. `roomCryptoInterop.test.ts` / `sharedProtocol.test.ts` fail only because `attester/node_modules` is not installed (`@noble/ed25519` missing), unrelated.
+  > done (tester): fail-before, with `ui/src/messengerLogic.ts` + `messengerChat.ts` stashed: `SyntaxError: The requested module '../src/messengerLogic.ts' does not provide an export named 'cachedPreviewUsable'` (pass 0, fail 1). After: 6/6 pass; `messengerChat.test.ts` roomMetaOf expectations gain `lastId`.
+- [x] [test] test-2 (after: core-2, ui-1): `npm test`, `npm run build`, e2e `moderation.spec.ts`, `chat-modals.spec.ts`, `mobile.spec.ts` (inbox rows), `graphify update .`; `CHANGELOG.md` fix entry; tick tasks, set status, update `ISSUES.md` row.
+  > done (tester): `npm test` 773/773 pass (after `npm ci` in `attester/`); `npm run build` OK; e2e moderation + chat-modals + mobile 18/18 pass; `graphify` not installed here, `graphify update .` not run.

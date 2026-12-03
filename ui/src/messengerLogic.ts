@@ -6,6 +6,7 @@ export interface PreviewItem {
   sender: string;
   timestamp: number;
   optimistic?: boolean;
+  id?: string;
 }
 
 const enc = new TextEncoder();
@@ -119,6 +120,7 @@ export function formatJoinNotice(members: string[], me: string, getDisplayName: 
 export interface RoomMeta {
   lastTs: number;
   lastSender: string;
+  lastId: string;
   rawText: string;
   count: number;
   optimistic: boolean;
@@ -126,7 +128,7 @@ export interface RoomMeta {
 
 /** What a room's stored messages (`raw`, the JSON as stored) say about its last one; those up to `cleared` are hidden. */
 export function roomMetaOf(raw: string | null, cleared: number): RoomMeta {
-  const none = { lastTs: 0, lastSender: "", rawText: "", count: 0, optimistic: false };
+  const none = { lastTs: 0, lastSender: "", lastId: "", rawText: "", count: 0, optimistic: false };
   try {
     const visible = (raw ? (JSON.parse(raw) as ChatMessage[]) : []).filter((m) => m.timestamp > cleared);
     const last = visible[visible.length - 1];
@@ -134,6 +136,7 @@ export function roomMetaOf(raw: string | null, cleared: number): RoomMeta {
     return {
       lastTs: last.timestamp || 0,
       lastSender: last.sender || "",
+      lastId: last.id || "",
       rawText: last.text || "",
       count: visible.length,
       optimistic: last.id.startsWith("msg_opt_"),
@@ -141,6 +144,24 @@ export function roomMetaOf(raw: string | null, cleared: number): RoomMeta {
   } catch {
     return none;
   }
+}
+
+/** Last message the `hidden` predicate lets through, walking back past hidden ones. */
+export function lastVisibleMessage<T extends { id: string; sender: string }>(msgs: T[], hidden: (m: T) => boolean): T | undefined {
+  for (let i = msgs.length - 1; i >= 0; i--) if (!hidden(msgs[i])) return msgs[i];
+  return undefined;
+}
+
+/** Whether a cached inbox preview may still be shown: not hidden, and current or the previous visible message before a hidden stored last. */
+// shortcut: unhiding a message that sits between the cached preview and a still-hidden last one is not detected until reload or a new message; upgrade with a moderation-state stamp if it matters.
+export function cachedPreviewUsable(
+  cached: PreviewItem | undefined,
+  meta: RoomMeta,
+  hidden: (sender: string, id: string) => boolean,
+): boolean {
+  if (!cached || hidden(cached.sender, cached.id ?? "")) return false;
+  if (cached.timestamp >= meta.lastTs) return true;
+  return !!meta.lastId && hidden(meta.lastSender, meta.lastId);
 }
 
 /** Elements whose touch interactions must not trigger mobile stage back navigation */

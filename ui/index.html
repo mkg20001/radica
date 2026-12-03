@@ -105,6 +105,10 @@
               <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8L4 8.8h6.1z"/></svg>
               <span>Updates</span>
             </button>
+            <button class="rail-btn" id="open-support-btn" title="Support Radica">
+              <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              <span>Support</span>
+            </button>
             <button class="rail-btn" id="guide-open-btn" title="How Radica works">
               <svg viewBox="0 0 24 24" class="svg-icon icon-md"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.3-2.5 3.8"/><line x1="12" y1="17" x2="12" y2="17.01"/></svg>
               <span>Guide</span>
@@ -1067,6 +1071,7 @@
           <p>
             Radica is 100% decentralized, open-source, and serverless on Freenet. Support its development with USDC on Base: the donation goes straight to the project through a contract nobody can change, and a zero-knowledge proof gives you a supporter badge without revealing which wallet paid.
           </p>
+          <p><button type="button" class="eco-link" data-open-support>Why support, and where the money goes →</button></p>
 
           <!-- Current Supporter Status Card -->
           <div id="supporter-active-badge-card" class="supporter-badge-card" style="display: none; margin-bottom: 14px;">
@@ -1610,8 +1615,13 @@
           <p><b>What it does not stop</b>: someone with a lot of computing power can still make many accounts with valid proofs. They then fill the newcomers' lane and are covered or hidden for people outside their reach, and reports and blocklists do the rest. Each layer is a brake, none is a wall.</p>
         </details>
 
+        <details><summary>🌱 Support Radica</summary>
+          <p>Open it from <b>More → Support</b>, the Updates page, the link under the right panel or Identity. It explains why Radica needs support (no ads, no data sold, no company), where the money goes (development time, the server running a Freenet node and the attester bot, the AI subscription behind 🌱 The Gardener) and how to give: USDC on Base with a zero-knowledge proof, or a coffee.</p>
+          <p>After donating on Base, the <b>Open Identity</b> button takes you to paste your proof: the badge is tied to your key. A donation is a gift, not a purchase, and is not refundable.</p>
+        </details>
+
         <details><summary>✨ Supporter badge</summary>
-          <p>Donate USDC on Base from the donate page (Identity → Support). The money goes straight to the project through a contract nobody can change. You get a zero-knowledge proof: paste it here, an attester checks it on-chain, and your badge appears within minutes. It shows your tier, never which wallet paid. Showing it on the public supporters wall is your choice.</p>
+          <p>Donate USDC on Base from the 🌱 Support Radica page (More → Support). The money goes straight to the project through a contract nobody can change. You get a zero-knowledge proof: paste it here, an attester checks it on-chain, and your badge appears within minutes. It shows your tier, never which wallet paid. Showing it on the public supporters wall is your choice.</p>
           <p><b>What it gives you</b>, with the same perks at every tier (🌱 Sprout $1+, 🌿 Root $50+, 🌳 Oak $250+):</p>
           <ul>
             <li><b>No newcomer limits</b>: you post without the anti-bot proof of work (once you are on the public wall), with a 2-second pause between posts instead of 15, and you can start threads in communities open only to vouched members.</li>
@@ -1727,7 +1737,7 @@
         </div>
         <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
           <button type="button" class="btn-secondary btn-sm updates-tab-btn active" id="updates-tab-news-btn">News</button>
-          <button type="button" class="btn-secondary btn-sm updates-tab-btn" id="updates-tab-eco-btn">Ecosystem &amp; Support</button>
+          <button type="button" class="btn-secondary btn-sm updates-tab-btn" id="updates-tab-eco-btn">Ecosystem</button>
         </div>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 0.82rem; color: var(--text-muted);">
           <span>Radica decentralized social</span>
@@ -1737,10 +1747,9 @@
         <div id="updates-news-tab-content">
           <div id="updates-support-teaser" style="margin-bottom: 14px; padding: 10px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
             <div style="font-size: 0.85rem;">
-              <span>🌱 <b>Support Radica</b> on Base or with coffee · </span>
-              <span style="color: var(--text-muted);">Works with 11+ Freenet apps</span>
+              <span>🌱 <b>Support Radica</b>: why it matters and where the money goes</span>
             </div>
-            <button type="button" class="btn-secondary btn-xs" id="updates-teaser-open-eco-btn">Ecosystem &amp; Support →</button>
+            <button type="button" class="btn-secondary btn-xs" id="updates-teaser-open-eco-btn" data-open-support>Support Radica →</button>
           </div>
           <div id="updates-list" style="display: flex; flex-direction: column; gap: 10px; max-height: 400px; overflow-y: auto; margin-bottom: 14px;"></div>
           <div id="updates-more-container" style="text-align: center; margin-bottom: 8px;">
@@ -1751,6 +1760,15 @@
         <div id="updates-eco-tab-content" style="display: none; max-height: 520px; overflow-y: auto;">
           <div id="updates-ecosystem-card" class="updates-eco-section"></div>
         </div>
+      </div>
+    </div>
+    <div id="support-page" class="rail-page" style="display: none;">
+      <div class="modal-card" style="max-width: 600px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <h3 style="margin: 0;">🌱 Support Radica</h3>
+          <button class="btn-secondary btn-sm" id="support-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div id="support-page-body" class="support-page-body"></div>
       </div>
     </div>
     <!-- Apps Launcher: Freenet ecosystem catalog, pinned & custom Freenet sites -->

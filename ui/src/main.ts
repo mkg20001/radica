@@ -12,6 +12,7 @@ import {
   filterLauncherApps,
   ecosystemFooter,
   ecosystemCard,
+  supportPageHtml,
   type AppFilter,
   type CustomAppRecord,
 } from "./ecosystem";
@@ -672,7 +673,6 @@ const updatesNewsTabBtn = document.getElementById("updates-tab-news-btn") as HTM
 const updatesEcoTabBtn = document.getElementById("updates-tab-eco-btn") as HTMLButtonElement | null;
 const updatesNewsTabContent = document.getElementById("updates-news-tab-content") as HTMLElement | null;
 const updatesEcoTabContent = document.getElementById("updates-eco-tab-content") as HTMLElement | null;
-const updatesTeaserOpenEcoBtn = document.getElementById("updates-teaser-open-eco-btn") as HTMLButtonElement | null;
 const updatesLoadMoreBtn = document.getElementById("updates-load-more-btn") as HTMLButtonElement | null;
 
 const RECENT_UPDATES_LIMIT = 7;
@@ -704,7 +704,6 @@ function setUpdatesTab(tab: "news" | "eco") {
 
 updatesNewsTabBtn?.addEventListener("click", () => setUpdatesTab("news"));
 updatesEcoTabBtn?.addEventListener("click", () => setUpdatesTab("eco"));
-updatesTeaserOpenEcoBtn?.addEventListener("click", () => setUpdatesTab("eco"));
 updatesLoadMoreBtn?.addEventListener("click", () => {
   showingAllUpdates = true;
   renderUpdatesList(true);
@@ -715,18 +714,34 @@ document.getElementById("updates-open-btn")!.addEventListener("click", () => {
   renderUpdatesList(false);
   setUpdatesTab("news");
   const ecoCard = document.getElementById("updates-ecosystem-card");
-  if (ecoCard) {
-    ecoCard.innerHTML = ecosystemCard(nodeOrigin());
-    document.getElementById("eco-open-identity-support-btn")?.addEventListener("click", () => {
-      updatesModal.style.display = "none";
-      openIdentityBtn?.click();
-      const supSec = document.getElementById("supporter-section");
-      supSec?.scrollIntoView({ behavior: "smooth" });
-    });
-  }
+  if (ecoCard) ecoCard.innerHTML = ecosystemCard(nodeOrigin());
   updatesModal.style.display = "flex";
 });
 document.getElementById("updates-close-btn")!.addEventListener("click", () => (updatesModal.style.display = "none"));
+
+// Support Radica page: static text; redeeming the proof stays in Identity (tied to the key)
+const supportPage = document.getElementById("support-page") as HTMLElement;
+function openSupportPage() {
+  const body = document.getElementById("support-page-body")!;
+  body.innerHTML = supportPageHtml();
+  const identityBtn = document.getElementById("support-open-identity-btn") as HTMLButtonElement;
+  const supSec = document.getElementById("supporter-section");
+  // Messenger mode hides #supporter-section (.messenger-hide): no point sending people there
+  identityBtn.style.display = supSec && getComputedStyle(supSec).display !== "none" ? "" : "none";
+  identityBtn.addEventListener("click", () => {
+    supportPage.style.display = "none";
+    openIdentityBtn?.click();
+    supSec?.scrollIntoView({ behavior: "smooth" });
+  });
+  supportPage.style.display = "flex";
+  body.scrollTop = 0;
+}
+document.getElementById("open-support-btn")!.addEventListener("click", openSupportPage);
+document.getElementById("support-close-btn")!.addEventListener("click", () => (supportPage.style.display = "none"));
+// teaser, right-panel footer, Identity link: a direct call (a .click() on the rail button would close an open page)
+document.addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).closest("[data-open-support]")) openSupportPage();
+});
 
 // Apps Launcher (#apps-modal): launch ecosystem dApps, pin favorites, or save custom Freenet site keys
 const appsSearchInput = document.getElementById("apps-search-input") as HTMLInputElement | null;
@@ -7043,6 +7058,7 @@ const railPages: [HTMLElement, string][] = [
   [identityModal, "open-identity-btn"],
   [settingsModal, "settings-open-btn"],
   [updatesModal, "updates-open-btn"],
+  [supportPage, "open-support-btn"],
   [guideModal, "guide-open-btn"],
   [greenhouseModal, "greenhouse-open-btn"],
   [appsModal, "open-apps-btn"],

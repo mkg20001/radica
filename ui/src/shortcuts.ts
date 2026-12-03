@@ -85,6 +85,7 @@ export type ActiveView =
   | "identity"
   | "settings"
   | "updates"
+  | "support"
   | "greenhouse"
   | "blocklists"
   | "communities"
@@ -112,6 +113,7 @@ export function getActiveView(): ActiveView {
   if (isVisible("identity-modal")) return "identity";
   if (isVisible("settings-modal")) return "settings";
   if (isVisible("updates-modal")) return "updates";
+  if (isVisible("support-page")) return "support";
   if (isVisible("greenhouse-modal")) return "greenhouse";
   if (isVisible("blocklists-modal")) return "blocklists";
   if (isVisible("communities-modal")) return "communities";

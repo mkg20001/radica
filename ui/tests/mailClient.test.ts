@@ -713,3 +713,25 @@ test("contactNameFor: a saved contact's name replaces its address, other address
   assert.equal(contactNameFor("other@6U86EJE8R5ai8E6qzbR5EADrPgZHaDd4YUR4KK9CsFRS", contacts), "");
   assert.equal(contactNameFor("", contacts), "");
 });
+
+test("syncFreenetMailInbox: a mailbox log nobody published yet (fetch keeps failing) still gets the first upload", async () => {
+  const { EMPTY_LOG_AFTER_MISSES } = await import("../src/mailSync.ts");
+  const pubkey = "pk-sync-never-published";
+  const bob = deriveMailIdentity("bob", new Uint8Array(32).fill(66));
+  saveMailContact(pubkey, { name: "Clover", address: `clover@${bob.inboxAddress}` });
+  const node = fakeMailboxNode(pubkey, async () => null); // never loaded: every fetch times out
+  for (let i = 1; i < EMPTY_LOG_AFTER_MISSES; i++) {
+    await syncFreenetMailInbox(pubkey, bob, node);
+    assert.equal(node.entries.length, 0, "no upload on the first miss");
+  }
+  await syncFreenetMailInbox(pubkey, bob, node);
+  assert.ok(node.entries.length > 0, "uploaded once the log is treated as empty");
+
+  // a log with entries already known is never treated as empty
+  const pk2 = "pk-sync-known-entries";
+  saveMailContact(pk2, { name: "Dan", address: `dan@${bob.inboxAddress}` });
+  const node2 = fakeMailboxNode(pk2, async () => null);
+  node2.entries.push({ author: pk2, id: "x", ts: 1, body: "{}", sig: "" });
+  for (let i = 0; i < EMPTY_LOG_AFTER_MISSES + 1; i++) await syncFreenetMailInbox(pk2, bob, node2);
+  assert.equal(node2.appends, 0);
+});

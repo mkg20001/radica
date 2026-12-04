@@ -284,6 +284,12 @@ export async function publishMailTombstone(freenet: any, identity: FreenetMailId
 }
 
 const inflight = new Map<string, Promise<{ changed: boolean }>>();
+/** Syncs this session whose fetch of `mailbox/<me>` failed (TASK-058). */
+const missedLoads = new Map<string, number>();
+/** A log nobody has published yet often times out instead of "not found", so it never counts as loaded and the first
+ *  upload would never happen. After this many misses with no entry known, treat the log as empty and upload.
+ *  shortcut: a log that exists but times out this often could have a newer remote deletion overwritten; raise if seen. */
+export const EMPTY_LOG_AFTER_MISSES = 2;
 
 /**
  * Fetch `mailbox/<pubkey>`, merge it into the local Sent/Drafts/Contacts and publish what the log lacks. Nothing is
@@ -305,7 +311,11 @@ export function syncMailFolders(pubkey: string, identity: FreenetMailIdentity, f
 async function runSync(pubkey: string, identity: FreenetMailIdentity, freenet: any): Promise<{ changed: boolean }> {
   const log = `mailbox/${pubkey}`;
   await freenet.refreshLog(log);
-  if (!freenet.hasLoadedLog(log)) return { changed: false };
+  if (!freenet.hasLoadedLog(log)) {
+    const misses = (missedLoads.get(pubkey) ?? 0) + 1;
+    missedLoads.set(pubkey, misses);
+    if (misses < EMPTY_LOG_AFTER_MISSES || (freenet.mailboxEntries() as LogEntry[]).length > 0) return { changed: false };
+  } else missedLoads.delete(pubkey);
   const opened = await Promise.all((freenet.mailboxEntries() as LogEntry[]).map((e) => openMailRecord(identity, e, pubkey)));
   // read the local store only after the awaits, so a write made meanwhile is not overwritten
   const store = loadMailStore(pubkey, identity);

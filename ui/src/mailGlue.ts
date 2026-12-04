@@ -87,6 +87,7 @@ let mailContentInput: HTMLTextAreaElement | null;
 let mailComposeStatus: HTMLElement | null;
 let mailContactModal: HTMLElement;
 let mailContactNameInput: HTMLInputElement | null;
+let editingContactAddr = ""; // set while the contact modal edits an existing contact (TASK-058)
 let mailContactAddrInput: HTMLInputElement | null;
 
 let activeMailFolder: MailFolder = "inbox";
@@ -543,6 +544,7 @@ function renderMailContacts() {
           </div>
           <div class="mail-contact-actions">
             <button type="button" class="btn-secondary btn-sm mail-contact-send-btn" data-name="${escapeHtml(c.name)}" data-addr="${escapeHtml(c.address)}" title="Send Mail" aria-label="Send Mail"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon-xs" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></button>
+            <button type="button" class="btn-secondary btn-sm mail-contact-edit-btn" data-name="${escapeHtml(c.name)}" data-addr="${escapeHtml(c.address)}" title="Edit Contact" aria-label="Edit Contact">${renderIcon("edit", { className: "icon-xs" })}</button>
             <button type="button" class="btn-secondary btn-sm mail-contact-copy-btn" data-addr="${escapeHtml(c.address)}" title="Copy Address" aria-label="Copy Address">${renderIcon("copy", { className: "icon-xs" })}</button>
             <button type="button" class="btn-secondary btn-sm mail-contact-del-btn" data-addr="${escapeHtml(c.address)}" title="Delete Contact" aria-label="Delete Contact">${renderIcon("trash2", { className: "icon-xs" })}</button>
           </div>
@@ -559,6 +561,10 @@ function renderMailContacts() {
       if (mailContactsView) mailContactsView.style.display = "none";
       openMailComposer({ to: name ? `${name} <${addr}>` : addr });
     });
+  });
+
+  mailContactsList.querySelectorAll<HTMLButtonElement>(".mail-contact-edit-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openMailContactModal(btn.dataset.addr || "", btn.dataset.name || ""));
   });
 
   mailContactsList.querySelectorAll<HTMLButtonElement>(".mail-contact-copy-btn").forEach((btn) => {
@@ -585,11 +591,18 @@ function renderMailContacts() {
   });
 }
 
-function openMailContactModal(prefill = "") {
+/** Add a contact, or with `editName` edit the saved contact at `prefill` (its address stays fixed). */
+function openMailContactModal(prefill = "", editName?: string) {
   if (!mailContactModal) return;
+  editingContactAddr = editName !== undefined ? prefill : "";
+  const title = document.getElementById("mail-contact-modal-title");
+  if (title) title.textContent = editingContactAddr ? "Edit Contact" : "Add / Import Freenet Mail Contact";
+  if (mailContactAddrInput) mailContactAddrInput.readOnly = !!editingContactAddr;
   if (mailContactNameInput) mailContactNameInput.value = "";
   if (mailContactAddrInput) mailContactAddrInput.value = prefill;
-  if (prefill && prefill.includes("@")) {
+  if (editingContactAddr) {
+    if (mailContactNameInput) mailContactNameInput.value = editName || "";
+  } else if (prefill && prefill.includes("@")) {
     const parts = prefill.split("@");
     if (mailContactNameInput) mailContactNameInput.value = parts[0];
   }
@@ -1053,6 +1066,12 @@ export function initMailGlue(deps: MailGlueDeps) {
       void durable.flush();
       mailContactModal.style.display = "none";
       showToast(`✓ Contact "${saved.name}" saved!`, "info");
+      if (editingContactAddr) {
+        editingContactAddr = "";
+        renderMailContacts();
+        renderMailList();
+        return;
+      }
       if (mailToInput) {
         mailToInput.value = `${saved.name} <${saved.address}>`;
         mailSubjectInput?.focus();

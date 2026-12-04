@@ -104,3 +104,6 @@ ui/playwright-report/
 # Matrix bridge: secrets and runtime data
 bridge-matrix/.env
 bridge-matrix/data/
+
+# Android release signing keystore (provided via CI secret or local env)
+apps/android/release.keystore

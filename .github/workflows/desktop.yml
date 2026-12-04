@@ -119,6 +119,10 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > apps/android/release.keystore
       - run: gradle -p apps/android assembleRelease
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - run: |
           cp apps/android/build/outputs/apk/full/release/*.apk radica-android.apk
           cp apps/android/build/outputs/apk/messenger/release/*.apk radica-messenger-android.apk

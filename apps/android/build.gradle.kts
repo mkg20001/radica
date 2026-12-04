@@ -28,11 +28,14 @@ android {
             val keystoreFile = file("release.keystore")
             val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
             val resolvedFile = if (keystorePath != null && file(keystorePath).exists()) file(keystorePath) else keystoreFile
-            if (resolvedFile.exists()) {
+            val storePass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            val alias = System.getenv("ANDROID_KEY_ALIAS")
+            val keyPass = System.getenv("ANDROID_KEY_PASSWORD")
+            if (resolvedFile.exists() && !storePass.isNullOrEmpty() && !alias.isNullOrEmpty() && !keyPass.isNullOrEmpty()) {
                 storeFile = resolvedFile
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "radica-release"
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "radica"
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "radica-release"
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
             }
         }
     }
@@ -40,7 +43,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
         }
     }
 

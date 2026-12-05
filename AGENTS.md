@@ -17,7 +17,6 @@ Any feature that creates, publishes, or displays user-generated content (posts, 
 ## Testing & verification
 1. New module/utility → unit tests in `ui/tests/<feature>.test.ts`. Run `npm test` (or `node --experimental-strip-types --test tests/<feature>.test.ts`).
 2. Always: `npm run build` — TypeScript + Vite production bundle, zero errors.
-3. After modifying code files: `graphify update .` from repo root to keep `graphify-out/` current (AST-only, no LLM cost).
 
 ## Multi-agent workflow (`.claude/agents/`) — MUST for every change
 Every new feature, UI change and bug fix goes through this cycle, small ones included (maintainer decision, 2026-11-28).
@@ -25,7 +24,7 @@ No spec yet: the orchestrator first writes a short `tasks/NNN-*.md` (Context & G
 The 4 roles, in this order:
 1. `radica-architect`: checks the spec against the code (`## Reality check`), appends `## Plan` and `## Tasks` tagged `[core]` / `[ui]` / `[test]`. No code.
 2. `radica-builder` (`[core]`: logic, data, contracts) and `radica-ui` (`[ui]`: markup, CSS, page wiring, `updates.ts`, `#guide-modal`) in parallel: they own different files.
-3. `radica-tester` (`[test]`): `ui/tests/`, `npm test`, `npm run build`, `graphify update .`, checks rules above, `CHANGELOG.md`/`README.md`, closes the spec.
+3. `radica-tester` (`[test]`): `ui/tests/`, `npm test`, `npm run build`, checks rules above, `CHANGELOG.md`/`README.md`, closes the spec.
 
 Rules:
 - The spec is the shared state: `[ ]` open, `[~] <role>` taken, `[x]` done. Never take a `[~]` task.

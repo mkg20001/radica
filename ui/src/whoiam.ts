@@ -192,7 +192,7 @@ export async function startSignIn(visoUrl: string): Promise<string> {
     epkPriv = epk.priv;
     safeStorage.setItem("radica_viso_epriv", epk.priv);
     nonce = epk.pub; // Viso requires the epk as the nonce: the persona's signature over the challenge then covers it
-    key = `&key=v1&epk=${epk.pub}`;
+    key = `&key=v1&epk=${epk.pub}&kek=${epk.kek}`;
   }
   const challenge = `wd1.${appKeyHex}.${nonce}`;
 

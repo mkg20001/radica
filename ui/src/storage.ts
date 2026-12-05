@@ -540,7 +540,7 @@ class SafeStorage {
  *  shell page: its URL, its history). Sealed, so harmless if it leaks; the private half never leaves this page. */
 let handedEsk: string | null = null;
 try {
-  const m = typeof window !== "undefined" ? /(^#|&)esk=([0-9a-f.]+)/i.exec(window.location.hash) : null;
+  const m = typeof window !== "undefined" ? /(^#|&)esk=([A-Za-z0-9_.-]+)/.exec(window.location.hash) : null;
   if (m) {
     handedEsk = m[2];
     const rest = window.location.hash.replace(m[0], m[1]).replace(/^#&/, "#").replace(/&$/, "");

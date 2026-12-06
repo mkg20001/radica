@@ -1600,6 +1600,7 @@
           </ul>
           <p><b>2. Checked by every reader</b>: these cannot be skipped, only paid for.</p>
           <ul>
+            <li><b>Signatures</b>: your device verifies the author's Ed25519 signature (or Viso delegation) and proof-of-work on every feed profile, following list, post, comment, like, deletion, and log entry &mdash; both on arrival and when read from cache &mdash; so even an untrusted node or tampered storage cannot forge or alter what you see.</li>
             <li><b>Proof of work</b>: a second or two of calculation on every post (a fraction of a second on a comment) and a few seconds, once per session, when you announce yourself. A stranger's post without it is covered, a comment without it waits behind a <b>show</b> button. Supporters on the wall and GhostKey holders do not need it.</li>
             <li><b>Dates in the future</b>: a post dated more than 5 minutes ahead is not shown (it would stay on top for good).</li>
           </ul>

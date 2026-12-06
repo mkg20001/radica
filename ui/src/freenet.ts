@@ -29,7 +29,6 @@ import type {
   PoWProof,
 } from "./types.ts";
 import {
-  formatProfileSignatureMessage,
   postMsg3,
   commentMsg3,
   likeMsg3,
@@ -37,7 +36,6 @@ import {
   followingMsg3,
   deleteMsg3,
   grindNonce,
-  verifyAuthorSignature,
   formatChatMessageSignatureMessage,
   formatCommunitySignatureMessage,
   formatModActionSignatureMessage,
@@ -59,6 +57,7 @@ import { explorePeerKeys } from "./circleMode.ts";
 import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
+import { verifyFeedProfile } from "./feedVerify.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
 import { shouldRefreshKeys } from "./chatSend.ts";
 import { shouldFetch, LIVE_RECHECK_MS, REFRESH_EVERY_MS, type Change } from "./refresh.ts";
@@ -1849,10 +1848,7 @@ export class FreenetClient {
   }
 
   private profileSigOk(pubkey: string, pr: NonNullable<Awaited<ReturnType<FreenetClient["getFeed"]>>["profile"]>): Promise<boolean> {
-    const msg = pr.v === 3
-      ? profileMsg4(pubkey, pr)
-      : formatProfileSignatureMessage(pubkey, pr.display_name ?? "", pr.bio ?? "", pr.avatar_url ?? "", pr.enc_pub ?? "", pr.updated_at ?? 0);
-    return verifyAuthorSignature(msg, pr.sig ?? "", pubkey, pr.cert);
+    return verifyFeedProfile(pubkey, pr);
   }
 
   // A Viso persona has one app key per device, and the profile names only one: each device also publishes its key in
@@ -3115,7 +3111,8 @@ export class FreenetClient {
     this.storedNameTried.add(pk);
     if (!raw) return;
     const profile = (await lightFeedAsync(raw)).profile;
-    if (!profile?.display_name && !profile?.avatar_url) return;
+    if (!profile || !(await verifyFeedProfile(pk, profile))) return;
+    if (!profile.display_name && !profile.avatar_url) return;
     const k = this.knownPeers[pk];
     if (k?.display_name && !k.display_name.startsWith("Persona @") && k.avatar_url) return; // learned meanwhile
     this.knownPeers[pk] = {

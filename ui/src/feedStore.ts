@@ -1,17 +1,23 @@
 // Stateful Feed Store managing Freenet feed contracts (`freenet_feed_<owner>`):
-// throttled fetches, delta/state ingestion, worker-based light parsing, pending push/retry, and v3 feed migration.
+// throttled fetches, cryptographic verification, delta/state ingestion, worker-based light parsing, pending push/retry, and v3 feed migration.
 
 import {
-  commentMsg3,
   deleteMsg3,
   followingMsg3,
-  formatCommentSignatureMessage,
   postMsg3,
   profileMsg4,
-  verifySignature,
+  verifyAuthorSignature,
 } from "./crypto.ts";
-import { isCanonicalPost, lightFeedAsync, type LightFeed } from "./feedlight.ts";
+import { lightFeedAsync, type LightFeed } from "./feedlight.ts";
 import { overlayFeed } from "./feedmerge.ts";
+import {
+  sanitizeFeedDelta,
+  sanitizeFeedState,
+  verifyFeedComment,
+  verifyFeedDeletion,
+  verifyFeedProfile,
+  type FeedVerifyFn,
+} from "./feedVerify.ts";
 import { shouldFetch, type Change } from "./refresh.ts";
 import type { Comment, FeedState, Post, ProfileInfo, UserIdentity } from "./types.ts";
 
@@ -37,6 +43,7 @@ export interface FeedStoreDeps {
   me: () => string;
   onPeerProfile: (owner: string, profile: ProfileInfo) => void;
   onChanged: () => void;
+  verify?: FeedVerifyFn;
   yieldToMain?: () => Promise<void>;
   lightFeed?: (raw: string, delta?: string) => Promise<LightFeed>;
   now?: () => number;
@@ -49,10 +56,33 @@ const PROFILE_FALLBACK_PREFIX = "radica_profile_";
 
 const defaultYieldToMain = () => new Promise<void>((r) => setTimeout(r, 0));
 
+function normalizeFeedShape(rawObj: unknown, owner: string): FeedState {
+  const obj = rawObj && typeof rawObj === "object" && !Array.isArray(rawObj) ? (rawObj as Record<string, unknown>) : {};
+  const out: FeedState = {
+    ...(obj as Partial<FeedState>),
+    owner,
+    posts: obj.posts && typeof obj.posts === "object" && !Array.isArray(obj.posts) ? (obj.posts as FeedState["posts"]) : {},
+    following: Array.isArray(obj.following) ? (obj.following as string[]) : [],
+  };
+  if (out.profile === null) delete out.profile;
+  if (out.deleted === null) delete out.deleted;
+  return out;
+}
+
+function isNonEmptyDelta(d: FeedState): boolean {
+  return Boolean(
+    d.profile ||
+    d.following_sig ||
+    Object.keys(d.deleted ?? {}).length ||
+    Object.keys(d.posts ?? {}).length,
+  );
+}
+
 export class FeedStore {
   public feedsPaused = false;
 
   private readonly deps: FeedStoreDeps;
+  private readonly verify: FeedVerifyFn;
   private readonly yieldToMain: () => Promise<void>;
   private readonly lightFeed: (raw: string, delta?: string) => Promise<LightFeed>;
   private readonly now: () => number;
@@ -61,12 +91,14 @@ export class FeedStore {
   private lastRefresh = new Map<string, number>();
   private pending = new Map<string, FeedState[]>();
   private feedCache = new Map<string, { raw: string; feed: FeedState }>();
+  private verifiedRaw = new Map<string, { raw: string; canonical: boolean }>();
   private peerPostsCache = new Map<string, { raw: string; posts: Post[] }>();
   private peerFollowing = new Map<string, string[]>();
   private postTotals = new Map<string, number>();
 
   constructor(deps: FeedStoreDeps) {
     this.deps = deps;
+    this.verify = deps.verify ?? verifyAuthorSignature;
     this.yieldToMain = deps.yieldToMain ?? defaultYieldToMain;
     this.lightFeed = deps.lightFeed ?? lightFeedAsync;
     this.now = deps.now ?? (() => Date.now());
@@ -95,6 +127,25 @@ export class FeedStore {
     return [...this.peerFollowing].filter(([k, f]) => k !== pubkey && f.includes(pubkey)).map(([k]) => k);
   }
 
+  private async ensureVerifiedStored(
+    owner: string,
+    raw: string,
+    checkCanonical: boolean,
+  ): Promise<{ feed: FeedState; raw: string }> {
+    const key = `${FEED_KEY_PREFIX}${owner}`;
+    const fHit = this.feedCache.get(key);
+    const vHit = this.verifiedRaw.get(owner);
+    if (vHit?.raw === raw && vHit.canonical === checkCanonical) {
+      const feed = fHit?.raw === raw ? fHit.feed : normalizeFeedShape(JSON.parse(raw), owner);
+      return { feed, raw };
+    }
+    const { feed, dropped } = await sanitizeFeedState(JSON.parse(raw), owner, this.verify, { checkCanonical });
+    const cleanRaw = dropped ? JSON.stringify(feed) : raw;
+    if (dropped) this.deps.storage.setItem(key, cleanRaw);
+    this.verifiedRaw.set(owner, { raw: cleanRaw, canonical: checkCanonical });
+    return { feed, raw: cleanRaw };
+  }
+
   /** Fetch a feed from the network into local storage, throttled unless `force` or unsent local deltas exist. */
   public async refresh(owner: string, force = false, urgent = false): Promise<void> {
     if (!this.deps.isConnected()) return;
@@ -118,12 +169,21 @@ export class FeedStore {
   public async applyChange(owner: string, c: Change): Promise<void> {
     if (owner !== this.deps.me() && !this.pending.get(owner)?.length) {
       try {
-        const stored = this.deps.storage.getItem(`${FEED_KEY_PREFIX}${owner}`);
-        const light = c.state ? undefined : c.delta && stored ? await this.lightFeed(stored, c.delta) : null;
-        const text = c.state ?? light?.text;
-        if (text !== undefined) {
+        if (c.state !== undefined) {
           this.lastRefresh.set(owner, this.now());
-          return await this.takeFeed(owner, text, light ?? undefined);
+          return await this.takeFeed(owner, c.state);
+        }
+        const stored = this.deps.storage.getItem(`${FEED_KEY_PREFIX}${owner}`);
+        if (c.delta && stored) {
+          const base = await this.ensureVerifiedStored(owner, stored, true);
+          const rawDelta = JSON.parse(c.delta);
+          const { delta: cleanDelta } = await sanitizeFeedDelta(base.feed, rawDelta, owner, this.verify, { checkCanonical: true });
+          const light = await this.lightFeed(base.raw, JSON.stringify(cleanDelta));
+          if (light.text !== undefined) {
+            this.verifiedRaw.set(owner, { raw: light.text, canonical: true });
+            this.lastRefresh.set(owner, this.now());
+            return await this.takeFeed(owner, light.text, light);
+          }
         }
       } catch (e) {
         console.warn("[Freenet] Could not apply the change of feed", owner, e);
@@ -137,19 +197,32 @@ export class FeedStore {
     await this.yieldToMain();
     const me = this.deps.me();
     const pend = this.pending.get(owner) ?? [];
+    const checkCanonical = owner !== me;
+    const vHit = this.verifiedRaw.get(owner);
+    const verified = vHit?.raw === text && vHit.canonical === checkCanonical;
+
     let json = text;
     let profile: ProfileInfo | undefined;
     if (pend.length || owner === me) {
-      const feed: FeedState = JSON.parse(text);
+      const rawObj = JSON.parse(text);
+      const feed = verified
+        ? normalizeFeedShape(rawObj, owner)
+        : (await sanitizeFeedState(rawObj, owner, this.verify, { checkCanonical })).feed;
       for (const d of pend) overlayFeed(feed, d);
-      if (owner === me) this.requeueLostDeletions(feed);
+      if (owner === me) await this.requeueLostDeletions(feed);
       this.postTotals.set(owner, Object.keys(feed.posts ?? {}).length);
       json = JSON.stringify(feed);
       this.feedCache.set(`${FEED_KEY_PREFIX}${owner}`, { raw: json, feed });
+      this.verifiedRaw.set(owner, { raw: json, canonical: checkCanonical });
       profile = feed.profile;
     } else {
-      const l = light ?? (await this.lightFeed(text));
-      this.peerPostsCache.set(owner, { raw: text, posts: l.posts });
+      if (!verified) {
+        const { feed, dropped } = await sanitizeFeedState(JSON.parse(text), owner, this.verify, { checkCanonical });
+        json = dropped ? JSON.stringify(feed) : text;
+        this.verifiedRaw.set(owner, { raw: json, canonical: checkCanonical });
+      }
+      const l = json !== text || !light ? await this.lightFeed(json) : light;
+      this.peerPostsCache.set(owner, { raw: json, posts: l.posts });
       this.peerFollowing.set(owner, l.following ?? []);
       this.postTotals.set(owner, l.total ?? l.posts.length);
       profile = l.profile;
@@ -161,8 +234,8 @@ export class FeedStore {
     if (!same) this.deps.onChanged();
   }
 
-  /** Re-queue deletions kept locally that are missing on the network so deleted posts do not resurrect. */
-  public requeueLostDeletions(feed: FeedState): void {
+  /** Re-queue verified deletions kept locally that are missing on the network so deleted posts do not resurrect. */
+  public async requeueLostDeletions(feed: FeedState): Promise<void> {
     const key = `${FEED_KEY_PREFIX}${feed.owner}`;
     const raw = this.deps.storage.getItem(key);
     if (!raw) return;
@@ -173,7 +246,15 @@ export class FeedStore {
     } catch {
       return;
     }
-    const lost = Object.entries(local.deleted ?? {}).filter(([id]) => !feed.deleted?.[id]);
+    if (!local || typeof local !== "object") return;
+    const rawDeleted = local.deleted && typeof local.deleted === "object" && !Array.isArray(local.deleted) ? local.deleted : {};
+    const lost: Array<[string, NonNullable<FeedState["deleted"]>[string]]> = [];
+    for (const [id, del] of Object.entries(rawDeleted)) {
+      if (feed.deleted?.[id]) continue;
+      if (await verifyFeedDeletion(feed.owner, id, del, this.verify)) {
+        lost.push([id, del]);
+      }
+    }
     if (!lost.length) return;
     const d: FeedState = { owner: feed.owner, posts: {}, following: [], deleted: Object.fromEntries(lost) };
     overlayFeed(feed, d);
@@ -188,18 +269,16 @@ export class FeedStore {
     const raw = this.deps.storage.getItem(key);
     if (raw) {
       try {
-        let parsed: FeedState;
+        const checkCanonical = ownerPubkey !== this.deps.me();
         const hit = this.feedCache.get(key);
-        if (hit?.raw === raw) {
+        const vHit = this.verifiedRaw.get(ownerPubkey);
+        let parsed: FeedState;
+        if (hit?.raw === raw && vHit?.raw === raw && vHit.canonical === checkCanonical) {
           parsed = hit.feed;
         } else {
-          parsed = JSON.parse(raw);
-          if (ownerPubkey !== this.deps.me()) {
-            for (const [id, p] of Object.entries(parsed.posts ?? {})) {
-              if (!isCanonicalPost(p)) delete parsed.posts[id];
-            }
-          }
-          this.feedCache.set(key, { raw, feed: parsed });
+          const verified = await this.ensureVerifiedStored(ownerPubkey, raw, checkCanonical);
+          parsed = verified.feed;
+          this.feedCache.set(key, { raw: verified.raw, feed: parsed });
           this.postTotals.set(ownerPubkey, Object.keys(parsed.posts ?? {}).length);
         }
         const out: FeedState = { ...parsed, following: [...(parsed.following ?? [])] };
@@ -207,7 +286,10 @@ export class FeedStore {
           const profRaw = this.deps.storage.getItem(`${PROFILE_FALLBACK_PREFIX}${ownerPubkey}`);
           if (profRaw) {
             try {
-              out.profile = JSON.parse(profRaw);
+              const prof = JSON.parse(profRaw);
+              if (await verifyFeedProfile(ownerPubkey, prof, this.verify)) {
+                out.profile = prof;
+              }
             } catch {}
           }
         }
@@ -224,32 +306,49 @@ export class FeedStore {
     };
   }
 
-  /** Newest posts of another person's stored feed, parsed off the main thread when available. */
+  /** Newest posts of another person's stored feed, verified and parsed off the main thread when available. */
   public async peerPosts(pubkey: string): Promise<Post[]> {
     const raw = this.deps.storage.getItem(`${FEED_KEY_PREFIX}${pubkey}`);
     void this.refresh(pubkey);
     if (!raw) return [];
     const hit = this.peerPostsCache.get(pubkey);
-    if (hit?.raw === raw) return hit.posts;
-    const { posts, profile, total, following } = await this.lightFeed(raw);
-    this.peerPostsCache.set(pubkey, { raw, posts });
+    const vHit = this.verifiedRaw.get(pubkey);
+    if (hit?.raw === raw && vHit?.raw === raw && vHit.canonical) return hit.posts;
+    let rawToUse: string;
+    try {
+      rawToUse = (await this.ensureVerifiedStored(pubkey, raw, true)).raw;
+    } catch {
+      return [];
+    }
+    const { posts, profile, total, following } = await this.lightFeed(rawToUse);
+    this.peerPostsCache.set(pubkey, { raw: rawToUse, posts });
     this.peerFollowing.set(pubkey, following ?? []);
     this.postTotals.set(pubkey, total ?? posts.length);
     if (profile) this.deps.onPeerProfile(pubkey, profile);
     return posts;
   }
 
-  /** Save `feed` locally and enqueue `delta` to push in background. */
+  /** Save `feed` locally and enqueue verified `delta` to push in background. */
   public async saveFeed(feed: FeedState, delta: FeedState = feed): Promise<void> {
-    const key = `${FEED_KEY_PREFIX}${feed.owner}`;
-    feed.posts = { ...feed.posts }; // new ref triggers UI `sizedPosts` check without re-parsing JSON in getFeed
-    const raw = JSON.stringify(feed);
+    const owner = feed.owner;
+    const checkCanonical = owner !== this.deps.me();
+    const key = `${FEED_KEY_PREFIX}${owner}`;
+    const { feed: clean } = await sanitizeFeedState(feed, owner, this.verify, { checkCanonical });
+    const cleanDelta =
+      delta === feed
+        ? clean
+        : (await sanitizeFeedState(delta, owner, this.verify, { checkCanonical })).feed;
+    clean.posts = { ...clean.posts }; // new ref triggers UI `sizedPosts` check without re-parsing JSON in getFeed
+    const raw = JSON.stringify(clean);
     this.deps.storage.setItem(key, raw);
-    this.feedCache.set(key, { raw, feed });
-    this.postTotals.set(feed.owner, Object.keys(feed.posts).length);
+    this.feedCache.set(key, { raw, feed: clean });
+    this.verifiedRaw.set(owner, { raw, canonical: checkCanonical });
+    this.postTotals.set(owner, Object.keys(clean.posts).length);
     if (!this.deps.isConnected()) return;
-    this.pending.set(feed.owner, [...(this.pending.get(feed.owner) ?? []), delta]);
-    void this.refresh(feed.owner, true);
+    if (isNonEmptyDelta(cleanDelta)) {
+      this.pending.set(owner, [...(this.pending.get(owner) ?? []), cleanDelta]);
+      void this.refresh(owner, true);
+    }
   }
 
   private async pushPending(owner: string): Promise<void> {
@@ -296,9 +395,8 @@ export class FeedStore {
     for (const p of Object.values(feed.posts)) {
       if (p.author !== me) continue;
       const comments: Record<string, Comment> = {};
-      for (const c of Object.values(p.comments || {})) {
-        const msg = c.v === 3 ? commentMsg3(me, c) : formatCommentSignatureMessage(c.id, c.post_id, c.author, c.text, c.timestamp);
-        if (c.post_id === p.id && (await verifySignature(msg, c.sig, c.author))) comments[`${c.author}:${c.id}`] = c;
+      for (const [k, c] of Object.entries(p.comments || {})) {
+        if (await verifyFeedComment(me, p.id, k, c, this.verify)) comments[k] = c;
       }
       const post: Post = { ...p, is_nsfw: !!p.is_nsfw, comments, likes: Array.isArray(p.likes) ? {} : p.likes || {} };
       post.cert = identity.cert;

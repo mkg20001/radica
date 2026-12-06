@@ -11,7 +11,7 @@ import {
   profileMessageV3,
   profileMessageV4,
 } from "../../shared/protocol.js";
-import type { UserIdentity } from "./types.ts";
+import type { Comment, UserIdentity } from "./types.ts";
 
 // Configure noble/ed25519 to use sha512
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
@@ -231,6 +231,50 @@ export function grindNonce(msgOf: (nonce: number) => string, from = 0): number {
   let n = from;
   while (powBits(msgOf(n)) < FEED_POW_BITS) n++;
   return n;
+}
+
+/** Max signature retries when replacing a comment (`c.sig > old.sig`): on the post owner's feed each try is one
+ *  Ed25519 sign (no PoW; first-edit failure drops from 1/65 ≈ 1.54% to 1/2049 ≈ 0.05%); on someone else's feed
+ *  each try also pays `FEED_POW_BITS`, so keep a tighter cap (1/257 ≈ 0.39%). */
+export const COMMENT_SIG_TRIES_OWNER = 2048;
+export const COMMENT_SIG_TRIES_POW = 256;
+
+const yieldMacrotask = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** Re-sign `old` as a v3 comment with `text` until `sig > old.sig` (the feed contract's tie-breaker).
+ *  Edits (`"nonce"`) keep `timestamp` (checked against the id's anti-bot proof) and bump `nonce`;
+ *  deletes (`"timestamp"`) bump `timestamp` by 1 ms (well within `MAX_SKEW_MS`). */
+export async function signCommentHigher(
+  postAuthor: string,
+  old: Comment,
+  text: string,
+  identity: Pick<UserIdentity, "cert" | "sign">,
+  mode: "nonce" | "timestamp",
+  opts: { now?: number; maxTries?: number; grind?: typeof grindNonce; yieldFn?: () => Promise<void> } = {},
+): Promise<Comment | null> {
+  const owner = old.author === postAuthor;
+  const maxTries = opts.maxTries ?? (owner ? COMMENT_SIG_TRIES_OWNER : COMMENT_SIG_TRIES_POW);
+  const grind = opts.grind ?? grindNonce;
+  const yieldFn = opts.yieldFn ?? yieldMacrotask;
+  const baseTs = mode === "timestamp" ? Math.max(opts.now ?? Date.now(), old.timestamp + 1) : old.timestamp;
+  let nonce = (old.nonce ?? 0) + 1;
+  for (let tries = 0; tries < maxTries; tries++) {
+    if (tries > 0 && (!owner || (tries & 31) === 0)) await yieldFn();
+    const c: Comment = {
+      ...old,
+      text,
+      timestamp: mode === "timestamp" ? baseTs + tries : baseTs,
+      cert: identity.cert,
+      sig: "",
+      v: 3,
+      nonce: mode === "timestamp" ? 0 : nonce,
+    };
+    if (!owner) c.nonce = grind((n) => commentMsg3(postAuthor, { ...c, nonce: n }), c.nonce);
+    c.sig = await identity.sign(commentMsg3(postAuthor, c));
+    if (c.sig > old.sig) return c;
+    if (mode === "nonce") nonce = (c.nonce ?? nonce) + 1;
+  }
+  return null;
 }
 
 export function formatChatMessageSignatureMessage(

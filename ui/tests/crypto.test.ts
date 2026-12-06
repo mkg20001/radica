@@ -272,3 +272,87 @@ test("crypto: verifyAuthorSignature verifies direct Ed25519 and Viso delegated c
   const wrongPersonaPk = bytesToHex(await ed.getPublicKeyAsync(ed.utils.randomPrivateKey()));
   assert.equal(await verifyAuthorSignature(msg, delegatedSig, wrongPersonaPk, cert), false);
 });
+
+test("crypto: signCommentHigher retries past 64 on owner edit and yields every 32 tries", async () => {
+  const { signCommentHigher, COMMENT_SIG_TRIES_OWNER } = await import("../src/crypto.ts");
+  const me = "aa".repeat(32);
+  const old = { id: "c1", post_id: "p1", author: me, text: "frist", timestamp: 1000, sig: "fe".repeat(64), nonce: 5, v: 3 };
+  let calls = 0;
+  let yields = 0;
+  let grinds = 0;
+  const res = await signCommentHigher(
+    me,
+    old,
+    "first",
+    {
+      sign: async () => (++calls === 100 ? "ff".repeat(64) : "00".repeat(64)),
+    },
+    "nonce",
+    {
+      grind: () => (++grinds),
+      yieldFn: async () => { yields++; },
+    },
+  );
+  assert.ok(res);
+  assert.equal(calls, 100);
+  assert.equal(res.text, "first");
+  assert.equal(res.timestamp, 1000);
+  assert.equal(res.nonce, 5 + 100);
+  assert.equal(res.v, 3);
+  assert.equal(grinds, 0);
+  assert.equal(yields, 3); // tries 32, 64, 96
+
+  // Exhausts COMMENT_SIG_TRIES_OWNER and returns null if no signature beats old.sig
+  let exhausted = 0;
+  const none = await signCommentHigher(me, old, "first", { sign: async () => (++exhausted, old.sig) }, "nonce", { yieldFn: async () => {} });
+  assert.equal(none, null);
+  assert.equal(exhausted, COMMENT_SIG_TRIES_OWNER);
+});
+
+test("crypto: signCommentHigher handles timestamp delete mode and non-owner PoW cap", async () => {
+  const { signCommentHigher, COMMENT_SIG_TRIES_POW } = await import("../src/crypto.ts");
+  const owner = "aa".repeat(32);
+  const peer = "bb".repeat(32);
+  const old = { id: "c1", post_id: "p1", author: peer, text: "bye", timestamp: 5000, sig: "fe".repeat(64), nonce: 2, v: 3 };
+
+  // Delete mode ("timestamp"): advances ts by 1 ms starting at max(now, old.timestamp + 1), resets grind start to 0
+  const grindStarts: number[] = [];
+  let delCalls = 0;
+  let delYields = 0;
+  const del = await signCommentHigher(
+    owner,
+    old,
+    "",
+    { sign: async () => (++delCalls === 70 ? "ff".repeat(64) : "10".repeat(64)) },
+    "timestamp",
+    {
+      now: 4000,
+      grind: (_msgOf, from = 0) => (grindStarts.push(from), from + 10),
+      yieldFn: async () => { delYields++; },
+    },
+  );
+  assert.ok(del);
+  assert.equal(del.text, "");
+  assert.equal(del.timestamp, 5001 + 69);
+  assert.equal(del.nonce, 10);
+  assert.equal(delYields, 69);
+  assert.ok(grindStarts.every((s) => s === 0));
+
+  // Non-owner edit mode ("nonce"): resumes grinding from previous found nonce + 1 and stops at COMMENT_SIG_TRIES_POW
+  const editStarts: number[] = [];
+  const none = await signCommentHigher(
+    owner,
+    old,
+    "edited",
+    { sign: async () => "00".repeat(64) },
+    "nonce",
+    {
+      grind: (_msgOf, from = 0) => (editStarts.push(from), from + 7),
+      yieldFn: async () => {},
+    },
+  );
+  assert.equal(none, null);
+  assert.equal(editStarts.length, COMMENT_SIG_TRIES_POW);
+  assert.equal(editStarts[0], 3);
+  assert.equal(editStarts[1], 11); // (3 + 7) + 1
+});

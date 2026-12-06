@@ -719,11 +719,12 @@ const STATE_SUBJECT: Record<string, (b: any) => unknown> = {
   dm_ref: (b) => b.room, // "a conversation of mine changed": one per conversation and author
   handle_claim: () => "",
   handle_release: () => "",
+  handle_attest: (b) => norm(b.owner),
   event_rsvp: (b) => b.postId,
   mail_item: (b) => b.slot, // TASK-053: one sealed Mail sync record per slot, newest wins
 };
 
-export { foldHandles, normalizeHandle, formatHandle, isValidHandle, RESERVED_HANDLES } from "./handles.ts";
+export { foldHandles, planHandleAttestations, HANDLE_ISSUERS, normalizeHandle, formatHandle, isValidHandle, RESERVED_HANDLES } from "./handles.ts";
 
 /** The id an author writes state under, the same for every write about one subject: the log contract keeps the
  *  newest entry under a key, so the log holds one per subject instead of one per write. Short enough for any subject

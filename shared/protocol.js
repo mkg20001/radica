@@ -9,8 +9,21 @@ export const RADICA_MAINTAINER = "464b576da4cc5bcf31febd41a863ac251d04024c19f178
 export const RADICA_DEFAULT_MODS = ["3ac3e7f1f7535888597dbd8b25e362fa153eb10bfedd1e2df1b50299d7f2bf98"];
 export const AI_REPORTERS = ["f7e890b950b78259767d164db5d28e3a685e0fcf8fc60ae1e927dd25b16ee191"];
 
+/** Keys trusted to issue supporter receipts: the maintainer, the attester bot(s), and backups. Any one is enough,
+ *  so no single key is needed to keep receipts coming; drop a leaked key here to stop trusting it. */
+export const RECEIPT_ISSUERS = Object.freeze([
+  RADICA_MAINTAINER,
+  "f1701795fa6b4a2e367ce09980a82c8f896a7a00a413f863502838789acb0830", // attester bot (attester/, CapRover)
+]);
+
+/** Keys trusted as handle observation-order oracles (`handle_attest` entries in `"handles"`). */
+export const HANDLE_ISSUERS = RECEIPT_ISSUERS;
+
 /** Shared PoW difficulty (leading zero bits of BLAKE3) for log v2 and feed v3 contracts. */
 export const LOG_POW_BITS = 12;
+
+/** Maximum clock skew accepted by `log-contract` (`MAX_SKEW_MS`). */
+export const MAX_LOG_SKEW_MS = 10 * 60 * 1000;
 
 export function bytesToHex(bytes) {
   let out = "";

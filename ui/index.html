@@ -1426,6 +1426,7 @@
 
         <details><summary>🏷️ Radica Handles (@handle) &amp; Contacts</summary>
           <p>Claim a unique human-readable handle (like <code>@alice</code>) stored on Freenet's shared <code>handles</code> log. Other users can start direct chats or Secret Chats with you simply by typing your handle without needing to paste a 64-character hex key. Claim, view or update your handle anytime from <b>Identity &amp; keys</b> or <b>Edit profile</b>.</p>
+          <p><b>Anti-hijack attestation</b>: Radica's attester oracle publishes signed observation-time attestations (<code>handle_attest</code>) tied to your exact claim signature, so an attacker cannot back-date a fake claim to steal an existing handle. New or offline claims still resolve immediately in chronological fallback until attested, and renaming or releasing your handle frees the old name right away without waiting for the oracle.</p>
           <p>New users entering directly via <b>Radica Messenger</b> enjoy a streamlined first-time setup to pick their display name and claim their handle right away, launching straight into private chats.</p>
           <p>Contact search also accepts Base58 persona keys and FreeNames domains as fallbacks.</p>
         </details>

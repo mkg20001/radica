@@ -26,11 +26,10 @@ docker compose -f attester/docker-compose.yml up -d --build
 docker compose -f attester/docker-compose.yml logs -f attester
 ```
 
-The first start prints `attester key (add to RECEIPT_ISSUERS): <pubkey>`. Add that key to `RECEIPT_ISSUERS` in
-`ui/src/supporter.ts` and publish Radica: until then, Radica ignores its receipts.
+The first start prints `attester key (add to RECEIPT_ISSUERS): <pubkey>`. Add that key to `RECEIPT_ISSUERS` (also aliased as `HANDLE_ISSUERS`) in `shared/protocol.js` (re-exported by `ui/src/supporter.ts`) and publish Radica: until then, Radica ignores its receipts and handle attestations.
 
 The key is in the `attester-data` volume (`/data/attester.key`). Back it up. If it leaks, remove it from
-`RECEIPT_ISSUERS`: the thief can only mint badges, never touch funds.
+`RECEIPT_ISSUERS` / `HANDLE_ISSUERS`: the thief can only mint badges or attest handles, never touch funds.
 
 ### CapRover
 
@@ -105,10 +104,19 @@ Settings (environment): `FT_CHECK` (on when set), `FT_POLL_MS` (default 30 minut
 Needs the FreeTunes reports contract to exist already (the first FreeTunes visitor creates it). Each track's artist and
 title go to MusicBrainz (see TERMS.md, section 6).
 
+## Handle attestation
+
+On every `POLL_MS` tick, the same `attester.key` identity also acts as an observation-order oracle on the shared `handles` log (`shared/handles.js`):
+
+1. Fetches `handles` (`HANDLES_LOG`); if the log is missing or times out (`null`), returns without marking bootstrap complete.
+2. Verifies each entry with `verifyLogEntry` (`log-contract` size limits, key parity, v2 PoW / legacy v1, direct Ed25519 or Viso `Cert`).
+3. Runs `planHandleAttestations` against `HANDLE_ISSUERS` (`shared/protocol.js`): keeps existing Tier 1 attestations, orders newly observed claims by observation time (clamping back-dated `ts = 1` claims past `MAX_LOG_SKEW_MS`), and publishes replaceable `handle_attest` state slots (`stateSlotId("handle_attest", owner)`) — or clearing slots (`handle: ""`) when an attested owner releases or loses a rename.
+4. Persists bounded `{ bootstrapped, firstSeen }` observation state (active claims only) inside `/data/attested.json` alongside supporter claim state (`done`, `seen`, `tiers`).
+
 ## Contract sweep
 
 After a new `contract.wasm` or `log.wasm`, readers carry a feed or log forward when they open it (`ui/src/legacy.ts`).
-The attester moves the rest, in the background: the shared logs (`directory`, `communities`, `supporter-receipts`, …),
+The attester moves the rest, in the background: the shared logs (`directory`, `communities`, `handles`, `supporter-receipts`, …),
 and for each person in `directory` their feed and their own logs (`inbox/<key>`, `blocklist/<key>`, …). Each pass it
 checks `SWEEP_PER_PASS` of each kind; one found only under an earlier build listed in `LEGACY` is PUT under the
 current one (`src/sweep.js`). Progress is kept per build pair in `data/swept-<feed>-<log>.json`; a lookup that fails is

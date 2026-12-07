@@ -67,6 +67,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-057` | Mail list shows saved contact names | 🟢 DONE (2026-12-03) | Low | [`tasks/057-mail-contact-names.md`](tasks/057-mail-contact-names.md) |
 | `TASK-058` | Mail sync first upload + edit contact | 🟢 DONE (2026-12-04) | Low | [`tasks/058-mail-sync-first-upload-and-contact-edit.md`](tasks/058-mail-sync-first-upload-and-contact-edit.md) |
 | `TASK-059` | Verify feed signatures client-side in FeedStore | 🟢 DONE (2026-12-06) | High | [`tasks/059-feed-signature-verification.md`](tasks/059-feed-signature-verification.md) |
+| `TASK-060` | Oracle-attested `@handle` claims against back-dating | 🟢 DONE (2026-12-06) | High | [`tasks/060-oracle-attested-handles.md`](tasks/060-oracle-attested-handles.md) |
 
 ---
 

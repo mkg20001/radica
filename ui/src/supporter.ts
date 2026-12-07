@@ -4,8 +4,7 @@
 
 import * as ed from "@noble/ed25519";
 import { sha512 } from "@noble/hashes/sha2.js";
-import { receiptMessageText } from "../../shared/protocol.js";
-import { RADICA_MAINTAINER } from "./types.ts";
+import { RECEIPT_ISSUERS, receiptMessageText } from "../../shared/protocol.js";
 import { safeStorage } from "./storage.ts";
 import { appPath, verifyProof, type Cert } from "./whoiam.ts";
 
@@ -42,10 +41,7 @@ export interface SupporterBadge {
 
 /** Keys trusted to issue supporter receipts: the maintainer, later the attester bot(s) and backups. Any one is enough,
  *  so no single key is needed to keep receipts coming; drop a leaked key here to stop trusting it. */
-export const RECEIPT_ISSUERS: readonly string[] = [
-  RADICA_MAINTAINER,
-  "f1701795fa6b4a2e367ce09980a82c8f896a7a00a413f863502838789acb0830", // attester bot (attester/, CapRover)
-];
+export { RECEIPT_ISSUERS };
 
 export const TOKEN_PREFIX = "RADICA-RECEIPT-V1:";
 

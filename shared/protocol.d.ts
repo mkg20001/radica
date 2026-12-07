@@ -1,7 +1,10 @@
 export declare const RADICA_MAINTAINER: string;
 export declare const RADICA_DEFAULT_MODS: readonly string[];
 export declare const AI_REPORTERS: readonly string[];
+export declare const RECEIPT_ISSUERS: readonly string[];
+export declare const HANDLE_ISSUERS: readonly string[];
 export declare const LOG_POW_BITS: number;
+export declare const MAX_LOG_SKEW_MS: number;
 
 export declare function bytesToHex(bytes: Uint8Array): string;
 export declare function leadingZeroBits(bytes: Uint8Array): number;

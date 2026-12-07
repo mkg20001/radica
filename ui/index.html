@@ -1426,6 +1426,7 @@
 
         <details><summary>🏷️ Radica Handles (@handle) &amp; Contacts</summary>
           <p>Claim a unique human-readable handle (like <code>@alice</code>) stored on Freenet's shared <code>handles</code> log. Other users can start direct chats or Secret Chats with you simply by typing your handle without needing to paste a 64-character hex key. Claim, view or update your handle anytime from <b>Identity &amp; keys</b> or <b>Edit profile</b>.</p>
+          <p><b>Anti-hijack attestation</b>: Radica's attester oracle publishes signed observation-time attestations (<code>handle_attest</code>) tied to your exact claim signature, so an attacker cannot back-date a fake claim to steal an existing handle. New or offline claims still resolve immediately in chronological fallback until attested, and renaming or releasing your handle frees the old name right away without waiting for the oracle.</p>
           <p>New users entering directly via <b>Radica Messenger</b> enjoy a streamlined first-time setup to pick their display name and claim their handle right away, launching straight into private chats.</p>
           <p>Contact search also accepts Base58 persona keys and FreeNames domains as fallbacks.</p>
         </details>
@@ -1604,6 +1605,7 @@
           </ul>
           <p><b>2. Checked by every reader</b>: these cannot be skipped, only paid for.</p>
           <ul>
+            <li><b>Signatures</b>: your device verifies the author's Ed25519 signature (or Viso delegation) and proof-of-work on every feed profile, following list, post, comment, like, deletion, and log entry &mdash; both on arrival and when read from cache &mdash; so even an untrusted node or tampered storage cannot forge or alter what you see.</li>
             <li><b>Proof of work</b>: a second or two of calculation on every post (a fraction of a second on a comment) and a few seconds, once per session, when you announce yourself. A stranger's post without it is covered, a comment without it waits behind a <b>show</b> button. Supporters on the wall and GhostKey holders do not need it.</li>
             <li><b>Dates in the future</b>: a post dated more than 5 minutes ahead is not shown (it would stay on top for good).</li>
           </ul>

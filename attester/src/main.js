@@ -14,7 +14,10 @@ import {
 import { ContractCodeT } from "@freenetorg/freenet-stdlib/common";
 import { RelatedContractsT } from "@freenetorg/freenet-stdlib/client-request";
 import { CHAIN_ID, RPC_URLS, SUPPORT, SEMAPHORE, GROUPS } from "../../donate-app/src/config.js";
-import { CLAIMS_LOG, RECEIPTS_LOG, judgeClaim, issueReceipt, signEntry, bytesToHex, hexToBytes } from "./core.js";
+import {
+  CLAIMS_LOG, HANDLES_LOG, RECEIPTS_LOG, judgeClaim, issueReceipt, signEntry, signStateEntry,
+  stateSlotId, verifyLogEntry, bytesToHex, hexToBytes,
+} from "./core.js";
 import {
   REPORTS_LOG, BATCH, recentAuthors, postEdits, freshPosts, buildMessages, parseVerdicts, confirmsHold, reportBody,
   retractBody, budget, shouldHold, categoryDisabled, applyHoldOutcomes, modsOf, CATEGORIES,
@@ -27,6 +30,7 @@ import {
 } from "./roomCrypto.js";
 import { liveReleases, trackTitles, mbUrl, mbMatch, reportOf, reportDelta } from "./freetunes.js";
 import { RADICA_DEFAULT_MODS, RADICA_MAINTAINER } from "../../shared/protocol.js";
+import { HANDLE_ISSUERS, planHandleAttestations } from "../../shared/handles.js";
 import { legacyHashes, sweep } from "./sweep.js";
 import { openLogs, signPrivateRoomMessage } from "./freenetLog.js";
 
@@ -84,8 +88,17 @@ async function writeJsonAtomic(file, data) {
 
 const stateFile = join(DATA, "attested.json");
 const TIER_RANK = { sprout: 1, root: 2, oak: 3 };
+const defaultHandlesState = () => ({ bootstrapped: false, firstSeen: {} });
+function normalizeHandlesState(raw) {
+  if (!raw || typeof raw !== "object") return defaultHandlesState();
+  const firstSeen = {};
+  for (const [k, v] of Object.entries(raw.firstSeen ?? {})) {
+    if (typeof v === "number" && Number.isFinite(v)) firstSeen[String(k)] = v;
+  }
+  return { bootstrapped: Boolean(raw.bootstrapped), firstSeen };
+}
 async function loadState() {
-  if (!existsSync(stateFile)) return { done: new Set(), seen: new Map(), tiers: new Map() };
+  if (!existsSync(stateFile)) return { done: new Set(), seen: new Map(), tiers: new Map(), handles: defaultHandlesState() };
   const s = JSON.parse(await readFile(stateFile, "utf8"));
   const seen = new Map();
   for (const [k, v] of Object.entries(s.seen ?? {})) {
@@ -103,16 +116,21 @@ async function loadState() {
       tiers.set(String(k), String(v));
     }
   }
-  return { done: new Set(s.done ?? []), seen, tiers };
+  return { done: new Set(s.done ?? []), seen, tiers, handles: normalizeHandlesState(s.handles) };
 }
-const saveState = (st) => writeJsonAtomic(stateFile, { done: [...st.done], seen: Object.fromEntries(st.seen), tiers: Object.fromEntries(st.tiers) });
+const saveState = (st) => writeJsonAtomic(stateFile, {
+  done: [...st.done],
+  seen: Object.fromEntries(st.seen),
+  tiers: Object.fromEntries(st.tiers),
+  handles: st.handles ?? defaultHandlesState(),
+});
 
 const { connect, getEntries, append, getFeed, withTimeout, code, codeHash, paramsOf, feedCode, feedHash, feedParams } =
   await openLogs({ nodeWs: NODE_WS, app: APP, logWasm: LOG_WASM, feedWasm: FEED_WASM, timeoutMs: TIMEOUT_MS, log });
 
 // What the sweep moves (see sweep.js): "feed:<key>" and "log:<name>". Shared logs, and each directory member's own logs
 // (the names Radica writes as `<name>/<key>`). Chats and rooms are carried by their members when they open them.
-const SHARED_LOGS = ["directory", "communities", "reports", "supporters", "supporter-claims", "supporter-receipts", "poh", "ghostkeys", "delegations", "post-edits", "greenhouse"];
+const SHARED_LOGS = ["directory", "communities", "handles", "reports", "supporters", "supporter-claims", "supporter-receipts", "poh", "ghostkeys", "delegations", "post-edits", "greenhouse"];
 const OWNED_LOGS = ["inbox", "blocklist", "reactions", "devices", "wallets", "orto", "freetunes", "freetree", "fh", "delta", "asocial"];
 const parts = (id) => {
   const [kind, rest] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -225,6 +243,41 @@ async function pass(api, sk, st) {
         await append(api, RECEIPTS_LOG, await signEntry(sk, RECEIPTS_LOG, APP, { type: "rejected", claimant: entry.author, reason: v.reason }));
     }
     st.done.add(k);
+    await saveState(st);
+  }
+}
+
+function handlesStateEqual(a, b) {
+  if (Boolean(a?.bootstrapped) !== Boolean(b?.bootstrapped)) return false;
+  const fa = a?.firstSeen ?? {};
+  const fb = b?.firstSeen ?? {};
+  const ka = Object.keys(fa);
+  const kb = Object.keys(fb);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (fa[k] !== fb[k]) return false;
+  return true;
+}
+
+/** Observe the shared "handles" log and publish replaceable `handle_attest` oracle slots against back-dating. */
+async function handlesPass(api, sk, attesterPk, st) {
+  const raw = await getEntries(api, HANDLES_LOG);
+  if (raw === null) return;
+  const verified = [];
+  for (const [k, entry] of Object.entries(raw)) {
+    if (await verifyLogEntry(HANDLES_LOG, APP, entry, k)) verified.push(entry);
+  }
+  const { toPublish, nextState } = planHandleAttestations({
+    entries: verified,
+    attesterPk,
+    issuers: HANDLE_ISSUERS,
+    state: st.handles,
+  });
+  for (const body of toPublish) {
+    await append(api, HANDLES_LOG, await signStateEntry(sk, HANDLES_LOG, APP, stateSlotId("handle_attest", body.owner), body));
+    log("[handles]", body.handle ? `attested @${body.handle}` : "cleared", body.owner);
+  }
+  if (!handlesStateEqual(st.handles, nextState)) {
+    st.handles = nextState;
     await saveState(st);
   }
 }
@@ -620,6 +673,8 @@ for (;;) {
     for (;;) {
       if (api.closed) throw new Error("Freenet WebSocket closed");
       await pass(api, sk, st);
+      if (api.closed) throw new Error("Freenet WebSocket closed");
+      await handlesPass(api, sk, attesterPk, st).catch((e) => log("[handles] pass failed:", e.message || e)); // never in the way of receipts
       if (api.closed) throw new Error("Freenet WebSocket closed");
       if (SWEEP) void sweepPass(api).catch((e) => log("[sweep] pass failed:", e.message || e)); // in the background: lookups can take 45 s each
       if (modSk && Date.now() >= modNext) {

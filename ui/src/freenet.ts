@@ -29,7 +29,6 @@ import type {
   PoWProof,
 } from "./types.ts";
 import {
-  formatProfileSignatureMessage,
   postMsg3,
   commentMsg3,
   likeMsg3,
@@ -37,7 +36,7 @@ import {
   followingMsg3,
   deleteMsg3,
   grindNonce,
-  verifyAuthorSignature,
+  signCommentHigher,
   formatChatMessageSignatureMessage,
   formatCommunitySignatureMessage,
   formatModActionSignatureMessage,
@@ -59,6 +58,7 @@ import { explorePeerKeys } from "./circleMode.ts";
 import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
+import { verifyFeedProfile } from "./feedVerify.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
 import { shouldRefreshKeys } from "./chatSend.ts";
 import { shouldFetch, LIVE_RECHECK_MS, REFRESH_EVERY_MS, type Change } from "./refresh.ts";
@@ -1849,10 +1849,7 @@ export class FreenetClient {
   }
 
   private profileSigOk(pubkey: string, pr: NonNullable<Awaited<ReturnType<FreenetClient["getFeed"]>>["profile"]>): Promise<boolean> {
-    const msg = pr.v === 3
-      ? profileMsg4(pubkey, pr)
-      : formatProfileSignatureMessage(pubkey, pr.display_name ?? "", pr.bio ?? "", pr.avatar_url ?? "", pr.enc_pub ?? "", pr.updated_at ?? 0);
-    return verifyAuthorSignature(msg, pr.sig ?? "", pubkey, pr.cert);
+    return verifyFeedProfile(pubkey, pr);
   }
 
   // A Viso persona has one app key per device, and the profile names only one: each device also publishes its key in
@@ -2331,15 +2328,11 @@ export class FreenetClient {
     const post = feed.posts[postId];
     const old = post?.comments[key];
     if (!old || old.author !== identity.pubkey || old.text === "") return false;
-    for (let ts = Math.max(Date.now(), old.timestamp + 1), tries = 0; tries < 64; ts++, tries++) {
-      const c: Comment = { ...old, text: "", timestamp: ts, cert: identity.cert, sig: "", v: 3 };
-      await this.signComment(identity, postAuthor, c);
-      if (c.sig <= old.sig) continue; // signatures are deterministic: another timestamp gives another one
-      post.comments[key] = c;
-      await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
-      return true;
-    }
-    return false;
+    const c = await signCommentHigher(postAuthor, old, "", identity, "timestamp");
+    if (!c) return false;
+    post.comments[key] = c;
+    await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
+    return true;
   }
 
   /** Change the text of one of my comments. As for a delete, the contract keeps the version of the same author and id
@@ -2350,18 +2343,11 @@ export class FreenetClient {
     const post = feed.posts[postId];
     const old = post?.comments[key];
     if (!old || old.author !== identity.pubkey || old.text === "" || !text.trim() || text === old.text) return false;
-    const owner = identity.pubkey === postAuthor;
-    for (let nonce = (old.nonce ?? 0) + 1, tries = 0; tries < 64; nonce++, tries++) {
-      const c: Comment = { ...old, text, cert: identity.cert, sig: "", v: 3, nonce };
-      // on someone else's feed every nonce tried must also pay the proof of work
-      if (!owner) c.nonce = nonce = grindNonce((n) => commentMsg3(postAuthor, { ...c, nonce: n }), nonce);
-      c.sig = await identity.sign(commentMsg3(postAuthor, c));
-      if (c.sig <= old.sig) continue;
-      post.comments[key] = c;
-      await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
-      return true;
-    }
-    return false;
+    const c = await signCommentHigher(postAuthor, old, text, identity, "nonce");
+    if (!c) return false;
+    post.comments[key] = c;
+    await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
+    return true;
   }
 
   /** Sign a v3 comment on `owner`'s feed: on someone else's feed the contract wants a proof of work first. */
@@ -3115,7 +3101,8 @@ export class FreenetClient {
     this.storedNameTried.add(pk);
     if (!raw) return;
     const profile = (await lightFeedAsync(raw)).profile;
-    if (!profile?.display_name && !profile?.avatar_url) return;
+    if (!profile || !(await verifyFeedProfile(pk, profile))) return;
+    if (!profile.display_name && !profile.avatar_url) return;
     const k = this.knownPeers[pk];
     if (k?.display_name && !k.display_name.startsWith("Persona @") && k.avatar_url) return; // learned meanwhile
     this.knownPeers[pk] = {

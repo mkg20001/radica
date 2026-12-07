@@ -71,6 +71,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-061` | Secret Chat Double Ratchet session recovery, reset UI & multi-chunk durable persistence | 🟢 DONE (2026-12-07) | High | [`tasks/061-secret-chat-session-reset-and-durability.md`](tasks/061-secret-chat-session-reset-and-durability.md) |
 | `TASK-062` | Clock-free `validate_state` (contract re-key) | 🟢 DONE (2026-12-07) | High | [`tasks/062-clock-free-validate-state.md`](tasks/062-clock-free-validate-state.md) |
 | `TASK-063` | Rooms and DMs not carried forward after re-key | 🟢 DONE (2026-12-07) | High | [`tasks/063-legacy-carry-forward.md`](tasks/063-legacy-carry-forward.md) |
+| `TASK-064` | Sidebar slots lost after refresh | 🟢 DONE (2026-12-07) | Medium | [`tasks/064-sidebar-slots-restore.md`](tasks/064-sidebar-slots-restore.md) |
 
 ---
 

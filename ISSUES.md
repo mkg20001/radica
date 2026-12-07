@@ -66,6 +66,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-056` | Fedlink Portal in the ecosystem | 🟢 DONE (2026-12-03) | Low | [`tasks/056-fedlink-portal.md`](tasks/056-fedlink-portal.md) |
 | `TASK-057` | Mail list shows saved contact names | 🟢 DONE (2026-12-03) | Low | [`tasks/057-mail-contact-names.md`](tasks/057-mail-contact-names.md) |
 | `TASK-058` | Mail sync first upload + edit contact | 🟢 DONE (2026-12-04) | Low | [`tasks/058-mail-sync-first-upload-and-contact-edit.md`](tasks/058-mail-sync-first-upload-and-contact-edit.md) |
+| `TASK-061` | Secret Chat Double Ratchet session recovery, reset UI & multi-chunk durable persistence | 🟢 DONE (2026-12-07) | High | [`tasks/061-secret-chat-session-reset-and-durability.md`](tasks/061-secret-chat-session-reset-and-durability.md) |
 
 ---
 

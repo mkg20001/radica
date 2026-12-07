@@ -1,4 +1,4 @@
-import { OTHER_DEVICE } from "./secretChatTransport.ts";
+import { OTHER_DEVICE, UNREADABLE } from "./secretChatTransport.ts";
 import { withBusy } from "./busy.ts";
 import { confirmDialog, promptDialog } from "./dialogs.ts";
 import {
@@ -114,6 +114,7 @@ export interface MessengerDeps {
   onReactMessage: (roomId: string, msgId: string, emoji: string, peer?: string) => Promise<void>;
   onDeleteMessage: (roomId: string, msgId: string) => Promise<void>;
   onClearActiveChat: () => Promise<void>;
+  onResetSecretSession?: (peerPubkey: string) => Promise<void>;
   onRemovePeer: (peerPubkey: string, secret?: boolean) => void;
   isPeerBlocked?: (pubkey: string) => boolean;
   onToggleBlockPeer?: (pubkey: string) => Promise<void>;
@@ -277,6 +278,7 @@ export function createMessengerChat(deps: MessengerDeps) {
   };
   const inviteTopBtn = rootEl.querySelector("#rm-btn-invite-top") as HTMLButtonElement;
   const safetyTopBtn = rootEl.querySelector("#rm-btn-safety-verify") as HTMLButtonElement;
+  const resetSecretTopBtn = rootEl.querySelector("#rm-btn-reset-secret") as HTMLButtonElement | null;
   const drawerToggleBtn = rootEl.querySelector("#rm-btn-drawer-toggle") as HTMLButtonElement;
 
   const threadSearchBarEl = rootEl.querySelector("#rm-thread-search-bar") as HTMLElement;
@@ -683,6 +685,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       }
       inviteTopBtn.style.display = "none";
       safetyTopBtn.style.display = "inline-flex";
+      if (resetSecretTopBtn) resetSecretTopBtn.style.display = st.isSecret && !isBlocked && pk !== me ? "inline-flex" : "none";
       if (pk === me && !st.isSecret) {
         // my Notes: no one else, nothing to verify
         headerAvatarSlotEl.innerHTML = `<div class="rm-header-monogram rm-room-monogram priv">${renderIcon("bookmark", { size: 20 })}</div>`;
@@ -757,6 +760,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       }
       inviteTopBtn.style.display = r.river ? "none" : "inline-flex";
       safetyTopBtn.style.display = "inline-flex";
+      if (resetSecretTopBtn) resetSecretTopBtn.style.display = "none";
     } else {
       composerOuterEl.style.display = "";
       headerAvatarSlotEl.innerHTML = "";
@@ -768,6 +772,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       sendBtnEl.disabled = true;
       inviteTopBtn.style.display = "none";
       safetyTopBtn.style.display = "none";
+      if (resetSecretTopBtn) resetSecretTopBtn.style.display = "none";
     }
     const hasActiveConv = !!(st.peer || st.privateRoom);
     const canSendMedia = hasActiveConv && !composerInputEl.disabled;
@@ -891,6 +896,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     const ttlLabel = formatTtlLabel(curTtl);
     const isPeerBlocked = !!(st.peer && (deps.isPeerBlocked ? deps.isPeerBlocked(st.peer) : freenet.blockedBy(me).has(st.peer)));
     const elsewhereCount = st.isSecret ? st.shownMessages.filter((m) => m.text === OTHER_DEVICE).length : 0;
+    const unreadableCount = st.isSecret ? st.shownMessages.filter((m) => m.text === UNREADABLE).length : 0;
     const bannerHtml = isPeerBlocked
       ? `<div class="rm-e2ee-banner" style="background:var(--rm-danger-soft);border-color:var(--rm-danger);color:var(--rm-danger);">
           <span style="display:inline-flex;align-items:center;gap:5px;">${renderIcon("ban", { size: 13, className: "icon-xs" })} <span><b>${escapeHtml(deps.getAuthorDisplayName(st.peer!))}</b> is blocked. Feed posts, comments and direct messages are disabled.</span></span>
@@ -908,6 +914,10 @@ export function createMessengerChat(deps: MessengerDeps) {
               <span style="display:inline-flex;align-items:center;gap:4px;">${renderIcon("clock", { size: 12 })} Disappearing timer:</span> <span id="rm-secret-banner-ttl">${ttlLabel}</span>
             </div>
             ${elsewhereCount ? `<div class="rm-secret-banner-desc" style="margin-top: 4px; font-weight: 600;">${renderIcon("key", { size: 12, className: "icon-xs" })} ${elsewhereCount === 1 ? "1 message here was" : `${elsewhereCount} messages here were`} sealed for another of your devices (this chat was used there): ${elsewhereCount === 1 ? "it opens" : "they open"} only on that device. New messages reach this device too.</div>` : ""}
+            ${unreadableCount && st.peer ? `<div class="rm-secret-banner-desc" style="margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(16, 185, 129, 0.22); display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+              <span style="flex: 1 1 200px; min-width: 0;">${renderIcon("alertTriangle", { size: 12, className: "icon-xs" })} ${unreadableCount === 1 ? "1 message here could not be decrypted" : `${unreadableCount} messages here could not be decrypted`}. Past unreadable messages cannot be recovered; pressing Reset session (or sending a reply) starts a fresh post-quantum session for new messages.</span>
+              <button type="button" class="rm-link-btn" data-reset-secret-session="${escapeHtml(st.peer)}" aria-label="Reset Secret Chat session">Reset session</button>
+            </div>` : ""}
           </div>
         </div>`
       : st.privateRoom?.river
@@ -1651,6 +1661,10 @@ export function createMessengerChat(deps: MessengerDeps) {
   rootEl.querySelector("#rm-btn-invite-code")?.addEventListener("click", () => deps.onOpenJoinRoomModal());
   inviteTopBtn.addEventListener("click", () => deps.onOpenInviteRoomModal());
   safetyTopBtn.addEventListener("click", () => openSafetyModal());
+  resetSecretTopBtn?.addEventListener("click", () => {
+    const st = deps.getActiveState();
+    if (st.peer && st.isSecret) void deps.onResetSecretSession?.(st.peer);
+  });
   rootEl.querySelector("#rm-btn-fullwidth")?.addEventListener("click", () => deps.onToggleFullWidth?.());
   rootEl.querySelector("#rm-btn-fullscreen")?.addEventListener("click", () => deps.onToggleFullscreen());
   rootEl.querySelector("#rm-btn-identity")?.addEventListener("click", () => deps.onOpenIdentity?.());
@@ -1840,6 +1854,13 @@ export function createMessengerChat(deps: MessengerDeps) {
 
     if (t.closest("#rm-inline-verify-btn")) {
       openSafetyModal();
+      return;
+    }
+
+    const resetSecretBtn = t.closest<HTMLElement>("[data-reset-secret-session]");
+    if (resetSecretBtn?.dataset.resetSecretSession) {
+      e.stopPropagation();
+      await deps.onResetSecretSession?.(resetSecretBtn.dataset.resetSecretSession);
       return;
     }
 

@@ -315,11 +315,12 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
           <h4>E2EE Session Security</h4>
           <div class="rm-safety-card">
             <div style="display:flex;align-items:center;justify-content:space-between;">
-              <strong>X25519 + AES-256-GCM</strong>
+              <strong>${st.isSecret ? "Double Ratchet + ML-KEM-768" : "X25519 + AES-256-GCM"}</strong>
               <span style="color:var(--rm-online);font-weight:700;font-size:0.72rem;display:inline-flex;align-items:center;gap:3px;">${isVer ? renderIcon("check", { size: 11, className: "icon-xs" }) + " Verified" : "Active"}</span>
             </div>
             <div class="rm-safety-code">${escapeHtml(safetyPreview)}</div>
             <button type="button" class="rm-link-btn" style="align-self:flex-start;" id="rm-drawer-verify-btn">Verify full safety number</button>
+            ${st.isSecret && pk !== me ? `<button type="button" class="rm-link-btn" style="align-self:flex-start;" data-reset-secret-session="${escapeHtml(pk)}">Reset Secret session</button>` : ""}
           </div>
         </div>
 
@@ -610,6 +611,12 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
 
     if (t.closest("#rm-drawer-verify-btn")) {
       openSafetyModal();
+      return;
+    }
+
+    const resetSecretBtn = t.closest<HTMLElement>("[data-reset-secret-session]");
+    if (resetSecretBtn?.dataset.resetSecretSession) {
+      await deps.onResetSecretSession?.(resetSecretBtn.dataset.resetSecretSession);
       return;
     }
 

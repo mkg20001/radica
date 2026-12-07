@@ -5,16 +5,20 @@ import type { ChatMessage, UserIdentity } from "../src/types.ts";
 import { getSecretRoomId } from "../src/secretChat.ts";
 import {
   OTHER_DEVICE,
+  UNREADABLE,
   addSecretChatPeer,
   removeSecretChatPeer,
+  resetSecretChatSession,
   burnSecretMessage,
   editSecretMessage,
   readBurnedSecretIds,
   readSecretChat,
   secretChatPeers,
   sendSecretChatMessage,
+  withCrossTabLock,
   type SecretChatTransport,
 } from "../src/secretChatTransport.ts";
+import { DR_SESSIONS_KEY, PREFIX_V2, drLevel, drSessions, peekDrHeaderBase } from "../src/secretRatchet.ts";
 
 /** Published encryption keys (profiles): persona -> key. */
 const encPubs = new Map<string, string>();
@@ -435,4 +439,268 @@ test("secretChatTransport: an old key this device still reads with, announced as
   await sendSecretChatMessage(tb, bob, alice.pubkey, "ciao Alice", 0);
   assert.deepEqual((await readSecretChat(tb, bob, alice.pubkey)).map((m) => m.text), ["ciao Bob", "ciao Alice"], "Bob reads his own reply");
   assert.deepEqual((await readSecretChat(ta, alice, bob.pubkey)).map((m) => m.text), ["ciao Bob", "ciao Alice"]);
+});
+
+test("secretChatTransport: rollback deadlock auto-retires on unreadable message and heals both peers on reply", async () => {
+  const [alice, bob] = [await person(), await person()];
+  const network = new Map<string, SecretChatTransport>();
+  const wire: any[] = [];
+  const [ta, tb] = [device(network, [], wire), device(network, [], wire)];
+  network.set(alice.pubkey, ta);
+  network.set(bob.pubkey, tb);
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "a1", 0);
+  await readSecretChat(tb, bob, alice.pubkey);
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "b1", 0);
+  await readSecretChat(ta, alice, bob.pubkey);
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), "pq");
+  assert.equal(drLevel(tb.store, bob.pubkey, alice.pubkey), "pq");
+
+  // Snapshot Bob's session before advancing two more turns
+  const bobSnap = tb.store.getItem(DR_SESSIONS_KEY)!;
+  const oldBase = drSessions(tb.store, bob.pubkey, alice.pubkey)[0].base;
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "a2", 0);
+  await readSecretChat(tb, bob, alice.pubkey);
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "b2", 0);
+  await readSecretChat(ta, alice, bob.pubkey);
+
+  // Alice sends a3 using Bob's newer DH key; Bob loses those ratchet steps
+  const a3 = await sendSecretChatMessage(ta, alice, bob.pubkey, "a3", 0);
+  tb.store.setItem(DR_SESSIONS_KEY, bobSnap);
+
+  const bobRead = await readSecretChat(tb, bob, alice.pubkey);
+  assert.equal(bobRead.find((m) => m.id === a3.id)?.text, UNREADABLE);
+  assert.equal(bobRead.find((m) => m.text === "a1")?.text, "a1", "already-opened plaintexts remain readable");
+  const failed = JSON.parse(tb.store.getItem(`radica_secret_failed_${bob.pubkey}`) || "{}");
+  assert.ok(typeof failed[a3.id] === "string" && failed[a3.id].length > 0, "failed ciphertext tag recorded");
+  assert.equal(drLevel(tb.store, bob.pubkey, alice.pubkey), null, "broken session auto-retired");
+  assert.ok(drSessions(tb.store, bob.pubkey, alice.pubkey).every((s) => s.retired === true));
+
+  // Bob's reply starts a fresh session (h.d === h.b) and Alice opens it cleanly
+  wire.length = 0;
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "bob heals", 0);
+  const healWire = wire.find((e) => e.type === "chat")?.message as ChatMessage;
+  const healHead = JSON.parse(atob(healWire.text.slice(PREFIX_V2.length).split(":")[0].replace(/-/g, "+").replace(/_/g, "/")));
+  assert.equal(healHead.d, healHead.b, "reply creates a fresh session");
+  assert.notEqual(healHead.b, oldBase);
+
+  const aliceAfterHeal = await readSecretChat(ta, alice, bob.pubkey);
+  assert.equal(aliceAfterHeal.at(-1)?.text, "bob heals");
+
+  // Alice's follow-up opens cleanly on Bob's side too, restoring PQ on both sides
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "alice follow-up", 0);
+  const bobAfterHeal = await readSecretChat(tb, bob, alice.pubkey);
+  assert.equal(bobAfterHeal.at(-1)?.text, "alice follow-up");
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), "pq");
+  assert.equal(drLevel(tb.store, bob.pubkey, alice.pubkey), "pq");
+});
+
+test("secretChatTransport: resetSecretChatSession and removeSecretChatPeer retire sessions without erasing plaintexts", async () => {
+  const [alice, bob] = [await person(), await person()];
+  const network = new Map<string, SecretChatTransport>();
+  const [ta, tb] = [device(network), device(network)];
+  network.set(alice.pubkey, ta);
+  network.set(bob.pubkey, tb);
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "before reset", 0);
+  await readSecretChat(tb, bob, alice.pubkey);
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "reply before reset", 0);
+  await readSecretChat(ta, alice, bob.pubkey);
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), "pq");
+
+  // Explicit resetSecretChatSession
+  await resetSecretChatSession(ta, alice.pubkey, bob.pubkey);
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), null);
+  assert.ok(drSessions(ta.store, alice.pubkey, bob.pubkey).every((s) => s.retired === true));
+  assert.match(ta.store.getItem(`radica_secret_plain_${alice.pubkey}`) ?? "", /before reset/);
+  assert.deepEqual((await readSecretChat(ta, alice, bob.pubkey)).map((m) => m.text), ["before reset", "reply before reset"]);
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "after reset", 0);
+  assert.deepEqual((await readSecretChat(tb, bob, alice.pubkey)).map((m) => m.text), ["before reset", "reply before reset", "after reset"]);
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "reply after reset", 0);
+  assert.deepEqual((await readSecretChat(ta, alice, bob.pubkey)).map((m) => m.text), ["before reset", "reply before reset", "after reset", "reply after reset"]);
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), "pq");
+
+  // removeSecretChatPeer also retires active sessions while keeping previously opened plaintexts readable
+  removeSecretChatPeer(ta, alice.pubkey, bob.pubkey);
+  assert.deepEqual(secretChatPeers(ta, alice.pubkey), []);
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), null);
+  assert.ok(drSessions(ta.store, alice.pubkey, bob.pubkey).every((s) => s.retired === true));
+  assert.match(ta.store.getItem(`radica_secret_plain_${alice.pubkey}`) ?? "", /after reset/);
+  assert.equal((await readSecretChat(ta, alice, bob.pubkey)).length, 4);
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "after remove", 0);
+  assert.equal((await readSecretChat(tb, bob, alice.pubkey)).at(-1)?.text, "after remove");
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "healed after remove", 0);
+  assert.equal((await readSecretChat(ta, alice, bob.pubkey)).at(-1)?.text, "healed after remove");
+  assert.equal(drLevel(ta.store, alice.pubkey, bob.pubkey), "pq");
+});
+
+test("secretChatTransport: auto-retire excludes OTHER_DEVICE, already-opened, retired-base, and already-failed messages", async () => {
+  // 1. OTHER_DEVICE does not retire a healthy session
+  const alice = await person();
+  const bob1 = await person(true);
+  const sk2 = crypto.getRandomValues(new Uint8Array(32));
+  const enc2 = ed.etc.bytesToHex(await ed.getPublicKeyAsync(sk2));
+  const bob2: UserIdentity = { pubkey: bob1.pubkey, secretKey: sk2, encPub: enc2, sign: async () => "sig" };
+  const network = new Map<string, SecretChatTransport>();
+  const wire: any[] = [];
+  const [ta, tb1, tb2] = [device(network, [], wire), device(network), device(network)];
+  network.set(alice.pubkey, ta);
+  network.set(bob1.pubkey, tb1);
+  ta.encPubsOf = async (k) => (k === bob1.pubkey ? [bob1.encPub, enc2] : [encPubs.get(k) ?? k]);
+  tb2.encPubsOf = async (k) => [encPubs.get(k) ?? k];
+
+  await sendSecretChatMessage(ta, alice, bob1.pubkey, "both", 0);
+  const msgBoth = wire.at(-1).message as ChatMessage;
+  tb2.store.setItem(`freenet_chat_${msgBoth.room_id}`, JSON.stringify([msgBoth]));
+  assert.deepEqual((await readSecretChat(tb2, bob2, alice.pubkey)).map((m) => m.text), ["both"]);
+  await sendSecretChatMessage(tb2, bob2, alice.pubkey, "from bob2", 0);
+  assert.equal(drLevel(tb2.store, bob2.pubkey, alice.pubkey), "pq");
+
+  // Alice sends a message sealed only to bob1.encPub
+  ta.encPubsOf = async (k) => (k === bob1.pubkey ? [bob1.encPub] : [encPubs.get(k) ?? k]);
+  await sendSecretChatMessage(ta, alice, bob1.pubkey, "only bob1", 0);
+  const msgOnly1 = wire.at(-1).message as ChatMessage;
+  const bob2RoomKey = `freenet_chat_${msgBoth.room_id}`;
+  tb2.store.setItem(bob2RoomKey, JSON.stringify([...JSON.parse(tb2.store.getItem(bob2RoomKey)!), msgOnly1]));
+  const bob2Msgs = await readSecretChat(tb2, bob2, alice.pubkey);
+  assert.equal(bob2Msgs.at(-1)?.text, OTHER_DEVICE);
+  assert.equal(tb2.store.getItem(`radica_secret_failed_${bob2.pubkey}`), null);
+  assert.equal(drLevel(tb2.store, bob2.pubkey, alice.pubkey), "pq", "OTHER_DEVICE must not retire healthy session");
+
+  // 2. "Secret Chat message already opened" does not retire a healthy session
+  const [a2, b2] = [await person(), await person()];
+  const net2 = new Map<string, SecretChatTransport>();
+  const [ta2, tb] = [device(net2), device(net2)];
+  net2.set(a2.pubkey, ta2);
+  net2.set(b2.pubkey, tb);
+  await sendSecretChatMessage(ta2, a2, b2.pubkey, "m1", 0);
+  await readSecretChat(tb, b2, a2.pubkey);
+  await sendSecretChatMessage(tb, b2, a2.pubkey, "r1", 0);
+  await readSecretChat(ta2, a2, b2.pubkey);
+  const m2 = await sendSecretChatMessage(ta2, a2, b2.pubkey, "m2", 0);
+  await readSecretChat(tb, b2, a2.pubkey);
+  assert.equal(drLevel(tb.store, b2.pubkey, a2.pubkey), "pq");
+
+  const rKey = `freenet_chat_${m2.room_id}`;
+  const storedList: ChatMessage[] = JSON.parse(tb.store.getItem(rKey)!);
+  const sealedM2 = storedList.find((m) => m.id === m2.id)!;
+  tb.store.setItem(rKey, JSON.stringify([...storedList, { ...sealedM2, id: "dup_already_opened", timestamp: sealedM2.timestamp + 1 }]));
+  const afterDup = await readSecretChat(tb, b2, a2.pubkey);
+  assert.equal(afterDup.find((m) => m.id === "dup_already_opened")?.text, UNREADABLE);
+  assert.equal(tb.store.getItem(`radica_secret_failed_${b2.pubkey}`), null);
+  assert.equal(drLevel(tb.store, b2.pubkey, a2.pubkey), "pq", "already-opened error must not retire healthy session");
+
+  // 3. Message matching an already-retired session base does not retire the newer healthy session
+  const retiredBase = peekDrHeaderBase(sealedM2.text)!;
+  await resetSecretChatSession(ta2, a2.pubkey, b2.pubkey);
+  await resetSecretChatSession(tb, b2.pubkey, a2.pubkey);
+  await sendSecretChatMessage(ta2, a2, b2.pubkey, "fresh1", 0);
+  await readSecretChat(tb, b2, a2.pubkey);
+  await sendSecretChatMessage(tb, b2, a2.pubkey, "fresh2", 0);
+  await readSecretChat(ta2, a2, b2.pubkey);
+  assert.equal(drLevel(tb.store, b2.pubkey, a2.pubkey), "pq");
+
+  const b64u = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const retiredBadCipher = `${PREFIX_V2}${b64u({ b: retiredBase, d: "ff".repeat(32), pn: 0, n: 0 })}:${"00".repeat(12)}:${"11".repeat(20)}`;
+  tb.store.setItem(
+    rKey,
+    JSON.stringify([
+      ...JSON.parse(tb.store.getItem(rKey)!),
+      { id: "stale_retired_msg", room_id: m2.room_id, sender: a2.pubkey, recipient: b2.pubkey, text: retiredBadCipher, timestamp: Date.now() + 10, sig: "sig", is_secret: true, enc_pub: a2.encPub, to_enc_pub: b2.encPub },
+    ])
+  );
+  const afterRetiredBase = await readSecretChat(tb, b2, a2.pubkey);
+  assert.equal(afterRetiredBase.find((m) => m.id === "stale_retired_msg")?.text, UNREADABLE);
+  assert.equal(tb.store.getItem(`radica_secret_failed_${b2.pubkey}`), null);
+  assert.equal(drLevel(tb.store, b2.pubkey, a2.pubkey), "pq", "retired-base failure must not retire newer active session");
+
+  // 4. Previously seen failed (id, tag) in radica_secret_failed_<me> does not retire a new healthy session
+  const unknownBaseCipher = `${PREFIX_V2}${b64u({ b: "aa".repeat(32), d: "aa".repeat(32), pn: 0, n: 0 })}:${"00".repeat(12)}:${"22".repeat(20)}`;
+  tb.store.setItem(
+    rKey,
+    JSON.stringify([
+      ...JSON.parse(tb.store.getItem(rKey)!),
+      { id: "bad_once", room_id: m2.room_id, sender: a2.pubkey, recipient: b2.pubkey, text: unknownBaseCipher, timestamp: Date.now() + 20, sig: "sig", is_secret: true, enc_pub: a2.encPub, to_enc_pub: b2.encPub },
+    ])
+  );
+  await readSecretChat(tb, b2, a2.pubkey);
+  assert.equal(drLevel(tb.store, b2.pubkey, a2.pubkey), null, "first failure records tag and retires");
+  assert.equal(JSON.parse(tb.store.getItem(`radica_secret_failed_${b2.pubkey}`)!).bad_once, unknownBaseCipher.slice(-32));
+
+  // Re-establish healthy PQ session while bad_once remains in room storage
+  await sendSecretChatMessage(tb, b2, a2.pubkey, "heal1", 0);
+  await readSecretChat(ta2, a2, b2.pubkey);
+  await sendSecretChatMessage(ta2, a2, b2.pubkey, "heal2", 0);
+  await readSecretChat(tb, b2, a2.pubkey);
+  assert.equal(drLevel(tb.store, b2.pubkey, a2.pubkey), "pq", "already-failed (id, tag) must not re-retire healthy session");
+});
+
+test("secretChatTransport: withCrossTabLock uses navigator.locks, falls back on SecurityError before fn, and propagates fn errors once", async () => {
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    // 1. Acquires navigator.locks.request when available
+    const requested: string[] = [];
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        locks: {
+          request: async <R>(name: string, cb: () => Promise<R>): Promise<R> => {
+            requested.push(name);
+            return await cb();
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    const res1 = await withCrossTabLock("peerA", async () => "locked-ok");
+    assert.equal(res1, "locked-ok");
+    assert.deepEqual(requested, ["radica_dr_peerA"]);
+
+    // 2. Falls back cleanly when navigator.locks.request rejects with SecurityError before running fn (!ran)
+    let fallbackCalls = 0;
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        locks: {
+          request: async () => {
+            throw new DOMException("Opaque origin locks disabled", "SecurityError");
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    const res2 = await withCrossTabLock("peerB", async () => {
+      fallbackCalls++;
+      return "fallback-ok";
+    });
+    assert.equal(res2, "fallback-ok");
+    assert.equal(fallbackCalls, 1);
+
+    // 3. Propagates errors thrown inside fn() once without double-executing fn()
+    let throwCalls = 0;
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        locks: {
+          request: async <R>(_name: string, cb: () => Promise<R>): Promise<R> => await cb(),
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    await assert.rejects(
+      () =>
+        withCrossTabLock("peerC", async () => {
+          throwCalls++;
+          throw new Error("boom inside lock");
+        }),
+      /boom inside lock/
+    );
+    assert.equal(throwCalls, 1, "fn must not re-run when fn itself throws");
+  } finally {
+    if (origNavDesc) Object.defineProperty(globalThis, "navigator", origNavDesc);
+    else delete (globalThis as any).navigator;
+  }
 });

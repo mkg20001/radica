@@ -54,6 +54,8 @@ export interface DrSession {
   kct?: string | null;
   /** The peer used my ML-KEM key: no need to send it any more. */
   ackd?: boolean;
+  /** Retired on reset or unrecoverable peer error: late in-flight packets still open, new sends start a fresh session. */
+  retired?: boolean;
 }
 
 interface Header {
@@ -129,7 +131,9 @@ function loadAll(store: DrStore): Record<string, DrSession[]> {
 function saveSession(store: DrStore, me: string, peer: string, s: DrSession): void {
   const all = loadAll(store);
   const list = (all[pairKey(me, peer)] ?? []).filter((x) => x.base !== s.base);
-  all[pairKey(me, peer)] = [s, ...list].sort((a, z) => z.used - a.used).slice(0, MAX_SESSIONS);
+  all[pairKey(me, peer)] = [s, ...list]
+    .sort((a, z) => Number(!!a.retired) - Number(!!z.retired) || z.used - a.used)
+    .slice(0, MAX_SESSIONS);
   store.setItem(DR_SESSIONS_KEY, JSON.stringify(all));
 }
 
@@ -140,8 +144,39 @@ export function drSessions(store: DrStore, me: string, peer: string): DrSession[
 /** How the session messages to `peer` go out on is protected: "pq" once ML-KEM is mixed in either way, "dr" before
  *  that (the first chain, before any reply), null when there is no v2 session yet. */
 export function drLevel(store: DrStore, me: string, peer: string): "pq" | "dr" | null {
-  const s = drSessions(store, me, peer)[0];
+  const s = drSessions(store, me, peer).find((x) => !x.retired);
   return !s ? null : s.kct || s.ackd ? "pq" : "dr";
+}
+
+/** Extract the session base key (`h.b`) from a `secret:v2:` header without modifying ratchet state. */
+export function peekDrHeaderBase(ciphertext: string): string | null {
+  if (typeof ciphertext !== "string" || !ciphertext.startsWith(PREFIX_V2)) return null;
+  try {
+    const headerB64 = ciphertext.slice(PREFIX_V2.length).split(":")[0];
+    if (!headerB64) return null;
+    const h = JSON.parse(unb64(headerB64)) as Partial<Header> | null;
+    return h && typeof h.b === "string" && /^[0-9a-f]{64}$/.test(h.b) ? h.b : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Mark every v2 session with `peer` retired: late in-flight packets still open, while the next send starts a fresh session. */
+export function retireDrSessions(store: DrStore, me: string, peer: string): boolean {
+  if (!me || !peer) return false;
+  const all = loadAll(store);
+  const key = pairKey(me, peer);
+  const list = all[key];
+  if (!list?.length) return false;
+  let changed = false;
+  all[key] = list.map((s) => {
+    if (s.retired) return s;
+    changed = true;
+    return { ...s, retired: true };
+  });
+  if (!changed) return false;
+  store.setItem(DR_SESSIONS_KEY, JSON.stringify(all));
+  return true;
 }
 
 /** Forget every v2 session with `peer` (a reset: the next message starts a new one). */
@@ -166,7 +201,7 @@ async function aead(mk: Uint8Array, iv: Uint8Array, data: Uint8Array, aad: Uint8
  * `peerEncPub` is the static key the peer decrypts with (Viso: their app key).
  */
 export async function drEncrypt(store: DrStore, mySecretKey: Uint8Array, me: string, peer: string, peerEncPub: string, payload: object): Promise<string> {
-  let s = drSessions(store, me, peer).find((x) => x.peerEnc === peerEncPub && x.cks);
+  let s = drSessions(store, me, peer).find((x) => !x.retired && x.peerEnc === peerEncPub && x.cks);
   if (!s) {
     const base = newPair();
     const peerIk = toMontgomeryPub(peerEncPub);

@@ -3,8 +3,8 @@
 // entry to inbox logs, so FreenetClient plugs in the network and a test plugs in memory.
 
 import type { ChatMessage, UserIdentity } from "./types.ts";
-import { cancelMessageBurn, decryptSecretMessage, getActiveSecretChatTTL, getSecretChatSession, getSecretRoomId } from "./secretChat.ts";
-import { drDecrypt, drEncrypt, PREFIX_V2 } from "./secretRatchet.ts";
+import { cancelMessageBurn, clearSecretChatSession, decryptSecretMessage, getActiveSecretChatTTL, getSecretChatSession, getSecretRoomId } from "./secretChat.ts";
+import { drDecrypt, drEncrypt, drSessions, peekDrHeaderBase, PREFIX_V2, retireDrSessions } from "./secretRatchet.ts";
 import { burnAtOf } from "./conversationState.ts";
 import { formatChatMessageSignatureMessage } from "./crypto.ts";
 
@@ -35,9 +35,33 @@ export const OTHER_DEVICE = "[Secret message - sealed for another of your device
 const peersKey = (me: string) => `radica_secret_peers_${me}`;
 const removedKey = (me: string, peer: string) => `radica_secret_removed_${me}_${peer}`;
 const burnedKey = (me: string) => `radica_secret_burned_${me}`;
+const failedKey = (me: string) => `radica_secret_failed_${me}`;
 const roomKey = (roomId: string) => `freenet_chat_${roomId}`;
 const MAX_BURNED_IDS = 500;
+const MAX_FAILED_TAGS = 200;
 const readList = <T>(t: SecretChatTransport, key: string): T[] => JSON.parse(t.store.getItem(key) || "[]");
+
+function readFailedTags(t: SecretChatTransport, me: string): Record<string, string> {
+  if (!me) return {};
+  try {
+    const raw = JSON.parse(t.store.getItem(failedKey(me)) || "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeFailedTags(t: SecretChatTransport, me: string, failed: Record<string, string>): void {
+  if (!me) return;
+  const entries = Object.entries(failed);
+  const capped = entries.length > MAX_FAILED_TAGS ? entries.slice(-MAX_FAILED_TAGS) : entries;
+  t.store.setItem(failedKey(me), JSON.stringify(Object.fromEntries(capped)));
+}
 
 /** IDs of Secret Chat messages already expired/burned on this device, so a room resync never resurrects them. */
 export function readBurnedSecretIds(store: { getItem(key: string): string | null }, me: string): Set<string> {
@@ -92,14 +116,40 @@ function keepPlain(t: SecretChatTransport, me: string, id: string, p: Plain): vo
   writePlain(t, me, { ...readPlain(t, me), [id]: p });
 }
 
-// One ratchet step at a time per (me, peer): two overlapping reads would each draw a random ratchet key and the last
-// save would win, splitting the session from the peer's.
-// shortcut: per page only; two tabs of one identity can still race, add a lock (Web Locks API) if that is ever seen
+/** Serialize cross-tab ratchet steps with Web Locks when available, falling back cleanly on SecurityError (opaque origins) without double-running `fn`. */
+export async function withCrossTabLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  let ran = false;
+  try {
+    const locks = (globalThis as { navigator?: { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } } }).navigator?.locks;
+    if (typeof locks?.request === "function") {
+      return await locks.request(`radica_dr_${key}`, () => {
+        ran = true;
+        return fn();
+      });
+    }
+  } catch (err) {
+    if (ran) throw err;
+  }
+  return fn();
+}
+
+// One ratchet step at a time per (me, peer), both within this page and across tabs: two overlapping reads/sends
+// would otherwise draw independent ratchet keys and fork the session from the peer's.
 const queues = new Map<string, Promise<unknown>>();
 function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const run = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
+  const task = () => withCrossTabLock(key, fn);
+  const run = (queues.get(key) ?? Promise.resolve()).then(task, task);
   queues.set(key, run.catch(() => {}));
   return run;
+}
+
+/** Retire every v2 Double Ratchet session (and clear any legacy v1 session) with `peer` so the next message starts fresh. */
+export function resetSecretChatSession(t: SecretChatTransport, me: string, peer: string): Promise<void> {
+  if (!me || !peer) return Promise.resolve();
+  return serial(`${me}|${peer}`, async () => {
+    retireDrSessions(t.store, me, peer);
+    clearSecretChatSession(me, peer);
+  });
 }
 
 export function secretChatPeers(t: SecretChatTransport, me: string): string[] {
@@ -120,6 +170,8 @@ export function removeSecretChatPeer(t: SecretChatTransport, me: string, peer: s
   // the inbox log still holds the old messages: remember when, or the next refresh brings the chat back
   t.store.setItem(removedKey(me, peer), String(Date.now()));
   t.store.setItem(peersKey(me), JSON.stringify(readList<string>(t, peersKey(me)).filter((p) => p !== peer)));
+  retireDrSessions(t.store, me, peer);
+  clearSecretChatSession(me, peer);
 }
 
 /** The same payload sealed to each key, in order (one ratchet step each, so one at a time). */
@@ -253,9 +305,16 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
     return false;
   });
 
+  // no copy for this device's key: mine sent from another device of mine without one, or theirs sealed to another key of mine
+  const sealedElsewhere = (m: ChatMessage): boolean =>
+    m.sender === me
+      ? !ownCopyIds.has(m.id) && !!m.enc_pub && m.enc_pub !== identity.encPub
+      : !m.copies?.[identity.encPub] && !!m.to_enc_pub && m.to_enc_pub !== identity.encPub;
+
   // v2: one at a time and oldest first, since each message moves the ratchet
   const plain = await serial(`${me}|${peer}`, async () => {
     const plain = readPlain(t, me);
+    const failedMap = readFailedTags(t, me);
     let plainChanged = false;
     // forgotten when its own timer is up, never for missing from the room: after a reload the room comes back from
     // the network later, and a key that opened a message once cannot open it again.
@@ -271,6 +330,7 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
     for (const msg of [...live].sort((a, z) => a.timestamp - z.timestamp)) {
       if (!msg.text?.startsWith(PREFIX_V2) || plain[msg.id]?.c === tagOf(msg.text)) continue;
       if (msg.sender === me && !ownCopyIds.has(msg.id)) continue; // mine from another device, sent without a copy for this one
+      if (sealedElsewhere(msg)) continue; // sealed only for another of my device keys: never decrypt or retire here
       const from = msg.sender === me ? me : peer; // a copy from my other device: its sessions are under (me, me)
       try {
         const d = (await drDecrypt(t.store, identity.secretKey, me, from, msg.enc_pub || from, msg.text)) as Partial<Plain>;
@@ -286,9 +346,27 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
           ...(burnAt ? { burnAt } : {}),
         };
         plainChanged = true;
+        if (failedMap[msg.id]) {
+          delete failedMap[msg.id];
+          writeFailedTags(t, me, failedMap);
+        }
       } catch (e) {
         // not ours, damaged, or its key already used: shown as unreadable below; the reason goes to the log
         console.warn("[secret] cannot open", msg.id, "from", peer.slice(0, 8), "sealed by", (msg.enc_pub || peer).slice(0, 8), "to", (msg.to_enc_pub ?? "?").slice(0, 8), "me", identity.encPub.slice(0, 8), "-", (e as Error)?.message ?? e);
+        const tag = tagOf(msg.text);
+        const base = peekDrHeaderBase(msg.text);
+        const isRetiredBase = !!base && drSessions(t.store, me, peer).some((s) => s.base === base && !!s.retired);
+        if (
+          msg.sender !== me &&
+          (e as Error)?.message !== "Secret Chat message already opened" &&
+          !isRetiredBase &&
+          failedMap[msg.id] !== tag
+        ) {
+          delete failedMap[msg.id];
+          failedMap[msg.id] = tag;
+          writeFailedTags(t, me, failedMap);
+          retireDrSessions(t.store, me, peer);
+        }
       }
     }
     if (plainChanged) writePlain(t, me, plain);
@@ -303,11 +381,6 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
     return false;
   });
 
-  // no copy for this device's key: mine sent from another device of mine without one, or theirs sealed to another key of mine
-  const sealedElsewhere = (m: ChatMessage): boolean =>
-    m.sender === me
-      ? !ownCopyIds.has(m.id) && !!m.enc_pub && m.enc_pub !== identity.encPub
-      : !m.copies?.[identity.encPub] && !!m.to_enc_pub && m.to_enc_pub !== identity.encPub;
   const sessionEphem = getSecretChatSession(me, peer)?.ephemeralPub ?? "";
   const v1Anchors: { id: string; c: string; text: string; ttl: number; sentAt: number; burnAt: number }[] = [];
 

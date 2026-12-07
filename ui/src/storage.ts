@@ -101,7 +101,7 @@ function decodeBase64State(rawB64: string): Record<string, string> | null {
   return null;
 }
 
-class SafeStorage {
+export class SafeStorage {
   private mem = new Map<string, string>();
   private localStorageAvailable: boolean | null = null;
   private windowNamePrefix = "__radica_store__:";
@@ -116,6 +116,22 @@ class SafeStorage {
     // a write waits up to SYNC_DELAY_MS to be persisted: do it now when the page goes away or hides
     globalThis.addEventListener?.("pagehide", () => this.flush());
     globalThis.document?.addEventListener("visibilitychange", () => document.hidden && this.flush());
+    globalThis.addEventListener?.("storage", (e) => this.handleStorageEvent(e));
+  }
+
+  /** Synchronize in-memory cache when another tab mutates, deletes, or clears localStorage. */
+  public handleStorageEvent(e: { key: string | null; newValue: string | null }): void {
+    if (!e) return;
+    if (e.key === null) {
+      this.mem.clear();
+      return;
+    }
+    if (FORBIDDEN_PROTO_KEYS.has(e.key)) return;
+    if (e.newValue === null) {
+      this.mem.delete(e.key);
+    } else {
+      this.mem.set(e.key, e.newValue);
+    }
   }
 
   // Persisting serializes the whole store into window.name (every cached feed: megabytes) and rebuilds the hash.
@@ -476,6 +492,16 @@ class SafeStorage {
   }
 
   public getItem(key: string): string | null {
+    // Secret Chat ratchet/plain keys can be mutated by another tab holding the Web Lock: read localStorage directly
+    // so stale in-memory caches never mask a newer ratchet step.
+    if (key.startsWith("radica_secret_") && this.isLocalStorageAvailable()) {
+      try {
+        const val = window.localStorage.getItem(key);
+        if (val === null) this.mem.delete(key);
+        else this.mem.set(key, val);
+        return val;
+      } catch {}
+    }
     const memVal = this.mem.get(key);
     if (memVal !== undefined) return memVal;
     if (this.isLocalStorageAvailable()) {

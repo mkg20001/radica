@@ -109,7 +109,6 @@ import {
   peerFromSecretRoomId,
   getActiveSecretChatTTL,
   setActiveSecretChatTTL,
-  clearSecretChatSession,
   loadSecretChatSessions,
   saveSecretChatSession,
   ACTIVE_TTL_STORAGE_KEY,
@@ -142,6 +141,7 @@ import {
   readBurnedSecretIds,
   readSecretChat,
   removeSecretChatPeer,
+  resetSecretChatSession,
   secretChatPeers,
   sendSecretChatMessage,
   type SecretChatTransport,
@@ -354,6 +354,28 @@ export class FreenetClient {
       };
       import.meta.hot.on("radica:sync-state", handleSyncState);
       import.meta.hot.on("spruce:sync-state", handleSyncState);
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("storage", (e) => {
+        if (e.key === null) {
+          this.visibleChatCache.clear();
+          this.jsonCache.clear();
+          this.notifyListeners();
+          return;
+        }
+        if (e.key.startsWith("radica_secret_")) {
+          this.visibleChatCache.clear();
+          this.notifyListeners();
+        } else if (e.key.startsWith("freenet_chat_")) {
+          this.jsonCache.delete(e.key);
+          if (e.key.startsWith("freenet_chat_cleared_")) {
+            this.visibleChatCache.delete(e.key.slice("freenet_chat_cleared_".length));
+          } else {
+            this.visibleChatCache.delete(e.key.slice("freenet_chat_".length));
+          }
+          this.notifyListeners();
+        }
+      });
     }
   }
 
@@ -2805,6 +2827,19 @@ export class FreenetClient {
 
   public removeSecretChatPeer(myPubkey: string, peerPubkey: string): void {
     removeSecretChatPeer(this.secretTransport, myPubkey, peerPubkey);
+    localStorage.flush();
+    void durable.flush();
+    this.notifyListeners();
+  }
+
+  /** Retire all Double Ratchet sessions (and clear any legacy v1 session) with `peerPubkey` so the next message starts fresh. */
+  public async resetSecretChatSession(peerPubkey: string): Promise<void> {
+    if (!this.me) return;
+    await this.secretReady;
+    await resetSecretChatSession(this.secretTransport, this.me, peerPubkey);
+    localStorage.flush();
+    await durable.flush();
+    this.notifyListeners();
   }
 
   /** Where Secret Chats are stored and delivered (secretChatTransport.ts). */
@@ -3065,6 +3100,13 @@ export class FreenetClient {
     // only my view: messages up to now stay hidden here, even when the network sends them again
     const upto = Date.now();
     localStorage.setItem(`freenet_chat_cleared_${roomId}`, String(upto));
+    if (this.me && isSecretRoomId(roomId)) {
+      const peer = peerFromSecretRoomId(roomId, this.me);
+      await this.secretReady;
+      if (peer) await resetSecretChatSession(this.secretTransport, this.me, peer);
+      localStorage.flush();
+      await durable.flush();
+    }
     // a signed entry in my inbox: the clear holds on my other devices and after a new sign-in
     void this.logAppend(`inbox/${this.me}`, { type: "chat_clear", room: roomId, upto }).catch((e) => console.warn("[Freenet] chat_clear:", e));
     this.broadcast({ type: "chat_clear", roomId });

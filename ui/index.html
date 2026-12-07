@@ -1444,6 +1444,10 @@
         <details><summary>🔐 "Sealed for another of your devices"</summary>
           <p>A Secret Chat message is encrypted for the devices that existed when it was sent, and opens only on them. If you started a Secret Chat on one device (say, your computer) and open it on another (your phone), the earlier messages show <b>sealed for another of your devices</b>: read them on the device where the chat was used. New messages reach every device of yours.</p>
         </details>
+        <details><summary>🔄 Secret Chat recovery &amp; Reset Secret session</summary>
+          <p>If an incoming Secret Chat message cannot be decrypted (for example after a device rollback or out-of-sync ratchet), Radica automatically retires the broken session and starts a fresh post-quantum <b>Double Ratchet + ML-KEM-768</b> session on your next reply. Past unreadable messages cannot be recovered, while late in-flight messages on the old session can still decrypt.</p>
+          <p>You can also reset manually at any time using <b>Reset Secret session</b> (in the chat <code>⋮</code> menu or <b>Info</b>), <b>Reset session</b> in the unreadable-message banner, or <code>/reset</code> in Terminal chat. <b>Clear</b> and <b>Remove from recent chats</b> also retire the active session so the next message starts fresh.</p>
+        </details>
         <details><summary>✏️ Editing a comment</summary>
           <p>Press ✏️ next to one of your comments to edit it in place, then <b>Save</b> (or <b>Cancel</b>). Mentions show as names while you edit and still reach the same people. The comment keeps its place; ✕ still deletes it.</p>
         </details>

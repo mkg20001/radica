@@ -9,6 +9,7 @@ import {
   type PreparedChatMedia,
   type VoiceRecorderSession,
 } from "./chatMedia.ts";
+import { durable } from "./durable.ts";
 import { playWalkieChirp } from "./sound.ts";
 import type { ChatMessage } from "./types.ts";
 import {
@@ -119,6 +120,12 @@ export function createChatVoiceController(deps: ChatVoiceControllerDeps): ChatVo
       });
     }
   };
+
+  // sandboxed page storage is empty until sign-in restores the durable keys from the node
+  void durable.ready.then(() => {
+    walkieQueue.setEnabled(readWalkieEnabled(deps.store));
+    syncWalkieUi();
+  });
 
   const drainWalkieQueue = async () => {
     if (!deps.isVisible() || !walkieQueue.enabled || walkieDraining || walkieQueue.currentHash) return;

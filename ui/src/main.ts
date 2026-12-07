@@ -1005,6 +1005,8 @@ for (let i = 0; i < 3; i++) {
 }
 paintDashboardSlotSelects(loadDashboardSlots());
 applyDashboardSlots(loadDashboardSlots());
+// in the sandbox the saved choice comes back from the node only after sign-in
+void durable.ready.then(() => { const slots = loadDashboardSlots(); applyDashboardSlots(slots); paintDashboardSlotSelects(slots); });
 
 // Full screen on phones (an installed desktop app already has no address bar). Hidden where the gateway's frame forbids it.
 const isMobileTextEntry = (el: Element | null): el is HTMLElement =>

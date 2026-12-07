@@ -27,7 +27,7 @@ import { mediaHashOf } from "./media.ts";
 import { appPath } from "./whoiam.ts";
 import { VISO_IDENTITY_CODE_HASH, visoIdentityInstance } from "./viso.ts";
 import { limiter } from "./limit.ts";
-import { CURRENT, LEGACY, canHaveLegacy } from "./legacy.ts";
+import { CURRENT, legacyFor } from "./legacy.ts";
 import { compactLog, type LogEntry } from "./logfold.ts";
 import { safeStorage } from "./storage.ts"; // the sandboxed web container has no localStorage
 import { nextDelay, resubscribeDelayMs, watchdog, STABLE_MS, WATCHDOG_TICK_MS } from "./reconnect.ts";
@@ -276,9 +276,9 @@ export class FreenetNetwork {
         const r = await gate(() => withTimeout(api.get(new GetRequest(key, false, true)), timeoutFor(id))); // the timeout starts when the lookup is sent, not while it waits
         this.known.add(id);
         if (r.state.length) this.live.set(id, Date.now()); // nothing published yet: no subscription to rely on
-        // an inbox or DM room a contact started under this generation still gets my older entries: the merge is a
-        // union, so carrying them in later loses nothing (once per contract, see fromLegacy)
-        if (r.state.length && (id.startsWith("log:inbox/") || id.startsWith("log:dm/"))) void this.fromLegacy(id).catch(() => {});
+        // someone may have written here under this generation before the older state was carried: the merge is a union,
+        // so carrying it in later loses nothing (once per contract, see fromLegacy)
+        if (r.state.length) void this.fromLegacy(id).catch(() => {});
         return r.state.length ? dec.decode(toU8(r.state)) : null;
       } catch (e) {
         // a contract nobody has PUT under this build yet often times out instead of "not found": look in earlier builds either way
@@ -373,12 +373,11 @@ export class FreenetNetwork {
 
   /** What a contract holds under the newest earlier generation that has it, without carrying it anywhere. Throws when a
    *  lookup failed (timeout, socket) and nothing was found, so a miss is never mistaken for "not there". */
-  async legacy<T>(id: ContractId): Promise<T | null> {
-    const kind = id.startsWith("feed:") ? "feed" : "log";
+  async legacy<T>(id: ContractId, generations = legacyFor(id)): Promise<T | null> {
     const api = await this.connect();
     const { params } = partsOf(id);
     let failed: unknown;
-    for (const hex of LEGACY[kind]) {
+    for (const hex of generations) {
       const hash = hexToBytes(hex);
       const buf = new Uint8Array(hash.length + params.length);
       buf.set(hash, 0);
@@ -391,9 +390,8 @@ export class FreenetNetwork {
     return null;
   }
 
-  /** Nothing under the current code: look under earlier generations, once per contract, and carry what is found forward. */
+  /** Look under earlier generations, once per contract, and carry what is found forward. */
   private async fromLegacy<T>(id: ContractId): Promise<T | null> {
-    if (!canHaveLegacy(id)) return null;
     const kind = id.startsWith("feed:") ? "feed" : "log";
     const mark = `${PROBED}:${CURRENT[kind]}`; // a new generation probes everything again
     const done: string[] = JSON.parse(safeStorage.getItem(mark) || "[]");

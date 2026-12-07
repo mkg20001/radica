@@ -136,6 +136,8 @@ Terms the code and its reviews use. Keep them exact.
 - **Room pin** (`room_pin {roomId, messageId}` in `room/<id>`, TASK-033): the only source of a group's `pinned_message_id`. Creator/moderators only, last valid wins, `""` clears. A republished descriptor, a `private_room` broadcast or a `room_invite` copy never sets or restores it; `mergeFoldedRoom` takes it from the fold as is (absent = no pin).
 
 ## Decisions
+- **Clock-free validity** (2026-12-07, TASK-062): `validate_state` is a pure function of parameters and state bytes; the node clock is read only in `update_state`, which holds back others' records dated ahead.
+- **Contract generation** (`ui/src/legacy.ts`): one build of a contract wasm. Rebuilding it moves every key; earlier generations are listed in `LEGACY` and carried forward by union. The web container address does not depend on them.
 
 - Beyond Freenet: core first, CLI last (2026-11-23): Radica's data (signed ed25519 logs, E2E sealing, Double Ratchet) does not depend on Freenet; only the transport does (`network.ts`, `freenet.ts`, which also mix in browser APIs). If Radica ever has to run outside Freenet (a web gateway, Nostr/HTTP relays, more mesh links), the first step is a `radica-core` package of the pure modules (`crypto`, `logfold`, `lanMesh`, `contactCard`, …) behind a transport interface, as `SecretChatTransport` already does for Secret Chats; Freenet and the LAN mesh become two transports. A `radicactl` CLI (bots, LAN↔Freenet bridge, gateway, tests) is then a thin program on that core, as `attester/` already is today. Not built until a concrete need: no speculative core or CLI.
 

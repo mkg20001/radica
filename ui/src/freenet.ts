@@ -53,7 +53,7 @@ import {
 import { safeStorage } from "./storage.ts";
 import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
-import { CURRENT } from "./legacy.ts";
+import { CURRENT, BEFORE_DM_SPLIT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
 import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
@@ -2031,7 +2031,7 @@ export class FreenetClient {
   private async loadDmHistory(): Promise<void> {
     const mark = `radica_dm_history_${this.me}`;
     if (localStorage.getItem(mark)) return;
-    const old = await this.net.legacy<{ entries?: Record<string, LogEntry> }>(`log:inbox/${this.me}`).catch(() => null);
+    const old = await this.net.legacy<{ entries?: Record<string, LogEntry> }>(`log:inbox/${this.me}`, BEFORE_DM_SPLIT).catch(() => null);
     if (!old) return; // unreachable now: tried again next session
     this.keepDmHistory(this.me, Object.values(old.entries ?? {}));
     localStorage.setItem(mark, "1");

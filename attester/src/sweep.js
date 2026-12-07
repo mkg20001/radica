@@ -8,9 +8,10 @@ export function legacyHashes(legacyTs, kind) {
 }
 
 /**
- * Move up to `limit` of `ids` that are not under the current code yet. `get(id, hash?)` gives the state text, null when
- * there is none, and throws when the lookup failed (then the id is tried again next pass); `put(id, text)` stores it
- * under the current code. `done` (a Set) holds the ids settled for this generation; `tries` (a Map) counts failed
+ * Carry up to `limit` of `ids` forward, whether or not the current code already holds something (the node merges, so one
+ * early write cannot hide the old state). `get(id, hash)` gives the state text under an earlier build, null when there is
+ * none, and throws when the lookup failed (then the id is tried again next pass); `put(id, text)` stores it under the
+ * current code. `done` (a Set) holds the ids settled for this generation; `tries` (a Map) counts failed
  * lookups, and after `maxTries` an id is settled anyway (the node may time out instead of saying "not found"), so a
  * few dead ids cannot hold up the rest.
  */
@@ -21,13 +22,11 @@ export async function sweep({ ids, done, tries = new Map(), maxTries = 3, legacy
     if (r.checked >= limit) break;
     r.checked++;
     try {
-      if (!(await get(id))) {
-        let old = null;
-        for (const h of legacy) if ((old = await get(id, h))) break;
-        if (old) {
-          await put(id, old);
-          r.moved++;
-        }
+      let old = null;
+      for (const h of legacy) if ((old = await get(id, h))) break;
+      if (old) {
+        await put(id, old);
+        r.moved++;
       }
       done.add(id);
     } catch {

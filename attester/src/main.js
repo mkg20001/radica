@@ -131,7 +131,7 @@ const { connect, getEntries, append, getFeed, withTimeout, code, codeHash, param
 // What the sweep moves (see sweep.js): "feed:<key>" and "log:<name>". Shared logs, and each directory member's own logs
 // (the names Radica writes as `<name>/<key>`). Chats and rooms are carried by their members when they open them.
 const SHARED_LOGS = ["directory", "communities", "handles", "reports", "supporters", "supporter-claims", "supporter-receipts", "poh", "ghostkeys", "delegations", "post-edits", "greenhouse"];
-const OWNED_LOGS = ["inbox", "blocklist", "reactions", "devices", "wallets", "orto", "freetunes", "freetree", "fh", "delta", "asocial"];
+const OWNED_LOGS = ["inbox", "blocklist", "reactions", "devices", "wallets", "orto", "freetunes", "freetree", "fh", "delta", "asocial", "mailbox"];
 const parts = (id) => {
   const [kind, rest] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
   return kind === "feed" ? { code: feedCode, hash: feedHash, params: feedParams(rest) } : { code, hash: codeHash, params: paramsOf(rest) };
@@ -181,11 +181,9 @@ async function sweepPass(api) {
     let moved = 0, checked = 0, failed = 0;
     for (const kind of ["feed", "log"]) {
       if (api.closed) break;
-      // under the current build a contract nobody PUT yet often times out instead of "not found": count it as missing
-      // (a PUT of the old state into one that does exist only merges); failed lookups in old builds are retried
       const get = (id, h) => {
         if (api.closed) throw new Error("Freenet WebSocket closed");
-        return h ? stateOf(api, id, h) : stateOf(api, id).catch(() => null);
+        return stateOf(api, id, h);
       };
       const r = await sweep({ ids: ids.filter((i) => i.startsWith(`${kind}:`)), done: sweepDone, tries: sweepTries, legacy: legacyOf[kind], get, put, limit: SWEEP_PER_PASS });
       moved += r.moved, checked += r.checked, failed += r.failed;
@@ -674,7 +672,9 @@ for (;;) {
       if (api.closed) throw new Error("Freenet WebSocket closed");
       await pass(api, sk, st);
       if (api.closed) throw new Error("Freenet WebSocket closed");
-      await handlesPass(api, sk, attesterPk, st).catch((e) => log("[handles] pass failed:", e.message || e)); // never in the way of receipts
+      // not over a partly carried handles log: a taken handle would go to a new claimant
+      if (!SWEEP || !legacyOf.log.length || sweepDone.has("log:handles"))
+        await handlesPass(api, sk, attesterPk, st).catch((e) => log("[handles] pass failed:", e.message || e)); // never in the way of receipts
       if (api.closed) throw new Error("Freenet WebSocket closed");
       if (SWEEP) void sweepPass(api).catch((e) => log("[sweep] pass failed:", e.message || e)); // in the background: lookups can take 45 s each
       if (modSk && Date.now() >= modNext) {

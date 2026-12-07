@@ -25,6 +25,7 @@ const HELP = `Commands:
   /list                    your conversations
   /open <who>              open a DM          (who: number from /list, @handle, key or contact card)
   /secret <who>            open a Secret Chat
+  /reset                   start a fresh Secret Chat encryption session
   /nearby                  Radica users on this Wi-Fi
   /visible on|off          let people on this Wi-Fi find you
   /devices                 your devices' keys and when each was last heard from
@@ -106,7 +107,7 @@ const toMsg = (m: ChatMessage): TuiMsg => ({
   note: m.via_lan ? "local network" : undefined,
 });
 
-const UNREAD_TEXT = "Secret Chat not readable here (its key was already used, or it is damaged)";
+const UNREAD_TEXT = "Secret Chat not readable here (its key was already used, or it is damaged — reply or run /reset to start a fresh session)";
 const ELSEWHERE_TEXT = "Secret Chat sealed for another of your devices: it opens only there";
 
 /** The open conversation for the screen: a run of unreadable messages from one person becomes one row with a count. */
@@ -424,6 +425,12 @@ async function command(line: string): Promise<void> {
       shown.clear();
       view.lines = [];
       say(`Emptied the conversation with ${nameOf(open.peer)} (on your devices; theirs keep it).`);
+      return showOpen();
+    }
+    case "/reset": {
+      if (!open?.secret) return say("Open a Secret Chat first: /secret <who>.");
+      await freenet.resetSecretChatSession(open.peer);
+      say(`Secret Chat session with ${nameOf(open.peer)} reset. Your next message starts a fresh post-quantum session.`);
       return showOpen();
     }
     case "/delete": {

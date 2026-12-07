@@ -223,12 +223,39 @@ export async function renderChatSidebar() {
   void messengerChat.refreshInbox();
 }
 
+async function resetSecretSession(peer: string) {
+  if (!S.currentIdentity || !peer) return;
+  const label = getAuthorDisplayName(peer);
+  if (
+    !(await confirmDialog(
+      `Reset the Secret Chat encryption session with ${label} (@${shortenKey(peer)})?\n\nYour next message will start a fresh post-quantum Double Ratchet session. Past unreadable messages cannot be recovered, while late messages from the previous session can still decrypt.`,
+      { okLabel: "Reset session" }
+    ))
+  ) {
+    return;
+  }
+  try {
+    await freenet.resetSecretChatSession(peer);
+    showToast("Secret Chat session reset — send a message to start a fresh session.", "info");
+    if (S.activeChatPeer === peer && S.activeChatSecret) {
+      await selectChatPeer(peer, true, true);
+    } else {
+      messengerChat.renderThread(false);
+      messengerChat.refreshDrawer();
+      void messengerChat.refreshInbox(true, true);
+    }
+  } catch (err: any) {
+    showToast(`Could not reset Secret session: ${err?.message || err}`, "error");
+  }
+}
+
 async function removePeerFromRecent(peer: string, secret = false) {
   if (!S.currentIdentity || !(await confirmDialog(`Remove ${secret ? "the Secret Chat with " : ""}@${shortenKey(peer)} from recent chats list?`, { danger: true }))) return;
   if (secret) freenet.removeSecretChatPeer(S.currentIdentity.pubkey, peer);
   else freenet.removeChatPeer(S.currentIdentity.pubkey, peer);
-  if (S.activeChatPeer === peer) {
+  if (S.activeChatPeer === peer && !!S.activeChatSecret === secret) {
     S.activeChatPeer = null;
+    S.activeChatSecret = false;
     shownMessages = [];
     setReply(null);
     messengerChat.renderThread();
@@ -251,6 +278,7 @@ export async function toggleBlockAuthor(peer: string): Promise<boolean> {
     freenet.removeChatPeer(me, peer);
     if (S.activeChatPeer === peer) {
       S.activeChatPeer = null;
+      S.activeChatSecret = false;
       shownMessages = [];
       setReply(null);
       messengerChat.renderThread();
@@ -680,6 +708,7 @@ export function initChatGlue(deps: ChatGlueDeps) {
       }
     },
     onClearActiveChat: clearActiveChat,
+    onResetSecretSession: resetSecretSession,
     onRemovePeer: (peer, secret) => removePeerFromRecent(peer, secret ?? (S.activeChatSecret && S.activeChatPeer === peer)),
     isPeerBlocked: (pk) => isHiddenAuthor(pk),
     onToggleBlockPeer: (pk) => toggleBlockAuthor(pk).then(() => {}),

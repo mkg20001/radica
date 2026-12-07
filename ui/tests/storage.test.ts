@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NATIVE_BLOB_BUDGET, safeStorage } from "../src/storage.ts";
+import { NATIVE_BLOB_BUDGET, SafeStorage, safeStorage } from "../src/storage.ts";
 
 test("safeStorage: stores and retrieves items without throwing", () => {
   safeStorage.setItem("test_key", "test_val");
@@ -452,5 +452,91 @@ test("safeStorage.syncNativeBridge: prunes largest freenet_feed_* entries under 
     safeStorage.clear();
     safeStorage.flush();
     (globalThis as any).__radicaNative = origBridge;
+  }
+});
+
+test("safeStorage: storage events synchronize mem, ignore forbidden proto keys, and clear on null", () => {
+  const origAddEventListener = globalThis.addEventListener;
+  const listeners = new Map<string, Array<(e: any) => void>>();
+  let s: SafeStorage | undefined;
+  try {
+    (globalThis as any).addEventListener = (type: string, cb: (e: any) => void) => {
+      const arr = listeners.get(type) ?? [];
+      arr.push(cb);
+      listeners.set(type, arr);
+    };
+    s = new SafeStorage();
+    const storageListeners = listeners.get("storage") ?? [];
+    assert.equal(storageListeners.length, 1);
+    const emit = (e: { key: string | null; newValue: string | null }) => {
+      for (const cb of storageListeners) cb(e);
+    };
+
+    s.setItem("other_tab_key", "v1");
+    s.setItem("keep_key", "v2");
+
+    emit({ key: "other_tab_key", newValue: "v1_from_tab2" });
+    assert.equal(s.getItem("other_tab_key"), "v1_from_tab2");
+
+    emit({ key: "other_tab_key", newValue: null });
+    assert.equal(s.getItem("other_tab_key"), null);
+
+    for (const bad of ["__proto__", "constructor", "prototype"]) {
+      emit({ key: bad, newValue: "polluted" });
+      assert.equal((s as any).mem.has(bad), false, `must ignore forbidden key ${bad}`);
+    }
+
+    emit({ key: null, newValue: null });
+    assert.equal(s.getItem("keep_key"), null);
+  } finally {
+    s?.clear();
+    s?.flush();
+    if (origAddEventListener === undefined) delete (globalThis as any).addEventListener;
+    else globalThis.addEventListener = origAddEventListener;
+  }
+});
+
+test("safeStorage: getItem('radica_secret_*') reads external window.localStorage mutations directly", () => {
+  const origLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const origWindow = (globalThis as any).window;
+  const backing = new Map<string, string>();
+  const mockLs = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => void backing.set(k, v),
+    removeItem: (k: string) => void backing.delete(k),
+    clear: () => void backing.clear(),
+    key: (i: number) => [...backing.keys()][i] ?? null,
+    get length() {
+      return backing.size;
+    },
+  };
+  try {
+    Object.defineProperty(globalThis, "localStorage", { value: mockLs, configurable: true, writable: true });
+    (globalThis as any).window = { ...(origWindow || {}), localStorage: mockLs };
+    (safeStorage as any).localStorageAvailable = null;
+    safeStorage.clear();
+
+    safeStorage.setItem("radica_secret_sessions_v2", '{"step":1}');
+    safeStorage.setItem("radica_theme", "light");
+
+    // Another tab updates localStorage outside this page's mem cache
+    backing.set("radica_secret_sessions_v2", '{"step":2}');
+    backing.set("radica_theme", "dark");
+
+    assert.equal(safeStorage.getItem("radica_secret_sessions_v2"), '{"step":2}');
+    assert.equal(safeStorage.getItem("radica_theme"), "light", "non-secret keys keep mem cache until storage event");
+
+    // External deletion in another tab is observed immediately too
+    backing.delete("radica_secret_sessions_v2");
+    assert.equal(safeStorage.getItem("radica_secret_sessions_v2"), null);
+    assert.equal((safeStorage as any).mem.has("radica_secret_sessions_v2"), false);
+  } finally {
+    safeStorage.clear();
+    safeStorage.flush();
+    if (origLocalStorageDesc) Object.defineProperty(globalThis, "localStorage", origLocalStorageDesc);
+    else delete (globalThis as any).localStorage;
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+    (safeStorage as any).localStorageAvailable = null;
   }
 });

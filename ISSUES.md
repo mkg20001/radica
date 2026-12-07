@@ -68,6 +68,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-058` | Mail sync first upload + edit contact | 🟢 DONE (2026-12-04) | Low | [`tasks/058-mail-sync-first-upload-and-contact-edit.md`](tasks/058-mail-sync-first-upload-and-contact-edit.md) |
 | `TASK-059` | Verify feed signatures client-side in FeedStore | 🟢 DONE (2026-12-06) | High | [`tasks/059-feed-signature-verification.md`](tasks/059-feed-signature-verification.md) |
 | `TASK-060` | Oracle-attested `@handle` claims against back-dating | 🟢 DONE (2026-12-06) | High | [`tasks/060-oracle-attested-handles.md`](tasks/060-oracle-attested-handles.md) |
+| `TASK-061` | Secret Chat Double Ratchet session recovery, reset UI & multi-chunk durable persistence | 🟢 DONE (2026-12-07) | High | [`tasks/061-secret-chat-session-reset-and-durability.md`](tasks/061-secret-chat-session-reset-and-durability.md) |
 
 ---
 

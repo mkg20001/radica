@@ -15,7 +15,8 @@
 //! validation under the node's 5 s per call. Past the count cap, a log that belongs to someone, or a chat
 //! (`room/`, `dm/`, `community-chat/`), drops others' entries, legacy first then oldest first, never the owner's; any
 //! other shared log (communities, receipts, proofs) refuses new entries instead, so a flood can block it but never
-//! erase what it holds. Entries by others dated more than `MAX_SKEW_MS` past the node clock wait for their time.
+//! erase what it holds. On update, entries by others dated more than `MAX_SKEW_MS` past the node clock wait for their
+//! time; validation reads no clock, so a state's validity is the same on every node.
 //!
 //! Merge is a union keyed `<author>:<id>`; the same key with two bodies keeps the larger signature, so every node
 //! converges (idempotent, commutative, associative).
@@ -148,7 +149,7 @@ pub fn check(params_hex: &str, key: &str, e: &Entry) -> Result<(), ContractError
     }
 }
 
-/// Merge `inc` into `state` (no clock: for tests and tools). See `merge_at`.
+/// Merge `inc` into `state` with no clock: for validation, tests and tools. See `merge_at`.
 pub fn merge(params_hex: &str, state: &mut LogState, inc: LogState) -> Result<(), ContractError> {
     merge_at(params_hex, state, inc, u64::MAX / 2)
 }
@@ -228,10 +229,9 @@ pub struct RadicaLogContract;
 impl ContractInterface for RadicaLogContract {
     fn validate_state(p: Parameters<'static>, state: State<'static>, _r: RelatedContracts<'static>) -> Result<ValidateResult, ContractError> {
         let params = hex::encode(p.as_ref());
-        let now = now_ms();
         let ok = de::<LogState>(state.as_ref()).is_ok_and(|s| {
             let mut canon = LogState::default();
-            merge_at(&params, &mut canon, s.clone(), now).is_ok() && canon == s
+            merge(&params, &mut canon, s.clone()).is_ok() && canon == s
         });
         Ok(if ok { ValidateResult::Valid } else { ValidateResult::Invalid })
     }
@@ -459,6 +459,18 @@ mod tests {
         assert!(s.entries.is_empty());
         merge_at(&p, &mut s, state(vec![entry(&a, "1", 1_000 + MAX_SKEW_MS, "{}", &p)]), 1_000).unwrap();
         assert_eq!(s.entries.len(), 1);
+    }
+
+    #[test]
+    fn validity_ignores_the_clock() {
+        let a = SigningKey::from_bytes(&[1; 32]);
+        let p = params("room/x");
+        let s = state(vec![entry(&a, "1", 1 << 60, "{}", &p)]);
+        let r = RadicaLogContract::validate_state(Parameters::from(hex::decode(&p).unwrap()), State::from(ser(&s).unwrap()), RelatedContracts::default());
+        assert!(matches!(r, Ok(ValidateResult::Valid)));
+        let mut merged = LogState::default();
+        merge_at(&p, &mut merged, s, 1_000).unwrap();
+        assert!(merged.entries.is_empty());
     }
 
     // Shared vector with ui/tests/crypto.test.ts: change both or neither.

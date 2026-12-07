@@ -194,7 +194,8 @@ fn sig_prefix(s: &str) -> String {
 pub struct Owner {
     pub hex: String,
     pub app: Option<String>,
-    /// The node's clock (ms): records by others dated after `now + MAX_SKEW_MS` are left out until then.
+    /// Merge time (ms): records by others dated after `now + MAX_SKEW_MS` are left out until then. `update_state` sets
+    /// the node's clock; validation never does, so a state's validity is the same on every node.
     pub now: u64,
 }
 
@@ -581,7 +582,7 @@ impl ContractInterface for RadicaFeedContract {
         state: State<'static>,
         _related: RelatedContracts<'static>,
     ) -> Result<ValidateResult, ContractError> {
-        let o = Owner { now: now_ms(), ..Owner::from_params(parameters.as_ref())? };
+        let o = Owner::from_params(parameters.as_ref())?;
         let ok = de::<FeedState>(state.as_ref()).is_ok_and(|s| validate(&o, &s));
         Ok(if ok { ValidateResult::Valid } else { ValidateResult::Invalid })
     }
@@ -1057,5 +1058,20 @@ mod tests {
         let oldest = format!("{}:c", hx(&keys[0]));
         assert!(!s.posts["p1"].comments.contains_key(&oldest));
         assert_eq!(s.posts["p1"].comments.len(), MAX_COMMENTS_PER_POST);
+    }
+
+    #[test]
+    fn validity_ignores_the_clock() {
+        let o = sk(1);
+        let mut p = post3(&o, "p1", "x", 10);
+        let (k, c) = comment3(&sk(2), &o, "c1", "p1", 1 << 60);
+        p.comments.insert(k, c);
+        let state = with_posts(vec![p]);
+        let params: Vec<u8> = [o.verifying_key().as_bytes().as_slice(), APP.as_bytes()].concat();
+        let r = RadicaFeedContract::validate_state(Parameters::from(params), State::from(ser(&state).unwrap()), RelatedContracts::default());
+        assert!(matches!(r, Ok(ValidateResult::Valid)));
+        let mut merged = FeedState::default();
+        merge(&own(&o), &mut merged, state).unwrap();
+        assert!(merged.posts["p1"].comments.is_empty());
     }
 }

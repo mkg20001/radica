@@ -36,6 +36,7 @@ import {
   followingMsg3,
   deleteMsg3,
   grindNonce,
+  signCommentHigher,
   formatChatMessageSignatureMessage,
   formatCommunitySignatureMessage,
   formatModActionSignatureMessage,
@@ -2327,15 +2328,11 @@ export class FreenetClient {
     const post = feed.posts[postId];
     const old = post?.comments[key];
     if (!old || old.author !== identity.pubkey || old.text === "") return false;
-    for (let ts = Math.max(Date.now(), old.timestamp + 1), tries = 0; tries < 64; ts++, tries++) {
-      const c: Comment = { ...old, text: "", timestamp: ts, cert: identity.cert, sig: "", v: 3 };
-      await this.signComment(identity, postAuthor, c);
-      if (c.sig <= old.sig) continue; // signatures are deterministic: another timestamp gives another one
-      post.comments[key] = c;
-      await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
-      return true;
-    }
-    return false;
+    const c = await signCommentHigher(postAuthor, old, "", identity, "timestamp");
+    if (!c) return false;
+    post.comments[key] = c;
+    await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
+    return true;
   }
 
   /** Change the text of one of my comments. As for a delete, the contract keeps the version of the same author and id
@@ -2346,18 +2343,11 @@ export class FreenetClient {
     const post = feed.posts[postId];
     const old = post?.comments[key];
     if (!old || old.author !== identity.pubkey || old.text === "" || !text.trim() || text === old.text) return false;
-    const owner = identity.pubkey === postAuthor;
-    for (let nonce = (old.nonce ?? 0) + 1, tries = 0; tries < 64; nonce++, tries++) {
-      const c: Comment = { ...old, text, cert: identity.cert, sig: "", v: 3, nonce };
-      // on someone else's feed every nonce tried must also pay the proof of work
-      if (!owner) c.nonce = nonce = grindNonce((n) => commentMsg3(postAuthor, { ...c, nonce: n }), nonce);
-      c.sig = await identity.sign(commentMsg3(postAuthor, c));
-      if (c.sig <= old.sig) continue;
-      post.comments[key] = c;
-      await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
-      return true;
-    }
-    return false;
+    const c = await signCommentHigher(postAuthor, old, text, identity, "nonce");
+    if (!c) return false;
+    post.comments[key] = c;
+    await this.saveFeed(feed, { owner: feed.owner, posts: { [postId]: { ...post, likes: {}, comments: { [key]: c } } }, following: [] });
+    return true;
   }
 
   /** Sign a v3 comment on `owner`'s feed: on someone else's feed the contract wants a proof of work first. */

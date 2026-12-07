@@ -2027,14 +2027,14 @@ export class FreenetClient {
     for (const r of rooms) this.applyDm(r);
   }
 
-  /** The history as the previous inbox holds it, read once per device (a device that never cached it has none). */
+  /** The history as the previous inboxes hold it, read until every one of them answered (a device that never cached it has none). */
   private async loadDmHistory(): Promise<void> {
-    const mark = `radica_dm_history_${this.me}`;
+    const mark = `radica_dm_history_v2_${this.me}`;
     if (localStorage.getItem(mark)) return;
     const old = await this.net.legacy<{ entries?: Record<string, LogEntry> }>(`log:inbox/${this.me}`, BEFORE_DM_SPLIT).catch(() => null);
     if (!old) return; // unreachable now: tried again next session
-    this.keepDmHistory(this.me, Object.values(old.entries ?? {}));
-    localStorage.setItem(mark, "1");
+    this.keepDmHistory(this.me, old.states.flatMap((s) => Object.values(s.entries ?? {})));
+    if (old.complete) localStorage.setItem(mark, "1");
     this.applyDmHistory();
     this.notifyListeners();
   }

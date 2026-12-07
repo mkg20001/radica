@@ -35,7 +35,7 @@ export { resubscribeDelayMs };
 import { changeOf, isInteractiveContract, type Change } from "./refresh.ts";
 import { isProfileExtraLog } from "./profileExtras.ts";
 
-const PROBED = "radica_legacy_probed"; // contracts already looked up under earlier generations
+const PROBED = "radica_legacy_probed2"; // contracts carried from every earlier generation (2: the first mark was written too early)
 const TIMEOUT_MS = 45000; // a get/put for a contract the node has not got goes looking on the network
 const LEGACY_TIMEOUT_MS = 8000; // legacy contract fallback must never stall bgGate for 45s
 const OPTIONAL_LOG_TIMEOUT_MS = 10_000; // optional personal extra logs (wallets, delta, etc.) must not starve bgGate for 45s
@@ -60,6 +60,7 @@ function wsUrl(): URL {
 // so slow/missing peer feeds never starve user clicks or media downloads for 45s.
 const fgGate = limiter(6);
 const bgGate = limiter(8);
+const legacyGate = limiter(8); // earlier generations of what the user has open never wait behind background work
 
 const withTimeout = <T>(p: Promise<T>, ms = TIMEOUT_MS): Promise<T> =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Freenet request timeout")), ms))]);
@@ -128,6 +129,8 @@ export class FreenetNetwork {
   private ids = new Map<string, ContractId>(); // encoded contract key -> id
   private known = new Set<ContractId>(); // contracts that exist on the network
   private probing = new Set<ContractId>(); // legacy lookups under way
+  private notified = new Set<ContractId>(); // carried contracts already announced: once, or an incomplete probe loops
+  private onChange: (id: ContractId, change?: Change) => void;
   private inflightGet = new Map<ContractId, Promise<string | null>>(); // deduplicate concurrent getText calls for the same contract
 
   /** When each contract was last fetched (and so subscribed to) on this connection; cleared when the socket drops. */
@@ -146,7 +149,8 @@ export class FreenetNetwork {
 
   /** `onChange(id, change)` runs when a subscribed contract changes on the network; `change` is what the node sent
    *  (new state or delta), absent when we must fetch it again (after a reconnect). */
-  constructor(private onChange: (id: ContractId, change?: Change) => void) {
+  constructor(onChange: (id: ContractId, change?: Change) => void) {
+    this.onChange = onChange; // not a parameter property: tests import this file with Node's type stripping
     // a sleeping tab or a network change can leave the socket half-open: check it shortly after we are back
     globalThis.document?.addEventListener("visibilitychange", () => {
       clearTimeout(this.resumeTickTimer);
@@ -274,7 +278,7 @@ export class FreenetNetwork {
       const gate = urgent || isInteractiveContract(id) ? fgGate : bgGate;
       try {
         const r = await gate(() => withTimeout(api.get(new GetRequest(key, false, true)), timeoutFor(id))); // the timeout starts when the lookup is sent, not while it waits
-        this.known.add(id);
+        if (r.state.length) this.known.add(id); // an empty answer: the first push still PUTs
         if (r.state.length) this.live.set(id, Date.now()); // nothing published yet: no subscription to rely on
         // someone may have written here under this generation before the older state was carried: the merge is a union,
         // so carrying it in later loses nothing (once per contract, see fromLegacy)
@@ -371,52 +375,68 @@ export class FreenetNetwork {
     await withTimeout(api.update(new UpdateRequest(key, new UpdateData(UpdateDataType.RelatedStateAndDeltaUpdate, upd))));
   }
 
-  /** What a contract holds under the newest earlier generation that has it, without carrying it anywhere. Throws when a
-   *  lookup failed (timeout, socket) and nothing was found, so a miss is never mistaken for "not there". */
-  async legacy<T>(id: ContractId, generations = legacyFor(id)): Promise<T | null> {
+  /** What a contract holds under each earlier generation (newest first), without carrying it anywhere. `complete` is
+   *  false when a lookup failed (timeout, socket), so a miss is never mistaken for "not there". */
+  async legacy<T>(id: ContractId, generations = legacyFor(id)): Promise<{ states: T[]; complete: boolean }> {
     const api = await this.connect();
     const { params } = partsOf(id);
-    let failed: unknown;
-    for (const hex of generations) {
+    const [gate, ms] = isInteractiveContract(id) ? [legacyGate, TIMEOUT_MS] : [bgGate, LEGACY_TIMEOUT_MS];
+    let complete = true;
+    const found = await Promise.all(generations.map(async (hex) => {
       const hash = hexToBytes(hex);
       const buf = new Uint8Array(hash.length + params.length);
       buf.set(hash, 0);
       buf.set(params, hash.length);
       const key = new ContractKey(blake3(buf), hash);
-      const r = await bgGate(() => withTimeout(api.get(new GetRequest(key, false, false)), LEGACY_TIMEOUT_MS)).catch((e) => ((failed = e), null));
-      if (r?.state.length) return JSON.parse(dec.decode(toU8(r.state))) as T;
-    }
-    if (failed) throw failed;
-    return null;
+      try {
+        const r = await gate(() => withTimeout(api.get(new GetRequest(key, false, false)), ms));
+        return r.state.length ? (JSON.parse(dec.decode(toU8(r.state))) as T) : null;
+      } catch (e) {
+        if (!/not found/i.test(String(e))) complete = false;
+        return null;
+      }
+    }));
+    return { states: found.filter((s) => s !== null) as T[], complete };
   }
 
-  /** Look under earlier generations, once per contract, and carry what is found forward. */
+  /** Look under earlier generations and carry what is found forward; marked done only once nothing is left behind.
+   *  shortcut: a generation that never answers (or a state the contract refuses) is asked and re-pushed on every read;
+   *  per-generation marks if the traffic matters. */
   private async fromLegacy<T>(id: ContractId): Promise<T | null> {
     const kind = id.startsWith("feed:") ? "feed" : "log";
     const mark = `${PROBED}:${CURRENT[kind]}`; // a new generation probes everything again
     const done: string[] = JSON.parse(safeStorage.getItem(mark) || "[]");
     if (done.includes(id) || this.probing.has(id)) return null;
-    this.probing.add(id); // push below calls get again
+    this.probing.add(id);
     try {
-      let state: T | null = null;
-      try {
-        state = await this.legacy<T>(id);
-      } catch {
-        return null; // a lookup failed or timed out: not marked done, so the next read probes again and nothing is left behind
+      const old = await this.legacy<T>(id).catch(() => null);
+      if (!old) return null;
+      let { complete } = old;
+      let newest: T | null = null;
+      let carried = false;
+      // each generation on its own, oldest first: one merged state could exceed the contract's limits and be refused whole
+      for (let state of old.states.reverse()) {
+        // a log moves without what no longer counts (superseded state, an inbox's conversations): it stays small
+        const log = state as { entries?: Record<string, LogEntry> };
+        if (kind === "log" && log.entries) state = { ...log, entries: compactLog(id.slice("log:".length), log.entries) } as T;
+        newest = state; // shown even if the push fails
+        try {
+          await this.push(id, state); // the current contract checks every record: a state it no longer accepts stays behind
+          carried = true;
+        } catch (e) {
+          complete = false;
+          console.warn("[Freenet] Could not carry", id, "forward from an earlier contract", e);
+        }
       }
-      const cur: string[] = JSON.parse(safeStorage.getItem(mark) || "[]");
-      if (!cur.includes(id)) safeStorage.setItem(mark, JSON.stringify([...cur, id]));
-      if (state === null) return null;
-      // a log moves without what no longer counts (superseded state, an inbox's conversations): it stays small
-      const log = state as { entries?: Record<string, LogEntry> };
-      if (kind === "log" && log.entries) state = { ...log, entries: compactLog(id.slice("log:".length), log.entries) } as T;
-      try {
-        await this.push(id, state); // the current contract checks every record: a state it no longer accepts stays behind
-        return state;
-      } catch (e) {
-        console.warn("[Freenet] Could not carry", id, "forward from an earlier contract", e);
-        return null;
+      if (complete) {
+        const cur: string[] = JSON.parse(safeStorage.getItem(mark) || "[]");
+        if (!cur.includes(id)) safeStorage.setItem(mark, JSON.stringify([...cur, id]));
       }
+      if (carried && !this.notified.has(id)) {
+        this.notified.add(id);
+        setTimeout(() => this.onChange(id)); // after this get settles, so the reread sees the merged state
+      }
+      return newest;
     } finally {
       this.probing.delete(id);
     }
@@ -427,7 +447,9 @@ export class FreenetNetwork {
     const api = await this.connect();
     const key = await contractKey(id);
     const bytes = asBytes(enc.encode(JSON.stringify(value)));
-    if (!this.known.has(id) && (await this.get(id, true).catch(() => null)) === null) { // a lookup that times out: put anyway, the node merges it with any existing state
+    // while carrying `id` forward, its own get is what waits for this push: asking it again would never settle
+    if (!this.known.has(id) && !this.probing.has(id)) await this.get(id, true).catch(() => null);
+    if (!this.known.has(id)) { // not there, or the lookup timed out: put anyway, the node merges it with any existing state
       const { url, params } = partsOf(id);
       const { code, hash } = await contractCode(url);
       const contract = new WasmContractV1(new ContractCodeT(asBytes(code), asBytes(hash)), asBytes(params), key);

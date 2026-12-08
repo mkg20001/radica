@@ -23,6 +23,7 @@ import feedWasmUrl from "./wasm/contract.wasm?url";
 import logWasmUrl from "./wasm/log.wasm?url";
 import mediaWasmUrl from "./wasm/media.wasm?url";
 import { hexToBytes } from "./crypto.ts";
+import { contractKeyFromGetResponse } from "./contractKey.ts";
 import { mediaHashOf } from "./media.ts";
 import { appPath } from "./whoiam.ts";
 import { VISO_IDENTITY_CODE_HASH, visoIdentityInstance } from "./viso.ts";
@@ -301,27 +302,46 @@ export class FreenetNetwork {
     return p;
   }
 
-  /** Raw state of any contract key (another app's), or null when it is not on the network. With `watch`,
-   *  subscribe to it: its changes come back through `onChange(watch)`. With `fetchCode`, also ask the node to fetch
-   *  and cache the contract's WASM: required before an `updateRaw` on a contract this node never ran before
-   *  (plain state reads don't need the code, but applying a delta does). */
-  async getRaw(key: ContractKey, watch?: ContractId, urgent = true, fetchCode = false): Promise<Uint8Array | null> {
+  /** Raw state and resolved `ContractKey` (including `codePart` when available) of any contract key, or null when it
+   *  is not on the network. With `watch`, subscribe to it: its changes come back through `onChange(watch)`. With
+   *  `fetchCode`, also ask the node to fetch and cache the contract's WASM: required before an `updateRaw` on a
+   *  contract this node never ran before (plain state reads don't need the code, but applying a delta does). */
+  async getRawWithKey(
+    key: ContractKey,
+    watch?: ContractId,
+    urgent = true,
+    fetchCode = false
+  ): Promise<{ state: Uint8Array; key: ContractKey } | null> {
     const api = await this.connect();
     if (watch) this.ids.set(key.encode(), watch);
     const gate = urgent ? fgGate : bgGate;
     try {
       const r = await gate(() => withTimeout(api.get(new GetRequest(key, fetchCode, !!watch))));
       if (watch && r.state.length) this.live.set(watch, Date.now());
-      return r.state.length ? toU8(r.state) : null;
+      return r.state.length ? { state: toU8(r.state), key: contractKeyFromGetResponse(r, key) } : null;
     } catch (e) {
       if (/not found/i.test(String(e))) return null;
       throw e;
     }
   }
 
+  /** Raw state of any contract key (another app's), or null when it is not on the network. With `watch`,
+   *  subscribe to it: its changes come back through `onChange(watch)`. With `fetchCode`, also ask the node to fetch
+   *  and cache the contract's WASM: required before an `updateRaw` on a contract this node never ran before
+   *  (plain state reads don't need the code, but applying a delta does). */
+  async getRaw(key: ContractKey, watch?: ContractId, urgent = true, fetchCode = false): Promise<Uint8Array | null> {
+    return (await this.getRawWithKey(key, watch, urgent, fetchCode))?.state ?? null;
+  }
+
   /** A Viso persona's identity contract state (CBOR, see viso.ts), or null when the persona has published none. */
   visoIdentity(pkHex: string): Promise<Uint8Array | null> {
     return this.getRaw(new ContractKey(visoIdentityInstance(pkHex), hexToBytes(VISO_IDENTITY_CODE_HASH)));
+  }
+
+  /** Raw state and resolved `ContractKey` (including `codePart` when available) of another app's contract known only
+   *  by its instance id. Pass `fetchCode` before updating a contract this node has never held (see `getRaw`). */
+  getByInstanceWithKey(instance: string, fetchCode = false): Promise<{ state: Uint8Array; key: ContractKey } | null> {
+    return this.getRawWithKey(ContractKey.fromInstanceId(instance), undefined, true, fetchCode);
   }
 
   /** Raw state of another app's contract known only by its instance id (FreeTunes releases and audio chunks). Pass

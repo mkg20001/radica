@@ -780,6 +780,12 @@ export class FreenetClient {
     return this.net.getByInstance(instance, fetchCode);
   }
 
+  /** Another Freenet app's contract state and resolved `ContractKey` (including `codePart` when available) by its
+   *  instance id, or null when the network does not have it. Pass `fetchCode = true` before updating. */
+  public appContractWithKey(instance: string, fetchCode = false): Promise<{ state: Uint8Array; key: ContractKey } | null> {
+    return this.net.getByInstanceWithKey(instance, fetchCode);
+  }
+
   /** Code of Freenet Mail's AFT token-allocation-record contract (frozen v1 generation), loaded on first use. A sender's
    *  record must exist on the network before an inbox accepts a token from it (see mailClient.ts). */
   public tokenRecordCode(): Promise<Uint8Array> {

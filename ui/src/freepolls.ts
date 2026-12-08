@@ -5,7 +5,7 @@
 // Radica publishes polls under its own path with the delegation it already has; FreePolls opens them from the link.
 import * as ed from "@noble/ed25519";
 import { blake3 } from "@noble/hashes/blake3.js";
-import type { ContractKey } from "@freenetorg/freenet-stdlib";
+import { ContractKey } from "@freenetorg/freenet-stdlib";
 import { bytesToHex, hexToBytes } from "./crypto.ts";
 import { appPath, getAppKeySecret, getStoredSession } from "./whoiam.ts";
 import { keyOf } from "./contractKey.ts";
@@ -73,7 +73,8 @@ export const freepollsCard = (caption: string): string => {
 };
 
 export interface PollNet {
-  get(instance: string): Promise<Uint8Array | null>;
+  get(instance: string, fetchCode?: boolean): Promise<Uint8Array | null>;
+  getWithKey?(instance: string, fetchCode?: boolean): Promise<{ state: Uint8Array; key: ContractKey } | null>;
   put(key: ContractKey, code: Uint8Array, params: Uint8Array, state: Uint8Array): Promise<void>;
   update(key: ContractKey, delta: Uint8Array): Promise<void>;
 }
@@ -96,7 +97,7 @@ const rows = (q: FpQuestion, qi: number, input: boolean, mine: unknown) => {
     .join("");
 };
 
-type Voter = { pk: string; sign(msg: string): Promise<string> };
+export type Voter = { pk: string; sign(msg: string): Promise<string> };
 // FreePolls' identity delegate (ui/src/identity.wasm there, the same build FH uses): it holds the node's respondent key
 const FP_IDENTITY_CODE = "2d6e05fdc311caee01262e8b9cf9a29791f766581be8dc0196a95ab5c61cf5cb";
 async function fpIdentity(payload: object): Promise<Record<string, string>> {
@@ -154,6 +155,70 @@ const code = async () => new Uint8Array(await (await fetch((await import("./wasm
 let codeHash: Promise<string> | undefined;
 const pollKey = async (params: string) => keyOf(await (codeHash ??= code().then((c) => bytesToHex(blake3(c)))), hexToBytes(params));
 
+export interface PollVoteDeps {
+  voter?: (instance: string) => Promise<Voter>;
+  localPollKey?: (params: string) => Promise<ContractKey>;
+  proof?: (params: string, pk: string, step: (msg: string) => void) => Promise<string>;
+}
+
+/** Fetch the latest poll contract (with `fetchCode = true` so the node caches WASM/params), target the poll's actual
+ *  `ContractKey` for `id`, and submit the signed response (supporting Radica-build, legacy ante-free, and other-build
+ *  ante-enforcing polls). */
+export async function submitPollVote(
+  id: string,
+  params: string,
+  poll: FpPoll,
+  answers: Record<string, number | number[]>,
+  net: PollNet,
+  step: (msg: string) => void,
+  deps: PollVoteDeps = {},
+): Promise<void> {
+  if (poll.questions.some((q) => !(q.id in answers))) throw new Error("Answer every question first.");
+  const fetched = net.getWithKey
+    ? await net.getWithKey(id, true)
+    : await net.get(id, true).then((state) => (state ? { state, key: undefined as ContractKey | undefined } : null));
+  if (!fetched) throw new Error("Poll not found on the network.");
+  const latestPoll = parsePoll(fetched.state) ?? poll;
+
+  const [me, localKey] = await Promise.all([(deps.voter ?? voter)(id), (deps.localPollKey ?? pollKey)(params)]);
+  const fetchedKey = fetched.key;
+  const fetchedMatches = fetchedKey?.encode() === id;
+  const targetKey =
+    fetchedMatches && (fetchedKey?.codePart()?.length ?? 0) === 32
+      ? fetchedKey!
+      : localKey.encode() === id
+        ? localKey
+        : fetchedMatches
+          ? fetchedKey!
+          : ContractKey.fromInstanceId(id);
+
+  const hasSeenAnte = Object.values(latestPoll.byKey).some((r) => Boolean(r.ante));
+  const needsAnte = localKey.encode() === id || hasSeenAnte;
+  const getProof = deps.proof ?? voteProof;
+  const ts = Date.now(), answers_json = JSON.stringify(answers);
+  const sig = await me.sign(`fpr1|${params}|${me.pk}|${ts}|${answers_json}`);
+  const deltaFor = (ante: string) =>
+    enc(JSON.stringify({ schema: null, responses: { [me.pk]: { ts, answers_json, sig, ...(ante && { ante }) } } }));
+
+  if (needsAnte) {
+    const ante = latestPoll.byKey[me.pk]?.ante || (await getProof(params, me.pk, step));
+    step("Sending…");
+    await net.update(targetKey, deltaFor(ante));
+    return;
+  }
+
+  step("Sending…");
+  try {
+    await net.update(targetKey, deltaFor(""));
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : typeof e === "object" && e && "cause" in e ? String((e as { cause: unknown }).cause) : String(e);
+    if (!/ante/i.test(msg)) throw e;
+    const ante = await getProof(params, me.pk, step);
+    step("Sending…");
+    await net.update(targetKey, deltaFor(ante));
+  }
+}
+
 async function vote(card: HTMLElement, poll: FpPoll, net: PollNet, step: (msg: string) => void) {
   const { id, params } = card.dataset as { id: string; params: string };
   const answers: Record<string, number | number[]> = {};
@@ -161,15 +226,7 @@ async function vote(card: HTMLElement, poll: FpPoll, net: PollNet, step: (msg: s
     const on = Array.from(card.querySelectorAll<HTMLInputElement>(`input[name="fpq${qi}"]:checked`), (x) => Number(x.value));
     if (on.length) answers[q.id] = q.kind === "multi" ? on : on[0];
   });
-  if (poll.questions.some((q) => !(q.id in answers))) throw new Error("Answer every question first.");
-  const me = await voter(id);
-  const key = await pollKey(params);
-  // a poll published by other contract code takes no ante proof (FreePolls' needsAnte)
-  const ante = key.encode() !== id ? "" : poll.byKey[me.pk]?.ante || (await voteProof(params, me.pk, step));
-  const ts = Date.now(), answers_json = JSON.stringify(answers);
-  const sig = await me.sign(`fpr1|${params}|${me.pk}|${ts}|${answers_json}`);
-  step("Sending…");
-  await net.update(key, enc(JSON.stringify({ schema: null, responses: { [me.pk]: { ts, answers_json, sig, ...(ante && { ante }) } } })));
+  await submitPollVote(id, params, poll, answers, net, step);
 }
 
 // shortcut: polling every LIVE_MS instead of a contract subscription, upgrade when the node client exposes one

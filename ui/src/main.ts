@@ -5145,7 +5145,8 @@ clearImageBtn.addEventListener("click", () => {
 });
 
 const pollNet: PollNet = {
-  get: (id) => freenet.appContract(id),
+  get: (id, fetchCode = false) => freenet.appContract(id, fetchCode),
+  getWithKey: (id, fetchCode = false) => freenet.appContractWithKey(id, fetchCode),
   put: (k, code, params, state) => freenet.putAppContract(k, code, params, state),
   update: (k, delta) => freenet.updateAppContract(k, delta),
 };

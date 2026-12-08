@@ -57,10 +57,10 @@ export function loadConfig(env = process.env) {
   if (!accessToken) errors.push("MATRIX_ACCESS_TOKEN is required (the bot account's access token)");
   else if (/\s/.test(accessToken)) errors.push("MATRIX_ACCESS_TOKEN contains whitespace");
 
-  // A bad pair is skipped, not fatal: the bridge must still start and print its key and invites, the data needed to fix it.
+  // A bad pair is skipped, not fatal: the bridge must still start and print its key, the data needed to fix it.
   const { rooms, errors: roomErrors } = parseBridgeRooms(env.BRIDGE_ROOMS);
   for (const e of roomErrors) warnings.push(`${e}, pair ignored`);
-  // Empty is allowed: the bridge then only lists the groups that invited it, so the operator can fill BRIDGE_ROOMS.
+  // Empty is allowed: the bridge still prints its key, so a group can add it before BRIDGE_ROOMS is filled.
   if (!Object.keys(rooms).length) warnings.push("BRIDGE_ROOMS is empty: nothing is bridged");
 
   const freenetWs = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";

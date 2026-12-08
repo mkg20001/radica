@@ -187,25 +187,14 @@ describe("createBridge dry run", () => {
   });
 });
 
-describe("invite scan", () => {
-  /** Bridge with a fake inbox (`w.inbox`: null = not reachable, or an entries object), a fake clock and a recording log. */
-  async function scanWorld({ whoami = async () => ({ user_id: "@bot:hs" }) } = {}) {
+describe("startup", () => {
+  /** Bridge whose log API records the names it reads, with a recording log. */
+  async function startWorld({ whoami = async () => ({ user_id: "@bot:hs" }) } = {}) {
     const dir = await mkdtemp(join(tmpdir(), "br-"));
     const sk = await loadKey(join(dir, "bridge.key"));
-    const me = publicKeyOf(sk);
-    const w = { me, t: 1_000_000, inbox: null, reads: 0, msgs: [], n: 0 };
-    w.invite = (roomId, author = "A".repeat(64)) => {
-      w.inbox ??= {};
-      const e = { author, id: `i${w.n++}`, ts: w.n, body: JSON.stringify({ type: "room_invite", room: { id: roomId } }) };
-      w.inbox[`${author}:${e.id}`] = e;
-    };
+    const w = { me: publicKeyOf(sk), t: 1_000_000, read: [], msgs: [] };
     const logs = {
-      getEntries: async (_a, name) => {
-        if (name !== `inbox/${me}`) return {};
-        w.reads++;
-        if (w.inbox instanceof Error) throw w.inbox;
-        return w.inbox;
-      },
+      getEntries: async (_a, name) => { w.read.push(name); return {}; },
       append: async () => {},
       getFeed: async () => "",
     };
@@ -219,63 +208,37 @@ describe("invite scan", () => {
     return w;
   }
 
-  it("unreachable inbox: one summary; a late invite shows on the tick after 60 s, logged once", async () => {
-    const w = await scanWorld();
+  it("startup and tick never read the bridge inbox or log invites", async () => {
+    const w = await startWorld();
     await w.bridge.startup({});
-    assert.equal(w.count(/bridge inbox not reachable yet, rescanning every 60 s/), 1);
-    assert.equal(w.count(/Radica bridge key/), 0, "key line moved to main()");
-    w.invite("privroom_ok");
-    w.invite("privroom_other");
     await w.bridge.tick({});
-    assert.equal(w.reads, 1, "no rescan before 60 s (startup scan counts)");
-    assert.equal(w.count(/invited to/), 0);
     w.t += 60_000;
     await w.bridge.tick({});
-    assert.equal(w.reads, 2);
-    assert.equal(w.count(/invited to privroom_ok by aaaaaaaa… -> #r:hs$/), 1);
-    assert.equal(w.count(/invited to privroom_other by aaaaaaaa… \(not in BRIDGE_ROOMS\)$/), 1);
-    for (let i = 0; i < 3; i++) { w.t += 60_000; await w.bridge.tick({}); }
-    assert.equal(w.reads, 5);
-    assert.equal(w.count(/invited to/), 2, "each invite logged once across rescans");
-    assert.equal(w.count(/bridge inbox/), 1, "summary only once");
+    assert.ok(w.read.includes("room/privroom_ok"), "configured rooms are still read");
+    assert.ok(!w.read.includes(`inbox/${w.me}`));
+    assert.equal(w.count(/invited to|bridge inbox/), 0);
   });
 
-  it("reachable inbox: summary with the count; read errors logged only when the message changes", async () => {
-    const w = await scanWorld();
-    w.invite("privroom_ok");
-    await w.bridge.startup({});
-    assert.equal(w.count(/bridge inbox: 1 invite\(s\), rescanning every 60 s/), 1);
-    assert.equal(w.count(/invited to privroom_ok/), 1);
-    w.inbox = new Error("timeout");
-    for (let i = 0; i < 3; i++) { w.t += 60_000; await w.bridge.tick({}); }
-    assert.equal(w.count(/cannot read the bridge inbox \(timeout\)/), 1);
-  });
-
-  it("invites are printed even when whoami fails; 404 gets the homeserver hint; startup retry prints summary/warning once", async () => {
+  it("whoami 404 gets the homeserver hint; startup retry prints the loop-guard warning once", async () => {
     let fail = true;
-    const w = await scanWorld({
+    const w = await startWorld({
       whoami: async () => {
         if (fail) throw Object.assign(new Error("Matrix 404 :"), { status: 404 });
         return { user_id: "@bot:hs" };
       },
     });
-    w.invite("privroom_ok");
     await assert.rejects(w.bridge.startup({}), /Matrix 404 : \(is MATRIX_HOMESERVER the client API base URL\? check https:\/\/gitter\.im\/_matrix\/client\/versions or \/\.well-known\/matrix\/client\)/);
-    assert.equal(w.count(/invited to privroom_ok/), 1);
     assert.equal(w.count(/Matrix bot account/), 0);
     fail = false;
     await w.bridge.startup({});
     await w.bridge.startup({});
-    assert.equal(w.reads, 1, "startup re-run does not rescan");
-    assert.equal(w.count(/bridge inbox: 1 invite/), 1);
-    assert.equal(w.count(/invited to/), 1);
     assert.equal(w.count(/messages sent from @bot:hs itself are never relayed \(loop guard\): use a dedicated Matrix account for the bot/), 1);
   });
 
   it("401 hint; other errors unchanged", async () => {
-    const w = await scanWorld({ whoami: async () => { throw Object.assign(new Error("Matrix 401 M_UNKNOWN_TOKEN:"), { status: 401 }); } });
+    const w = await startWorld({ whoami: async () => { throw Object.assign(new Error("Matrix 401 M_UNKNOWN_TOKEN:"), { status: 401 }); } });
     await assert.rejects(w.bridge.startup({}), /\(MATRIX_ACCESS_TOKEN invalid or logged out\)$/);
-    const w2 = await scanWorld({ whoami: async () => { throw Object.assign(new Error("Matrix 500 :"), { status: 500 }); } });
+    const w2 = await startWorld({ whoami: async () => { throw Object.assign(new Error("Matrix 500 :"), { status: 500 }); } });
     await assert.rejects(w2.bridge.startup({}), (e) => e.message === "Matrix 500 :");
   });
 });

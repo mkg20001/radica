@@ -41,13 +41,10 @@ announcement in the group when the bridge joins, so members know. Only bridge gr
    The log prints `Radica bridge key (…): <64 hex chars>` first, before any Matrix or Freenet call. That key is
    public; give it to the group owner. The secret half is `/data/bridge.key` in the `bridge-data` volume: back it up,
    never share it. Next comes `[bridge] Radica app path: <app> (must match the path you open Radica at)`: the owner
-   must add the bridge from a Radica opened at that same path (`RADICA_APP`), or the invite lands in a contract the
-   bridge never reads.
+   must add the bridge from a Radica opened at that same path (`RADICA_APP`), or the bridge never finds the group.
 5. **Add the bridge in Radica.** The group owner or a moderator opens the group -> **Info** -> **Add Matrix bridge**
-   and pastes the bridge key. The bridge reads its inbox at startup (`[bridge] bridge inbox: N invite(s), rescanning
-   every 60 s`, or `[bridge] bridge inbox not reachable yet, rescanning every 60 s`) and again every 60 s, so **no
-   restart is needed**: within a minute or two the log shows `[bridge] invited to privroom_… by …` (each invite once).
-   The group's id is also in Radica: **Info -> Group ID** (creator and moderators) with a **Copy** button.
+   and pastes the bridge key. Then take the group's id from the same page: **Info -> Group ID** (creator and
+   moderators) with a **Copy** button.
 6. **Map the room.** Add the pair to `.env`, then restart:
    ```
    BRIDGE_ROOMS=privroom_xxxx=!roomid:matrix.example.org

@@ -66,11 +66,16 @@ describe("selectOutbound", () => {
     assert.equal(send[0].sender, C);
     assert.equal(send[0].text, "sym:x");
   });
-  it("loop guard: own and other bridges' messages skipped, also case-insensitive", () => {
-    const entries = [chat(ME, "mine", NOW - 10), chat(B2, "other", NOW - 9), chat(B2.toUpperCase(), "upper", NOW - 8)];
+  it("loop guard: own skipped; other bridges' messages tagged bridged, also case-insensitive", () => {
+    const entries = [chat(ME, "mine", NOW - 10), chat(B2, "other", NOW - 9), chat(B2.toUpperCase(), "upper", NOW - 8), chat(U, "user", NOW - 7)];
     const { send, skip } = R.selectOutbound(entries, room, rs0(), ME, NOW);
-    assert.deepEqual(send, []);
-    assert.deepEqual(skip.sort(), ["mine", "other", "upper"]);
+    assert.deepEqual(send.map((m) => [m.id, m.bridged]), [["other", true], ["upper", true], ["user", undefined]]);
+    assert.deepEqual(skip, ["mine"]);
+  });
+  it("another bridge keeps the member and delete guards", () => {
+    const kicked = { ...room, members: [C, M, U, ME] };
+    assert.deepEqual(R.selectOutbound([chat(B2, "k", NOW - 10)], kicked, rs0(), ME, NOW), { send: [], skip: ["k"] });
+    assert.deepEqual(R.selectOutbound([chat(B2, "d", NOW - 10), del(B2, "d", NOW - 5)], room, rs0(), ME, NOW), { send: [], skip: ["d"] });
   });
   it("non-members skipped; forged sender (author mismatch) and wrong room ignored", () => {
     const forged = chat(U, "forged", NOW - 10);
@@ -112,6 +117,29 @@ describe("selectOutbound", () => {
     R.markSkipped(rs, "c");
     assert.deepEqual(rs.seen, ["a", "b", "c"]);
     assert.equal(rs.cursor, NOW);
+  });
+});
+
+describe("crossRelay", () => {
+  it("forwards the other network's line with name and network, both directions", () => {
+    assert.deepEqual(R.crossRelay("[Telegram] alice: hi\nthere: x", "Matrix"), { name: "alice (Telegram)", text: "hi\nthere: x" });
+    assert.deepEqual(R.crossRelay("[Matrix] bob: yo", "Telegram"), { name: "bob (Matrix)", text: "yo" });
+  });
+  it("null for the same network, announcement, plain text and echo markers", () => {
+    assert.equal(R.crossRelay("[Matrix] bob: yo", "Matrix"), null);
+    assert.equal(R.crossRelay("[Telegram] bob: yo", "Telegram"), null);
+    assert.equal(R.crossRelay(R.ANNOUNCEMENT, "Telegram"), null);
+    assert.equal(R.crossRelay("just chatter", "Matrix"), null);
+    assert.equal(R.crossRelay("[Telegram] relaybot: alice (Matrix): hi", "Matrix"), null);
+    assert.equal(R.crossRelay("[Matrix] relaybot: al (Telegram): hi", "Telegram"), null);
+  });
+  it("the longest name is cut so cleanName keeps the suffix", () => {
+    // parseRelay caps names at 64 UTF-16 units, hence 32 astral characters.
+    for (const long of ["n".repeat(64), "\u{1F331}".repeat(32), "n".repeat(52) + " tail"]) {
+      const { name } = R.crossRelay(`[Telegram] ${long}: hi`, "Matrix");
+      assert.ok(name.endsWith(" (Telegram)"));
+      assert.ok(Array.from(name).length <= 64);
+    }
   });
 });
 

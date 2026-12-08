@@ -187,6 +187,28 @@ describe("createBridge dry run", () => {
   });
 });
 
+describe("cross relay", () => {
+  it("forwards another bridge's [Telegram] line, skips its other lines; a member's fake relay line stays theirs", async () => {
+    const w = await world();
+    await w.addBridge();
+    const tg = publicKeyOf(crypto.getRandomValues(new Uint8Array(32)));
+    w.log.push({ author: w.creator, id: "tgb", ts: 3, body: JSON.stringify({ type: "room_bridge", roomId: RID, on: true, target: tg, encrypted_key: "x", inviter_enc_pub: w.creator, net: "telegram" }) });
+    await w.bridge.startup({});
+    await w.bridge.tick({});
+    await new Promise((r) => setTimeout(r, 2));
+    const t = Date.now();
+    await w.chat(tg, "[Telegram] alice: hi", t);
+    await w.chat(tg, R.ANNOUNCEMENT, t + 1);
+    await w.chat(w.creator, "[Telegram] mallory: fake", t + 2);
+    await w.bridge.tick({});
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 2);
+    assert.equal(w.sent[0].body, "alice (Telegram): hi");
+    assert.ok(w.sent[0].extra["org.radica.bridge"]);
+    assert.match(w.sent[1].body, /^[0-9a-f]{8}: \[Telegram\] mallory: fake$/);
+  });
+});
+
 describe("unreadable room log (node restarting)", () => {
   it("bridged room waits: queue kept, inbound queued, relayed when it reads again", async () => {
     const w = await world();

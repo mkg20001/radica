@@ -100,7 +100,7 @@ export function radicaToMatrix(msg, name, roomId) {
   };
 }
 
-/** Loop guard, Radica -> Matrix: never relay a message authored by any bridge of the room. */
+/** True when `sender` is a bridge of the room: its lines are never relayed as a member's own (see `crossRelay`). */
 export function skipOutbound(sender, bridges) {
   if (!bridges || typeof sender !== "string") return false;
   const s = sender.toLowerCase();

@@ -158,6 +158,11 @@ encrypt portals; v1 of this bridge refuses those).
 - Deleting a message on Matrix (redaction) deletes the relayed copy in Radica. Edits, and deletes made in Radica, are
   not mirrored.
 - Native Radica groups only: no channels, no River rooms.
+- A group bridged to both Matrix and Telegram relays between them, as `name (Telegram): text`. Update both bridges.
+  - Do not also link that Matrix room and Telegram group with another bridge (e.g. mautrix-telegram): messages appear
+    twice (an echo guard stops the loop).
+  - A line containing `(Matrix): ` or `(Telegram): ` is not passed to the other network.
+  - Deleting on one network removes the Radica copy, not the copy on the other network.
 - Unencrypted Matrix rooms only; the bridge logs an error and skips an encrypted room.
 - Polling (`POLL_MS`) and rate limits (`MATRIX_MAX_PER_MIN`, `RADICA_MAX_PER_MIN`): bursts are queued, not dropped.
 - One Matrix room per Radica group.

@@ -1,7 +1,7 @@
 // Pure relay decisions for the Matrix bridge (tasks/026-matrix-bridge.md): what to forward each way, the persisted
 // state shape, the retry queue and rate limits. No IO, no clock: callers pass `now`, entries, sync views and keys.
 import { orderedEntries } from "../../shared/roomFold.js";
-import { matrixToRadica, skipOutbound } from "../../shared/bridge.js";
+import { matrixToRadica, parseRelay, skipOutbound } from "../../shared/bridge.js";
 import { redactedId } from "./matrix.js";
 
 // shortcut: a Radica message that reaches the node more than LATE_MS after the last one sent is not relayed; raise it if logs lag more.
@@ -56,8 +56,9 @@ export function inactiveReason(room, me) {
 
 /**
  * Radica -> Matrix: chat messages of `room/<id>` to send, oldest first (`send: [{id, sender, text, ts}]`, `text` still sealed),
- * and ids to mark seen without sending (`skip`): this bridge's or any bridge's own messages (loop guard), non-members,
+ * and ids to mark seen without sending (`skip`): this bridge's own messages (loop guard), non-members,
  * messages deleted by their sender or a moderator. Messages before `floor`, or older than `cursor - LATE_MS`, are ignored.
+ * Another bridge's messages are sent with `bridged: true`: the caller passes them through `crossRelay`.
  */
 export function selectOutbound(entries, room, rs, me, now) {
   const mods = new Set([norm(room.creator), ...(room.moderators ?? []).map(norm)]);
@@ -83,14 +84,26 @@ export function selectOutbound(entries, room, rs, me, now) {
     // Sender clocks are not trusted: a future timestamp must not push the cursor past later messages.
     const ts = Math.min(Number(m.timestamp) || Number(e.ts) || 0, now);
     if (ts < rs.floor || ts <= rs.cursor - LATE_MS) continue;
-    if (sender === me || skipOutbound(sender, room.bridges) || !(room.members ?? []).includes(sender) || deleted.has(m.id) || deleted.has(`${m.id}:${sender}`)) {
+    if (sender === me || !(room.members ?? []).includes(sender) || deleted.has(m.id) || deleted.has(`${m.id}:${sender}`)) {
       skip.push(m.id);
       continue;
     }
-    send.push({ id: m.id, sender, text: m.text, ts });
+    send.push({ id: m.id, sender, text: m.text, ts, ...(skipOutbound(sender, room.bridges) && { bridged: true }) });
   }
   send.sort((x, y) => x.ts - y.ts || (x.id < y.id ? -1 : 1));
   return { send, skip };
+}
+
+/**
+ * Another bridge's plaintext -> `{name, text}` to forward on network `label`, or null: not a relay line (announcement),
+ * from this same network, or already cross-forwarded once (echo through a third relay would loop forever).
+ */
+export function crossRelay(plain, label) {
+  const p = parseRelay(plain);
+  if (!p || p.net === label.toLowerCase() || /\((?:Matrix|Telegram)\): /.test(p.text)) return null;
+  const suffix = p.net === "telegram" ? " (Telegram)" : " (Matrix)";
+  // 53 + suffix stays within the 64 cap of `cleanName`, so the network is never cut off.
+  return { name: Array.from(p.name).slice(0, 53).join("") + suffix, text: p.text };
 }
 
 const pushSeen = (rs, id) => {

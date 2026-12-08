@@ -168,18 +168,24 @@ stay green.
 - Each device now announces itself publicly (a local identity's device count becomes visible, as with Viso today).
 
 ## Tasks
-- [ ] [core] core-1: `ui/src/logfold.ts` `deviceKeyTimes(..., field = "enc_pub")` reading `b[field]` (default
+- [x] [core] core-1: `ui/src/logfold.ts` `deviceKeyTimes(..., field = "enc_pub")` reading `b[field]` (default
   behaviour byte-identical).
-- [ ] [core] core-2: `ui/src/storageKeys.ts` rule `radica_secret_device_` (sensitive, durable); `ui/src/durable.ts`
+- [x] [core] core-2: `ui/src/storageKeys.ts` rule `radica_secret_device_` (sensitive, durable); `ui/src/durable.ts`
   `CRITICAL_PREFIXES` + `isFastSaveKey`; `ui/src/stateBackup.ts` `BLOCKED` += `radica_secret_device_`.
-- [ ] [core] core-3: `ui/src/secretChatTransport.ts`: `secretDeviceKey(store, me)`, optional
+- [x] [core] core-3: `ui/src/secretChatTransport.ts`: `secretDeviceKey(store, me)`, optional
   `SecretChatTransport.secretPubsOf`, sealing mode for send / edit (mode of the original) / own copies, two-slot read
   with fallback to `identity.secretKey`, `sealedElsewhere` for both keys. `secretRatchet.ts` is untouched.
-- [ ] [core] core-4 (after: core-1, core-3): `ui/src/freenet.ts`: `deviceKeys(..., field)`,
+- [x] [core] core-4 (after: core-1, core-3): `ui/src/freenet.ts`: `deviceKeys(..., field)`,
   `secretTransport.secretPubsOf`, `announceDevice` awaits `secretReady` and heartbeats `secret_device` for every
   identity, `ownDevices` adds `secret: true` rows, `revokeDevice` guards this device's Secret Chat key.
+  > builder note: edits put the original's `to_enc_pub` first again when it is still announced (device keys reorder each
+  > heartbeat and receivers keep the original's `to_enc_pub`). An edit of a device-mode message whose peer no longer
+  > announces any Secret Chat key throws "Their devices no longer announce a Secret Chat key".
 - [ ] [ui] ui-1 (after: core-4): `ui/src/identity.ts` `renderDevices` and `ui/cli/chat.ts` `/devices`: tag rows with
   `d.secret` as "Secret Chats"; `/revoke` text unchanged.
+  > builder note: `freenet.ownDevices(): Promise<{ key: string; seen: number; current: boolean; secret?: true }[]>`.
+  > Message-key rows first (no `secret`), then Secret Chat rows (`secret: true`, `current` = this device's Secret Chat
+  > key). `revokeDevice(d.key)` works for both kinds and refuses either key of this device ("That is this device").
 - [ ] [ui] ui-2: `ui/index.html`: guide paragraph ~1475 and Identity > Devices text ~918. Say that each device has its own
   Secret Chat key and that new messages reach every device of yours when the other person also runs this version.
   Messages from before still open only where they opened before. To retire a lost device, revoke its rows.

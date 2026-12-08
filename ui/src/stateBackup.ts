@@ -44,7 +44,7 @@ export const dismissedNoticeId = (store: Pick<BackupStorageLike, "getItem">): st
 
 export const dismissNotice = (store: Pick<BackupStorageLike, "setItem">, id: string): void => store.setItem(DISMISSED_NOTICE_KEY, id);
 
-const BLOCKED = /^(radica_ed25519_seed|radica_app_key|radica_session|radica_read_keys|radica_signin_pending|radica_viso_|spruce_|radica_secret_sessions|radica_legacy_probed|radica_log_generation|radica_dm_history_v2_|radica_feed_v4_)/;
+const BLOCKED = /^(radica_ed25519_seed|radica_app_key|radica_session|radica_read_keys|radica_signin_pending|radica_viso_|spruce_|radica_secret_sessions|radica_secret_device_|radica_legacy_probed|radica_log_generation|radica_dm_history_v2_|radica_feed_v4_)/;
 const UI_SETTINGS = new Set(["radica_mask_bad_words", "radica_circle_only", "radica_sound_enabled", "radica_nearby_visible"]);
 /** Logs shared by everyone: only my own entries travel. */
 const SHARED_LOGS = new Set(["handles", "post-edits", "communities", "supporters", "ghostkeys", "poh", "delegations"]);

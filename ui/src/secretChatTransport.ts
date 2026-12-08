@@ -6,7 +6,8 @@ import type { ChatMessage, UserIdentity } from "./types.ts";
 import { cancelMessageBurn, clearSecretChatSession, decryptSecretMessage, getActiveSecretChatTTL, getSecretChatSession, getSecretRoomId } from "./secretChat.ts";
 import { drDecrypt, drEncrypt, drSessions, peekDrHeaderBase, PREFIX_V2, retireDrSessions } from "./secretRatchet.ts";
 import { burnAtOf } from "./conversationState.ts";
-import { formatChatMessageSignatureMessage } from "./crypto.ts";
+import { bytesToHex, formatChatMessageSignatureMessage, hexToBytes } from "./crypto.ts";
+import { ed25519 as curveEd25519 } from "@noble/curves/ed25519.js";
 
 export interface SecretChatTransport {
   /** Page storage (messages, peers). */
@@ -21,6 +22,8 @@ export interface SecretChatTransport {
   encPubOf(pubkey: string): Promise<string>;
   /** Every key `pubkey`'s devices decrypt with, the main one (`encPubOf`) first: each gets its own sealed copy. */
   encPubsOf(pubkey: string): Promise<string[]>;
+  /** `pubkey`'s Secret Chat device keys (`secret_device` in `devices/<pubkey>`), newest first. Absent: an old client. */
+  secretPubsOf?(pubkey: string): Promise<string[]>;
 }
 
 /** Keys one message is sealed to at most: every copy carries a post-quantum key and ciphertext (~4.5 KB), and a log entry holds 64 KB. */
@@ -174,6 +177,44 @@ export function removeSecretChatPeer(t: SecretChatTransport, me: string, peer: s
   clearSecretChatSession(me, peer);
 }
 
+const deviceKeys = new Map<string, { secretKey: Uint8Array; pub: string }>();
+/** This device's Secret Chat key for persona `me` (CONTEXT.md "Secret Chat device key"): random, made here on first use,
+ *  never in a backup. The same object per hex value, so the ratchet's ML-KEM cache (a WeakMap on the key) keeps hitting.
+ *  Call it only once the durable package is restored, or a fresh key orphans the restored sessions. */
+export function secretDeviceKey(store: SecretChatTransport["store"], me: string): { secretKey: Uint8Array; pub: string } {
+  const slot = `radica_secret_device_${me}`;
+  let h = store.getItem(slot);
+  if (!h || !/^[0-9a-f]{64}$/.test(h)) {
+    h = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+    store.setItem(slot, h);
+  }
+  let k = deviceKeys.get(h);
+  if (!k) {
+    const secretKey = hexToBytes(h);
+    k = { secretKey, pub: bytesToHex(curveEd25519.getPublicKey(secretKey)) };
+    deviceKeys.set(h, k);
+  }
+  return k;
+}
+
+/** The sealing mode for `peer` (CONTEXT.md): device mode (their Secret Chat keys, sealed with my device key) once they
+ *  announce any, legacy mode (today's keys, sealed with the identity key) otherwise. An edit keeps the mode of the
+ *  original, since receivers keep its `enc_pub`. `ownKeys`: my other devices' keys of the same mode. */
+async function sealingMode(t: SecretChatTransport, identity: UserIdentity, peer: string, original?: ChatMessage): Promise<{ who: UserIdentity; keys: string[]; ownKeys: string[] }> {
+  const dev = secretDeviceKey(t.store, identity.pubkey);
+  const peerSecret = (await t.secretPubsOf?.(peer)) ?? [];
+  const device = original ? original.enc_pub === dev.pub : peerSecret.length > 0;
+  if (!device) {
+    const keys = (await t.encPubsOf(peer)).slice(0, MAX_SECRET_KEYS);
+    const own = (await t.encPubsOf(identity.pubkey)).filter((k) => k !== identity.encPub && !keys.includes(k));
+    return { who: identity, keys, ownKeys: own.slice(0, MAX_SECRET_KEYS - 1) };
+  }
+  if (!peerSecret.length) throw new Error("Their devices no longer announce a Secret Chat key");
+  const keys = peerSecret.slice(0, MAX_SECRET_KEYS);
+  const own = ((await t.secretPubsOf?.(identity.pubkey)) ?? []).filter((k) => k !== dev.pub && !keys.includes(k));
+  return { who: { ...identity, secretKey: dev.secretKey, encPub: dev.pub }, keys, ownKeys: own.slice(0, MAX_SECRET_KEYS - 1) };
+}
+
 /** The same payload sealed to each key, in order (one ratchet step each, so one at a time). */
 function sealToKeys(t: SecretChatTransport, identity: UserIdentity, peer: string, keys: string[], payload: object): Promise<string[]> {
   return serial(`${identity.pubkey}|${peer}`, async () => {
@@ -187,9 +228,8 @@ const copiesOf = (keys: string[], sealed: string[]): Record<string, string> => O
 
 /** The copies for my other devices, by key (sessions live under the pair (me, me)): what I send from one device must
  *  read on the others. Empty when I have no other device key. */
-async function ownCopies(t: SecretChatTransport, identity: UserIdentity, payload: object, skip: string[]): Promise<Record<string, string>> {
-  const keys = (await t.encPubsOf(identity.pubkey)).filter((k) => k !== identity.encPub && !skip.includes(k)).slice(0, MAX_SECRET_KEYS - 1);
-  const sealed = await sealToKeys(t, identity, identity.pubkey, keys, payload);
+async function ownCopies(t: SecretChatTransport, who: UserIdentity, keys: string[], payload: object): Promise<Record<string, string>> {
+  const sealed = await sealToKeys(t, who, who.pubkey, keys, payload);
   return Object.fromEntries(keys.map((k, i) => [k, sealed[i]]));
 }
 
@@ -210,11 +250,11 @@ export async function sendSecretChatMessage(
   const ttl = ttlSeconds ?? getActiveSecretChatTTL(roomId);
 
   // one copy per key of the peer's devices, each on its own ratchet session: a device reads only its own copy
-  const keys = (await t.encPubsOf(recipient)).slice(0, MAX_SECRET_KEYS);
+  const { who, keys, ownKeys } = await sealingMode(t, identity, recipient);
   const toEncPub = keys[0];
-  const sealed = await sealToKeys(t, identity, recipient, keys, { text, ttl, sentAt: timestamp });
+  const sealed = await sealToKeys(t, who, recipient, keys, { text, ttl, sentAt: timestamp });
   const ciphertext = sealed[0];
-  const copies = { ...copiesOf(keys, sealed), ...(await ownCopies(t, identity, { text, ttl, sentAt: timestamp }, keys)) };
+  const copies = { ...copiesOf(keys, sealed), ...(await ownCopies(t, who, ownKeys, { text, ttl, sentAt: timestamp })) };
   const burnAt = ttl > 0 ? timestamp + ttl * 1000 : undefined;
   keepPlain(t, identity.pubkey, id, { r: roomId, c: tagOf(ciphertext), text, ttl, sentAt: timestamp, ...(burnAt ? { burnAt } : {}) });
   const sig = await identity.sign(formatChatMessageSignatureMessage(id, roomId, identity.pubkey, recipient, ciphertext, timestamp));
@@ -228,7 +268,7 @@ export async function sendSecretChatMessage(
     timestamp,
     sig,
     is_secret: true,
-    enc_pub: identity.encPub,
+    enc_pub: who.encPub,
     to_enc_pub: toEncPub,
     ...(Object.keys(copies).length ? { copies } : {}),
     ttl_seconds: ttl,
@@ -253,10 +293,15 @@ export async function editSecretMessage(t: SecretChatTransport, identity: UserId
   const msg = list.find((m) => m.id === messageId);
   if (!msg || msg.sender !== identity.pubkey) throw new Error("Only my own message can be edited");
   const ttl = msg.ttl_seconds ?? 0; // the message keeps its burn time
-  const keys = (await t.encPubsOf(peer)).slice(0, MAX_SECRET_KEYS);
-  const sealed = await sealToKeys(t, identity, peer, keys, { text: newText, ttl, sentAt: msg.timestamp });
+  const mode = await sealingMode(t, identity, peer, msg);
+  const { who, ownKeys } = mode;
+  // receivers keep the original's to_enc_pub, so its key gets the main text again (device keys reorder each heartbeat).
+  // shortcut: if that key has since expired or been revoked, its device misses the edit; carry to_enc_pub in chat_edit if that matters
+  const to = msg.to_enc_pub;
+  const keys = to && mode.keys.includes(to) ? [to, ...mode.keys.filter((k) => k !== to)] : mode.keys;
+  const sealed = await sealToKeys(t, who, peer, keys, { text: newText, ttl, sentAt: msg.timestamp });
   const ciphertext = sealed[0];
-  const all = { ...copiesOf(keys, sealed), ...(await ownCopies(t, identity, { text: newText, ttl, sentAt: msg.timestamp }, keys)) };
+  const all = { ...copiesOf(keys, sealed), ...(await ownCopies(t, who, ownKeys, { text: newText, ttl, sentAt: msg.timestamp })) };
   const copies = Object.keys(all).length ? all : undefined;
   keepPlain(t, identity.pubkey, messageId, { r: roomId, c: tagOf(ciphertext), text: newText, ttl, sentAt: msg.timestamp });
   msg.text = ciphertext;
@@ -275,12 +320,16 @@ const isSealedSecret = (m: Pick<ChatMessage, "text">): boolean =>
 export async function readSecretChat(t: SecretChatTransport, identity: UserIdentity, peer: string): Promise<ChatMessage[]> {
   const me = identity.pubkey;
   const roomId = getSecretRoomId(me, peer);
-  // a message sealed to several devices: this device reads the copy sealed to its key. Only its current key: the
-  // ratchet opens with identity.secretKey alone, and an older key of this device (radica_read_keys, from before Viso)
-  // may still be announced as a device, so a copy sealed to it would replace the one this device can open.
+  // a message sealed to several devices: this device reads the copy sealed to its key. First its Secret Chat device key
+  // (device mode), else its current identity key (legacy mode). Not an older key of this device (radica_read_keys, from
+  // before Viso): it may still be announced as a device, so a copy sealed to it would replace the one this device can open.
+  const dev = secretDeviceKey(t.store, me);
+  const devIds = new Set<string>(); // opened with the device key
   const ownCopyIds = new Set<string>(); // my messages sent from another device of mine
   const messages = t.visibleChat(roomId).map((m) => {
-    const copy = m.copies?.[identity.encPub];
+    const forDev = !!m.copies?.[dev.pub] || m.to_enc_pub === dev.pub;
+    if (forDev) devIds.add(m.id);
+    const copy = forDev ? m.copies?.[dev.pub] : m.copies?.[identity.encPub];
     if (copy && m.sender === me) ownCopyIds.add(m.id);
     return copy ? { ...m, text: copy } : m;
   });
@@ -305,11 +354,12 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
     return false;
   });
 
-  // no copy for this device's key: mine sent from another device of mine without one, or theirs sealed to another key of mine
+  // no copy for this device's keys: mine sent from another device of mine without one, or theirs sealed to another key of mine
+  const isMine = (k: string) => k === identity.encPub || k === dev.pub;
   const sealedElsewhere = (m: ChatMessage): boolean =>
     m.sender === me
-      ? !ownCopyIds.has(m.id) && !!m.enc_pub && m.enc_pub !== identity.encPub
-      : !m.copies?.[identity.encPub] && !!m.to_enc_pub && m.to_enc_pub !== identity.encPub;
+      ? !ownCopyIds.has(m.id) && !!m.enc_pub && !isMine(m.enc_pub)
+      : !m.copies?.[identity.encPub] && !m.copies?.[dev.pub] && !!m.to_enc_pub && !isMine(m.to_enc_pub);
 
   // v2: one at a time and oldest first, since each message moves the ratchet
   const plain = await serial(`${me}|${peer}`, async () => {
@@ -332,8 +382,9 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
       if (msg.sender === me && !ownCopyIds.has(msg.id)) continue; // mine from another device, sent without a copy for this one
       if (sealedElsewhere(msg)) continue; // sealed only for another of my device keys: never decrypt or retire here
       const from = msg.sender === me ? me : peer; // a copy from my other device: its sessions are under (me, me)
+      const myKey = devIds.has(msg.id) ? dev : { secretKey: identity.secretKey, pub: identity.encPub };
       try {
-        const d = (await drDecrypt(t.store, identity.secretKey, me, from, msg.enc_pub || from, msg.text)) as Partial<Plain>;
+        const d = (await drDecrypt(t.store, myKey.secretKey, me, from, msg.enc_pub || from, msg.text)) as Partial<Plain>;
         const ttl = typeof d.ttl === "number" ? d.ttl : (msg.ttl_seconds ?? 0);
         const readNow = Date.now();
         const burnAt = ttl > 0 ? (plain[msg.id]?.burnAt ?? (readNow + ttl * 1000)) : undefined;
@@ -352,7 +403,7 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
         }
       } catch (e) {
         // not ours, damaged, or its key already used: shown as unreadable below; the reason goes to the log
-        console.warn("[secret] cannot open", msg.id, "from", peer.slice(0, 8), "sealed by", (msg.enc_pub || peer).slice(0, 8), "to", (msg.to_enc_pub ?? "?").slice(0, 8), "me", identity.encPub.slice(0, 8), "-", (e as Error)?.message ?? e);
+        console.warn("[secret] cannot open", msg.id, "from", peer.slice(0, 8), "sealed by", (msg.enc_pub || peer).slice(0, 8), "to", (msg.to_enc_pub ?? "?").slice(0, 8), "me", myKey.pub.slice(0, 8), devIds.has(msg.id) ? "(device key)" : "(identity key)", "-", (e as Error)?.message ?? e);
         const tag = tagOf(msg.text);
         const base = peekDrHeaderBase(msg.text);
         const isRetiredBase = !!base && drSessions(t.store, me, peer).some((s) => s.base === base && !!s.retired);

@@ -82,6 +82,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-072` | Group history unreadable after a kick or bridge removal | 🟢 DONE | High | [`tasks/072-room-key-history.md`](tasks/072-room-key-history.md) |
 | `TASK-073` | Bridges lose messages while the Freenet node restarts | 🟢 DONE (2026-12-08) | High | [`tasks/073-bridge-node-restart.md`](tasks/073-bridge-node-restart.md) |
 | `TASK-074` | Matrix and Telegram bridges do not relay to each other | 🟢 DONE (2026-12-08) | Medium | [`tasks/074-bridge-cross-relay.md`](tasks/074-bridge-cross-relay.md) |
+| `TASK-077` | DM and Secret Chat sends freeze the page for seconds | 🟢 DONE (2026-12-08) | High | [`tasks/077-dm-send-pow-freeze.md`](tasks/077-dm-send-pow-freeze.md) |
 
 ---
 

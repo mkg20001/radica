@@ -151,7 +151,14 @@ export function formatLogEntryMessage(log: string, author: string, id: string, t
 /** v2 log entry message (entries with `v: 2`): must match log-contract/src/lib.rs entry_msg2. The body goes in by its
  *  BLAKE3 hash, so grinding the nonce stays cheap whatever its size. */
 export function logMsg2(log: string, author: string, id: string, ts: number, body: string, nonce: number): string {
-  return logEntryMessage2(log, appPath(), author, id, ts, ed.etc.bytesToHex(blake3(enc.encode(body))), nonce);
+  return logMsg2Of(log, author, id, ts, body)(nonce);
+}
+
+/** `logMsg2` with the body hashed once, for grinding: only the nonce varies. */
+export function logMsg2Of(log: string, author: string, id: string, ts: number, body: string): (nonce: number) => string {
+  const app = appPath();
+  const bodyHash = ed.etc.bytesToHex(blake3(enc.encode(body)));
+  return (nonce) => logEntryMessage2(log, app, author, id, ts, bodyHash, nonce);
 }
 
 // Feed contract messages: must match contract/src/lib.rs exactly.

@@ -142,6 +142,7 @@ import {
   removeSecretChatPeer,
   resetSecretChatSession,
   secretChatPeers,
+  secretDeviceKey,
   sendSecretChatMessage,
   type SecretChatTransport,
 } from "./secretChatTransport.ts";
@@ -1946,9 +1947,9 @@ export class FreenetClient {
   // days. A revoke is for good and any device of the persona can sign one; the UI is the Devices section of Identity & keys and `/devices`, `/revoke` in the terminal chat.
 
   /** Encryption keys `pubkey`'s devices published (entries by that persona only: the log contract checks the author). */
-  private deviceKeys(pubkey: string, maxAgeMs = Infinity): string[] {
+  private deviceKeys(pubkey: string, maxAgeMs = Infinity, field: "enc_pub" | "secret_pub" = "enc_pub"): string[] {
     const since = Date.now() - maxAgeMs;
-    return [...deviceKeyTimes(this.logEntries(`devices/${pubkey}`), pubkey)].filter(([, ts]) => ts >= since).map(([k]) => k);
+    return [...deviceKeyTimes(this.logEntries(`devices/${pubkey}`), pubkey, field)].filter(([, ts]) => ts >= since).map(([k]) => k);
   }
 
   private keysFreshAt = new Map<string, number>();
@@ -1974,25 +1975,39 @@ export class FreenetClient {
     return [...new Set([await this.encPubOf(pubkey), ...this.deviceKeys(pubkey)])];
   }
 
-  /** Publish this device's key once, so the messages sent to me reach it too. A local key is the same on every device. */
+  /** Publish this device's keys, so the messages sent to me reach it too: its Secret Chat device key (every identity),
+   *  and its message key (a local key is the same on every device, so only when it differs). */
   public async announceDevice(identity: UserIdentity): Promise<void> {
+    await this.secretReady; // the device key comes back with the durable package: a fresh one made before would orphan the sessions
+    const name = `devices/${identity.pubkey}`;
+    await this.refreshLog(name, true);
+    const secretPub = secretDeviceKey(localStorage, identity.pubkey).pub;
+    if (!revokedDeviceKeys(this.logEntries(name), identity.pubkey).has(secretPub)) {
+      const lastSecret = deviceKeyTimes(this.logEntries(name), identity.pubkey, "secret_pub").get(secretPub) ?? 0;
+      if (Date.now() - lastSecret > DEVICE_HEARTBEAT_MS) await this.logAppend(name, { type: "secret_device", secret_pub: secretPub });
+    }
     // a local key is the same on every device, unless the profile names another one (this persona also signs in with Viso):
     // then this device must say it reads with the persona key too, or senders seal to the profile's key only
     if (identity.encPub === identity.pubkey && !(await this.profileNamesOtherKey(identity.pubkey))) return;
-    const name = `devices/${identity.pubkey}`;
-    await this.refreshLog(name, true);
     if (revokedDeviceKeys(this.logEntries(name), identity.pubkey).has(identity.encPub)) return; // revoked for good: never announce again
     // announced again once a week: a Secret Chat sender drops keys not heard from in 30 days
     const last = deviceKeyTimes(this.logEntries(name), identity.pubkey).get(identity.encPub) ?? 0;
     if (Date.now() - last > DEVICE_HEARTBEAT_MS) await this.logAppend(name, { type: "device", enc_pub: identity.encPub });
   }
 
-  /** My devices' keys not revoked, with when each was last heard from; `current` marks this device's. */
-  public async ownDevices(): Promise<{ key: string; seen: number; current: boolean }[]> {
+  /** My devices' keys not revoked, with when each was last heard from; `current` marks this device's. `secret`: a
+   *  Secret Chat device key (`secret_device`), the rest are message keys. */
+  public async ownDevices(): Promise<{ key: string; seen: number; current: boolean; secret?: true }[]> {
     const me = this.identity;
     if (!me) return [];
     await this.refreshLog(`devices/${me.pubkey}`, true);
-    return [...deviceKeyTimes(this.logEntries(`devices/${me.pubkey}`), me.pubkey)].map(([key, seen]) => ({ key, seen, current: key === me.encPub }));
+    await this.secretReady;
+    const entries = this.logEntries(`devices/${me.pubkey}`);
+    const mySecret = secretDeviceKey(localStorage, me.pubkey).pub;
+    return [
+      ...[...deviceKeyTimes(entries, me.pubkey)].map(([key, seen]) => ({ key, seen, current: key === me.encPub })),
+      ...[...deviceKeyTimes(entries, me.pubkey, "secret_pub")].map(([key, seen]) => ({ key, seen, current: key === mySecret, secret: true as const })),
+    ];
   }
 
   /** Revoke one of my devices' keys for good: senders stop sealing to it (DM copies and Secret Chat copies). It still
@@ -2000,7 +2015,8 @@ export class FreenetClient {
   public async revokeDevice(key: string): Promise<void> {
     const me = this.identity;
     if (!me) throw new Error("Sign in first");
-    if (key === me.encPub) throw new Error("That is this device");
+    await this.secretReady;
+    if (key === me.encPub || key === secretDeviceKey(localStorage, me.pubkey).pub) throw new Error("That is this device");
     if (!(await this.ownDevices()).some((d) => d.key === key)) throw new Error("Not one of your announced devices");
     await this.logAppend(`devices/${me.pubkey}`, { type: "device_revoke", enc_pub: key });
   }
@@ -2931,6 +2947,10 @@ export class FreenetClient {
       const main = await this.secretTransport.encPubOf(k);
       return [...new Set([main, ...this.deviceKeys(k, SECRET_DEVICE_TTL_MS).reverse()])];
     },
+    secretPubsOf: async (k) => {
+      await this.keysFresh(k);
+      return this.deviceKeys(k, SECRET_DEVICE_TTL_MS, "secret_pub").reverse();
+    },
   };
 
   public getSecretChatTTL(roomId: string): number {
@@ -3092,6 +3112,7 @@ export class FreenetClient {
     const identity = this.identity;
     // a Secret Chat edit is sealed like a message; sent as plain text it would sit in a public inbox log
     if (isSecretRoomId(roomId)) {
+      await this.secretReady; // the device key comes back with the durable package: a fresh one made before would orphan the sessions
       await editSecretMessage(this.secretTransport, identity, peerFromSecretRoomId(roomId, identity.pubkey), messageId, newText);
       this.notifyListeners();
       return;

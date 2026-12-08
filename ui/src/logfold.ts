@@ -835,15 +835,17 @@ export function revokedDeviceKeys(entries: LogEntry[], persona: string): Set<str
 }
 
 /** The encryption keys `persona`'s devices announced in `devices/<persona>` and did not revoke, each with the time of its
- *  newest announcement, oldest first (entries by that persona only: the log contract checks the author). */
-export function deviceKeyTimes(entries: LogEntry[], persona: string): Map<string, number> {
+ *  newest announcement, oldest first (entries by that persona only: the log contract checks the author). `field`:
+ *  `enc_pub` for message keys, `secret_pub` for Secret Chat device keys (`secret_device` entries, no `enc_pub`). */
+export function deviceKeyTimes(entries: LogEntry[], persona: string, field: "enc_pub" | "secret_pub" = "enc_pub"): Map<string, number> {
   const revoked = revokedDeviceKeys(entries, persona);
   const seen = new Map<string, number>();
   for (const e of entries) {
     if (e.author !== persona) continue;
-    const b = parseBody(e) as { type?: unknown; enc_pub?: unknown } | null;
-    if (b?.type === "device_revoke" || !isKey(b?.enc_pub) || revoked.has(b.enc_pub)) continue;
-    seen.set(b.enc_pub, Math.max(seen.get(b.enc_pub) ?? 0, e.ts));
+    const b = parseBody(e) as { type?: unknown; enc_pub?: unknown; secret_pub?: unknown } | null;
+    const k = b?.[field];
+    if (b?.type === "device_revoke" || !isKey(k) || revoked.has(k)) continue;
+    seen.set(k, Math.max(seen.get(k) ?? 0, e.ts));
   }
   return new Map([...seen].sort((a, z) => a[1] - z[1]));
 }

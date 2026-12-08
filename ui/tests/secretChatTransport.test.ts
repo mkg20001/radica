@@ -14,6 +14,7 @@ import {
   readBurnedSecretIds,
   readSecretChat,
   secretChatPeers,
+  secretDeviceKey,
   sendSecretChatMessage,
   withCrossTabLock,
   type SecretChatTransport,
@@ -703,4 +704,235 @@ test("secretChatTransport: withCrossTabLock uses navigator.locks, falls back on 
     if (origNavDesc) Object.defineProperty(globalThis, "navigator", origNavDesc);
     else delete (globalThis as any).navigator;
   }
+});
+
+// TASK-079: one persona on two devices. `announced` stands for the `devices/<persona>` log (`secret_device` entries).
+const hexPub = async (sk: Uint8Array) => ed.etc.bytesToHex(await ed.getPublicKeyAsync(sk));
+const lost = (ms: ChatMessage[]) => ms.filter((m) => m.text === UNREADABLE || m.text === OTHER_DEVICE).map((m) => m.id);
+
+/** A device on a network where an entry reaches every device of each named inbox. `newClient`: it has `secretPubsOf`. */
+function multiDevice(net: Map<string, SecretChatTransport[]>, keysOf: (k: string) => string[], announced: Map<string, string[]>, newClient: boolean, wire: any[] = []): SecretChatTransport {
+  const map = new Map<string, string>();
+  const t: SecretChatTransport = {
+    store: { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) },
+    blockedBy: () => new Set(),
+    visibleChat: (r) => JSON.parse(map.get(`freenet_chat_${r}`) || "[]"),
+    encPubOf: async (k) => keysOf(k)[0],
+    encPubsOf: async (k) => keysOf(k),
+    deliver: async (entry: any, inboxes) => {
+      wire.push(entry);
+      for (const who of inboxes)
+        for (const o of net.get(who) ?? []) {
+          if (o === t) continue;
+          const key = `freenet_chat_${entry.type === "chat" ? entry.message.room_id : entry.roomId}`;
+          const l: ChatMessage[] = JSON.parse(o.store.getItem(key) || "[]");
+          if (entry.type === "chat" && !l.some((m) => m.id === entry.message.id)) l.push(entry.message);
+          if (entry.type === "chat_edit") {
+            const m = l.find((x) => x.id === entry.messageId);
+            if (m) Object.assign(m, { text: entry.text, copies: entry.copies, edited_at: 1 });
+          }
+          o.store.setItem(key, JSON.stringify(l));
+        }
+    },
+  };
+  if (newClient) upgrade(t, announced);
+  return t;
+}
+/** The client update: the transport learns `secretPubsOf` (newest first, like `deviceKeys(...).reverse()`). */
+function upgrade(t: SecretChatTransport, announced: Map<string, string[]>): void {
+  t.secretPubsOf = async (k) => [...(announced.get(k) ?? [])].reverse();
+}
+/** `announceDevice`: this device's Secret Chat key goes into `devices/<persona>`. */
+function announce(t: SecretChatTransport, persona: string, announced: Map<string, string[]>): string {
+  const pub = secretDeviceKey(t.store, persona).pub;
+  announced.set(persona, [...(announced.get(persona) ?? []), pub]);
+  return pub;
+}
+
+/** The orchestrator's repro: Bob, Alice's web and Alice's android take turns (7 messages), every device reading as soon
+ *  as a message lands. Returns the ids each device could not read at the end, and what each one shows. */
+async function twoDevices(aliceWeb: UserIdentity, aliceAndroid: UserIdentity, keysOf: (k: string) => string[], bob: UserIdentity, opts: { aliceNew: boolean; bobNew: boolean }) {
+  const net = new Map<string, SecretChatTransport[]>();
+  const announced = new Map<string, string[]>();
+  const wire: any[] = [];
+  const [w, a] = [multiDevice(net, keysOf, announced, opts.aliceNew, wire), multiDevice(net, keysOf, announced, opts.aliceNew, wire)];
+  const b = multiDevice(net, keysOf, announced, opts.bobNew, wire);
+  net.set(aliceWeb.pubkey, [w, a]);
+  net.set(bob.pubkey, [b]);
+  if (opts.aliceNew) for (const t of [w, a]) announce(t, aliceWeb.pubkey, announced);
+  if (opts.bobNew) announce(b, bob.pubkey, announced);
+  const warn = console.warn;
+  console.warn = () => {}; // the old-client runs log every message they cannot open
+  try {
+    let n = 0;
+    const readAll = async () => {
+      await readSecretChat(w, aliceWeb, bob.pubkey);
+      await readSecretChat(a, aliceAndroid, bob.pubkey);
+      await readSecretChat(b, bob, aliceWeb.pubkey);
+    };
+    const say = async (t: SecretChatTransport, who: UserIdentity, to: string, txt: string) => {
+      await sendSecretChatMessage(t, who, to, txt, 0, undefined, `m${++n}`);
+      await readAll();
+    };
+    await say(b, bob, aliceWeb.pubkey, "b1");
+    await say(w, aliceWeb, bob.pubkey, "w1");
+    await say(b, bob, aliceWeb.pubkey, "b2");
+    await say(a, aliceAndroid, bob.pubkey, "a1");
+    await say(b, bob, aliceWeb.pubkey, "b3");
+    await say(w, aliceWeb, bob.pubkey, "w2");
+    await say(b, bob, aliceWeb.pubkey, "b4");
+    const [rw, ra, rb] = [await readSecretChat(w, aliceWeb, bob.pubkey), await readSecretChat(a, aliceAndroid, bob.pubkey), await readSecretChat(b, bob, aliceWeb.pubkey)];
+    return { web: lost(rw), android: lost(ra), bob: lost(rb), texts: { web: rw.map((m) => m.text), android: ra.map((m) => m.text), bob: rb.map((m) => m.text) }, wire };
+  } finally {
+    console.warn = warn;
+  }
+}
+const ALL = ["b1", "w1", "b2", "a1", "b3", "w2", "b4"];
+
+test("secretChatTransport (TASK-079 a): a local identity on two devices, the same key: every device reads every message", async () => {
+  const sk = crypto.getRandomValues(new Uint8Array(32));
+  const alice = { pubkey: await hexPub(sk), secretKey: sk, encPub: await hexPub(sk), sign: async () => "sig" };
+  const bob = await person();
+  const r = await twoDevices(alice, { ...alice }, (k) => [k], bob, { aliceNew: true, bobNew: true });
+  assert.deepEqual({ web: r.web, android: r.android, bob: r.bob }, { web: [], android: [], bob: [] });
+  assert.deepEqual(r.texts, { web: ALL, android: ALL, bob: ALL });
+  const sent = r.wire.filter((e) => e.type === "chat").map((e) => e.message as ChatMessage);
+  assert.ok(sent.every((m) => m.enc_pub !== alice.encPub && m.enc_pub !== bob.encPub), "device mode: sealed with device keys, never the identity key");
+});
+
+test("secretChatTransport (TASK-079 b): current Viso (one shared app key on both devices): every device reads every message", async () => {
+  const persona = await hexPub(crypto.getRandomValues(new Uint8Array(32)));
+  const app = crypto.getRandomValues(new Uint8Array(32));
+  const appPub = await hexPub(app);
+  const alice: UserIdentity = { pubkey: persona, secretKey: app, encPub: appPub, sign: async () => "sig" };
+  const bob = await person();
+  const r = await twoDevices(alice, { ...alice }, (k) => (k === persona ? [appPub] : [k]), bob, { aliceNew: true, bobNew: true });
+  assert.deepEqual({ web: r.web, android: r.android, bob: r.bob }, { web: [], android: [], bob: [] });
+  assert.deepEqual(r.texts, { web: ALL, android: ALL, bob: ALL });
+});
+
+test("secretChatTransport (TASK-079 c): Bob on an old client (no secretPubsOf) and an updated Alice: today's behaviour", async () => {
+  const bob = await person();
+  // one Alice device: everything flows both ways, in legacy mode
+  const one = await person();
+  const net = new Map<string, SecretChatTransport[]>();
+  const announced = new Map<string, string[]>();
+  const wire: any[] = [];
+  const [ta, tb] = [multiDevice(net, (k) => [k], announced, true, wire), multiDevice(net, (k) => [k], announced, false, wire)];
+  net.set(one.pubkey, [ta]);
+  net.set(bob.pubkey, [tb]);
+  announce(ta, one.pubkey, announced); // Alice announces; Bob, an old client, never looks
+  await sendSecretChatMessage(ta, one, bob.pubkey, "da Alice", 0);
+  assert.deepEqual((await readSecretChat(tb, bob, one.pubkey)).map((m) => m.text), ["da Alice"]);
+  await sendSecretChatMessage(tb, bob, one.pubkey, "da Bob", 0);
+  assert.deepEqual((await readSecretChat(ta, one, bob.pubkey)).map((m) => m.text), ["da Alice", "da Bob"]);
+  assert.deepEqual((await readSecretChat(tb, bob, one.pubkey)).map((m) => m.text), ["da Alice", "da Bob"]);
+  const msgs = wire.filter((e) => e.type === "chat").map((e) => e.message as ChatMessage);
+  assert.deepEqual(msgs.map((m) => [m.enc_pub, m.to_enc_pub]), [[one.encPub, bob.encPub], [bob.encPub, one.encPub]], "legacy mode both ways");
+
+  // old Viso (one app key per device, both announced as message keys): every device reads everything, as before
+  const persona = await hexPub(crypto.getRandomValues(new Uint8Array(32)));
+  const [k1, k2] = [crypto.getRandomValues(new Uint8Array(32)), crypto.getRandomValues(new Uint8Array(32))];
+  const [p1, p2] = [await hexPub(k1), await hexPub(k2)];
+  const perDevice = await twoDevices(
+    { pubkey: persona, secretKey: k1, encPub: p1, sign: async () => "sig" },
+    { pubkey: persona, secretKey: k2, encPub: p2, sign: async () => "sig" },
+    (k) => (k === persona ? [p1, p2] : [k]),
+    bob,
+    { aliceNew: true, bobNew: false }
+  );
+  assert.deepEqual({ web: perDevice.web, android: perDevice.android, bob: perDevice.bob }, { web: [], android: [], bob: [] });
+
+  // known limit (spec Risks): one key on two devices with an old-client peer keeps the old bug on Alice's side
+  const sk = crypto.getRandomValues(new Uint8Array(32));
+  const same = { pubkey: await hexPub(sk), secretKey: sk, encPub: await hexPub(sk), sign: async () => "sig" };
+  const r = await twoDevices(same, { ...same }, (k) => [k], bob, { aliceNew: true, bobNew: false });
+  assert.deepEqual(r.bob, [], "Bob still reads everything");
+  assert.ok(r.web.length && r.android.length, "each Alice device loses some messages, as before the fix");
+});
+
+test("secretChatTransport (TASK-079): regression proof, the same run with both clients old still loses messages on both Alice devices", async () => {
+  const sk = crypto.getRandomValues(new Uint8Array(32));
+  const alice = { pubkey: await hexPub(sk), secretKey: sk, encPub: await hexPub(sk), sign: async () => "sig" };
+  const r = await twoDevices(alice, { ...alice }, (k) => [k], await person(), { aliceNew: false, bobNew: false });
+  assert.deepEqual(r.bob, []);
+  assert.ok(r.web.length && r.android.length, "the bug TASK-079 fixes, still there without secretPubsOf");
+});
+
+test("secretChatTransport (TASK-079 d): a message sealed to the identity key before the upgrade still opens after it", async () => {
+  const [alice, bob] = [await person(), await person()];
+  const net = new Map<string, SecretChatTransport[]>();
+  const announced = new Map<string, string[]>();
+  const wire: any[] = [];
+  const [ta, tb] = [multiDevice(net, (k) => [k], announced, true, wire), multiDevice(net, (k) => [k], announced, false, wire)];
+  net.set(alice.pubkey, [ta]);
+  net.set(bob.pubkey, [tb]);
+  announce(ta, alice.pubkey, announced);
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "prima", 0); // Bob still old: legacy mode
+  upgrade(tb, announced); // Bob updates before reading it
+  const bobDev = announce(tb, bob.pubkey, announced);
+  assert.deepEqual((await readSecretChat(tb, bob, alice.pubkey)).map((m) => m.text), ["prima"]);
+
+  await sendSecretChatMessage(ta, alice, bob.pubkey, "dopo", 0);
+  const msgs = wire.filter((e) => e.type === "chat").map((e) => e.message as ChatMessage);
+  assert.deepEqual(msgs.map((m) => m.to_enc_pub), [bob.encPub, bobDev], "legacy, then device mode");
+  assert.deepEqual((await readSecretChat(tb, bob, alice.pubkey)).map((m) => m.text), ["prima", "dopo"]);
+  await sendSecretChatMessage(tb, bob, alice.pubkey, "risposta", 0);
+  assert.deepEqual((await readSecretChat(ta, alice, bob.pubkey)).map((m) => m.text), ["prima", "dopo", "risposta"]);
+  assert.deepEqual((await readSecretChat(tb, bob, alice.pubkey)).map((m) => m.text), ["prima", "dopo", "risposta"]);
+});
+
+test("secretChatTransport (TASK-079 e): edits open in both modes, on the peer and on my other device", async () => {
+  // a device-mode message, Alice on two devices with the same key
+  const sk = crypto.getRandomValues(new Uint8Array(32));
+  const alice = { pubkey: await hexPub(sk), secretKey: sk, encPub: await hexPub(sk), sign: async () => "sig" };
+  const bob = await person();
+  const net = new Map<string, SecretChatTransport[]>();
+  const announced = new Map<string, string[]>();
+  const wire: any[] = [];
+  const [w, a, b] = [0, 1, 2].map(() => multiDevice(net, (k) => [k], announced, true, wire));
+  net.set(alice.pubkey, [w, a]);
+  net.set(bob.pubkey, [b]);
+  announce(w, alice.pubkey, announced);
+  announce(a, alice.pubkey, announced);
+  announce(b, bob.pubkey, announced);
+  const sent = await sendSecretChatMessage(w, alice, bob.pubkey, "ciao", 0);
+  for (const [t, me, peer] of [[b, bob, alice.pubkey], [a, alice, bob.pubkey]] as const) assert.deepEqual((await readSecretChat(t, me, peer)).map((m) => m.text), ["ciao"]);
+  await editSecretMessage(w, alice, bob.pubkey, sent.id, "ciao ciao");
+  for (const [t, me, peer] of [[b, bob, alice.pubkey], [a, alice, bob.pubkey], [w, alice, bob.pubkey]] as const)
+    assert.deepEqual((await readSecretChat(t, me, peer)).map((m) => m.text), ["ciao ciao"]);
+  assert.ok(!JSON.stringify(wire).includes("ciao ciao"), "the edit is sealed");
+
+  // a legacy message, edited after Bob updated: still sealed in legacy mode, and it opens
+  const [alice2, bob2] = [await person(), await person()];
+  const net2 = new Map<string, SecretChatTransport[]>();
+  const ann2 = new Map<string, string[]>();
+  const [ta, tb] = [multiDevice(net2, (k) => [k], ann2, true), multiDevice(net2, (k) => [k], ann2, false)];
+  net2.set(alice2.pubkey, [ta]);
+  net2.set(bob2.pubkey, [tb]);
+  announce(ta, alice2.pubkey, ann2);
+  const old = await sendSecretChatMessage(ta, alice2, bob2.pubkey, "vecchio", 0);
+  assert.deepEqual((await readSecretChat(tb, bob2, alice2.pubkey)).map((m) => m.text), ["vecchio"]);
+  upgrade(tb, ann2);
+  announce(tb, bob2.pubkey, ann2);
+  await editSecretMessage(ta, alice2, bob2.pubkey, old.id, "vecchio, modificato");
+  assert.deepEqual((await readSecretChat(tb, bob2, alice2.pubkey)).map((m) => m.text), ["vecchio, modificato"]);
+  assert.deepEqual((await readSecretChat(ta, alice2, bob2.pubkey)).map((m) => m.text), ["vecchio, modificato"]);
+});
+
+test("secretChatTransport (TASK-079 f): secretDeviceKey is stable per persona, distinct across personas and devices, the same object", async () => {
+  const map = new Map<string, string>();
+  const store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v) };
+  const k1 = secretDeviceKey(store, "p1");
+  assert.equal(secretDeviceKey(store, "p1"), k1, "the same object, so the ML-KEM cache keeps hitting");
+  assert.match(map.get("radica_secret_device_p1") ?? "", /^[0-9a-f]{64}$/);
+  assert.equal(k1.pub, await hexPub(k1.secretKey));
+  assert.notEqual(secretDeviceKey(store, "p2").pub, k1.pub, "two personas on one device never share (or link) a key");
+  const other = new Map<string, string>();
+  assert.notEqual(secretDeviceKey({ getItem: (k) => other.get(k) ?? null, setItem: (k, v) => void other.set(k, v) }, "p1").pub, k1.pub, "another device, another key");
+  // a damaged value is replaced, not used
+  map.set("radica_secret_device_p3", "zz");
+  assert.match(secretDeviceKey(store, "p3").pub, /^[0-9a-f]{64}$/);
+  assert.match(map.get("radica_secret_device_p3")!, /^[0-9a-f]{64}$/);
 });

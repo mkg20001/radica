@@ -24,6 +24,7 @@ const CRITICAL_PREFIXES = [
   "radica_secret_removed_",
   "radica_secret_burned_",
   "radica_secret_failed_",
+  "radica_secret_device_",
   "radica_hidden_users",
   "radica_trusted_blocklists",
   "freenet_room_key_",
@@ -31,7 +32,7 @@ const CRITICAL_PREFIXES = [
 ] as const;
 
 const isCriticalKey = (k: string) => CRITICAL_PREFIXES.some((p) => k.startsWith(p));
-const isFastSaveKey = (k: string) => k.startsWith("radica_secret_sessions") || k.startsWith("radica_secret_plain_");
+const isFastSaveKey = (k: string) => k.startsWith("radica_secret_sessions") || k.startsWith("radica_secret_plain_") || k.startsWith("radica_secret_device_");
 
 export const isDurable = isDurableStorageKey;
 const packageKey = (persona: string) => `durable:${persona}`;

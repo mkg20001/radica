@@ -833,6 +833,24 @@ test("logfold: a revoked device key stays revoked even when it is announced agai
   assert.deepEqual([...deviceKeyTimes(log, user)], [[k2, 20]]);
 });
 
+test("logfold: Secret Chat device keys (secret_pub) are a list of their own, revoked like device keys (TASK-079)", () => {
+  const [k1, s1, s2, s3] = ["1", "a", "b", "c"].map((c) => c.repeat(64));
+  const log = [
+    entry(user, 10, { type: "device", enc_pub: k1 }),
+    entry(user, 20, { type: "secret_device", secret_pub: s1 }),
+    entry(user, 30, { type: "secret_device", secret_pub: s2 }),
+    entry(user, 40, { type: "secret_device", secret_pub: s1 }), // heartbeat
+    entry(user, 45, { type: "secret_device", secret_pub: s3 }),
+    entry(user, 50, { type: "device_revoke", enc_pub: s3 }), // the same revoke entry as for message keys
+    entry(mallory, 60, { type: "secret_device", secret_pub: "d".repeat(64) }), // not the persona's own entry
+    entry(user, 70, { type: "secret_device", secret_pub: "short" }),
+  ];
+  assert.deepEqual([...deviceKeyTimes(log, user, "secret_pub")], [[s2, 30], [s1, 40]]);
+  // DM sealing and old clients: secret_device entries carry no enc_pub, so the message-key list is unchanged
+  assert.deepEqual([...deviceKeyTimes(log, user)], [[k1, 10]]);
+  assert.deepEqual([...deviceKeyTimes(log, user, "enc_pub")], [[k1, 10]]);
+});
+
 test("logfold: foldEventRsvps keeps the newest RSVP per attendee and event, drops unknown status", () => {
   const rsvp = (author: string, ts: number, postId: unknown, status: unknown) => entry(author, ts, { type: "event_rsvp", postId, status, ts });
   const m = foldEventRsvps([

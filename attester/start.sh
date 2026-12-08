@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the Freenet node (auto-updating when it exits with code 42) and the attester;
+# Update Freenet (best effort), then start the Freenet node (auto-updating when it exits with code 42) and the attester;
 # when either stops unexpectedly, the container stops and CapRover restarts it.
 # Opt-in: with MATRIX_HOMESERVER and MATRIX_ACCESS_TOKEN set, also run the Matrix bridge
 # (data in $DATA_DIR/bridge, log lines prefixed "[bridge] "); a bridge crash restarts the bridge only.
@@ -12,7 +12,7 @@ run_freenet() {
     code=$?
     if [ "$code" -eq 42 ]; then
       echo "freenet update detected (exit 42), running freenet update..."
-      freenet update || return 1
+      freenet update || [ $? -eq 2 ] || return 1 # 2 = already up to date
       continue
     fi
     return "$code"
@@ -75,6 +75,9 @@ else
   fi
 fi
 echo "services: freenet${want_attester:+ attester}${want_bridge:+ bridge}${want_telegram:+ telegram}"
+
+# update now, so the node does not restart ~20 s after boot; bounded and non-fatal (exit 2 = already up to date)
+timeout 300 freenet update || echo "freenet update: exit $?, starting the installed version"
 
 run_freenet &
 # `if`, not `[ ] && cmd &`: a backgrounded false test would exit at once and trip `wait -n`

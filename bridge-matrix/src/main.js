@@ -168,10 +168,14 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
       let ctx;
       try {
         const entries = await logs.getEntries(api, `room/${roomId}`);
-        const room = entries ? foldRoom(entries, roomId, { maintainerPk: RADICA_MAINTAINER, aiReporters: AI_REPORTERS }) : null;
-        const why = R.inactiveReason(room, me);
-        const key = why ? null : await decryptRoomKey(sk, me, room);
-        ctx = why ? { status: "off", why } : key ? { status: "on", room, key, entries } : { status: "wait", why: "cannot open the room key yet" };
+        // null = timeout or not found (node restarting): neither proves the room is gone, so wait and keep the queue
+        if (entries === null) ctx = { status: "wait", why: "cannot read the room log yet" };
+        else {
+          const room = foldRoom(entries, roomId, { maintainerPk: RADICA_MAINTAINER, aiReporters: AI_REPORTERS });
+          const why = R.inactiveReason(room, me);
+          const key = why ? null : await decryptRoomKey(sk, me, room);
+          ctx = why ? { status: "off", why } : key ? { status: "on", room, key, entries } : { status: "wait", why: "cannot open the room key yet" };
+        }
       } catch (e) {
         ctx = { status: "wait", why: `Freenet read failed (${e.message})` };
       }

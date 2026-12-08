@@ -15,7 +15,9 @@ const TOKEN = "syt_secret_token_do_not_log";
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "start-sh-"));
   const stub = (name, body) => { writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`); chmodSync(join(dir, name), 0o755); };
-  stub("freenet", `[ -n "$FREENET_EXIT_AFTER" ] && { ${REAL_SLEEP} "$FREENET_EXIT_AFTER"; exit 0; }
+  stub("freenet", `if [ "$1" = update ]; then ${REAL_SLEEP} 0.3; echo "update ran"; exit "\${UPDATE_EXIT:-0}"; fi
+[ -n "$FREENET_EXIT_42" ] && { echo run >> "${dir}/node.runs"; [ "$(wc -l < "${dir}/node.runs")" -eq 1 ] && exit 42; }
+[ -n "$FREENET_EXIT_AFTER" ] && { ${REAL_SLEEP} "$FREENET_EXIT_AFTER"; exit 0; }
 exec ${REAL_SLEEP} 30`);
   stub("node", `
 if [ "$1" = "src/main.js" ]; then
@@ -213,4 +215,27 @@ test("start.sh: RADICA_SERVICES=telegram without the token -> exit 2", async () 
   assert.equal(code, 2);
   assert.match(out, /^RADICA_SERVICES includes telegram but TELEGRAM_BOT_TOKEN is not set$/m);
   assert.doesNotMatch(out, /^services:|\[telegram\]|attester DATA_DIR/m);
+});
+
+// TASK-073: update at boot, so the node does not restart right after the services come up.
+for (const exit of ["0", "1", "2"]) {
+  test(`start.sh: boot update exit ${exit} -> runs before the services, which still start`, async () => {
+    const { out, code } = await run(setup(), { UPDATE_EXIT: exit }, (_d, o) => o.includes("attester DATA_DIR"));
+    assert.equal(code, null, "script keeps running");
+    assert.ok(out.indexOf("update ran") >= 0 && out.indexOf("update ran") < out.indexOf("attester DATA_DIR"), out);
+    assert.equal(out.includes(`freenet update: exit ${exit}, starting the installed version`), exit !== "0");
+  });
+}
+
+test("start.sh: node exit 42, update exit 2 -> node restarted, script keeps running", async () => {
+  let runs;
+  const { out, code } = await run(setup(), { UPDATE_EXIT: "2", FREENET_EXIT_42: "1" }, (d) => (runs = lines(d, "node.runs").length) >= 2);
+  assert.equal(code, null, out);
+  assert.equal(runs, 2);
+  assert.match(out, /freenet update detected \(exit 42\)/);
+});
+
+test("start.sh: node exit 42, update fails (exit 1) -> script exits 1", async () => {
+  const { code } = await run(setup(), { UPDATE_EXIT: "1", FREENET_EXIT_42: "1" });
+  assert.equal(code, 1);
 });

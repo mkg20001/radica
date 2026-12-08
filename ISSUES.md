@@ -76,6 +76,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-066` | Write limits in log-contract: DM author check, per-author cap for rooms | ⚪ TODO (deferred: next `log-contract` re-key) | Low | [`tasks/066-log-contract-write-acl.md`](tasks/066-log-contract-write-acl.md) |
 | `TASK-067` | User state backup (export/import) and 3-day pre-migration warning banner | 🟢 DONE (2026-12-08) | High | [`tasks/067-state-backup-and-migration-banner.md`](tasks/067-state-backup-and-migration-banner.md) |
 | `TASK-068` | AI helper also scans images of public posts | 🟢 DONE | High | [`tasks/068-attester-image-scan.md`](tasks/068-attester-image-scan.md) |
+| `TASK-069` | List maplesyrup Matrix bridge in Apps and Ecosystem | 🟢 DONE (2026-12-08) | Low | [`tasks/069-ecosystem-maplesyrup.md`](tasks/069-ecosystem-maplesyrup.md) |
 
 ---
 

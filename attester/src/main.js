@@ -2,7 +2,7 @@
 // signed supporter receipt for each valid one. Its key must be listed in ui/src/supporter.ts RECEIPT_ISSUERS.
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import * as ed from "@noble/ed25519";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { createPublicClient, fallback, http, parseAbi } from "viem";
@@ -31,6 +31,7 @@ import {
 import { liveReleases, trackTitles, mbUrl, mbMatch, reportOf, reportDelta } from "./freetunes.js";
 import { RADICA_DEFAULT_MODS, RADICA_MAINTAINER } from "../../shared/protocol.js";
 import { HANDLE_ISSUERS, planHandleAttestations } from "../../shared/handles.js";
+import { postImages, scanPosts, loadScanner } from "./imageScan.js";
 import { legacyHashes, sweep } from "./sweep.js";
 import { openLogs, signPrivateRoomMessage } from "./freenetLog.js";
 
@@ -39,6 +40,9 @@ const NODE_WS = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";
 const APP = env.RADICA_APP || "/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/";
 const DATA = env.DATA_DIR || "./data";
 const LOG_WASM = env.LOG_WASM || new URL("../../ui/src/wasm/log.wasm", import.meta.url).pathname;
+const MEDIA_WASM = env.MEDIA_WASM || new URL("../../ui/src/wasm/media.wasm", import.meta.url).pathname;
+// Image check of the AI helper (see imageScan.js): on unless IMAGE_SCAN=0 (a native crash cannot be caught).
+const IMAGE_SCAN = env.IMAGE_SCAN !== "0";
 const POLL_MS = Number(env.POLL_MS || 60_000);
 // AI moderation helper (see moderator.js): off unless OPENROUTER_API_KEY is set
 const FEED_WASM = env.FEED_WASM || new URL("../../ui/src/wasm/contract.wasm", import.meta.url).pathname;
@@ -125,8 +129,8 @@ const saveState = (st) => writeJsonAtomic(stateFile, {
   handles: st.handles ?? defaultHandlesState(),
 });
 
-const { connect, getEntries, append, getFeed, withTimeout, code, codeHash, paramsOf, feedCode, feedHash, feedParams } =
-  await openLogs({ nodeWs: NODE_WS, app: APP, logWasm: LOG_WASM, feedWasm: FEED_WASM, timeoutMs: TIMEOUT_MS, log });
+const { connect, getEntries, append, getFeed, getMedia, withTimeout, code, codeHash, paramsOf, feedCode, feedHash, feedParams } =
+  await openLogs({ nodeWs: NODE_WS, app: APP, logWasm: LOG_WASM, feedWasm: FEED_WASM, mediaWasm: MEDIA_WASM, timeoutMs: TIMEOUT_MS, log });
 
 // What the sweep moves (see sweep.js): "feed:<key>" and "log:<name>". Shared logs, and each directory member's own logs
 // (the names Radica writes as `<name>/<key>`). Chats and rooms are carried by their members when they open them.
@@ -283,7 +287,7 @@ async function handlesPass(api, sk, attesterPk, st) {
 const modFile = join(DATA, "moderated.json");
 const loadMod = async () => {
   const base = existsSync(modFile) ? JSON.parse(await readFile(modFile, "utf8")) : {};
-  return { judged: [], used: null, heldTargets: {}, categoryStats: {}, seenRoomMsgs: [], roomStrikes: {}, mirroredSeeds: [], lastGhSha: "", ...base };
+  return { judged: [], used: null, heldTargets: {}, categoryStats: {}, seenRoomMsgs: [], roomStrikes: {}, mirroredSeeds: [], lastGhSha: "", imageScores: {}, imageFlagged: {}, ...base };
 };
 const saveMod = (state) => writeJsonAtomic(modFile, state);
 
@@ -505,6 +509,32 @@ async function resolveHeldOutcomes(api, heldTargets, categoryStats) {
   return applyHoldOutcomes(heldTargets, categoryStats, entries, allowed);
 }
 
+/** Hold the posts whose images are clearly explicit, through the same `reports` channel and daily budget as text. */
+async function imagePass(api, modSk, posts, mod, heldTargets, categoryStats, b, save) {
+  if (!posts.length) return;
+  const scan = await loadScanner(resolve(DATA, "models"), { log });
+  if (!scan) return;
+  // shortcut: every score is kept forever (~75 bytes each), prune by age if the file ever gets big
+  const found = await scanPosts(posts, { scores: mod.imageScores, getBytes: (h) => getMedia(api, h), scan, log });
+  await save();
+  for (const { key, score } of found) {
+    if (mod.imageFlagged[key] !== undefined) continue;
+    if (b.reportsLeft <= 0) break;
+    const already = heldTargets[key] !== undefined; // held for its text: a report without hold would lift that
+    const hold = already || !categoryDisabled(categoryStats, "nsfw");
+    if (hold && !already && b.holdsLeft <= 0) continue; // retried next pass from the cached score
+    await append(api, REPORTS_LOG, await signEntry(modSk, REPORTS_LOG, APP, reportBody({ key }, { category: "nsfw", reason: `image score ${score.toFixed(2)}` }, hold)));
+    log(`[mod:image] ${hold ? "held" : "reported"}`, key, score);
+    b.used.reports++, b.reportsLeft--;
+    if (hold && !already) {
+      heldTargets[key] = "nsfw";
+      b.used.holds++, b.holdsLeft--;
+    }
+    mod.imageFlagged[key] = hold;
+    await save();
+  }
+}
+
 /** Read the recent public posts, ask the model about the ones not judged yet, report (and sometimes hold) the
  *  flagged ones. Before any of that: fold in what moderators decided about posts the bot is already holding, since
  *  that decides whether each category keeps holding (see moderator.js's categoryDisabled) and retracts the hold
@@ -523,11 +553,14 @@ async function modPass(api, modSk, modPk, extraProtected = [], runGithubSync = f
     await saveMod({ ...mod, judged: [...judged], heldTargets, categoryStats });
   }
 
-  const posts = [];
+  const posts = [], images = [];
   const authors = recentAuthors(await getEntries(api, "directory"));
   const edits = postEdits(await getEntries(api, "post-edits"));
   for (let i = 0; i < authors.length; i += 4) // four feeds at a time: a missing one takes the whole timeout
-    for (const [k, raw] of (await Promise.all(authors.slice(i, i + 4).map((a) => getFeed(api, a)))).entries()) posts.push(...freshPosts(raw, authors[i + k], judged, Date.now(), edits, protectedSet));
+    for (const [k, raw] of (await Promise.all(authors.slice(i, i + 4).map((a) => getFeed(api, a)))).entries()) {
+      posts.push(...freshPosts(raw, authors[i + k], judged, Date.now(), edits, protectedSet));
+      if (IMAGE_SCAN) images.push(...postImages(raw, authors[i + k], Date.now(), protectedSet));
+    }
   const b = budget(mod.used, MOD_LIMITS);
   let { used, requestsLeft, reportsLeft, holdsLeft } = b;
   let flagged = 0, held = 0, retracted = 0;
@@ -545,8 +578,9 @@ async function modPass(api, modSk, modPk, extraProtected = [], runGithubSync = f
       for (const v of verdicts) {
         if (reportsLeft <= 0) break;
         const post = batch[v.i];
-        let hold = shouldHold(v.category, v.confidence, disabled);
-        if (hold && holdsLeft > 0 && requestsLeft > 0) {
+        const imageHeld = mod.imageFlagged[post.key] === true; // newest report wins: this one must keep the image hold
+        let hold = imageHeld || shouldHold(v.category, v.confidence, disabled);
+        if (!imageHeld && hold && holdsLeft > 0 && requestsLeft > 0) {
           used.requests++; // the second opinion is its own model call, within the same daily request budget
           requestsLeft--;
           let second = null;
@@ -556,12 +590,13 @@ async function modPass(api, modSk, modPk, extraProtected = [], runGithubSync = f
             log("[mod] second opinion unreachable:", e.message || e);
           }
           hold = confirmsHold(second, v.category);
-        } else {
+        } else if (!imageHeld) {
           hold = false; // cap reached or the category does not hold: report only
         }
         await append(api, REPORTS_LOG, await signEntry(modSk, REPORTS_LOG, APP, reportBody(post, v, hold)));
         log(`[mod] ${hold ? "held" : "reported"}`, post.key, v.category, v.reason);
         used.reports++, reportsLeft--, flagged++;
+        if (imageHeld) continue; // already counted and tracked by the image check
         if (hold) {
           heldTargets[post.key] = v.category;
           used.holds++, holdsLeft--, held++;
@@ -572,7 +607,7 @@ async function modPass(api, modSk, modPk, extraProtected = [], runGithubSync = f
       // an edited post that no longer deserves its old hold/report retracts it; one this pass never reached stays as is
       for (const p of batch) {
         judged.add(p.mark);
-        if ((p.edited || p.mark.includes("@")) && heldTargets[p.key] !== undefined && !flaggedKeys.has(p.key)) {
+        if ((p.edited || p.mark.includes("@")) && heldTargets[p.key] !== undefined && !flaggedKeys.has(p.key) && !mod.imageFlagged[p.key]) {
           await append(api, REPORTS_LOG, await signEntry(modSk, REPORTS_LOG, APP, retractBody(p.key)));
           delete heldTargets[p.key];
           retracted++;
@@ -583,6 +618,8 @@ async function modPass(api, modSk, modPk, extraProtected = [], runGithubSync = f
     await saveMod({ ...mod, judged: [...judged], used, heldTargets, categoryStats });
   }
   const rem = { used, requestsLeft, reportsLeft, holdsLeft };
+  const save = () => saveMod({ ...mod, judged: [...judged], used: rem.used, heldTargets, categoryStats });
+  await imagePass(api, modSk, images, mod, heldTargets, categoryStats, rem, save).catch((e) => log("[mod:image] failed:", e.message || e));
   await roomModPass(api, modSk, modPk, mod, protectedSet, rem).catch((e) => log("[gardener:room] failed:", e.message || e));
   if (runGithubSync) await greenhousePass(api, modSk, modPk, mod, rem).catch((e) => log("[gardener:gh] failed:", e.message || e));
   await saveMod({ ...mod, judged: [...judged], used: rem.used, heldTargets, categoryStats });

@@ -86,6 +86,22 @@ Settings (environment):
 
 The text of public posts goes to OpenRouter and to the model it picks (see TERMS.md, section 6).
 
+### Images
+
+With the AI helper on, it also scores the images of public posts on this machine, with the same model Radica runs at
+upload ([Moderator by Desert Ant Labs](https://desertant.com/models/moderator/)). Images are not sent anywhere. A score
+of 0.8 or more holds the post as above (category `nsfw`, same daily report and hold ceilings, same switch-off after
+dismissed holds); 0.5 to 0.8 is only logged. At most 10 new images per pass, and each image is judged once.
+
+- `IMAGE_SCAN` (`0` turns it off), `MEDIA_WASM` (default `../ui/src/wasm/media.wasm`, copied into the image).
+- Network: the model is downloaded from `huggingface.co` at first load into `DATA_DIR/models`; the library sends licence
+  requests with a persisted device id to `events.desertant.com` (`DAL_LICENSE_ENDPOINT` overrides it).
+- Licence: [Desert Ant Labs Source-Available 1.0](https://license.desertant.com/1.0), free below 100,000 monthly active
+  devices per platform and model, attribution required.
+- Runs on Linux x64/arm64 and macOS arm64 (Linux needs `libcurl4`). If it cannot load, only text is moderated.
+- Not checked: authors outside the directory, posts older than 7 days, frames after the first of an animation, comment
+  images, `https:` links, video, avatars, article bodies, private rooms and DMs. The node caches the media it fetches.
+
 ## FreeTunes check
 
 Optional, off by default. With `FT_CHECK=1` the same process reads the FreeTunes public directory, opens each listed release

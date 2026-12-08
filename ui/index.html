@@ -157,6 +157,11 @@
           <span class="guest-banner-text"><b>Read-only mode</b> — browsing public Freenet posts. Sign in or create a key to post, like, comment &amp; chat.</span>
           <button type="button" class="btn-primary btn-sm" id="guest-signin-btn">Sign in / Create key</button>
         </div>
+        <div id="migration-banner-feed" class="migration-banner" role="region" aria-label="Contract migration notice" hidden>
+          <span class="migration-banner-text"></span>
+          <button type="button" class="btn-primary btn-sm migration-banner-action">Download backup</button>
+          <button type="button" class="btn-secondary btn-sm migration-banner-dismiss" title="Dismiss" aria-label="Dismiss migration notice">✕</button>
+        </div>
         <!-- Feed Scope Switcher -->
         <div class="feed-scope-nav">
           <button class="scope-btn active btn-icon-text" id="scope-explore-btn" data-scope="explore">
@@ -914,6 +919,23 @@
           <div id="identity-devices-list" style="display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem;"></div>
         </div>
 
+        <!-- Section: State backup (TASK-067) -->
+        <div class="identity-section" id="identity-state-backup-section" hidden>
+          <h4 style="margin: 0 0 8px;">Backup &amp; restore your data</h4>
+          <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 10px;">
+            A file with your posts, profile, chats, mail and settings, to restore after a contract migration or on another device (sign in with the same identity first). <b>Keep it private:</b> it is not encrypted and holds your room keys, decrypted Secret Chat messages and mail. It does not contain your identity key: back that up separately.
+          </p>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn-primary btn-sm" id="id-backup-download-btn">Download backup</button>
+            <button type="button" class="btn-secondary btn-sm" id="id-backup-restore-btn">Restore backup</button>
+            <input type="file" id="id-backup-file" accept=".json,application/json" hidden />
+          </div>
+          <div id="id-maintainer-notice-box" style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;" hidden>
+            <button type="button" class="btn-secondary btn-sm" id="id-notice-announce-btn">Announce migration</button>
+            <button type="button" class="btn-secondary btn-sm" id="id-notice-clear-btn">Clear banner</button>
+          </div>
+        </div>
+
         <!-- Section: Freenet Mail Identity (Post-Quantum) -->
         <div class="identity-section messenger-hide" id="identity-fmail-section" style="display: none; border-color: rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.03);">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
@@ -1422,6 +1444,12 @@
           <p>When you are ready to join in, you are a key, not an account: no email, no phone number, no password. Either Radica makes a key on this device, or you sign in with <b>Viso</b>, your Freenet identity for all its apps.</p>
           <p>You can also paste a Nostr <code>nsec1…</code> private key in <b>Identity &amp; keys</b> to deterministically derive a separate, isolated Radica Ed25519 identity on-device: your <code>nsec</code> is never stored or shared, and your Radica public key stays unlinkable to your Nostr <code>npub</code>.</p>
           <p><b>Back up your key</b> (Identity page). Nobody can reset it for you: lose it and that identity is gone.</p>
+        </details>
+
+        <details><summary>💾 Backup, restore &amp; migration notices</summary>
+          <p>In <b>Identity &amp; keys</b>, <b>Download backup</b> saves your posts, profile, chats, mail and settings to a file. <b>Restore backup</b> merges it back (it adds and updates, it does not wipe) and sends your posts and messages to the network again. Sign in with the same identity first. If you are offline, restore the file again once connected.</p>
+          <p><b>Keep the file private.</b> It is not encrypted and holds your room keys, decrypted Secret Chat messages and mail. It does not contain your identity key, which you back up separately.</p>
+          <p>Before a planned contract migration, a thin banner appears above the Feed and in Messenger with the date and a <b>Download backup</b> button. <b>✕</b> hides that notice on this device.</p>
         </details>
 
         <details><summary>🏷️ Radica Handles (@handle) &amp; Contacts</summary>

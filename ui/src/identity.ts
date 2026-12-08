@@ -14,6 +14,9 @@ import { normalizeHandle } from "./handles.ts";
 import { renderIcon } from "./icons";
 import { getNativeAppVersion, openExternalUrl } from "./platformBridge.ts";
 import { safeStorage } from "./storage";
+import { backupFilename, dismissedNoticeId, dismissNotice } from "./stateBackup.ts";
+import { withBusy } from "./busy.ts";
+import { RADICA_MAINTAINER } from "./types.ts";
 import type { UserIdentity, ProfileInfo } from "./types.ts";
 import { renderSupporterStatus } from "./supporterPanel.ts";
 import { isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
@@ -39,6 +42,7 @@ export interface IdentityDeps {
   settingsSoundToggle: HTMLInputElement | null;
   sidebarHandle: HTMLElement | null;
   mailUserAddressDisplay: HTMLElement | null;
+  onBackupImported(): void;
 }
 
 let S: IdentityState;
@@ -111,6 +115,99 @@ async function renderDevices(): Promise<void> {
   }
 }
 
+/** The slim warning on Feed and Messenger, while a migration notice is live and not dismissed. */
+export function renderMigrationBanners() {
+  const notice = freenet.migrationNotice();
+  const show = !!notice && notice.id !== dismissedNoticeId(safeStorage);
+  const text = show
+    ? notice.text + (notice.migrateAt ? ` (migration: ${new Date(notice.migrateAt).toLocaleDateString()})` : "")
+    : "";
+  document.querySelectorAll<HTMLElement>(".migration-banner").forEach((el) => {
+    el.hidden = !show;
+    el.querySelector(".migration-banner-text")!.textContent = text;
+    const action = el.querySelector<HTMLButtonElement>(".migration-banner-action")!;
+    action.textContent = S.currentIdentity ? "Download backup" : "Sign in to back up";
+  });
+}
+
+function downloadStateBackup() {
+  try {
+    const backup = freenet.exportBackup();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+    a.download = backupFilename(backup.pubkey);
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast("Backup downloaded. Keep it private: it holds your chats, room keys and mail.", "warning");
+  } catch (e) {
+    showToast((e as Error).message || "Could not create the backup", "error");
+  }
+}
+
+function initStateBackup(onImported: () => void) {
+  const restoreBtn = document.getElementById("id-backup-restore-btn");
+  const file = document.getElementById("id-backup-file") as HTMLInputElement | null;
+  document.getElementById("id-backup-download-btn")?.addEventListener("click", downloadStateBackup);
+  restoreBtn?.addEventListener("click", () => file?.click());
+  file?.addEventListener("change", async () => {
+    const picked = file.files?.[0];
+    file.value = ""; // the same file can be picked again
+    if (!picked) return;
+    try {
+      const res = await withBusy(restoreBtn, "Restoring…", async () => freenet.importBackup(await picked.text()));
+      onImported();
+      const skipped = res.skipped ? ` ${res.skipped} item(s) were skipped.` : "";
+      if (res.published) showToast(`Backup restored and sent to the network.${skipped}`, res.skipped ? "warning" : "info", 8000);
+      else showToast(`Backup restored on this device, but not all of it reached the network. Restore the same file again once connected.${skipped}`, "warning", 15000);
+    } catch (e) {
+      showToast((e as Error).message || "Could not restore the backup", "error");
+    }
+  });
+
+  // delegated: the Messenger banner lives in a shell mounted by script
+  document.addEventListener("click", (ev) => {
+    const target = ev.target as Element;
+    if (target.closest(".migration-banner-action")) {
+      if (S.currentIdentity) downloadStateBackup();
+      else openIdentityModal();
+    } else if (target.closest(".migration-banner-dismiss")) {
+      const notice = freenet.migrationNotice();
+      if (notice) dismissNotice(safeStorage, notice.id);
+      renderMigrationBanners();
+    }
+  });
+
+  document.getElementById("id-notice-announce-btn")?.addEventListener("click", async () => {
+    const text = await promptDialog("Migration notice text shown to everyone", {
+      defaultValue: "Radica contracts are migrating soon. Download a backup of your data.",
+    });
+    if (!text?.trim()) return;
+    const answer = await promptDialog("Days until the migration", { defaultValue: "3" });
+    if (answer === null) return;
+    const days = Number(answer);
+    if (!(days > 0)) return showToast("Enter a number of days greater than 0", "error");
+    const migrateAt = Date.now() + days * 86_400_000;
+    try {
+      // the banner stays one more day, for whoever comes back right after
+      await freenet.announceMigrationNotice({ text, migrateAt, expiresAt: migrateAt + 86_400_000 });
+      showToast("Migration notice published", "info");
+    } catch (e) {
+      showToast((e as Error).message || "Could not publish the notice", "error");
+    }
+    renderMigrationBanners();
+  });
+  document.getElementById("id-notice-clear-btn")?.addEventListener("click", async () => {
+    if (!(await confirmDialog("Remove the migration banner for everyone?"))) return;
+    try {
+      await freenet.clearMigrationNotice();
+      showToast("Migration notice cleared", "info");
+    } catch (e) {
+      showToast((e as Error).message || "Could not clear the notice", "error");
+    }
+    renderMigrationBanners();
+  });
+}
+
 export function renderIdentityModal() {
   const canBrowseGuest = !S.currentIdentity && !isMessengerMode();
   identityCloseBtn.style.display = S.currentIdentity || canBrowseGuest ? "" : "none"; // nothing to go back to before signing in in Messenger
@@ -147,6 +244,9 @@ export function renderIdentityModal() {
   localImportMsg.textContent = "";
 
   void renderDevices();
+  document.getElementById("identity-state-backup-section")!.hidden = !S.currentIdentity;
+  document.getElementById("id-maintainer-notice-box")!.hidden = S.currentIdentity?.pubkey !== RADICA_MAINTAINER;
+  renderMigrationBanners();
 
   // Update Radica @handle section
   const idHandleVal = document.getElementById("identity-handle-val");
@@ -299,6 +399,8 @@ export function initIdentity(deps: IdentityDeps) {
   const fmailDownloadBackupBtn = document.getElementById("fmail-download-backup-btn") as HTMLButtonElement | null;
   fmailOpenAppLink = document.getElementById("fmail-open-app-link") as HTMLAnchorElement | null;
   fmailStatusMsg = document.getElementById("fmail-status-msg") as HTMLElement | null;
+
+  initStateBackup(deps.onBackupImported);
 
   if (openIdentityBtn) {
     openIdentityBtn.addEventListener("click", openIdentityModal);

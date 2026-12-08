@@ -73,6 +73,8 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-063` | Rooms and DMs not carried forward after re-key | 🟢 DONE (2026-12-07) | High | [`tasks/063-legacy-carry-forward.md`](tasks/063-legacy-carry-forward.md) |
 | `TASK-064` | Sidebar slots lost after refresh | 🟢 DONE (2026-12-07) | Medium | [`tasks/064-sidebar-slots-restore.md`](tasks/064-sidebar-slots-restore.md) |
 | `TASK-065` | FreePolls inline voting fails with `originator missing contract code/params` | 🟢 DONE (2026-12-07) | High | [`tasks/065-freepolls-vote-missing-code.md`](tasks/065-freepolls-vote-missing-code.md) |
+| `TASK-066` | Write limits in log-contract: DM author check, per-author cap for rooms | ⚪ TODO (deferred: next `log-contract` re-key) | Low | [`tasks/066-log-contract-write-acl.md`](tasks/066-log-contract-write-acl.md) |
+| `TASK-067` | User state backup (export/import) and 3-day pre-migration warning banner | 🟢 DONE (2026-12-08) | High | [`tasks/067-state-backup-and-migration-banner.md`](tasks/067-state-backup-and-migration-banner.md) |
 | `TASK-068` | AI helper also scans images of public posts | 🟢 DONE | High | [`tasks/068-attester-image-scan.md`](tasks/068-attester-image-scan.md) |
 
 ---

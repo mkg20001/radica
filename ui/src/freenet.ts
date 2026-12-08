@@ -55,7 +55,7 @@ import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT, BEFORE_DM_SPLIT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
-import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
+import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, foldMigrationNotice, type MigrationNotice, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { verifyFeedProfile } from "./feedVerify.ts";
@@ -123,6 +123,7 @@ import {
   shouldStoreNotification,
 } from "./notifTrust.ts";
 import { durable } from "./durable.ts";
+import { exportStateBackup, importStateBackup, type StateBackupResult, type StateBackupV1 } from "./stateBackup.ts";
 import { acceptHello, acceptMeshPacket, HELLO_EVERY_MS, HELLO_FRESH_MS, helloPacket, helloSigMessage, meshBroadcast, meshSend, onMeshPacket } from "./lanMesh.ts";
 import { readContactCards, saveContactCard, type ContactCard } from "./contactCard.ts";
 import {
@@ -631,6 +632,7 @@ export class FreenetClient {
       if (!opts?.chatOnly) {
         void this.refreshLog("communities", true, true);
         void this.refreshLog("directory", false, true);
+        void this.refreshLog(`notices/${RADICA_MAINTAINER}`, true);
       }
       if (this.me) void this.refreshLog(`inbox/${this.me}`, true);
       if (!opts?.chatOnly) void this.connectSocial();
@@ -640,6 +642,65 @@ export class FreenetClient {
       this.connectError = String((err as Error)?.message ?? err);
     }
     return this.isConnected;
+  }
+
+  /** The maintainer's live migration notice, or null. Also re-fetches the notice log (throttled). */
+  public migrationNotice(now = Date.now()): MigrationNotice | null {
+    const log = `notices/${RADICA_MAINTAINER}`;
+    void this.refreshLog(log);
+    return foldMigrationNotice(this.logEntries(log), RADICA_MAINTAINER, now);
+  }
+
+  public async announceMigrationNotice(opts: { text: string; migrateAt?: number; expiresAt: number; id?: string }): Promise<void> {
+    const text = opts.text.trim();
+    if (!text || !(opts.expiresAt > Date.now())) throw new Error("A notice needs a text and a future expiry");
+    await this.writeNotice({ active: true, id: opts.id || Date.now().toString(36), text, migrateAt: opts.migrateAt, expiresAt: opts.expiresAt });
+  }
+
+  public clearMigrationNotice(): Promise<void> {
+    return this.writeNotice({ active: false, id: "", text: "", expiresAt: 0 });
+  }
+
+  private async writeNotice(body: object): Promise<void> {
+    if (this.me !== RADICA_MAINTAINER) throw new Error("Only the Radica maintainer can post migration notices");
+    await this.logAppend(`notices/${RADICA_MAINTAINER}`, { type: "migration_notice", ...body }, { flush: true });
+    this.notifyListeners();
+  }
+
+  public exportBackup(): StateBackupV1 {
+    if (!this.me) throw new Error("Sign in to back up");
+    return exportStateBackup(localStorage, this.me);
+  }
+
+  /** Merge a backup file into this device, then send my feed and the imported logs to the current contracts. */
+  public async importBackup(rawJson: string): Promise<StateBackupResult> {
+    const me = this.me;
+    if (!me) throw new Error("Sign in to restore a backup");
+    await this.secretReady; // what the node kept comes back first, so the merge sees it
+    const res = await importStateBackup(rawJson, { store: localStorage, pubkey: me });
+    this.logs.clearCache();
+    this.plainCache.clear();
+    restoreOwnProfileExtras(localStorage, me);
+    this.applyDmHistory();
+    const names = Object.keys(res.logs).sort((a) => (a === `inbox/${me}` ? -1 : 0)); // inbox first: it lists chats and hides
+    for (const name of names) this.applyLog(name);
+    this.privateRooms.saveRoomsToNode();
+    localStorage.flush();
+    await durable.flush();
+    if (this.isConnected) {
+      await this.saveFeed(await this.feeds.getFeed(me));
+      // push, not refreshLog: a get on a not-yet-created contract times out, push creates it
+      const sent = await Promise.allSettled(
+        names.map(async (name) => {
+          await this.net.push(`log:${name}`, { entries: Object.fromEntries(res.logs[name].map((e) => [`${e.author}:${e.id}`, e])) });
+          void this.refreshLog(name, true);
+        }),
+      );
+      res.unsent = names.filter((_, i) => sent[i].status === "rejected");
+      res.published = res.unsent.length === 0;
+    }
+    this.notifyListeners();
+    return res;
   }
 
   /** The social logs the feed needs and chat does not (the terminal chat loads them when a feed is opened). */

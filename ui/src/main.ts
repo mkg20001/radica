@@ -201,7 +201,7 @@ import { guestPreferKeys, resolveFeedScope, shouldHideUnjoinedCommunityPost, sho
 import { reconcileItems, setHtmlIfChanged } from "./domPatch.ts";
 import { initMobileNav, scheduleSyncMobileViewport, syncBackBridge } from "./mobileNav.ts";
 import { initMailGlue, openMailModal, selectMail, updateMailBadges } from "./mailGlue.ts";
-import { initIdentity, openIdentityModal, renderIdentityModal, openSettingsModal } from "./identity.ts";
+import { initIdentity, openIdentityModal, renderIdentityModal, openSettingsModal, renderMigrationBanners } from "./identity.ts";
 
 let currentIdentity: UserIdentity | null = null;
 
@@ -8305,7 +8305,20 @@ initIdentity({
   settingsSoundToggle,
   sidebarHandle,
   mailUserAddressDisplay,
+  // importBackup notifies the sync listeners, which redraw feed, communities, rooms and chat
+  onBackupImported() {
+    reapplyDurablePreferences();
+    const slots = loadDashboardSlots();
+    applyDashboardSlots(slots);
+    paintDashboardSlotSelects(slots);
+    refreshTrustedBlocklists();
+    refreshOpenProfileExtrasUI();
+    renderIdentityModal();
+    updateChatBadge();
+  },
 });
+renderMigrationBanners();
+void durable.ready.then(renderMigrationBanners);
 
 // ---- Radica Mail: see mailGlue.ts (the derived mail keys stay here) ----
 
@@ -8590,6 +8603,7 @@ async function init() {
     let guestSyncAgain = false;
     freenet.onSyncUpdate(async function guestSyncPass() {
       if (currentIdentity) return;
+      renderMigrationBanners();
       if (guestSyncBusy) {
         guestSyncAgain = true;
         return;
@@ -8755,6 +8769,7 @@ async function init() {
     try { await syncBody(); } finally { syncBusy = false; if (syncAgain) { syncAgain = false; void syncPass(); } }
   });
   async function syncBody() {
+    renderMigrationBanners();
     // my feed can arrive from the network after startup (fresh sandbox, empty local cache): take profile and follows from it
     const mine = await freenet.getFeed(currentIdentity!.pubkey);
     if (mine.profile && (!currentProfile || (mine.profile.updated_at ?? 0) > (currentProfile.updated_at ?? 0))) {

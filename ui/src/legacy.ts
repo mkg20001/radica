@@ -26,6 +26,8 @@ export const BEFORE_DM_SPLIT = LEGACY.log.slice(LEGACY.log.indexOf("004279a5303a
  *  under log v2 (b607b0a, 2026-11-20), so nothing older holds them. Only add a log here if no earlier build wrote it. */
 export function legacyFor(id: string): string[] {
   if (id.startsWith("feed:")) return LEGACY.feed;
+  // Migration notices (TASK-067) were first written under log v3: probe v3 and later only (none today).
+  if (id.startsWith("log:notices/")) return LEGACY.log.slice(0, LEGACY.log.indexOf("8fcda219199793fe05925782cd973175af513834eb5b7d18f39dfe81b5508458") + 1);
   if (id !== "log:handles" && !id.startsWith("log:mailbox/")) return LEGACY.log;
   return LEGACY.log.slice(0, LEGACY.log.indexOf("1435c72b0274a050c127e452cb84659516d025c29d2a605053ef1297563e956f") + 1);
 }

@@ -12,7 +12,7 @@ The attester's AI helper judges text only; `media_uri` is never read. Image scan
 - Spike first: native core loads in `node:22-slim`, time and memory per image, licence and network calls.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-08)
 
 ## Reality check (2026-12-08)
 - Nothing shipped yet: `attester/src/moderator.js` `freshPosts` reads captions only and drops posts with under 3 characters, so image-only posts are never looked at. The spec rests on nothing removed.
@@ -53,9 +53,8 @@ The attester's AI helper judges text only; `media_uri` is never read. Image scan
 - [x] [ui] ui-1: `ui/src/updates.ts` entry and the `#guide-modal` moderation / Gardener text: the helper also hides public posts with clearly explicit images until a moderator decides.
 - [x] [test] test-1: `attester/src/imageScan.test.js` with fakes: URI selection (carousel, data:, video, https, age, immune), hash mismatch, byte cap, cache and no re-scan, per-pass limit, failed-fetch skip, thresholds 0.5 / 0.8 (after: core-2).
 - [x] [test] test-2: `attester/src/imageScan.native.test.js`, skipped only on `win32` (a load failure elsewhere fails): local HTTP server as `DAL_LICENSE_ENDPOINT` set before load, printing method, path, headers and body of what arrives; `loadScanner` on a temp dir; scan a `sharp`-generated image through the real decode path; assert score in [0, 1]; print load time, scan time, RSS. Replaces the manual spike (after: core-2).
-- [ ] [test] test-3: CI already runs `npm --prefix attester test` on ubuntu. Add to `.github/workflows/nodejs.yml` a step proving `node:22-slim`: `docker build -f attester/Dockerfile -t radica-attester .` then `docker run --rm radica-attester node --test src/imageScan.native.test.js`. Copy the printed numbers and licence request into this spec (after: test-2).
-  > pending CI: workflow step written in `.github/workflows/nodejs.yml`; no virtualization locally, so `docker build` / `run` and the native test have never run.
-  > CI results (to fill): load ms = ?, scan ms = ?, RSS MB = ?, licence request (method, path, headers, body) = ?
-- [ ] [test] test-4: `npm test`, `npm run build`, `CHANGELOG.md`, `README.md`, check the text-hold guard by reading `modPass`, close spec and `ISSUES.md` row (after: core-3, ui-1, test-3).
+- [x] [test] test-3: CI already runs `npm --prefix attester test` on ubuntu. Add to `.github/workflows/nodejs.yml` a step proving `node:22-slim`: `docker build -f attester/Dockerfile -t radica-attester .` then `docker run --rm radica-attester node --test src/imageScan.native.test.js`. Copy the printed numbers and licence request into this spec (after: test-2).
+  > CI run 48035034242 (`node:22-slim`): load 826 ms (model download included), scan about 140 ms, RSS about 290 MB. One licence request: `POST /api/v1/license`, body `{app:{id:"node"}, installId:<random uuid>, model:"moderator", modelVersion:"v1.0.0", platform:"server", sdk:{name:"desert-ant-core",version:"4.0.0"}}`; no image data.
+- [x] [test] test-4: `npm test`, `npm run build`, `CHANGELOG.md`, `README.md`, check the text-hold guard by reading `modPass`, close spec and `ISSUES.md` row (after: core-3, ui-1, test-3).
   > 2026-12-08: `ui` `npm test` 857/857, `npm run build` ok, `imageScan.test.js` 9/9, `core.test.js` 10/10 (with `donate-app` deps); `start.test.js` fails locally (Windows shell, files untouched). `CHANGELOG.md` / `README.md` done. Text-hold guard read in `modPass`: holds both traps; a moderator Dismiss is permanent in `aiHeldTargets`, so a re-sent hold does not undo it. Open: core-2, test-3 CI numbers; then close.
   > note (minor, not reopened): an image hold appended after a moderator already dismissed that post counts as a "dismissed" `nsfw` outcome on the next pass (`holdOutcome` ignores order).

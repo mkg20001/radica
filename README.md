@@ -362,7 +362,7 @@ In a terminal it runs full screen: conversations on the left (↑ ↓, Enter, De
   - **Hive** (`AqiX61ZEVgTVWudkbTqDv8w57vsQ24ZhjytEGVwzas7A`) (Decentralized Git & code collaboration on Freenet, by `@holdmylatte`)
   - **Atlas** (`771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9`) (Companion Freenet web app available in the Apps Launcher)
   - [freenet-blob](https://github.com/scobru/freenet-blob) (Fault-tolerant blob storage with Reed-Solomon FEC & auto-healing)
-  - [Folio](folio/) (`pzYToSx8kK9xZmc1a5A4nvwy1npgcMMedA4xj7cLaqK`) (Account-free Markdown article writer in the spirit of telegra.ph, also in the Apps Launcher; publishes straight to Radica's own `media-contract` with no Viso persona, and hands back a `radica-article:<hash>` token — paste it into any Radica post and it renders as a full Article card under that post's own real identity)
+  - [Folio](https://github.com/scobru/folio) (`pzYToSx8kK9xZmc1a5A4nvwy1npgcMMedA4xj7cLaqK`) (Account-free Markdown article writer in the spirit of telegra.ph, also in the Apps Launcher; publishes straight to Radica's own `media-contract` with no Viso persona, and hands back a `radica-article:<hash>` token — paste it into any Radica post and it renders as a full Article card under that post's own real identity)
 - **Matrix bridge** ([`bridge-matrix/`](bridge-matrix/)): a relay bot you run yourself (Docker, next to your Freenet node) that links a native Radica group to one unencrypted Matrix room, and through mautrix bridges to Telegram, WhatsApp, Signal and Discord. Needs both the group owner's consent (Add Matrix bridge) and the operator's; members see a Bridged to Matrix badge, removal rotates the room key.
 - **On-Device AI Engine**: [Desert Ant Labs](https://desertant.com)
 

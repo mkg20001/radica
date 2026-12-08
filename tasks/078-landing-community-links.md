@@ -42,3 +42,37 @@ Notes:
 - [x] [ui] Add the Community nav link and section to `landing/index.html` as in Plan.
 - [x] [ui] Add the `ui/src/updates.ts` entry (official groups, listed on the Radica website).
 - [x] [test] (after: ui) Check the six hrefs against Requirements (room fragments equal after unescaping `&amp;`, and pass `parseRoomInviteParams`; one-off check, no new test file), view the section at desktop and phone width, run `npm test` and `npm run build` in `ui/`, add the `CHANGELOG.md` line, close the spec and `ISSUES.md` row.
+
+## Follow-up: Buy me a coffee on the landing page (2026-12-08)
+Maintainer request: on `landing/index.html`, replace the USDC "Support Radica" offer with Buy me a coffee (`https://buymeacoffee.com/scobru`, `SUPPORT_URL` in `ui/src/ecosystem.ts`): the support section, and the "Support" links in the top nav and footer. The USDC donate page stays deployed under `/donate/` and stays reachable from the Radica app only (no app change expected).
+
+### Reality check (2026-12-08)
+- Not done yet. `landing/index.html` has exactly three `donate/` links: nav (line 148), support section (361 copy, 363 button), footer (371).
+- No app change needed: `ui/index.html` (`#supporter-donate-link`) and `DONATE_URL` use the absolute `/donate/` URL, which `.github/workflows/donate-pages.yml` keeps deploying.
+- The "Rooted in community" card (line 176, "Anonymous supporter badges keep it independent") stays: badges still exist in the app.
+- `README.md` (line 87) still links the donate page. "From the app only" is read as scoped to the landing page, so README is left as is.
+
+### Plan
+- `landing/index.html` only, no new CSS:
+  - nav and footer "Support": `href="https://buymeacoffee.com/scobru"`, label unchanged.
+  - support section: keep the heading; replace the USDC paragraph with one line, e.g. "Radica has no ads and no subscription. If you like it, you can buy its developer a coffee."; button `☕ Buy me a coffee`, same classes and URL.
+  - links open in the same tab, like the page's other external links.
+- `CHANGELOG.md`: one line. No `updates.ts`, `#guide-modal`, README or `CONTEXT.md` change (website link swap, no app capability).
+- Data / wire format: none. Moderation: not applicable (static link).
+
+### Tasks
+- [x] [ui] Point the nav, support section and footer of `landing/index.html` to Buy me a coffee as in Plan.
+- [x] [test] (after: ui) Check that `landing/index.html` has no `donate/` href or "USDC" left and has three links equal to `SUPPORT_URL` (one-off grep, no new test file), view the support section at desktop and phone width, run `npm test` and `npm run build` in `ui/`, add the `CHANGELOG.md` line, close the spec and `ISSUES.md` row.
+
+## Follow-up 2: support card padding on mobile (2026-12-08)
+Bug: at 520px and below, `.wrap { padding: 0 16px }` overrides `.support { padding: 32px }` on `landing/index.html`, so the heading and button touch the card's top and bottom edges. Proposed fix: `.wrap.support { padding: 24px 16px }` in that media query.
+
+### Reality check (2026-12-08)
+- Confirmed from the CSS: `.wrap { padding: 0 16px }` (line 133, in `@media (max-width: 520px)`) has the same specificity as `.support { padding: 32px }` (line 120) and comes later, so it wins. `.support` is used once (line 358).
+
+### Plan
+- `landing/index.html`: add the proposed rule in the 520px media query. `CHANGELOG.md`: one line. No data, moderation, `updates.ts` or `CONTEXT.md` change.
+
+### Tasks
+- [x] [ui] Add `.wrap.support { padding: 24px 16px; }` inside `@media (max-width: 520px)` in `landing/index.html`.
+- [x] [test] (after: ui) View the support card at 375px (24px top and bottom, 16px sides) and desktop (still 32px), run `npm test` and `npm run build` in `ui/`, add the `CHANGELOG.md` line, close the spec and `ISSUES.md` row.

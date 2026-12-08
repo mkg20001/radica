@@ -80,6 +80,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-070` | Matrix bridge stops logging invites | 🟢 DONE (2026-12-08) | Low | [`tasks/070-bridge-drop-invite-log.md`](tasks/070-bridge-drop-invite-log.md) |
 | `TASK-071` | Telegram bridge | 🟢 DONE (2026-12-08) | Medium | [`tasks/071-telegram-bridge.md`](tasks/071-telegram-bridge.md) |
 | `TASK-072` | Group history unreadable after a kick or bridge removal | 🟢 DONE | High | [`tasks/072-room-key-history.md`](tasks/072-room-key-history.md) |
+| `TASK-073` | Bridges lose messages while the Freenet node restarts | 🟢 DONE (2026-12-08) | High | [`tasks/073-bridge-node-restart.md`](tasks/073-bridge-node-restart.md) |
 
 ---
 

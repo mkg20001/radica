@@ -45,7 +45,7 @@ async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false } = {}) {
     },
   };
   const logs = {
-    getEntries: async (_a, name) => (name === `room/${RID}` ? Object.fromEntries(log.map((e) => [`${e.author}:${e.id}`, e])) : {}),
+    getEntries: async (_a, name) => (w.down ? null : name === `room/${RID}` ? Object.fromEntries(log.map((e) => [`${e.author}:${e.id}`, e])) : {}),
     append: async (_a, _n, e) => { log.push(e); },
     getFeed: async () => "",
   };
@@ -182,6 +182,46 @@ describe("createBridge dry run", () => {
     await w.bridge.startup({});
     w.syncQ.push(inbound([mtext("$a", "@alice:hs", "early")]));
     await w.bridge.tick({});
+    assert.equal(w.state.queue.length, 0);
+    assert.equal(w.mine().length, 0);
+  });
+});
+
+describe("unreadable room log (node restarting)", () => {
+  it("bridged room waits: queue kept, inbound queued, relayed when it reads again", async () => {
+    const w = await world();
+    await w.addBridge();
+    await w.bridge.startup({});
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.get(RID).status, "on");
+    const before = w.mine().length;
+
+    w.down = true;
+    await new Promise((r) => setTimeout(r, 10));
+    w.syncQ.push(inbound([mtext("$a", "@alice:hs", "one")]));
+    await w.bridge.tick({});
+    w.syncQ.push(inbound([mtext("$b", "@alice:hs", "two")]));
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.get(RID).status, "wait");
+    assert.equal(w.state.queue.length, 2);
+    assert.equal(w.mine().length, before);
+
+    w.down = false;
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.get(RID).status, "on");
+    assert.equal(w.state.queue.length, 0);
+    const texts = await Promise.all(w.mine().slice(before).map((m) => decryptWithSymmetricKey(w.roomKey, m.text)));
+    assert.deepEqual(texts, ["[Matrix] alice: one", "[Matrix] alice: two"]);
+  });
+
+  it("never bridged room waits: inbound not queued, no announcement", async () => {
+    const w = await world();
+    await w.addBridge();
+    w.down = true;
+    await w.bridge.startup({});
+    w.syncQ.push(inbound([mtext("$a", "@alice:hs", "early")]));
+    await w.bridge.tick({});
+    assert.equal(w.bridge.ctxs.get(RID).status, "wait");
     assert.equal(w.state.queue.length, 0);
     assert.equal(w.mine().length, 0);
   });

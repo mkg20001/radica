@@ -5,6 +5,8 @@ export interface FoldRoomOptions {
   maintainerPk?: string;
   aiReporters?: readonly string[];
   gardenerPk?: string;
+  /** Called with the in-progress room after every entry the fold applied. */
+  onStep?: (room: PrivateRoom) => void;
 }
 
 export declare function orderedEntries<T extends { ts?: number; author?: string; id?: string }>(

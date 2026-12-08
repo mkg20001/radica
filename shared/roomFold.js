@@ -169,6 +169,8 @@ export function foldRoom(entries, roomId, opts = {}) {
         pin = typeof b.messageId === "string" && b.messageId.trim() ? b.messageId.trim() : undefined;
       }
     }
+    // Past-key recovery: only entries the fold accepted reach here (rejected kicks/bridges/gardeners `continue` above).
+    if (room) opts.onStep?.(room);
   }
   if (room) {
     if (info) room.description = info;

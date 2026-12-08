@@ -877,3 +877,20 @@ test("logfold: foldDismissedNotifs honors only owner's notif_dismiss and compact
   assert.equal("k3" in compacted, true);
   assert.notEqual(stateSlotFor({ type: "notif_dismiss", id: "a" }), stateSlotFor({ type: "notif_dismiss", id: "b" }));
 });
+
+test("logfold: foldRoom onStep sees only entries the fold applied (TASK-072)", () => {
+  const room = { id: "privroom_1", creator: owner, name_encrypted: "n0", members: [owner, mod, user], moderators: [mod], encrypted_keys: { [user]: "k0" }, created_at: 1, sig: "" };
+  const kick = (author: string, ts: number, target: string, copy: string) =>
+    entry(author, ts, { type: "room_kick", roomId: "privroom_1", target, name_encrypted: "n1", encrypted_keys: { [owner]: "k", [user]: copy }, keys_enc_pub: author });
+  const steps: string[] = [];
+  const log = [
+    entry(owner, 1, { type: "private_room", room }),
+    kick(mallory, 2, mod, "forged"), // not a moderator: rejected
+    kick(mod, 3, owner, "forged2"), // the creator cannot be kicked: rejected
+    kick(owner, 4, mod, "k1"), // applied
+  ];
+  const r = foldRoom(log, "privroom_1", (s) => steps.push(s.encrypted_keys[user]))!;
+  assert.deepEqual(steps, ["k0", "k1"]);
+  assert.equal(r.encrypted_keys[user], "k1");
+  assert.deepEqual(foldRoom(log, "privroom_1"), r); // onStep does not change the result
+});

@@ -79,6 +79,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-069` | List maplesyrup Matrix bridge in Apps and Ecosystem | 🟢 DONE (2026-12-08) | Low | [`tasks/069-ecosystem-maplesyrup.md`](tasks/069-ecosystem-maplesyrup.md) |
 | `TASK-070` | Matrix bridge stops logging invites | 🟢 DONE (2026-12-08) | Low | [`tasks/070-bridge-drop-invite-log.md`](tasks/070-bridge-drop-invite-log.md) |
 | `TASK-071` | Telegram bridge | 🟢 DONE (2026-12-08) | Medium | [`tasks/071-telegram-bridge.md`](tasks/071-telegram-bridge.md) |
+| `TASK-072` | Group history unreadable after a kick or bridge removal | 🟢 DONE | High | [`tasks/072-room-key-history.md`](tasks/072-room-key-history.md) |
 
 ---
 

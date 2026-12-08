@@ -178,12 +178,14 @@ stay green.
 - [ ] [core] core-4 (after: core-1, core-3): `ui/src/freenet.ts`: `deviceKeys(..., field)`,
   `secretTransport.secretPubsOf`, `announceDevice` awaits `secretReady` and heartbeats `secret_device` for every
   identity, `ownDevices` adds `secret: true` rows, `revokeDevice` guards this device's Secret Chat key.
-- [ ] [ui] ui-1 (after: core-4): `ui/src/identity.ts` `renderDevices` and `ui/cli/chat.ts` `/devices`: tag rows with
+- [x] [ui] ui-1 (after: core-4): `ui/src/identity.ts` `renderDevices` and `ui/cli/chat.ts` `/devices`: tag rows with
   `d.secret` as "Secret Chats"; `/revoke` text unchanged.
-- [ ] [ui] ui-2: `ui/index.html`: guide paragraph ~1475 and Identity > Devices text ~918. Say that each device has its own
+  > radica-ui: coded against the Plan shape `{ key, seen, current, secret?: true }`. `tsc` fails on `d.secret` in
+  > `identity.ts` until core-4 is merged (the only build error); `vite build` passes.
+- [x] [ui] ui-2: `ui/index.html`: guide paragraph ~1475 and Identity > Devices text ~918. Say that each device has its own
   Secret Chat key and that new messages reach every device of yours when the other person also runs this version.
   Messages from before still open only where they opened before. To retire a lost device, revoke its rows.
-- [ ] [ui] ui-3: `ui/src/updates.ts`: entry at the top dated 2026-12-08, along these lines: "Fixed: Secret Chats on two
+- [x] [ui] ui-3: `ui/src/updates.ts`: entry at the top dated 2026-12-08, along these lines: "Fixed: Secret Chats on two
   devices". Say what changed, that both people need the update, and that nothing needs to be done.
 - [ ] [test] test-1 (after: core-3): port the repro into `ui/tests/secretChatTransport.test.ts`: a transport with
   `secretPubsOf`, Bob <-> web <-> android, 7 messages read as they land. Cases:

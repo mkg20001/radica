@@ -91,7 +91,7 @@ async function renderDevices(): Promise<void> {
   for (const d of list) {
     const row = document.createElement("div");
     row.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;";
-    row.innerHTML = `<code>${d.key.slice(0, 12)}…</code><span style="color: var(--text-muted);">last heard ${new Date(d.seen).toISOString().slice(0, 10)}</span>${d.current ? `<span class="identity-badge local">This device</span>` : ""}`;
+    row.innerHTML = `<code>${d.key.slice(0, 12)}…</code>${d.secret ? `<span class="identity-badge">Secret Chats</span>` : ""}<span style="color: var(--text-muted);">last heard ${new Date(d.seen).toISOString().slice(0, 10)}</span>${d.current ? `<span class="identity-badge local">This device</span>` : ""}`;
     if (!d.current) {
       const btn = document.createElement("button");
       btn.type = "button";

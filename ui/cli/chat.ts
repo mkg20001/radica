@@ -59,7 +59,7 @@ let feedLimit = 30;
 let socialLoaded = false;
 let lastPostAt = 0;
 const recentPosts: string[] = [];
-let lastDevices: { key: string; seen: number; current: boolean }[] = [];
+let lastDevices: { key: string; seen: number; current: boolean; secret?: boolean }[] = [];
 let online = false;
 
 const view: TuiState = { header: "Radica", convs: [], open: -1, lines: [], panel: null, feed: null, feedSel: 0, status: "" };
@@ -378,7 +378,7 @@ async function command(line: string): Promise<void> {
     case "/devices": {
       lastDevices = await freenet.ownDevices();
       if (!lastDevices.length) return say("No other device has announced a key yet.");
-      return say(lastDevices.map((d, i) => `  ${i + 1}. ${d.key.slice(0, 12)}…  last heard ${new Date(d.seen).toISOString().slice(0, 10)}${d.current ? "  (this device)" : ""}`).join("\n") + "\n/revoke <number> confirm stops others sending to one of them, for good.");
+      return say(lastDevices.map((d, i) => `  ${i + 1}. ${d.key.slice(0, 12)}…${d.secret ? "  Secret Chats" : ""}  last heard ${new Date(d.seen).toISOString().slice(0, 10)}${d.current ? "  (this device)" : ""}`).join("\n") + "\n/revoke <number> confirm stops others sending to one of them, for good.");
     }
     case "/revoke": {
       const d = lastDevices[Number(rest[0]) - 1];

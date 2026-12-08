@@ -82,6 +82,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-072` | Group history unreadable after a kick or bridge removal | 🟢 DONE | High | [`tasks/072-room-key-history.md`](tasks/072-room-key-history.md) |
 | `TASK-073` | Bridges lose messages while the Freenet node restarts | 🟢 DONE (2026-12-08) | High | [`tasks/073-bridge-node-restart.md`](tasks/073-bridge-node-restart.md) |
 | `TASK-074` | Matrix and Telegram bridges do not relay to each other | 🟢 DONE (2026-12-08) | Medium | [`tasks/074-bridge-cross-relay.md`](tasks/074-bridge-cross-relay.md) |
+| `TASK-079` | Secret Chats break when one persona uses two devices | 🟡 IN_PROGRESS | High | [`tasks/079-secret-chat-device-key.md`](tasks/079-secret-chat-device-key.md) |
 | `TASK-078` | Community links on the landing page | 🟢 DONE (2026-12-08) | Low | [`tasks/078-landing-community-links.md`](tasks/078-landing-community-links.md) |
 | `TASK-077` | DM and Secret Chat sends freeze the page for seconds | 🟢 DONE (2026-12-08) | High | [`tasks/077-dm-send-pow-freeze.md`](tasks/077-dm-send-pow-freeze.md) |
 | `TASK-076` | Resizable chat sidebar on desktop | 🟢 DONE (2026-12-08) | Medium | [`tasks/076-chat-sidebar-resize.md`](tasks/076-chat-sidebar-resize.md) |

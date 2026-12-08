@@ -3112,6 +3112,7 @@ export class FreenetClient {
     const identity = this.identity;
     // a Secret Chat edit is sealed like a message; sent as plain text it would sit in a public inbox log
     if (isSecretRoomId(roomId)) {
+      await this.secretReady; // the device key comes back with the durable package: a fresh one made before would orphan the sessions
       await editSecretMessage(this.secretTransport, identity, peerFromSecretRoomId(roomId, identity.pubkey), messageId, newText);
       this.notifyListeners();
       return;

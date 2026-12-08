@@ -211,6 +211,12 @@ stay green.
   Secret Chat line (per-device Secret Chat key). Check `CONTEXT.md` terms against the code. Record the manual
   acceptance step for after the merge (two real devices on one persona, local and Viso). Close the spec and the
   `ISSUES.md` row.
+- [x] [core] core-5: `ui/src/freenet.ts` `editChatMessage`: a Secret Chat edit awaits `secretReady` before
+  `editSecretMessage`, like send/read; an edit before the durable package is back made a fresh device key.
+  > builder note: grep of `secretDeviceKey` reach: only `sealingMode` (send, edit) and `readSecretChat`. Burn, reset,
+  > remove, peers do not read the device key; no await added there.
+- [ ] [test] test-5 (after: core-5): verify `editChatMessage` on a Secret Chat room waits for `secretReady` (an edit
+  issued before the durable restore does not create `radica_secret_device_<me>`). `npm test`, `npm run build`.
 
 ## Test report (2026-12-08)
 - test-1 `ui/tests/secretChatTransport.test.ts`: (a) local identity, same key on 2 devices, 7 messages: every device reads all 7;

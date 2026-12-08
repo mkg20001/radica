@@ -582,7 +582,7 @@ export function createInbox(ctx: InboxCtx) {
                     </div>
                   </div>
                 `;
-            return { key: c.key, cls, inner };
+            return { key: c.key, name: c.name, cls, inner };
           });
 
           const nextSig = convItems.map((i) => `${i.key}\x1f${i.cls}\x1f${i.inner}`).join("\x1e");
@@ -612,6 +612,7 @@ export function createInbox(ctx: InboxCtx) {
                   convRowInner.set(btn, item.inner);
                 }
               }
+              btn.title = item.name; // the avatar rail shows no names
               if (btn === cursor) cursor = cursor.nextElementSibling;
               else convListEl.insertBefore(btn, cursor);
             }

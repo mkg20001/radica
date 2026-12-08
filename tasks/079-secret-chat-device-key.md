@@ -215,8 +215,16 @@ stay green.
   `editSecretMessage`, like send/read; an edit before the durable package is back made a fresh device key.
   > builder note: grep of `secretDeviceKey` reach: only `sealingMode` (send, edit) and `readSecretChat`. Burn, reset,
   > remove, peers do not read the device key; no await added there.
-- [ ] [test] test-5 (after: core-5): verify `editChatMessage` on a Secret Chat room waits for `secretReady` (an edit
+- [x] [test] test-5 (after: core-5): verify `editChatMessage` on a Secret Chat room waits for `secretReady` (an edit
   issued before the durable restore does not create `radica_secret_device_<me>`). `npm test`, `npm run build`.
+  > tester note: verified by code review, no regression test. `freenet.ts` cannot be imported under node without
+  > Vite (`contract.wasm` needs `freenet_time`; 14 modules use wasm / `import.meta.env` imports), so a
+  > `FreenetClient` test needs a loader or module mocks: disproportionate for one line. Review: in `editChatMessage`
+  > the `await this.secretReady` is the first statement of the Secret Chat branch, before `editSecretMessage` →
+  > `sealingMode` → `secretDeviceKey` (the only creator of `radica_secret_device_<me>`). Every other `secretDeviceKey`
+  > / `readSecretChat` / send path in `freenet.ts` (`announceDevice`, `ownDevices`, `revokeDevice`,
+  > `sendSecretChatMessage`, `getSecretChatMessages`) awaits `secretReady` first. `npm test` 889/889 pass,
+  > `npm run build` ok.
 
 ## Test report (2026-12-08)
 - test-1 `ui/tests/secretChatTransport.test.ts`: (a) local identity, same key on 2 devices, 7 messages: every device reads all 7;

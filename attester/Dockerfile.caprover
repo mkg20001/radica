@@ -7,7 +7,7 @@ RUN curl -fsSL https://freenet.org/install.sh -o /tmp/install.sh \
 WORKDIR /app
 COPY donate-app/src/lib.js donate-app/src/config.js donate-app/src/
 COPY shared/ shared/
-COPY ui/src/wasm/log.wasm ui/src/wasm/contract.wasm ui/src/wasm/
+COPY ui/src/wasm/log.wasm ui/src/wasm/contract.wasm ui/src/wasm/media.wasm ui/src/wasm/
 COPY ui/src/legacy.ts ui/src/
 COPY attester/package.json attester/package-lock.json attester/
 RUN cd attester && npm ci --omit=dev

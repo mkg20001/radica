@@ -58,6 +58,7 @@ Terms the code and its reviews use. Keep them exact.
 
 ## Feed
 
+- **Image hold** (`attester/src/imageScan.js`, TASK-068) — the AI helper's hold of a public post because one of its images scored `NSFW_BLOCK` or more on the attester's own device; an ordinary `reports` hold with category `nsfw`. Invariant: the text helper signs with the same key, so it must never lift an image hold. Image scores are cached by content hash and an image is scored once.
 - **My Circle Only** (`ui/src/circleMode.ts`, `FreenetClient.circleOnly`, Settings) — a per-device choice under which Radica fetches only the feeds of people the reader follows: Explore (`explorePeerKeys`) drops the preferred trust/supporter/GhostKey keys and the stranger lane, and shows only the circle. Each fetched feed stays subscribed on the node, so this trades discovery for a lighter node. Moderation, trust logs, joined communities and chats are unaffected.
 - **Repost** — an ordinary post whose caption carries the permalink of another post (`#post=<id>&author=<key>`), after the reposter's own words if any. The caption is signed, so the feed contract has no repost field. The reader's app draws the shared post inside the reposter's card (`repost.ts`).
 - **Plain repost** — a repost with no words of its own. Reposting one shares the post it shares, not the repost.

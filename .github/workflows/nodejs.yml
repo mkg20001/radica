@@ -37,3 +37,9 @@ jobs:
       - run: npm --prefix donate-app test
       - run: npm --prefix donate-app run build
       - run: npm --prefix attester test
+
+      # the image scanner's native core on the base the attester ships with (node:22-slim)
+      - name: Attester image scanner in its Docker image
+        run: |
+          docker build -f attester/Dockerfile -t radica-attester .
+          docker run --rm radica-attester node --test src/imageScan.native.test.js

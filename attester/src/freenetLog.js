@@ -13,7 +13,7 @@ import { bytesToHex, hexToBytes } from "./core.js";
 import { encryptWithSymmetricKey } from "./roomCrypto.js";
 
 /** Load log.wasm and contract.wasm and return the Freenet helpers bound to that node, app path and build. */
-export async function openLogs({ nodeWs, app, logWasm, feedWasm, timeoutMs = 45_000, log = console.log }) {
+export async function openLogs({ nodeWs, app, logWasm, feedWasm, mediaWasm, timeoutMs = 45_000, log = console.log }) {
   const withTimeout = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Freenet request timeout")), timeoutMs))]);
 
   const code = new Uint8Array(await readFile(logWasm));
@@ -25,6 +25,22 @@ export async function openLogs({ nodeWs, app, logWasm, feedWasm, timeoutMs = 45_
   const feedCode = new Uint8Array(await readFile(feedWasm));
   const feedHash = blake3(feedCode);
   const feedParams = (author) => new Uint8Array([...hexToBytes(author), ...new TextEncoder().encode(app)]);
+
+  // images (media-contract/): parameters = the image's BLAKE3 hash, as in ui/src/network.ts
+  const mediaCode = mediaWasm ? await readFile(mediaWasm).catch((e) => (log("[media] no media.wasm:", e.message), null)) : null;
+  const mediaCodeHash = mediaCode && blake3(new Uint8Array(mediaCode));
+
+  /** The bytes stored for image `hash` (not verified here), or null when absent. */
+  async function getMedia(api, hash) {
+    if (!mediaCodeHash) return null;
+    try {
+      const key = new ContractKey(blake3(new Uint8Array([...mediaCodeHash, ...hexToBytes(hash)])), mediaCodeHash);
+      const r = await withTimeout(api.get(new GetRequest(key, false, false)));
+      return r.state.length ? Uint8Array.from(r.state) : null;
+    } catch {
+      return null;
+    }
+  }
 
   function connect() {
     return withTimeout(new Promise((resolve, reject) => {
@@ -68,7 +84,7 @@ export async function openLogs({ nodeWs, app, logWasm, feedWasm, timeoutMs = 45_
     }
   }
 
-  return { connect, getEntries, append, getFeed, withTimeout, code, codeHash, paramsOf, keyOf, feedCode, feedHash, feedParams };
+  return { connect, getEntries, append, getFeed, getMedia, withTimeout, code, codeHash, paramsOf, keyOf, feedCode, feedHash, feedParams };
 }
 
 /** A private-room chat message signed by `sk`, its text sealed with the room key (the `message` of a `chat` entry). */

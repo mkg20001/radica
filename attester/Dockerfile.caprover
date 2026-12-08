@@ -15,6 +15,9 @@ COPY attester/src attester/src
 # Matrix bridge (opt-in in start.sh); its deps resolve from attester/node_modules
 COPY bridge-matrix/package.json bridge-matrix/
 COPY bridge-matrix/src bridge-matrix/src
+# Telegram bridge (opt-in too); reuses bridge-matrix/src
+COPY bridge-telegram/package.json bridge-telegram/
+COPY bridge-telegram/src bridge-telegram/src
 COPY attester/start.sh /start.sh
 WORKDIR /app/attester
 ENV DATA_DIR=/data

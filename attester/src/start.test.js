@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, delimiter } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const START = new URL("../start.sh", import.meta.url).pathname;
+const START = fileURLToPath(new URL("../start.sh", import.meta.url));
 const REAL_SLEEP = execFileSync("bash", ["-c", "command -v sleep"]).toString().trim();
 const TOKEN = "syt_secret_token_do_not_log";
 
@@ -22,9 +23,15 @@ if [ "$1" = "src/main.js" ]; then
   [ -n "$ATTESTER_EXIT_AFTER" ] && { ${REAL_SLEEP} "$ATTESTER_EXIT_AFTER"; exit 3; }
   exec ${REAL_SLEEP} 30
 fi
+case "$1" in *bridge-telegram*)
+  echo "run" >> "${dir}/telegram.runs"
+  echo "telegram DATA_DIR=$DATA_DIR"
+  exit 1 ;;
+esac
 echo "run" >> "${dir}/bridge.runs"
 echo "bridge DATA_DIR=$DATA_DIR"
 echo "boom" >&2
+[ -n "$MATRIX_STAYS" ] && exec ${REAL_SLEEP} 30
 exit 1`);
   // records the backoff; after 4 calls blocks so the loop stops growing
   stub("sleep", `echo "$1" >> "${dir}/sleeps"; [ "$(wc -l < "${dir}/sleeps")" -ge 4 ] && exec ${REAL_SLEEP} 30; exit 0`);
@@ -34,20 +41,31 @@ exit 1`);
 /** Run start.sh until `until(dir)` holds or it exits; returns { out, code }. Kills the whole process group. */
 function run(dir, env, until) {
   return new Promise((resolve) => {
-    const child = spawn("bash", [START], {
+    // Windows (Git Bash) has no POSIX process groups on the node side: record the msys pid and kill its group from bash.
+    const argv = process.platform === "win32" ? ["-c", 'echo $$ > msys.pid; exec bash "$0"', START] : [START];
+    const child = spawn("bash", argv, {
       cwd: dir, detached: true,
-      env: { PATH: `${dir}:${process.env.PATH}`, DATA_DIR: "/data", ...env },
+      env: { PATH: `${dir}${delimiter}${process.env.PATH}`, DATA_DIR: "/data", ...env },
     });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
     let code = null;
+    let done = false;
     const finish = () => {
+      if (done) return;
+      done = true;
       clearInterval(poll); clearTimeout(timer);
-      try { process.kill(-child.pid, "SIGKILL"); } catch {}
-      setTimeout(() => { rmSync(dir, { recursive: true, force: true }); resolve({ out, code }); }, 100);
+      try {
+        if (process.platform === "win32") {
+          execFileSync("bash", ["-c", 'kill -9 -- -"$(cat msys.pid)"'], { cwd: dir, stdio: "ignore" });
+          child.stdout.destroy(); child.stderr.destroy();
+        } else process.kill(-child.pid, "SIGKILL");
+      } catch {}
+      setTimeout(() => { try { rmSync(dir, { recursive: true, force: true }); } catch {} // Windows: a dying process may still hold it
+        resolve({ out, code }); }, 100);
     };
-    child.on("exit", (c) => { code = c; finish(); });
+    child.on("exit", (c) => { if (!done) code = c; finish(); }); // Windows reports our own kill as 2304
     const poll = setInterval(() => { if (until?.(dir, out)) finish(); }, 50);
     const timer = setTimeout(finish, 8000);
   });
@@ -68,6 +86,8 @@ test("start.sh: MATRIX vars unset -> bridge off, never started", async () => {
   assert.equal(runs, 0);
   assert.doesNotMatch(out, /\[bridge\]/);
   assert.match(out, /^services: freenet attester$/m);
+  assert.match(out, /^telegram bridge: off \(TELEGRAM_BOT_TOKEN not set\)$/m);
+  assert.doesNotMatch(out, /\[telegram\]/);
 });
 
 test("start.sh: bridge crash -> restarted alone with [bridge] prefix, growing backoff, own DATA_DIR", async () => {
@@ -125,7 +145,7 @@ test("start.sh: unknown service -> exit 2, error names it and the valid values, 
   let runs = -1;
   const { out, code } = await run(dir, { ...MATRIX, RADICA_SERVICES: "attester,foo" }, (d) => { runs = lines(d, "bridge.runs").length; return false; });
   assert.equal(code, 2);
-  assert.match(out, /RADICA_SERVICES: unknown service 'foo' \(valid: attester, bridge\)/);
+  assert.match(out, /RADICA_SERVICES: unknown service 'foo' \(valid: attester, bridge, telegram\)/);
   assert.doesNotMatch(out, /attester DATA_DIR|\[bridge\]|^services:/m);
   assert.ok(runs <= 0);
   assert.ok(!out.includes(TOKEN), "token never in output");
@@ -134,7 +154,7 @@ test("start.sh: unknown service -> exit 2, error names it and the valid values, 
 test("start.sh: list with no service (',,') -> exit 2", async () => {
   const { out, code } = await run(setup(), { RADICA_SERVICES: " , ," });
   assert.equal(code, 2);
-  assert.match(out, /RADICA_SERVICES: no service listed .*\(valid: attester, bridge\)/);
+  assert.match(out, /RADICA_SERVICES: no service listed .*\(valid: attester, bridge, telegram\)/);
 });
 
 test("start.sh: RADICA_SERVICES=bridge without MATRIX_ACCESS_TOKEN -> exit 2, clear error", async () => {
@@ -156,4 +176,41 @@ test("start.sh: RADICA_SERVICES=attester with MATRIX set -> bridge never runs", 
   assert.equal(runs, 0);
   assert.doesNotMatch(out, /\[bridge\]/);
   assert.ok(!out.includes(TOKEN), "token never in output");
+});
+
+// TASK-071: Telegram bridge in the same container.
+const TG_TOKEN = "123456:tg_secret_do_not_log";
+
+test("start.sh: TELEGRAM_BOT_TOKEN set -> opt-in, own DATA_DIR, its crash restarts only it", async () => {
+  let matrixRuns, telegramRuns;
+  const { out, code } = await run(setup(), { ...MATRIX, TELEGRAM_BOT_TOKEN: TG_TOKEN, MATRIX_STAYS: "1" }, (d) => {
+    matrixRuns = lines(d, "bridge.runs").length;
+    telegramRuns = lines(d, "telegram.runs").length;
+    return telegramRuns >= 3 && matrixRuns >= 1;
+  });
+  assert.equal(code, null, "script keeps running");
+  assert.match(out, /^services: freenet attester bridge telegram$/m);
+  assert.match(out, /^\[telegram\] telegram DATA_DIR=\/data\/telegram$/m);
+  assert.match(out, /^\[telegram\] exited with code 1, restarting in 5s$/m);
+  assert.equal(matrixRuns, 1, "matrix bridge not restarted");
+  assert.doesNotMatch(out, /\[bridge\] exited|telegram bridge: off/);
+  assert.ok(!out.includes(TG_TOKEN) && !out.includes(TOKEN), "tokens never in output");
+});
+
+test("start.sh: RADICA_SERVICES=telegram -> only it, MATRIX vars ignored", async () => {
+  let matrixRuns;
+  const { out } = await run(setup(), { ...MATRIX, TELEGRAM_BOT_TOKEN: TG_TOKEN, RADICA_SERVICES: "telegram" }, (d) => {
+    matrixRuns = lines(d, "bridge.runs").length;
+    return lines(d, "telegram.runs").length >= 2;
+  });
+  assert.match(out, /^services: freenet telegram$/m);
+  assert.equal(matrixRuns, 0);
+  assert.doesNotMatch(out, /attester DATA_DIR/);
+});
+
+test("start.sh: RADICA_SERVICES=telegram without the token -> exit 2", async () => {
+  const { out, code } = await run(setup(), { RADICA_SERVICES: "telegram" });
+  assert.equal(code, 2);
+  assert.match(out, /^RADICA_SERVICES includes telegram but TELEGRAM_BOT_TOKEN is not set$/m);
+  assert.doesNotMatch(out, /^services:|\[telegram\]|attester DATA_DIR/m);
 });

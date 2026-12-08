@@ -395,7 +395,7 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
                   ${isCreator ? `<span class="rm-role-tag">${renderIcon("crown", { size: 10, className: "icon-xs" })} Founder</span>` : ""}
                   ${isMod ? `<span class="rm-role-tag">${renderIcon("shield", { size: 10, className: "icon-xs" })} Mod</span>` : ""}
                   ${isYou ? `<span class="rm-role-tag">You</span>` : ""}
-                  ${isBridgeRow ? `<span class="rm-role-tag rm-bridge-tag">🌉 Matrix bridge</span>` : ""}
+                  ${isBridgeRow ? `<span class="rm-role-tag rm-bridge-tag">🌉 Bridge</span>` : ""}
                 </div>
                 <div class="rm-member-sub">${escapeHtml(peerHandleOrPersona(mPk))}</div>
               </div>
@@ -414,7 +414,7 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
                 }
                 ${
                   isBridgeRow && isOwnerOrMod && !isYou
-                    ? `<button type="button" class="rm-mini-act danger" data-room-bridge-remove="${escapeHtml(mPk)}" title="Remove the Matrix bridge and rotate the key" aria-label="Remove Matrix bridge">Remove</button>`
+                    ? `<button type="button" class="rm-mini-act danger" data-room-bridge-remove="${escapeHtml(mPk)}" title="Remove the bridge and rotate the key" aria-label="Remove bridge">Remove</button>`
                     : ""
                 }
                 ${
@@ -485,7 +485,7 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
             }
             ${
               isOwnerOrMod && !room.river && !isChannel
-                ? `<button type="button" class="rm-tile-btn" data-room-bridge="1"><span>🌉</span><span>Add Matrix bridge</span></button>`
+                ? `<button type="button" class="rm-tile-btn" data-room-bridge="1"><span>🌉</span><span>Add bridge</span></button>`
                 : ""
             }
             ${
@@ -504,7 +504,7 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
               <code style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:0.75rem;">${escapeHtml(room.id)}</code>
               <button type="button" class="rm-mini-act" data-copy-room-id="${escapeHtml(room.id)}" aria-label="Copy Group ID">${renderIcon("copy", { size: 12 })} Copy</button>
             </div>
-            <span style="font-size:0.72rem;color:var(--rm-text-muted);">Used in the Matrix bridge's BRIDGE_ROOMS setting.</span>
+            <span style="font-size:0.72rem;color:var(--rm-text-muted);">Used in the bridge's BRIDGE_ROOMS (Matrix) or TELEGRAM_ROOMS (Telegram) setting.</span>
           </div>`
             : ""
         }
@@ -862,27 +862,27 @@ export function createDrawer(ctx: DrawerCtx): { refreshDrawer: () => void; bindE
       const roomId = room.id;
       try {
         if (bridgeAddBtn) {
-          const key = (await promptDialog("Paste the Matrix bridge key (64 hex characters, printed by the bridge at start):", { placeholder: "bridge public key", okLabel: "Next" }))?.trim().toLowerCase();
+          const key = (await promptDialog("Paste the bridge key (64 hex characters, printed by the bridge at start):", { placeholder: "bridge public key", okLabel: "Next" }))?.trim().toLowerCase();
           if (!key) return;
           if (
             !(await confirmDialog(
-              `Bridge this group to Matrix?\n\nThe bridge becomes a member: it decrypts every message and copies it in clear to a Matrix room, and to every network bridged to that room (Telegram, WhatsApp…). Messages there are no longer end-to-end encrypted. Only add a bridge you or someone you trust runs.`,
+              `Add a bridge to this group?\n\nThe bridge becomes a member: it decrypts every message and copies it in clear to a Matrix room or a Telegram group. Matrix servers (and every network bridged to that room, such as WhatsApp) or Telegram can read them. Messages there are no longer end-to-end encrypted. Only add a bridge you or someone you trust runs.`,
               { okLabel: "Add bridge", danger: true },
             ))
           )
             return;
           const updated: PrivateRoom = await withBusy(bridgeAddBtn, "Adding…", () => freenet.addBridgeToPrivateRoom(identity, roomId, key));
-          deps.showToast("🌉 Matrix bridge added. It starts relaying once its operator enables this group.", "info");
+          deps.showToast("🌉 Bridge added. It starts relaying once its operator enables this group.", "info");
           await deps.onSelectPrivateRoom(updated);
         } else {
           const pk = bridgeRemoveBtn!.dataset.roomBridgeRemove!;
-          if (!(await confirmDialog("Remove the Matrix bridge and rotate the encryption key?", { okLabel: "Remove", danger: true }))) return;
+          if (!(await confirmDialog("Remove the bridge and rotate the encryption key?", { okLabel: "Remove", danger: true }))) return;
           const updated: PrivateRoom = await withBusy(bridgeRemoveBtn!, "Removing…", () => freenet.kickMemberFromPrivateRoom(identity, roomId, pk));
-          deps.showToast("🌉 Matrix bridge removed and room key rotated.", "info");
+          deps.showToast("🌉 Bridge removed and room key rotated.", "info");
           await deps.onSelectPrivateRoom(updated);
         }
       } catch (err: any) {
-        deps.showToast(`Could not update the Matrix bridge: ${err.message || err}`, "error");
+        deps.showToast(`Could not update the bridge: ${err.message || err}`, "error");
       }
       return;
     }

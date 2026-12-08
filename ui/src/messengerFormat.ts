@@ -17,7 +17,7 @@ export const isRoomGardenerActive = (r: PrivateRoom | null | undefined): boolean
   !!r && !r.river && !r.is_channel && !!GARDENER_PK && r.members.some((m) => m.toLowerCase() === GARDENER_PK);
 export const isRoomBridged = (r: PrivateRoom | null | undefined): boolean => !!r && !r.river && !r.is_channel && roomBridges(r).length > 0;
 export const BRIDGE_NOTICE =
-  "A Matrix bridge is a member of this group: it reads messages in clear and copies them to a Matrix room and every network bridged to it.";
+  "A bridge is a member of this group: it reads messages in clear and copies them to a Matrix room (and every network bridged to it) or a Telegram group, where Matrix servers or Telegram can read them.";
 export function senderColor(seed: string): string {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;

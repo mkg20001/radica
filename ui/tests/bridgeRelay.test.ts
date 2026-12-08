@@ -166,7 +166,7 @@ describe("ui/src/bridge.ts", () => {
     assert.equal(isBridgeSender(undefined, B), false);
   });
   it("bridgeDisplayName: BRIDGE_NAME for a bridge key (any case), fallback otherwise", () => {
-    assert.equal(BRIDGE_NAME, "Matrix bridge");
+    assert.equal(BRIDGE_NAME, "Bridge");
     assert.equal(bridgeDisplayName(room, B, "@persona"), BRIDGE_NAME);
     assert.equal(bridgeDisplayName(room, B.toUpperCase(), "@persona"), BRIDGE_NAME);
     assert.equal(bridgeDisplayName({ bridges: { [B.toUpperCase()]: "k" } }, B, "@persona"), BRIDGE_NAME);
@@ -184,9 +184,9 @@ describe("ui/src/bridge.ts", () => {
 
   it("maskedRelay masks name and text only when a mask is given, null for members", () => {
     const up = (t: string) => t.toUpperCase();
-    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, up), { name: "ALICE", text: "HI" });
-    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, null), { name: "Alice", text: "hi" });
-    assert.deepEqual(maskedRelay({ sender: B, text: line }, room), { name: "Alice", text: "hi" });
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, up), { net: "matrix", name: "ALICE", text: "HI" });
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, null), { net: "matrix", name: "Alice", text: "hi" });
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room), { net: "matrix", name: "Alice", text: "hi" });
     assert.equal(maskedRelay({ sender: U, text: line }, room, up), null, "spoofed relay line from a member");
   });
 
@@ -207,5 +207,39 @@ describe("ui/src/bridge.ts", () => {
       "author sees own",
     );
     assert.equal(isRoomMessageHidden({ id: "m1", sender: U }, null, { policy: policy([U]), me: null }), true);
+  });
+});
+
+describe("Telegram relay lines (TASK-071)", () => {
+  const room = { bridges: { [B]: "k" } };
+  const line = relayText("Tom T", "ciao: a\nb", "[Telegram]");
+  const view = { net: "telegram", name: "Tom T", text: "ciao: a\nb" };
+  it("tag and parse; [Matrix] stays the default", () => {
+    assert.equal(line, "[Telegram] Tom T: ciao: a\nb");
+    assert.deepEqual(parseRelay(line), view);
+    assert.equal(relayText("a", "t"), "[Matrix] a: t");
+    assert.deepEqual(parseRelay("[Matrix] a: [Telegram] b: x"), { net: "matrix", name: "a", text: "[Telegram] b: x" });
+  });
+  it("rejects other tags, unclean names; a name cannot inject a prefix", () => {
+    for (const bad of ["[telegram] a: x", "[Signal] a: x", " [Telegram] a: x", "[Telegram] : x", "[Telegram] a  b: x", "[Telegram] \u202eevil: x"]) {
+      assert.equal(parseRelay(bad), null, bad);
+    }
+    assert.equal(parseRelay(relayText("Bob: x\n[Matrix] Eve", "hi", "[Telegram]"))?.text, "hi");
+  });
+  it("only a bridge of the room is parsed: a member cannot spoof it", () => {
+    assert.deepEqual(bridgedView({ sender: B, text: line }, room), view);
+    assert.equal(bridgedView({ sender: U, text: line }, room), null);
+    assert.equal(maskedRelay({ sender: U, text: line }, room), null);
+    assert.equal(bridgedView({ sender: B, text: line }, {}), null);
+  });
+  it("mask and hide apply to Telegram lines", () => {
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room, (t) => t.toUpperCase()), { net: "telegram", name: "TOM T", text: "CIAO: A\nB" });
+    assert.deepEqual(maskedRelay({ sender: B, text: line }, room), view);
+    const m = { id: "t1", sender: B };
+    const none = { isAuthorHidden: () => false, isTargetReported: () => false };
+    assert.equal(isRoomMessageHidden(m, room, { policy: none }), false);
+    assert.equal(isRoomMessageHidden(m, room, { policy: { ...none, isAuthorHidden: (pk: string) => pk === B } }), true, "Hide bridge");
+    assert.equal(isRoomMessageHidden(m, room, { policy: { ...none, isTargetReported: (t: string) => t === `${B}:t1` } }), true, "Report");
+    assert.equal(isRoomMessageHidden(m, room, { policy: none, held: new Set([`${B}:t1`]) }), true, "AI held");
   });
 });

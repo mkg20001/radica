@@ -597,8 +597,8 @@ export function createMessengerChat(deps: MessengerDeps) {
 
   const { closeMentionPopup } = createMentions({ deps, rootEl, composerInputEl, fitInput });
 
-  /** A bridge's relay line as `{name, text}`, masked per the reader's setting; null for anyone else (layer 1). */
-  function relayOf(m: { sender: string; text: string }, room: PrivateRoom | null | undefined): { name: string; text: string } | null {
+  /** A bridge's relay line as `{net, name, text}`, masked per the reader's setting; null for anyone else (layer 1). */
+  function relayOf(m: { sender: string; text: string }, room: PrivateRoom | null | undefined): ReturnType<typeof maskedRelay> {
     return maskedRelay(m, room, (deps.maskBadWords?.() ?? true) ? maskProfanity : null);
   }
 
@@ -718,7 +718,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       headerTrustBadgeEl.innerHTML = isChannel
         ? (isOwnerOrMod ? `${renderIcon("megaphone", { size: 11 })} <span>Broadcast Channel · Admin</span>` : `${renderIcon("megaphone", { size: 11 })} <span>Broadcast Channel · Read-only</span>`)
         : isRoomBridged(r)
-          ? `🌉 <span>Bridged to Matrix</span>`
+          ? `🌉 <span>Bridged</span>`
           : (isVerified ? `${renderIcon("shield", { size: 11 })} <span>E2EE Group · Verified</span>` : `${renderIcon("lock", { size: 11 })} <span>E2EE Group</span>`);
       headerTrustBadgeEl.style.background = "";
       headerTrustBadgeEl.style.color = "";
@@ -736,7 +736,7 @@ export function createMessengerChat(deps: MessengerDeps) {
         ? ` · <span title="Moderated by 🌱 The Gardener (owner's AI helper)">🌱 AI Mod</span>`
         : "";
       const bridgeTagHtml = isRoomBridged(r)
-        ? ` · <span title="${escapeHtml(BRIDGE_NOTICE)} Older Radica apps may not show this badge.">🌉 Bridged to Matrix</span>`
+        ? ` · <span title="${escapeHtml(BRIDGE_NOTICE)} Older Radica apps may not show this badge.">🌉 Bridged</span>`
         : "";
 
       headerSubtitleEl.innerHTML = isChannel
@@ -929,7 +929,7 @@ export function createMessengerChat(deps: MessengerDeps) {
                 : "Messages in this conversation are end-to-end encrypted on your Freenet node."
             }${
               isRoomBridged(st.privateRoom)
-                ? " · 🌉 <b>Bridged to Matrix</b>: the bridge reads messages in clear and posts them to a Matrix room. Older Radica apps may not show this."
+                ? " · 🌉 <b>Bridged</b>: the bridge reads messages in clear and copies them to a Matrix room or a Telegram group. Older Radica apps may not show this."
                 : ""
             }</span></span>
             <button type="button" id="rm-inline-verify-btn">Verify safety number</button>
@@ -1148,7 +1148,7 @@ export function createMessengerChat(deps: MessengerDeps) {
       const senderHtml =
         isGroup && !isMine && !groupedPrev
           ? `<div class="rm-sender-label" ${canOpenSender ? `data-open-profile="${escapeHtml(m.sender)}"` : ""} style="color: ${senderColor(m.sender)};">
-              <span>${escapeHtml(senderName)}</span>${relay ? `<span class="rm-role-tag rm-bridge-tag" title="Relayed from a Matrix room by this group's bridge">via Matrix 🌉</span>` : roleBadge}
+              <span>${escapeHtml(senderName)}</span>${relay ? `<span class="rm-role-tag rm-bridge-tag" title="Relayed from ${relay.net === "telegram" ? "a Telegram group" : "a Matrix room"} by this group's bridge">via ${relay.net === "telegram" ? "Telegram" : "Matrix"} 🌉</span>` : roleBadge}
             </div>`
           : "";
 
@@ -1933,7 +1933,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     const hideBridgeBtn = t.closest<HTMLElement>("[data-hide-bridge]");
     if (hideBridgeBtn && deps.onHideAuthor) {
       e.stopPropagation();
-      if (!(await confirmDialog("Hide this Matrix bridge on this device? Every message it relays (all Matrix users) disappears for you.", { okLabel: "Hide bridge", danger: true }))) return;
+      if (!(await confirmDialog("Hide this bridge on this device? Every message it relays (from everyone on the other side) disappears for you.", { okLabel: "Hide bridge", danger: true }))) return;
       deps.onHideAuthor(hideBridgeBtn.dataset.hideBridge!);
       return;
     }

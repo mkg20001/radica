@@ -5,7 +5,7 @@ export declare const MAX_NAME: number;
 export declare const MAX_TEXT: number;
 
 export interface RelayLine {
-  net: "matrix";
+  net: "matrix" | "telegram";
   name: string;
   text: string;
 }
@@ -30,7 +30,7 @@ export interface MatrixSend {
 export declare function cleanName(name: unknown): string;
 export declare function cleanText(text: unknown): string;
 export declare function stripReplyFallback(body: unknown): string;
-export declare function relayText(name: unknown, text: unknown): string;
+export declare function relayText(name: unknown, text: unknown, tag?: "[Matrix]" | "[Telegram]"): string;
 export declare function parseRelay(text: unknown): RelayLine | null;
 export declare function mxidLocalpart(mxid: unknown): string;
 export declare function matrixToRadica(event: MatrixEvent | null | undefined, botMxid?: string, displayName?: string): string | null;

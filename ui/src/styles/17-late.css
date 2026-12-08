@@ -465,3 +465,5 @@ body.guest-mode #articles-new-btn,
 body.guest-mode .gh-comment-form {
   display: none !important;
 }
+
+.feed-search-freenet { color: var(--primary); font-size: 0.85rem; }

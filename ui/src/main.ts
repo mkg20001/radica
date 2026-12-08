@@ -12,6 +12,7 @@ import {
   filterLauncherApps,
   ecosystemFooter,
   ecosystemCard,
+  CLOVER_SEARCH_SITE,
   supportPageHtml,
   type AppFilter,
   type CustomAppRecord,
@@ -268,6 +269,7 @@ const openChatBtn = document.getElementById("open-chat-btn") as HTMLButtonElemen
 const openNotifsBtn = document.getElementById("open-notifs-btn") as HTMLButtonElement;
 const notifBadge = document.getElementById("notif-badge") as HTMLElement;
 const feedSearchInput = document.getElementById("feed-search-input") as HTMLInputElement;
+const feedSearchFreenet = document.getElementById("feed-search-freenet") as HTMLAnchorElement;
 
 // Sidebar Elements
 const sidebarName = document.getElementById("sidebar-name") as HTMLElement;
@@ -3458,6 +3460,8 @@ function renderTimeline() {
 
   const tagLower = activeTagFilter ? "#" + activeTagFilter.toLowerCase() : null;
   const qLower = searchQuery ? searchQuery.toLowerCase() : null;
+  feedSearchFreenet.hidden = !searchQuery;
+  feedSearchFreenet.href = `${nodeOrigin()}/v1/contract/web/${CLOVER_SEARCH_SITE}/#q=${encodeURIComponent(searchQuery)}`;
 
   // Single-pass filter pipeline (avoids allocating multiple intermediate arrays)
   const nowMs = Date.now();

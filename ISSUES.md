@@ -84,6 +84,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-074` | Matrix and Telegram bridges do not relay to each other | 🟢 DONE (2026-12-08) | Medium | [`tasks/074-bridge-cross-relay.md`](tasks/074-bridge-cross-relay.md) |
 | `TASK-077` | DM and Secret Chat sends freeze the page for seconds | 🟢 DONE (2026-12-08) | High | [`tasks/077-dm-send-pow-freeze.md`](tasks/077-dm-send-pow-freeze.md) |
 | `TASK-076` | Resizable chat sidebar on desktop | 🟢 DONE (2026-12-08) | Medium | [`tasks/076-chat-sidebar-resize.md`](tasks/076-chat-sidebar-resize.md) |
+| `TASK-075` | "Search all of Freenet" link under the feed search | 🟢 DONE (2026-12-08) | Low | [`tasks/075-search-all-freenet-link.md`](tasks/075-search-all-freenet-link.md) |
 
 ---
 

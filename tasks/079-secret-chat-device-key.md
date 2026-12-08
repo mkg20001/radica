@@ -181,15 +181,16 @@ stay green.
   > builder note: edits put the original's `to_enc_pub` first again when it is still announced (device keys reorder each
   > heartbeat and receivers keep the original's `to_enc_pub`). An edit of a device-mode message whose peer no longer
   > announces any Secret Chat key throws "Their devices no longer announce a Secret Chat key".
-- [ ] [ui] ui-1 (after: core-4): `ui/src/identity.ts` `renderDevices` and `ui/cli/chat.ts` `/devices`: tag rows with
+- [x] [ui] ui-1 (after: core-4): `ui/src/identity.ts` `renderDevices` and `ui/cli/chat.ts` `/devices`: tag rows with
   `d.secret` as "Secret Chats"; `/revoke` text unchanged.
   > builder note: `freenet.ownDevices(): Promise<{ key: string; seen: number; current: boolean; secret?: true }[]>`.
   > Message-key rows first (no `secret`), then Secret Chat rows (`secret: true`, `current` = this device's Secret Chat
   > key). `revokeDevice(d.key)` works for both kinds and refuses either key of this device ("That is this device").
-- [ ] [ui] ui-2: `ui/index.html`: guide paragraph ~1475 and Identity > Devices text ~918. Say that each device has its own
+  > radica-ui: coded against that shape; the `tsc` error on `d.secret` clears with core-4 merged.
+- [x] [ui] ui-2: `ui/index.html`: guide paragraph ~1475 and Identity > Devices text ~918. Say that each device has its own
   Secret Chat key and that new messages reach every device of yours when the other person also runs this version.
   Messages from before still open only where they opened before. To retire a lost device, revoke its rows.
-- [ ] [ui] ui-3: `ui/src/updates.ts`: entry at the top dated 2026-12-08, along these lines: "Fixed: Secret Chats on two
+- [x] [ui] ui-3: `ui/src/updates.ts`: entry at the top dated 2026-12-08, along these lines: "Fixed: Secret Chats on two
   devices". Say what changed, that both people need the update, and that nothing needs to be done.
 - [ ] [test] test-1 (after: core-3): port the repro into `ui/tests/secretChatTransport.test.ts`: a transport with
   `secretPubsOf`, Bob <-> web <-> android, 7 messages read as they land. Cases:

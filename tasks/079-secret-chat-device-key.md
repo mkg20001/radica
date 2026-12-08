@@ -39,7 +39,7 @@ Out of scope: group room keys for old per-device Viso keys (separate issue), a r
 manual acceptance step after merge).
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-08)
 
 ## Reality check (2026-12-08)
 - Repro re-run (orchestrator's in-memory test, `node --experimental-strip-types --test`): 6/6 pass, confirming the bug.
@@ -192,7 +192,7 @@ stay green.
   Messages from before still open only where they opened before. To retire a lost device, revoke its rows.
 - [x] [ui] ui-3: `ui/src/updates.ts`: entry at the top dated 2026-12-08, along these lines: "Fixed: Secret Chats on two
   devices". Say what changed, that both people need the update, and that nothing needs to be done.
-- [ ] [test] test-1 (after: core-3): port the repro into `ui/tests/secretChatTransport.test.ts`: a transport with
+- [x] [test] test-1 (after: core-3): port the repro into `ui/tests/secretChatTransport.test.ts`: a transport with
   `secretPubsOf`, Bob <-> web <-> android, 7 messages read as they land. Cases:
   (a) local identity with the same key on 2 devices: everyone reads everything;
   (b) current Viso (shared app key): same;
@@ -201,13 +201,26 @@ stay green.
   (e) editing a device-mode message, and a legacy message edited after the peer upgraded: both open;
   (f) `secretDeviceKey` is stable per persona, different across personas, and the same object across calls.
   Existing tests in the file stay green unchanged.
-- [ ] [test] test-2 (after: core-1): `ui/tests/logfold.test.ts`: `deviceKeyTimes(..., "secret_pub")` reads only
+- [x] [test] test-2 (after: core-1): `ui/tests/logfold.test.ts`: `deviceKeyTimes(..., "secret_pub")` reads only
   `secret_device` entries by the persona; `device_revoke { enc_pub }` removes a Secret Chat key; the default
   `enc_pub` list ignores `secret_device` entries.
-- [ ] [test] test-3 (after: core-2): `ui/tests/stateBackup.test.ts`: `radica_secret_device_<me>` is neither exported
+- [x] [test] test-3 (after: core-2): `ui/tests/stateBackup.test.ts`: `radica_secret_device_<me>` is neither exported
   nor imported. `ui/tests/durable.test.ts`: the key is durable, critical and fast-save. Check that
   `isSensitiveStorageKey` is true for it.
-- [ ] [test] test-4 (after: all): `npm test` and `npm run build` with zero errors. `CHANGELOG.md` entry, `README.md`
+- [x] [test] test-4 (after: all): `npm test` and `npm run build` with zero errors. `CHANGELOG.md` entry, `README.md`
   Secret Chat line (per-device Secret Chat key). Check `CONTEXT.md` terms against the code. Record the manual
   acceptance step for after the merge (two real devices on one persona, local and Viso). Close the spec and the
   `ISSUES.md` row.
+
+## Test report (2026-12-08)
+- test-1 `ui/tests/secretChatTransport.test.ts`: (a) local identity, same key on 2 devices, 7 messages: every device reads all 7;
+  (b) current Viso shared app key: same; (c) old-client Bob: legacy mode both ways, old Viso per-device keys read everything,
+  same key on 2 devices still loses (the known limit in Risks); (d) a legacy message opens after the peer upgrades, then
+  device mode; (e) device-mode edit and a legacy edit after the upgrade both open; (f) `secretDeviceKey` stable, per persona,
+  per device, same object, a damaged value replaced. A run with both clients old still reproduces the bug.
+  Regression proof: the same file with `secretPubsOf` removed fails (a), (b), (d), (e).
+- test-2 `ui/tests/logfold.test.ts`, test-3 `ui/tests/{stateBackup,durable}.test.ts`: added; green.
+- `npm test`: 889/889 pass. `npm run build`: green (only the existing chunk-size warning).
+- Manual acceptance after the merge: one persona on two real devices (local seed imported twice, then one Viso sign-in),
+  Secret Chat with a third person on this version, alternate messages from all three: every device reads every message;
+  Identity > Devices shows one **Secret Chats** row per device.

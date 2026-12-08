@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDurable, FAST_SAVE_DELAY_MS, isDurable, type DurableStore } from "../src/durable.ts";
+import { isSensitiveStorageKey } from "../src/storageKeys.ts";
 
 function memStore(): DurableStore & { map: Map<string, string> } {
   const map = new Map<string, string>();
@@ -107,6 +108,32 @@ test("durable: profile extras snapshot, secret failed tags, and secret burned id
   assert.ok(isDurable("radica_profile_extras_alice"));
   assert.ok(isDurable("radica_secret_burned_alice"));
   assert.ok(isDurable("radica_secret_failed_alice"));
+});
+
+test("durable: the Secret Chat device key is durable, sensitive, in chunk 0 and saved fast, with the sessions it made (TASK-079)", async () => {
+  assert.ok(isDurable("radica_secret_device_alice"));
+  assert.ok(isSensitiveStorageKey("radica_secret_device_alice"));
+
+  // critical: in chunk 0 even when the package overflows
+  const node = memNode();
+  const store = memStore();
+  const d = createDurable(store, node, 5);
+  await d.start("alice");
+  store.setItem("radica_fmail_store_alice", JSON.stringify({ sent: "M".repeat(175_000) }));
+  store.setItem("radica_article_drafts_alice", JSON.stringify({ draft: "D".repeat(175_000) }));
+  store.setItem("radica_secret_device_alice", "e".repeat(64));
+  await d.flush();
+  const chunk0 = JSON.parse(node.entries.get("durable:alice")!);
+  assert.ok(Number(chunk0._more) >= 1, "the package spilled into more chunks");
+  assert.equal(chunk0.radica_secret_device_alice, "e".repeat(64));
+
+  // fast save: on the node well before the normal 1500 ms debounce
+  const node2 = memNode();
+  const store2 = memStore();
+  await createDurable(store2, node2, 1500).start("alice");
+  store2.setItem("radica_secret_device_alice", "f".repeat(64));
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(JSON.parse(node2.entries.get("durable:alice") || "{}").radica_secret_device_alice, "f".repeat(64));
 });
 
 test("durable: splits payloads over 256 KB across chunks with critical keys in chunk 0 and clears tail chunks on shrink", async () => {

@@ -5,6 +5,11 @@ import { draftTranslateHtml } from "./composeTranslate.ts";
 
 export function messengerShellHtml(): string {
   return `
+    <div id="migration-banner-chat" class="migration-banner rm-migration-banner" role="region" aria-label="Contract migration notice" hidden>
+      <span class="migration-banner-text"></span>
+      <button type="button" class="btn-primary btn-sm migration-banner-action">Download backup</button>
+      <button type="button" class="btn-secondary btn-sm migration-banner-dismiss" title="Dismiss" aria-label="Dismiss migration notice">✕</button>
+    </div>
     <div class="rm-workspace" id="rm-workspace">
       <!-- UNIFIED INBOX SIDEBAR -->
       <aside class="rm-inbox" aria-label="Conversations">

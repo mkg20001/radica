@@ -145,6 +145,10 @@ This repository is an architectural rewrite. The legacy Node.js/Express and Mong
 - **Signed RSVPs**: `Going` / `Interested` / `Not going` as entries in the host's reactions log; counts skip hidden authors, avatars show only your Web of Trust.
 - **Upcoming panel & reminders**: sidebar **Events** shows upcoming events as a list or month calendar, and a local reminder arrives one hour before the events you said you would attend.
 
+### 17. 💾 State Backup & Migration Notices
+- **Download / restore backup** (Identity & keys): posts, profile, chats, room keys, mail and settings in one unencrypted file (keep it private; it holds no identity key). Restore merges without wiping and republishes to the current contracts.
+- **Migration banner**: a maintainer-signed notice warns on Feed and Messenger before a planned contract migration.
+
 ## 🏗️ Architecture
 
 ```

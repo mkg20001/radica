@@ -32,3 +32,7 @@ test("legacy: which generations each contract is looked up under", () => {
   }
   assert.ok(BEFORE_DM_SPLIT[0].startsWith("004279a5"));
 });
+
+test("legacy: migration notices were born under log v3, so nothing older is probed", () => {
+  assert.deepEqual(legacyFor("log:notices/x"), []);
+});

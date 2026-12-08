@@ -722,7 +722,25 @@ const STATE_SUBJECT: Record<string, (b: any) => unknown> = {
   handle_attest: (b) => norm(b.owner),
   event_rsvp: (b) => b.postId,
   mail_item: (b) => b.slot, // TASK-053: one sealed Mail sync record per slot, newest wins
+  migration_notice: () => "", // TASK-067: one maintainer notice at a time
 };
+
+export type MigrationNotice = { id: string; text: string; migrateAt?: number; expiresAt: number; ts: number };
+
+/** The maintainer's current migration notice (`notices/<maintainer>`): the newest entry signed by them wins;
+ *  cleared, empty or expired means none. Entries must already be signature-verified (LogStore does). */
+export function foldMigrationNotice(entries: LogEntry[], maintainer = RADICA_MAINTAINER, now = Date.now()): MigrationNotice | null {
+  let best: { e: LogEntry; b: any } | undefined;
+  for (const x of bodies(entries)) {
+    if (norm(x.e.author) !== norm(maintainer) || x.b?.type !== "migration_notice") continue;
+    if (!best || x.e.ts > best.e.ts || (x.e.ts === best.e.ts && x.e.sig > best.e.sig)) best = x;
+  }
+  if (!best) return null;
+  const { e, b } = best;
+  const text = typeof b.text === "string" ? b.text.trim() : "";
+  if (b.active === false || !text || typeof b.expiresAt !== "number" || now >= b.expiresAt) return null;
+  return { id: typeof b.id === "string" && b.id ? b.id : e.id, text, ...(typeof b.migrateAt === "number" ? { migrateAt: b.migrateAt } : {}), expiresAt: b.expiresAt, ts: e.ts };
+}
 
 export { foldHandles, planHandleAttestations, HANDLE_ISSUERS, normalizeHandle, formatHandle, isValidHandle, RESERVED_HANDLES } from "./handles.ts";
 

@@ -15,7 +15,7 @@ import {
   generateRoomKey,
   hexToBytes,
 } from "./crypto.ts";
-import { foldChatHides, hasLeftRoom, roomJoiners, roomJoinProofs, type LogEntry } from "./logfold.ts";
+import { foldChatHides, foldRoom, hasLeftRoom, roomJoiners, roomJoinProofs, type LogEntry } from "./logfold.ts";
 import { buildPrivateRoomInviteLink, createNativeRoomDescriptor, filterChannelMessages } from "./nativeRooms.ts";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -85,6 +85,8 @@ export class PrivateRoomManager {
 
 
   private privateRoomKeyCache = new Map<string, Uint8Array>();
+  /** Past room keys per `<me>|<roomId>`, valid while `logEntries` returns the same array (the raw log is unchanged). */
+  private pastKeyCache = new Map<string, { entries: LogEntry[]; keys: Promise<Uint8Array[]> }>();
   private rememberedRooms = new Set<string>();
   private roomsReady: Promise<void> = Promise.resolve();
   private syncingAccess = false;
@@ -432,16 +434,74 @@ export class PrivateRoomManager {
     if (cached && this.privateRoomKeyCache.has(cacheKey)) return cached;
     await this.deps.readKeysReady();
 
-    const key =
-      (room.keys_enc_pub ? await decryptRoomKeyFromPeer(identity.secretKey, room.keys_enc_pub, myEncryptedKey) : null) ??
-      (room.gardener_enc_pub ? await decryptRoomKeyFromPeer(identity.secretKey, room.gardener_enc_pub, myEncryptedKey) : null) ??
-      (await decryptRoomKeyFromPeer(identity.secretKey, room.creator_enc_pub || room.creator, myEncryptedKey)) ??
-      (await decryptRoomKeyFromPeer(identity.secretKey, identity.encPub, myEncryptedKey));
+    const key = await this.openCopy(identity, room, myEncryptedKey);
     if (key) {
       this.privateRoomKeyCache.set(cacheKey, key);
       return key;
     }
     return null;
+  }
+
+  /** Open a sealed room-key copy with each sealer the room entry may have used. */
+  private async openCopy(
+    identity: UserIdentity,
+    room: Pick<PrivateRoom, "keys_enc_pub" | "gardener_enc_pub" | "creator_enc_pub" | "creator">,
+    copy: string,
+  ): Promise<Uint8Array | null> {
+    return (
+      (room.keys_enc_pub ? await decryptRoomKeyFromPeer(identity.secretKey, room.keys_enc_pub, copy) : null) ??
+      (room.gardener_enc_pub ? await decryptRoomKeyFromPeer(identity.secretKey, room.gardener_enc_pub, copy) : null) ??
+      (await decryptRoomKeyFromPeer(identity.secretKey, room.creator_enc_pub || room.creator, copy)) ??
+      (await decryptRoomKeyFromPeer(identity.secretKey, identity.encPub, copy))
+    );
+  }
+
+  /**
+   * Every room key ever sealed to me in `room/<id>` (before kicks/bridge/Gardener rotations), from entries the fold
+   * accepted only. A key never sealed to me (e.g. after my kick) is never found.
+   */
+  public pastRoomKeys(identity: UserIdentity, room: PrivateRoom): Promise<Uint8Array[]> {
+    if (room.river) return Promise.resolve([]);
+    const entries = this.deps.logEntries(`room/${room.id}`);
+    const ck = `${identity.pubkey}|${room.id}`;
+    const hit = this.pastKeyCache.get(ck);
+    if (hit && hit.entries === entries) return hit.keys;
+    const me = identity.pubkey.toLowerCase();
+    const seen = new Set<string>();
+    const copies: { copy: string; sealers: Pick<PrivateRoom, "keys_enc_pub" | "gardener_enc_pub" | "creator_enc_pub" | "creator"> }[] = [];
+    foldRoom(entries, room.id, (r) => {
+      const copy = r.encrypted_keys?.[me];
+      if (!copy) return;
+      const sig = `${copy}|${r.keys_enc_pub ?? ""}|${r.gardener_enc_pub ?? ""}|${r.creator_enc_pub || r.creator}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      copies.push({ copy, sealers: { keys_enc_pub: r.keys_enc_pub, gardener_enc_pub: r.gardener_enc_pub, creator_enc_pub: r.creator_enc_pub, creator: r.creator } });
+    });
+    const keys = (async () => {
+      await this.deps.readKeysReady();
+      const byHex = new Map<string, Uint8Array>();
+      for (const { copy, sealers } of copies) {
+        const k = await this.openCopy(identity, sealers, copy).catch(() => null);
+        if (k) byHex.set(bytesToHex(k), k);
+      }
+      return [...byHex.values()];
+    })();
+    this.pastKeyCache.set(ck, { entries, keys });
+    return keys;
+  }
+
+  /** Decrypt a `sym:` room text with the current key, then each past key sealed to me; the placeholder if none opens it. */
+  public async decryptRoomText(identity: UserIdentity, room: PrivateRoom, text: string): Promise<string> {
+    const current = await this.getPrivateRoomKey(identity, room);
+    const out = current ? await decryptWithSymmetricKey(current, text) : "[Encrypted room message - unable to decrypt]";
+    if (!out.startsWith("[Encrypted room message")) return out;
+    const curHex = current ? bytesToHex(current) : "";
+    for (const k of await this.pastRoomKeys(identity, room)) {
+      if (bytesToHex(k) === curHex) continue;
+      const p = await decryptWithSymmetricKey(k, text);
+      if (!p.startsWith("[Encrypted room message")) return p;
+    }
+    return out;
   }
 
   public async getPrivateRoomDecryptedName(identity: UserIdentity, room: PrivateRoom): Promise<string> {
@@ -652,7 +712,7 @@ export class PrivateRoomManager {
         try {
           const parsed = JSON.parse(le.body);
           if (parsed?.type === "chat" && typeof parsed?.message?.text === "string" && parsed.message.text.startsWith("sym:")) {
-            const plain = await decryptWithSymmetricKey(oldRoomKey, parsed.message.text);
+            const plain = await this.decryptRoomText(identity, room, parsed.message.text);
             if (!plain.startsWith("[Encrypted room message")) legacyProvenJoiners.add(sender);
           }
         } catch {}
@@ -728,6 +788,7 @@ export class PrivateRoomManager {
     this.deps.storage.setItem(`freenet_room_left_${identity.pubkey}_${roomId}`, String(this.now()));
     await this.deps.logAppend(`inbox/${identity.pubkey}`, { type: "room_hide", roomId });
     this.privateRoomKeyCache.delete(roomId);
+    this.pastKeyCache.delete(`${identity.pubkey}|${roomId}`);
     const keys = { ...room.encrypted_keys };
     delete keys[identity.pubkey];
     delete keys[identity.pubkey.toLowerCase()];
@@ -969,7 +1030,7 @@ export class PrivateRoomManager {
               return {
                 ...msg,
                 text: await this.deps.plain(`sym|${identity.pubkey}|${room.id}|${msg.text}`, () =>
-                  decryptWithSymmetricKey(roomKey, msg.text),
+                  this.decryptRoomText(identity, room, msg.text),
                 ),
               };
             }

@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as ed from "@noble/ed25519";
 import { sha512 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "../src/crypto.ts";
+import { bytesToHex, encryptRoomKeyForPeer, encryptWithSymmetricKey, generateRoomKey } from "../src/crypto.ts";
 import { parseRoomInviteParams } from "../src/nativeRooms.ts";
 import { PrivateRoomManager, computeRoomJoinProof, mergeRoomBackup } from "../src/privateRooms.ts";
 import { mergeRoomBackup as mergeFromShim } from "../src/roomBackup.ts";
@@ -45,8 +45,8 @@ function makeRoomHarness(initialIdentity: UserIdentity) {
       const ts = 1000 + list.length * 10;
       const bodyStr = JSON.stringify(body);
       const sig = await current.sign(`${name}:${list.length}:${bodyStr}`);
-      list.push({ author: current.pubkey, id: String(list.length + 1), ts, body: bodyStr, sig, v: 2, nonce: 0 });
-      logs.set(name, list);
+      // New array per change, like LogStore: past-key caches key on the array identity.
+      logs.set(name, [...list, { author: current.pubkey, id: String(list.length + 1), ts, body: bodyStr, sig, v: 2, nonce: 0 }]);
     },
     refreshLog: async () => {},
     logOfRoom: (roomId) => `room/${roomId}`,
@@ -142,6 +142,79 @@ describe("PrivateRoomManager", () => {
     h.setActor(carol);
     await h.mgr.leavePrivateRoom(carol, "privroom_test_1");
     assert.equal((await h.mgr.getPrivateRooms(carol)).some((r) => r.id === "privroom_test_1"), false);
+
+    h.mgr.dispose();
+  });
+
+  it("TASK-072: messages sent before a key rotation stay readable; a kicked member reads nothing new", async () => {
+    const [alice, bob, carol, dave, eve, mallory] = [10, 11, 12, 13, 14, 15].map(makeIdentity);
+    const h = makeRoomHarness(alice);
+    const id = "privroom_history_1";
+    const PH = "[Encrypted room message - unable to decrypt]";
+    const chat = () => JSON.parse(h.storageMap.get(`freenet_chat_${id}`) || "[]") as { text: string }[];
+
+    const room = await h.mgr.createPrivateRoom(alice, "History", [bob.pubkey, dave.pubkey, eve.pubkey], id);
+    const key1 = (await h.mgr.getPrivateRoomKey(alice, room))!;
+    const parsed = parseRoomInviteParams(new URLSearchParams(h.mgr.getPrivateRoomInviteLink(room, key1, "History").split("#")[1]))!;
+    h.setActor(carol);
+    const carolRoom = await h.mgr.joinPrivateRoomFromInvite(carol, parsed);
+    await h.mgr.sendPrivateRoomChatMessage(carol, carolRoom, "c1");
+    h.setActor(alice);
+    await h.mgr.sendPrivateRoomChatMessage(alice, room, "a1");
+    const [c1, a1] = chat().map((m) => m.text);
+
+    // rotation 1: the creator kicks Bob
+    await h.mgr.setPrivateRoomModerator(alice, id, dave.pubkey, true);
+    const afterBob = await h.mgr.kickMemberFromPrivateRoom(alice, id, bob.pubkey);
+    await h.mgr.sendPrivateRoomChatMessage(alice, afterBob, "a2");
+    const a2 = chat().at(-1)!.text;
+
+    // rotation 2: a moderator kicks Eve
+    h.setActor(dave);
+    const afterEve = await h.mgr.kickMemberFromPrivateRoom(dave, id, eve.pubkey);
+    assert.equal(afterEve.members.includes(carol.pubkey), true);
+    assert.equal(afterEve.keys_enc_pub, dave.encPub);
+    h.setActor(alice);
+    const aliceRoom = (await h.mgr.getPrivateRooms(alice)).find((r) => r.id === id)!;
+    await h.mgr.sendPrivateRoomChatMessage(alice, aliceRoom, "after");
+    const after = chat().at(-1)!.text;
+
+    for (const reader of [alice, carol]) {
+      const r = (await h.mgr.getPrivateRooms(reader)).find((x) => x.id === id)!;
+      const texts = (await h.mgr.getPrivateRoomChatMessages(reader, r)).map((m) => m.text);
+      assert.deepEqual(texts.sort(), ["a1", "a2", "after", "c1"], `reader ${reader.pubkey.slice(0, 6)}`);
+    }
+
+    // Bob (kicked at rotation 1) with his pre-kick copy: old messages yes, later ones no
+    assert.equal(await h.mgr.decryptRoomText(bob, room, a1), "a1");
+    assert.equal(await h.mgr.decryptRoomText(bob, room, c1), "c1");
+    assert.equal(await h.mgr.decryptRoomText(bob, room, a2), PH);
+    assert.equal(await h.mgr.decryptRoomText(bob, afterEve, after), PH);
+    assert.equal((await h.mgr.pastRoomKeys(bob, afterEve)).length, 1);
+    // Eve (kicked at rotation 2, by a moderator) reads epochs 1-2 from the log alone, not epoch 3
+    assert.equal(await h.mgr.decryptRoomText(eve, afterEve, a1), "a1");
+    assert.equal(await h.mgr.decryptRoomText(eve, afterEve, a2), "a2");
+    assert.equal(await h.mgr.decryptRoomText(eve, afterEve, after), PH);
+
+    // a forged room_kick by a non-moderator sealing a fresh key to Carol is ignored by the fold
+    const forgedKey = generateRoomKey();
+    const log = h.logs.get(`room/${id}`)!;
+    const body = JSON.stringify({
+      type: "room_kick",
+      roomId: id,
+      target: eve.pubkey,
+      name_encrypted: "x",
+      encrypted_keys: { [carol.pubkey]: await encryptRoomKeyForPeer(mallory.secretKey, carol.encPub, forgedKey) },
+      keys_enc_pub: mallory.encPub,
+    });
+    h.logs.set(`room/${id}`, [...log, { author: mallory.pubkey, id: "forged", ts: 1000 + log.length * 10, body, sig: "", v: 2, nonce: 0 }]);
+    const forged = await encryptWithSymmetricKey(forgedKey, "forged");
+    h.storageMap.set(`freenet_chat_${id}`, JSON.stringify([...chat(), { ...chat().at(-1), id: "msg_forged", text: forged }]));
+    const carolNow = (await h.mgr.getPrivateRooms(carol)).find((x) => x.id === id)!;
+    assert.equal(await h.mgr.decryptRoomText(carol, carolNow, forged), PH);
+    const carolTexts = (await h.mgr.getPrivateRoomChatMessages(carol, carolNow)).map((m) => m.text);
+    assert.equal(carolTexts.includes("forged"), false);
+    assert.equal(carolTexts.includes("a1"), true);
 
     h.mgr.dispose();
   });

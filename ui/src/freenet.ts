@@ -45,7 +45,6 @@ import {
   addReadKeys,
   readEncPubs,
   encryptWithSymmetricKey,
-  decryptWithSymmetricKey,
   bytesToHex,
   hexToBytes,
   personaName,
@@ -2851,7 +2850,7 @@ export class FreenetClient {
       if (room && !room.river) {
         const roomKey = await this.getPrivateRoomKey(identity, room);
         if (roomKey) {
-          return { ...msg, text: await this.plain(`sym|${identity.pubkey}|${room.id}|${msg.text}`, () => decryptWithSymmetricKey(roomKey, msg.text)) };
+          return { ...msg, text: await this.plain(`sym|${identity.pubkey}|${room.id}|${msg.text}`, () => this.privateRooms.decryptRoomText(identity, room, msg.text)) };
         }
       }
     }

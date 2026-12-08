@@ -1,7 +1,7 @@
 // Stateful log engine and raw-keyed fold memoizer for Freenet log-contracts (`freenet_log_<name>`).
 // Owns signature verification on ingress, PoW grinding on append, offline/failed push retries, and delta/state sync.
 
-import { formatLogEntryMessage, grindNonce, logMsg2, verifyAuthorSignature } from "./crypto.ts";
+import { formatLogEntryMessage, grindNonce, logMsg2, logMsg2Of, verifyAuthorSignature } from "./crypto.ts";
 import { stateSlotFor, type LogEntry } from "./logfold.ts";
 import { REFRESH_EVERY_MS, shouldFetch, type Change } from "./refresh.ts";
 import type { UserIdentity } from "./types.ts";
@@ -143,17 +143,19 @@ export class LogStore {
     if (!me) throw new Error("No identity to sign with");
     if (bodies.length === 0) return;
     const added: LogEntry[] = [];
+    // The log contract requires PoW from everyone except an owner-scoped log's owner (`<name>/<my key>`).
+    const needsPow = name.split("/").pop() !== me.pubkey || !name.includes("/");
+    // Let the browser paint before the synchronous grind. Once per call: hidden tabs throttle timers to 1 s.
+    if (needsPow) await new Promise((r) => setTimeout(r, 30));
     for (const body of bodies) {
       // State entries (read marks, hidden rooms...) go under one id per subject: the log keeps only the newest.
       const id =
         stateSlotFor(body as Record<string, unknown>) ??
         this.now().toString(36) + Math.random().toString(36).slice(2, 8);
       const e: LogEntry = { author: me.pubkey, id, ts: this.now(), body: JSON.stringify(body), sig: "", v: 2, nonce: 0 };
-      // The log contract requires PoW from everyone except an owner-scoped log's owner (`<name>/<my key>`).
-      if (name.split("/").pop() !== me.pubkey || !name.includes("/")) {
-        e.nonce = this.grind((n) => logMsg2(name, e.author, e.id, e.ts, e.body, n));
-      }
-      e.sig = await me.sign(logMsg2(name, e.author, e.id, e.ts, e.body, e.nonce!));
+      const msgOf = logMsg2Of(name, e.author, e.id, e.ts, e.body);
+      if (needsPow) e.nonce = this.grind(msgOf);
+      e.sig = await me.sign(msgOf(e.nonce!));
       if (me.cert) e.cert = me.cert;
       added.push(e);
     }

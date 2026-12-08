@@ -51,11 +51,13 @@ export function stateSlotId(type, subject) {
 async function signLogEntryWithId(sk, log, app, id, bodyObj, now = Date.now()) {
   const author = bytesToHex(await ed.getPublicKeyAsync(sk));
   const body = JSON.stringify(bodyObj);
+  const bodyHash = bytesToHex(blake3(enc.encode(body)));
+  const msgOf = (n) => sharedLogEntryMessage2(log, app, author, id, now, bodyHash, n);
   let nonce = 0;
   if (!log.includes("/") || log.split("/").pop() !== author) {
-    while (powBits(logEntryMessage2(log, app, author, id, now, body, nonce)) < POW_BITS) nonce++;
+    while (powBits(msgOf(nonce)) < POW_BITS) nonce++;
   }
-  const sig = bytesToHex(await ed.signAsync(enc.encode(logEntryMessage2(log, app, author, id, now, body, nonce)), sk));
+  const sig = bytesToHex(await ed.signAsync(enc.encode(msgOf(nonce)), sk));
   return { author, id, ts: now, body, sig, v: 2, nonce };
 }
 

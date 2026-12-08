@@ -20,10 +20,12 @@ import {
   formatLogEntryMessage,
   formatProfileSignatureMessage,
   logMsg2,
+  logMsg2Of,
   lp,
   powBits,
   profileMsg4,
 } from "../src/crypto.ts";
+import { LogStore } from "../src/logStore.ts";
 import { receiptMessage } from "../src/supporter.ts";
 import { connectMessage as whoiamConnectMessage } from "../src/whoiam.ts";
 import { bitsOf, challengeBytes, decodeProof, makeProof } from "../src/ante.ts";
@@ -177,5 +179,40 @@ describe("shared roomFold parity (UI <-> Attester)", () => {
     ];
     assert.equal(foldBlocklist(modLogs, "alice").size, 0);
     assert.deepEqual(foldBlocklist(modLogs, "alice"), sharedFoldBlocklist(modLogs, "alice"));
+  });
+});
+
+describe("log PoW grind (TASK-077)", () => {
+  const body = JSON.stringify({ text: "però 漢字 🌱 ".repeat(2000) });
+
+  it("logMsg2Of matches logMsg2 and the full-body hash for a large non-ASCII body", () => {
+    const msgOf = logMsg2Of("dm/x", "a".repeat(64), "id1", 123, body);
+    const bodyHash = bytesToHex(blake3(new TextEncoder().encode(body)));
+    for (const n of [0, 1, 4096]) {
+      assert.equal(msgOf(n), logMsg2("dm/x", "a".repeat(64), "id1", 123, body, n));
+      assert.ok(msgOf(n).includes(bodyHash));
+    }
+  });
+
+  it("an entry appended to a PoW log verifies and meets the PoW bits", async () => {
+    const sk = ed.utils.randomPrivateKey();
+    const pubkey = bytesToHex(await ed.getPublicKeyAsync(sk));
+    const map = new Map<string, string>();
+    const store = new LogStore({
+      storage: { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) },
+      net: { get: async () => null, push: async () => {}, liveAge: () => null },
+      isConnected: () => false,
+      identity: () => ({ pubkey, sign: async (m) => bytesToHex(await ed.signAsync(new TextEncoder().encode(m), sk)) }),
+      onApplied: () => {},
+      onChanged: () => {},
+      retryDelayMs: 60_000,
+    });
+    await store.append("dm/x", { text: body });
+    const saved = store.entries("dm/x")[0];
+    store.dispose();
+    assert.ok(saved);
+    const msg = logMsg2("dm/x", saved.author, saved.id, saved.ts, saved.body, saved.nonce!);
+    assert.ok(powBits(msg) >= FEED_POW_BITS);
+    assert.ok(await ed.verifyAsync(saved.sig, new TextEncoder().encode(msg), pubkey));
   });
 });

@@ -1,6 +1,8 @@
 5.8.0 / 2026-11-23
 ==================
 
+  * **FIX** Landing page support card had no top or bottom padding on phones, TASK-078 (`landing/index.html`): at 520px and below it now has 24px above and below, 16px at the sides. Desktop unchanged.
+  * **IMPROVE** Landing page support links point to Buy me a coffee, TASK-078 (`landing/index.html`): the support section and the nav and footer **Support** links replace the USDC offer. The `/donate/` page stays deployed and reachable from the app. No app change.
   * **NEW** Community links on the landing page, TASK-078 (`landing/index.html`, `ui/src/updates.ts`): a **Community** section, linked from the top nav, with the Radica and Radica Italia groups on Matrix, Telegram and as Radica rooms (room links need Freenet running; their invite keys are public on purpose). No app, data or contract change.
   * **FIX** Matrix and Telegram bridges in the same group did not relay to each other, TASK-074 (`bridge-matrix/{src/{main,relay}.js,src/{main,relay}.test.js,README.md}`, `bridge-telegram/README.md`, `shared/bridge.js`, `ui/{index.html,src/updates.ts}`, `README.md`, `CONTEXT.md`): a bridge now forwards the other network's relay lines as `name (Matrix): text`, with an echo guard against third-party relays. No wire format change; bridge operators update both containers.
   * **FIX** DM and Secret Chat sends freeze the page for seconds, TASK-077 (`ui/src/{crypto,logStore,updates}.ts`, `attester/src/core.js`, `ui/tests/sharedProtocol.test.ts`): the log proof of work re-hashed the whole body on every nonce. The body is now hashed once per entry (`logMsg2Of`), and `appendMany` yields 30 ms before grinding so the sent bubble paints first. Signed bytes unchanged; no data or contract change.

@@ -579,7 +579,7 @@ export class PrivateRoomManager {
     return room;
   }
 
-  /** Adds a Matrix bridge (a relay member, not a moderator) to a native group: seals the room key for it and appends `room_bridge`. */
+  /** Adds a bridge (a relay member, not a moderator) to a native group: seals the room key for it and appends `room_bridge`. */
   public async addBridgeToPrivateRoom(identity: UserIdentity, roomId: string, bridgePk: string): Promise<PrivateRoom> {
     const bridge = bridgePk.trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(bridge)) throw new Error("Invalid bridge key (expected 64 hex characters)");
@@ -612,7 +612,7 @@ export class PrivateRoomManager {
     if (byCreator) await this.deps.logAppend(`room/${room.id}`, { type: "private_room", room }, { flush: true });
     await this.deps.logAppend(
       `room/${room.id}`,
-      { type: "room_bridge", roomId: room.id, on: true, target: bridge, encrypted_key: encKey, inviter_enc_pub: identity.encPub, net: "matrix" },
+      { type: "room_bridge", roomId: room.id, on: true, target: bridge, encrypted_key: encKey, inviter_enc_pub: identity.encPub },
       { flush: true },
     );
     await this.deps.logAppend(`inbox/${bridge}`, { type: "room_invite", room }, { flush: true });

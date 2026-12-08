@@ -11,7 +11,7 @@ bridge key.
 
 **A bridged group is no longer end-to-end encrypted beyond the bridge.** The bridge is a member of the group: it holds
 the group key, reads every message in clear and posts it to the Matrix room, where the homeserver and every network
-bridged to that room (Telegram, WhatsApp…) see it too. Radica shows a "Bridged to Matrix" badge and posts an
+bridged to that room (Telegram, WhatsApp…) see it too. Radica shows a "Bridged" badge and posts an
 announcement in the group when the bridge joins, so members know. Only bridge groups whose members accept this.
 
 ## Setup
@@ -42,7 +42,7 @@ announcement in the group when the bridge joins, so members know. Only bridge gr
    public; give it to the group owner. The secret half is `/data/bridge.key` in the `bridge-data` volume: back it up,
    never share it. Next comes `[bridge] Radica app path: <app> (must match the path you open Radica at)`: the owner
    must add the bridge from a Radica opened at that same path (`RADICA_APP`), or the bridge never finds the group.
-5. **Add the bridge in Radica.** The group owner or a moderator opens the group -> **Info** -> **Add Matrix bridge**
+5. **Add the bridge in Radica.** The group owner or a moderator opens the group -> **Info** -> **Add bridge**
    and pastes the bridge key. Then take the group's id from the same page: **Info -> Group ID** (creator and
    moderators) with a **Copy** button.
 6. **Map the room.** Add the pair to `.env`, then restart:
@@ -84,22 +84,58 @@ the same Freenet node. It stays off until you turn it on.
 **Turn it off:** remove `MATRIX_HOMESERVER` and `MATRIX_ACCESS_TOKEN` and redeploy. The log then says
 `matrix bridge: off`. The data in `/data/bridge` stays for next time.
 
-### Bridge only (no attester)
+### Your own bridge, without the attester
 
-Don't need the attester (no Gardener, receipts or AI moderation)? Run just the node and the bridge:
+You do not need the attester (no Gardener, receipts or AI moderation) to run a bridge. First do Setup steps 1-2 (bot
+account and Matrix room), then pick one way.
 
-1. Create the CapRover app as in [`attester/README.md`](../attester/README.md#caprover) (persistent `/data` and
-   `/root/.local/share/freenet`).
-2. Environmental Variables: `RADICA_SERVICES=bridge`, plus `MATRIX_HOMESERVER`, `MATRIX_ACCESS_TOKEN` (and later
-   `BRIDGE_ROOMS`). Redeploy. The log shows `services: freenet bridge`; then follow steps 3-4 above.
+**CapRover.**
 
-`RADICA_SERVICES` is a comma list of `attester`, `bridge` (case-insensitive, spaces ignored). Unset or empty = the
-behaviour above (attester on, bridge on if both `MATRIX_*` are set). A list is exact: `attester` keeps the bridge off
-even with `MATRIX_*` set. An unknown name, or `bridge` without both `MATRIX_*`, prints an error and the container
-exits. The Freenet node always runs; if it stops, the container stops and CapRover restarts it.
+1. Apps -> create an app (e.g. `radica-bridge`), tick **Has Persistent Data**.
+2. App Configs -> **Persistent Directories**: `/data` (bridge key and state) and `/root/.local/share/freenet` (node).
+3. **Environmental Variables**: `RADICA_SERVICES=bridge`, `MATRIX_HOMESERVER`, `MATRIX_ACCESS_TOKEN`. Save.
+4. Deployment: deploy this repository (GitHub repo + branch `master`, or `caprover deploy`). No port to expose.
+5. App -> Deployment -> View app logs shows `services: freenet bridge`, then
+   `[bridge] … Radica bridge key (…): <64 hex>`. The secret half is `/data/bridge/bridge.key`.
+6. In Radica: group -> **Info** -> **Add bridge**, paste the key, copy the **Group ID**.
+7. Add `BRIDGE_ROOMS=privroom_x=!room:server` to the variables and save (the app restarts).
 
-Plain Docker instead of CapRover: [`docker-compose.yml`](docker-compose.yml) (Setup above) already runs node + bridge,
-no attester, and ignores `RADICA_SERVICES`.
+**Plain Docker (one container: Freenet node + bridge, no attester).** From the repository root (on Windows, clone with
+`git clone -c core.autocrlf=false` so the start script keeps Unix line endings):
+
+1. Put the settings in a file outside git, e.g. `bridge.env`:
+   ```
+   RADICA_SERVICES=bridge
+   MATRIX_HOMESERVER=https://matrix.example.org
+   MATRIX_ACCESS_TOKEN=…
+   ```
+2. Build and run. The `/data` volume holds the bridge key: **never delete it**, or the bridge gets a new key and must
+   be added to every group again.
+   ```bash
+   docker build -f attester/Dockerfile.caprover -t radica-bridge .
+   docker run -d --name radica-bridge --restart unless-stopped --env-file bridge.env \
+     -v radica-data:/data -v freenet-data:/root/.local/share/freenet -v freenet-config:/root/.config/freenet radica-bridge
+   ```
+3. Read the bridge key: `docker logs -f radica-bridge`, line `[bridge] … Radica bridge key (…): <64 hex>`. The secret
+   half is `/data/bridge/bridge.key`; back it up with
+   `docker cp radica-bridge:/data/bridge/bridge.key .` and keep that copy private.
+4. In Radica: group -> **Info** -> **Add bridge**, paste the key, copy the **Group ID**.
+5. Add the room pair to `bridge.env`, then recreate the container (`docker rm -f radica-bridge` and the `docker run`
+   above; `docker restart` does not reread the file).
+
+Both bridges in one container: `RADICA_SERVICES=bridge,telegram` with both sets of variables. Run one container, not
+two. No attester setting (`RPC_URLS`, `OPENROUTER_API_KEY`, attester key) is needed.
+
+`RADICA_SERVICES` is a comma list of `attester`, `bridge`, `telegram` (case-insensitive, spaces ignored). Unset or
+empty = attester on, Matrix bridge on if both `MATRIX_*` are set, Telegram bridge on if `TELEGRAM_BOT_TOKEN` is set. A
+list is exact. An unknown name, or a bridge without its variables, prints an error and the container exits. The Freenet
+node always runs; if it stops, the container stops and is restarted.
+
+[`docker-compose.yml`](docker-compose.yml) (Setup above) is the other plain Docker way: node + Matrix bridge in two
+containers, no attester, `RADICA_SERVICES` ignored. Its volume layout differs (`/data/bridge.key`): do not switch
+between the two without moving the key.
+
+[Telegram bridge](../bridge-telegram/README.md): bridge a Telegram group directly.
 
 ## Telegram, WhatsApp, Signal… through mautrix
 

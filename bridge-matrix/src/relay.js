@@ -117,7 +117,7 @@ export function remember(rs, eventId, msgId) {
  * already relayed ones too; guards (own mxid, `org.radica.bridge`, m.notice, edits) are in `matrixToRadica`.
  * Redactions come out as `{room, redacts}` and are resolved by `enqueue`.
  */
-export function planInbound(view, rs, botMxid, roomId) {
+export function planInbound(view, rs, botMxid, roomId, toRadica = matrixToRadica) {
   const out = [];
   for (const ev of view?.events ?? []) {
     if (typeof ev?.event_id !== "string" || Number(ev.origin_server_ts ?? 0) < rs.floor) continue;
@@ -127,7 +127,7 @@ export function planInbound(view, rs, botMxid, roomId) {
       continue;
     }
     if (rs.mx2rad[ev.event_id]) continue;
-    const text = matrixToRadica(ev, botMxid, view.names?.[ev.sender]);
+    const text = toRadica(ev, botMxid, view.names?.[ev.sender]);
     if (text) out.push({ room: roomId, eventId: ev.event_id, text });
   }
   return out;

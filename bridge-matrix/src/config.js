@@ -9,29 +9,44 @@ const MATRIX_ROOM = /^[!#][^:\s,=]+:[^\s,=]+$/;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** "privroom_a=!x:server, privroom_b=#alias:server" -> {privroom_a: "!x:server", …}. 1:1, duplicates on either side rejected. */
-export function parseBridgeRooms(value = "") {
+export function parseBridgeRooms(value = "", name = "BRIDGE_ROOMS", right = MATRIX_ROOM, what = "a Matrix room id (!id:server) or alias (#alias:server)") {
   const rooms = {};
   const errors = [];
   const taken = new Set();
   for (const pair of value.split(/[,\s]+/).filter(Boolean)) {
     const eq = pair.indexOf("=");
     const radica = eq < 0 ? pair : pair.slice(0, eq);
-    const matrix = eq < 0 ? "" : pair.slice(eq + 1);
-    if (!RADICA_ROOM.test(radica)) errors.push(`BRIDGE_ROOMS: "${radica}" is not a Radica group id (privroom_…, copy the Group ID from the group's Info page)`);
-    else if (!MATRIX_ROOM.test(matrix)) errors.push(`BRIDGE_ROOMS: "${matrix}" for ${radica} is not a Matrix room id (!id:server) or alias (#alias:server)`);
-    else if (radica in rooms) errors.push(`BRIDGE_ROOMS: ${radica} is listed twice`);
-    else if (taken.has(matrix)) errors.push(`BRIDGE_ROOMS: ${matrix} is mapped to two Radica groups`);
-    else { rooms[radica] = matrix; taken.add(matrix); }
+    const remote = eq < 0 ? "" : pair.slice(eq + 1);
+    if (!RADICA_ROOM.test(radica)) errors.push(`${name}: "${radica}" is not a Radica group id (privroom_…, copy the Group ID from the group's Info page)`);
+    else if (!right.test(remote)) errors.push(`${name}: "${remote}" for ${radica} is not ${what}`);
+    else if (radica in rooms) errors.push(`${name}: ${radica} is listed twice`);
+    else if (taken.has(remote)) errors.push(`${name}: ${remote} is mapped to two Radica groups`);
+    else { rooms[radica] = remote; taken.add(remote); }
   }
   return { rooms, errors };
 }
 
-function positiveInt(env, name, fallback, errors) {
+export function positiveInt(env, name, fallback, errors) {
   const raw = env[name];
   if (raw === undefined || raw === "") return fallback;
   const n = Number(raw);
   if (!Number.isInteger(n) || n <= 0) { errors.push(`${name} must be a positive integer`); return fallback; }
   return n;
+}
+
+/** Settings every bridge reads the same way (the key file is not one: bridges may share the container env). */
+export function sharedConfig(env, errors) {
+  const freenetWs = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";
+  if (!/^wss?:\/\//.test(freenetWs)) errors.push("FREENET_WS must be a ws:// or wss:// URL");
+  return {
+    freenetWs,
+    app: env.RADICA_APP || "/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/",
+    dataDir: env.DATA_DIR || "/data",
+    logWasm: env.LOG_WASM || new URL("../../ui/src/wasm/log.wasm", import.meta.url).pathname,
+    feedWasm: env.FEED_WASM || new URL("../../ui/src/wasm/contract.wasm", import.meta.url).pathname,
+    pollMs: positiveInt(env, "POLL_MS", 5000, errors),
+    radicaMaxPerMin: positiveInt(env, "RADICA_MAX_PER_MIN", 20, errors),
+  };
 }
 
 /** @returns {{homeserver, accessToken, rooms, freenetWs, app, dataDir, keyFile, logWasm, feedWasm, pollMs, matrixMaxPerMin, radicaMaxPerMin, warnings: string[]}} */
@@ -63,22 +78,13 @@ export function loadConfig(env = process.env) {
   // Empty is allowed: the bridge still prints its key, so a group can add it before BRIDGE_ROOMS is filled.
   if (!Object.keys(rooms).length) warnings.push("BRIDGE_ROOMS is empty: nothing is bridged");
 
-  const freenetWs = env.FREENET_WS || "ws://127.0.0.1:7509/v1/contract/command";
-  if (!/^wss?:\/\//.test(freenetWs)) errors.push("FREENET_WS must be a ws:// or wss:// URL");
-
-  const dataDir = env.DATA_DIR || "/data";
+  const shared = sharedConfig(env, errors);
   const config = {
     homeserver,
     rooms,
-    freenetWs,
-    app: env.RADICA_APP || "/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/",
-    dataDir,
-    keyFile: env.BRIDGE_KEY_FILE || join(dataDir, "bridge.key"),
-    logWasm: env.LOG_WASM || new URL("../../ui/src/wasm/log.wasm", import.meta.url).pathname,
-    feedWasm: env.FEED_WASM || new URL("../../ui/src/wasm/contract.wasm", import.meta.url).pathname,
-    pollMs: positiveInt(env, "POLL_MS", 5000, errors),
+    ...shared,
+    keyFile: env.BRIDGE_KEY_FILE || join(shared.dataDir, "bridge.key"),
     matrixMaxPerMin: positiveInt(env, "MATRIX_MAX_PER_MIN", 30, errors),
-    radicaMaxPerMin: positiveInt(env, "RADICA_MAX_PER_MIN", 20, errors),
     warnings,
   };
   if (errors.length) throw new Error(`Invalid bridge config:\n- ${errors.join("\n- ")}`);

@@ -12,7 +12,7 @@ const INVISIBLE_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028
 // Same set minus \n and \t, for message bodies.
 const TEXT_CTRL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 const MEDIA_TAG_RE = /\[radica-cm1:[^\]]*\]/gi;
-const RELAY_RE = /^\[Matrix\] ([^\[\]:\n]{1,64}): ([\s\S]*)$/;
+const RELAY_RE = /^\[(Matrix|Telegram)\] ([^\[\]:\n]{1,64}): ([\s\S]*)$/;
 const MEDIA_KIND = { "m.image": "image", "m.file": "file", "m.video": "video", "m.audio": "audio" };
 
 /** Display name safe for a relay prefix: no controls/invisibles, no `[`, `]`, `:`, single spaces, max 64 code points. */
@@ -41,19 +41,19 @@ export function stripReplyFallback(body) {
   return lines.slice(i).join("\n");
 }
 
-/** `[Matrix] <name>: <text>`, the plaintext the bridge posts into the Radica room. */
-export function relayText(name, text) {
-  return `${RELAY_TAG} ${cleanName(name) || "unknown"}: ${cleanText(text)}`;
+/** `<tag> <name>: <text>` (`[Matrix]` or `[Telegram]`), the plaintext a bridge posts into the Radica room. */
+export function relayText(name, text, tag = RELAY_TAG) {
+  return `${tag} ${cleanName(name) || "unknown"}: ${cleanText(text)}`;
 }
 
 /**
  * Parse a relay line into `{net, name, text}`, or null. Callers MUST apply it only when the sender
- * is a bridge of the room (`room.bridges`), otherwise any member could pose as a Matrix user.
+ * is a bridge of the room (`room.bridges`), otherwise any member could pose as a bridged user.
  */
 export function parseRelay(text) {
   const m = RELAY_RE.exec(String(text ?? ""));
-  if (!m || cleanName(m[1]) !== m[1]) return null;
-  return { net: RELAY_NET, name: m[1], text: m[2] };
+  if (!m || cleanName(m[2]) !== m[2]) return null;
+  return { net: m[1].toLowerCase(), name: m[2], text: m[3] };
 }
 
 /** Localpart of a Matrix user id (`@alice:example.org` -> `alice`). */

@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.js";
 import { createMatrixClient, syncFilter, roomEvents, matrixHint } from "./matrix.js";
 import * as R from "./relay.js";
-import { radicaToMatrix, BRIDGE_CONTENT_KEY } from "../../shared/bridge.js";
+import { radicaToMatrix, matrixToRadica, BRIDGE_CONTENT_KEY } from "../../shared/bridge.js";
 import { foldRoom } from "../../shared/roomFold.js";
 import { RADICA_MAINTAINER, AI_REPORTERS } from "../../shared/protocol.js";
 import { openLogs, signPrivateRoomMessage } from "../../attester/src/freenetLog.js";
@@ -51,18 +51,28 @@ async function writeJsonAtomic(file, data) {
   await rename(tmp, file);
 }
 
+// What differs per network; another bridge passes its own and a client with the same five methods as the Matrix one.
+const MATRIX_NET = {
+  label: "Matrix",
+  toRadica: matrixToRadica,
+  announcement: R.ANNOUNCEMENT,
+  hint: (e, config) => matrixHint(e, config.homeserver),
+  warnOwn: true,
+};
+
 /**
  * @param {{config, sk: Uint8Array, matrix, logs: {getEntries, append, getFeed}, state, save: (state)=>Promise<void>,
- *          now?: ()=>number, log?: (...a)=>void}} deps
+ *          now?: ()=>number, log?: (...a)=>void, net?: typeof MATRIX_NET}} deps
  * `state` is `R.normalizeState(...)`; `save` persists it. `logs` functions take the Freenet `api` as first argument.
  */
-export function createBridge({ config, sk, matrix, logs, state, save, now = Date.now, log = () => {} }) {
+export function createBridge({ config, sk, matrix, logs, state, save, now = Date.now, log = () => {}, net = MATRIX_NET }) {
+  const { label } = net;
   const me = publicKeyOf(sk);
   const app = config.app;
   const mxOf = new Map(); // radica room id -> resolved Matrix !room id
   const radOf = new Map(); // resolved Matrix room id -> radica room id
   const joinNext = new Map(); // radica room id -> earliest next join attempt
-  const stopped = new Map(); // radica room id -> reason (Matrix side), until restart
+  const stopped = new Map(); // radica room id -> reason (remote side), until restart
   const ctxs = new Map(); // radica room id -> {status: "on"|"off"|"wait", room?, key?, entries?, why?}
   const lastWhy = new Map();
   const buckets = new Map();
@@ -100,12 +110,12 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
     try {
       botMxid = (await matrix.whoami()).user_id;
     } catch (e) {
-      const hint = matrixHint(e, config.homeserver);
+      const hint = net.hint(e, config);
       if (hint) e.message += ` (${hint})`;
       throw e;
     }
-    log("[bridge] Matrix bot account:", botMxid);
-    if (!warnedOwn) {
+    log(`[bridge] ${label} bot account:`, botMxid);
+    if (net.warnOwn && !warnedOwn) {
       warnedOwn = true;
       log(`[bridge] warning: messages sent from ${botMxid} itself are never relayed (loop guard): use a dedicated Matrix account for the bot`);
     }
@@ -122,13 +132,13 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
       if (mxOf.has(roomId) || stopped.has(roomId) || now() < (joinNext.get(roomId) ?? 0)) continue;
       try {
         const mx = await matrix.join(alias);
-        if (await matrix.isEncrypted(mx)) { stop(roomId, `Matrix room ${alias} is end-to-end encrypted (not supported in v1)`); continue; }
+        if (await matrix.isEncrypted(mx)) { stop(roomId, `${label} room ${alias} is end-to-end encrypted (not supported in v1)`); continue; }
         mxOf.set(roomId, mx);
         radOf.set(mx, roomId);
-        log(`[bridge] joined Matrix room ${alias} for ${roomId}`);
+        log(`[bridge] joined ${label} room ${alias} for ${roomId}`);
       } catch (e) {
         joinNext.set(roomId, now() + JOIN_RETRY_MS);
-        log(`[bridge] cannot join Matrix room ${alias} (${e.message}), retry in 5 min`);
+        log(`[bridge] cannot join ${label} room ${alias} (${e.message}), retry in 5 min`);
       }
     }
   }
@@ -137,16 +147,16 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
   async function pullMatrix() {
     const ids = [...radOf.keys()].filter((mx) => !stopped.has(radOf.get(mx)));
     const res = await matrix.sync({ since: state.since, timeout: config.pollMs, filter: syncFilter(ids) });
-    for (const mx of R.leftRooms(res)) if (radOf.has(mx)) stop(radOf.get(mx), "the bot left or was removed from the Matrix room");
+    for (const mx of R.leftRooms(res)) if (radOf.has(mx)) stop(radOf.get(mx), `the bot left or was removed from the ${label} room`);
     for (const [mx, view] of Object.entries(roomEvents(res))) {
       const roomId = radOf.get(mx);
       if (!roomId || stopped.has(roomId)) continue;
-      if (view.encrypted) { stop(roomId, "the Matrix room turned on encryption"); continue; }
+      if (view.encrypted) { stop(roomId, `the ${label} room turned on encryption`); continue; }
       const rs = state.rooms[roomId];
       if (!rs || ctxs.get(roomId)?.status === "off") continue; // not bridged (yet): nothing is relayed, nothing is queued
-      if (view.limited) log(`[bridge] ${roomId}: Matrix skipped some events (gap in /sync)`);
-      const dropped = R.enqueue(state, R.planInbound(view, rs, botMxid, roomId));
-      if (dropped) log(`[bridge] queue full, dropped ${dropped} oldest Matrix messages`);
+      if (view.limited) log(`[bridge] ${roomId}: ${label} skipped some events (gap in /sync)`);
+      const dropped = R.enqueue(state, R.planInbound(view, rs, botMxid, roomId, net.toRadica));
+      if (dropped) log(`[bridge] queue full, dropped ${dropped} oldest ${label} messages`);
     }
     state.since = res.next_batch ?? state.since;
     await save(state); // queue and since together: a crash after this re-sends nothing and loses nothing
@@ -181,7 +191,7 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
         await save(state);
       }
       if (!rs.announced) {
-        await appendChat(api, roomId, R.ANNOUNCEMENT, ctx.key);
+        await appendChat(api, roomId, net.announcement, ctx.key);
         rs.announced = true;
         await save(state);
       }
@@ -205,12 +215,14 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
         try {
           await matrix.sendText(mx, req.txnId, req.content.body, { [BRIDGE_CONTENT_KEY]: req.content[BRIDGE_CONTENT_KEY] });
           R.markSent(rs, m);
-          dirty = true;
         } catch (e) {
-          if (e.status === 400 || e.status === 413) { log(`[bridge] ${roomId}: Matrix refused ${m.id} (${e.message}), skipped`); R.markSkipped(rs, m.id); dirty = true; continue; }
-          log(`[bridge] ${roomId}: send to Matrix failed (${e.message}), retry next tick`);
+          if (e.status === 400 || e.status === 413) { log(`[bridge] ${roomId}: ${label} refused ${m.id} (${e.message}), skipped`); R.markSkipped(rs, m.id); dirty = true; continue; }
+          log(`[bridge] ${roomId}: send to ${label} failed (${e.message}), retry next tick`);
           break;
         }
+        // Saved per message: not every network deduplicates a resend (Matrix does, by txnId).
+        await save(state);
+        dirty = false;
       }
       if (dirty) await save(state);
     }
@@ -225,7 +237,7 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
       if (!drop && (ctx?.status !== "on" || blocked.has(item.room))) continue;
       if (!drop && !R.takeToken(buckets, `in:${item.room}`, config.radicaMaxPerMin, now())) { blocked.add(item.room); continue; }
       try {
-        if (drop) log(`[bridge] ${item.room}: no longer bridged, dropped a queued Matrix message`);
+        if (drop) log(`[bridge] ${item.room}: no longer bridged, dropped a queued ${label} message`);
         else if (item.del) await logs.append(api, `room/${item.room}`, await signEntry(sk, `room/${item.room}`, app, { type: "chat_delete", roomId: item.room, messageId: item.del }));
         else R.remember(state.rooms[item.room], item.eventId, await appendChat(api, item.room, item.text, ctx.key));
         state.queue.splice(state.queue.indexOf(item), 1);
@@ -248,21 +260,21 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
   return { me, startup, tick, get botMxid() { return botMxid; }, stopped, ctxs };
 }
 
-async function main() {
-  const log = (...a) => console.log(new Date().toISOString(), ...a);
-  const config = loadConfig(process.env);
+export const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+/** Key, persisted state, Freenet logs and the reconnect loop. `keyHint` = where the owner pastes the key. */
+export async function run({ config, client, net, keyHint = "group -> Add bridge" }) {
   for (const w of config.warnings) log("[config] warning:", w);
   const sk = await loadKey(config.keyFile, log);
-  // Printed before any Matrix or Freenet call, so the owner can add the bridge even while those are misconfigured.
-  log("[bridge] Radica bridge key (the group owner pastes it in Radica: group -> Add Matrix bridge):", publicKeyOf(sk));
+  // Printed before any chat network or Freenet call, so the owner can add the bridge even while those are misconfigured.
+  log(`[bridge] Radica bridge key (the group owner pastes it in Radica: ${keyHint}):`, publicKeyOf(sk));
   log(`[bridge] Radica app path: ${config.app} (must match the path you open Radica at)`);
   const stateFile = join(config.dataDir, "bridge.json");
   let raw = null;
   try { raw = JSON.parse(await readFile(stateFile, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
   const state = R.normalizeState(raw);
-  const matrix = createMatrixClient({ homeserver: config.homeserver, accessToken: config.accessToken, log });
   const logs = await openLogs({ nodeWs: config.freenetWs, app: config.app, logWasm: config.logWasm, feedWasm: config.feedWasm, log });
-  const bridge = createBridge({ config, sk, matrix, logs, state, save: (s) => writeJsonAtomic(stateFile, s), log });
+  const bridge = createBridge({ config, sk, matrix: client, net, logs, state, save: (s) => writeJsonAtomic(stateFile, s), log });
   let started = false;
   for (;;) {
     try {
@@ -286,4 +298,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const config = loadConfig(process.env);
+  await run({ config, client: createMatrixClient({ homeserver: config.homeserver, accessToken: config.accessToken, log }) });
+}

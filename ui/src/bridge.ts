@@ -1,4 +1,4 @@
-// Matrix bridge view helpers for room chat (TASK-026). Pure: no DOM, no network.
+// Bridge (Matrix, Telegram) view helpers for room chat (TASK-026). Pure: no DOM, no network.
 import { parseRelay, skipOutbound, type RelayLine } from "../../shared/bridge.js";
 import type { ModerationPolicy } from "./moderationPolicy.ts";
 import type { ChatMessage, PrivateRoom } from "./types.ts";
@@ -13,7 +13,7 @@ export function isBridgeSender(room: Pick<PrivateRoom, "bridges"> | null | undef
   return skipOutbound(pk, room?.bridges);
 }
 
-/** `{net, name, text}` for a relay line posted by a bridge of the room; null otherwise (a member cannot pose as a Matrix user). */
+/** `{net, name, text}` for a relay line posted by a bridge of the room; null otherwise (a member cannot pose as a bridged user). */
 export function bridgedView(msg: Pick<ChatMessage, "sender" | "text">, room: Pick<PrivateRoom, "bridges"> | null | undefined): RelayLine | null {
   return isBridgeSender(room, msg.sender) ? parseRelay(msg.text) : null;
 }
@@ -32,19 +32,19 @@ export function isRoomMessageHidden(
   return opts.policy.isAuthorHidden(msg.sender) || opts.policy.isTargetReported(target) || Boolean(opts.held?.has(target));
 }
 
-/** `bridgedView` as `{name, text}`, run through `mask` (the reader's bad-word masking, layer 1) when given; null for non-bridge senders. */
+/** `bridgedView` as `{net, name, text}`, name and text run through `mask` (the reader's bad-word masking, layer 1) when given; null for non-bridge senders. */
 export function maskedRelay(
   msg: Pick<ChatMessage, "sender" | "text">,
   room: Pick<PrivateRoom, "bridges"> | null | undefined,
   mask?: ((s: string) => string) | null,
-): { name: string; text: string } | null {
+): RelayLine | null {
   const v = bridgedView(msg, room);
   if (!v) return null;
-  return mask ? { name: mask(v.name), text: mask(v.text) } : { name: v.name, text: v.text };
+  return mask ? { net: v.net, name: mask(v.name), text: mask(v.text) } : v;
 }
 
 /** Name shown for a bridge of the room (member list, its own announcement). */
-export const BRIDGE_NAME = "Matrix bridge";
+export const BRIDGE_NAME = "Bridge";
 
 /** `BRIDGE_NAME` when `pk` is a bridge of the room (any case), else `fallback`. */
 export function bridgeDisplayName(room: Pick<PrivateRoom, "bridges"> | null | undefined, pk: string, fallback: string): string {

@@ -104,7 +104,11 @@ Without Docker (Node 22+, a local Freenet node): `cd attester && npm ci && cd ..
 - If Telegram accepts a message but the answer is lost, or the process dies before saving, it is posted twice.
 - A message Telegram refuses as a bad request (for example the bot has no right to write) is skipped, not retried.
 - A group upgraded to a supergroup changes id: the bridge stops and logs the new one.
-- A group bridged to both Matrix and Telegram does not relay Matrix <-> Telegram (loop guard).
+- A group bridged to both Matrix and Telegram relays between them, as `name (Matrix): text`. Update both bridges.
+  - Do not also link that Matrix room and Telegram group with another bridge: messages appear twice (an echo guard stops
+    the loop).
+  - A line containing `(Matrix): ` or `(Telegram): ` is not passed to the other network.
+  - Deleting on one network removes the Radica copy, not the copy on the other network.
 - One bot token per running bridge: a second poller or a webhook gives error 409.
 
 ## Development

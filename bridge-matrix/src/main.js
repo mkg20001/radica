@@ -213,8 +213,9 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
       for (const id of skip) R.markSkipped(rs, id);
       for (const m of send) {
         const plain = m.text.startsWith("sym:") ? await decryptWithSymmetricKey(ctx.key, m.text) : m.text;
-        const req = typeof plain === "string" ? radicaToMatrix({ id: m.id, sender: m.sender, text: plain }, await nameOf(api, m.sender), roomId) : null;
-        if (!req) { R.markSkipped(rs, m.id); dirty = true; continue; } // sealed with an older key, or empty
+        const line = typeof plain !== "string" ? null : m.bridged ? R.crossRelay(plain, label) : { name: await nameOf(api, m.sender), text: plain };
+        const req = line ? radicaToMatrix({ id: m.id, sender: m.sender, text: line.text }, line.name, roomId) : null;
+        if (!req) { R.markSkipped(rs, m.id); dirty = true; continue; } // sealed with an older key, empty, or not cross-relayable
         if (!R.takeToken(buckets, `out:${roomId}`, config.matrixMaxPerMin, now())) break;
         try {
           await matrix.sendText(mx, req.txnId, req.content.body, { [BRIDGE_CONTENT_KEY]: req.content[BRIDGE_CONTENT_KEY] });

@@ -90,6 +90,15 @@ test("ecosystem: includes all requested projects", () => {
   assert.match(ecosystemCard("http://127.0.0.1:7509"), /Fedlink<\/a>.*Outside Freenet/);
   assert.doesNotMatch(ecosystemCard("http://127.0.0.1:7509"), /Clover Search<\/a>[^<]*<span[^>]*>by clover<\/span><span class="eco-type-badge eco-type-web"/);
 
+  const syrup = ECOSYSTEM.find((e) => e.name === "maplesyrup");
+  assert.equal(syrup?.key, undefined);
+  assert.equal(syrup?.web, "https://maplesyrup.space/");
+  assert.equal(syrup?.category, "affiliated");
+  assert.equal(syrup?.group, "communication");
+  assert.match(syrup!.what, /third-party.*in clear/);
+  assert.equal(hrefOf(syrup!, "http://127.0.0.1:7509"), "https://maplesyrup.space/");
+  assert.match(ecosystemCard("http://127.0.0.1:7509"), /maplesyrup<\/a>.*Outside Freenet/);
+
   assert.ok(names.includes("Atlas"));
   const atlas = ECOSYSTEM.find((e) => e.name === "Atlas");
   assert.equal(atlas?.key, "771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9");

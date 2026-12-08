@@ -1,4 +1,5 @@
 5.8.0 / 2026-11-23
+==================
 
   * **CHANGE** The Matrix bridge no longer logs invites, TASK-070 (`bridge-matrix/{src/{main,relay,config}.js,src/{main,relay}.test.js,.env.example,README.md}`, `CONTEXT.md`): the `invited to …` lines, the `bridge inbox: …` summary and the 60 s inbox rescan are gone (invites stayed listed after the bridge was removed from a group). Take the Group ID from the group's **Info** page. Bridging of `BRIDGE_ROOMS` groups is unchanged; redeploy bridge-matrix. No data or contract change.
   * **CHORE** Folio moved to its own repository (https://github.com/scobru/folio) with its history; the `folio/` folder is gone from Radica. The app and its site key are unchanged.

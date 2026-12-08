@@ -69,6 +69,7 @@ This repository is an architectural rewrite. The legacy Node.js/Express and Mong
 - **Notes**: a conversation with yourself in Chat, always listed, for links, photos, files and reminders. Notes are direct messages to your own key, sealed to each of your devices and synced between them; **Wipe all notes** deletes them on every device at once.
 - **My Circle Only**: a Settings switch that makes Radica fetch only the feeds of people you follow, skipping strangers and friends of friends, so the node downloads and subscribes to far fewer feed contracts (less data, battery and CPU). Explore then shows your circle; turn it off to discover again.
 - **Interactive `#Hashtags` & Live Search**: Automatic hashtag tokenization, live keyword filtering, and category sorting (Thoughts, Moments, Events).
+- **Search all of Freenet**: while the Feed search has text, a link under it opens the same query on **Clover Search**, a community search engine, in a new tab. Nothing is sent to it until you click.
 - **Dual Runtime**: Runs as a progressive Web App via Vite or as an Electron desktop application.
 
 ### 7. 🎨 Offline SVG Identicons & Custom Avatar Upload

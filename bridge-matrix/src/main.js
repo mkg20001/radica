@@ -19,7 +19,6 @@ import { decryptRoomKey, decryptWithSymmetricKey, computeRoomJoinProof, verifyPr
 const JOIN_RETRY_MS = 5 * 60_000;
 const NAME_TTL_MS = 60 * 60_000;
 const ERROR_WAIT_MS = 30_000;
-export const INVITE_SCAN_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Ed25519 public key (hex) of a 32-byte seed, with node:crypto (the bridge has no dependencies of its own). */
@@ -69,10 +68,6 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
   const buckets = new Map();
   const names = new Map();
   let botMxid = "";
-  const seenInvites = new Set();
-  let lastScan = -Infinity;
-  let lastScanErr = "";
-  let scanned = false; // startup summary printed
   let warnedOwn = false;
 
   const stop = (roomId, why) => {
@@ -101,31 +96,7 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
     return name;
   }
 
-  /** Read inbox/<me>, log each new invite once; the first call also logs a summary. Never throws. */
-  async function scanInvites(api) {
-    lastScan = now();
-    let entries;
-    try {
-      entries = await logs.getEntries(api, `inbox/${me}`);
-      lastScanErr = "";
-    } catch (e) {
-      const msg = e?.message || String(e);
-      if (msg !== lastScanErr) { lastScanErr = msg; log(`[bridge] cannot read the bridge inbox (${msg}), rescanning every 60 s`); }
-      return;
-    }
-    const invites = R.invitedRooms(entries ?? {});
-    for (const { roomId, inviter } of invites) {
-      if (seenInvites.has(roomId)) continue;
-      seenInvites.add(roomId);
-      log(`[bridge] invited to ${roomId} by ${inviter.slice(0, 8)}…${config.rooms[roomId] ? ` -> ${config.rooms[roomId]}` : " (not in BRIDGE_ROOMS)"}`);
-    }
-    if (scanned) return;
-    scanned = true;
-    log(entries == null ? "[bridge] bridge inbox not reachable yet, rescanning every 60 s" : `[bridge] bridge inbox: ${invites.length} invite(s), rescanning every 60 s`);
-  }
-
   async function startup(api) {
-    if (!scanned) await scanInvites(api); // before Matrix: invites are printed even when Matrix setup is wrong
     try {
       botMxid = (await matrix.whoami()).user_id;
     } catch (e) {
@@ -267,7 +238,6 @@ export function createBridge({ config, sk, matrix, logs, state, save, now = Date
   }
 
   async function tick(api) {
-    if (now() - lastScan >= INVITE_SCAN_MS) await scanInvites(api);
     await joinRooms();
     await pullMatrix();
     await refreshRooms(api); // after the long-poll, so the key used below is the newest

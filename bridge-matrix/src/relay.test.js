@@ -57,21 +57,6 @@ describe("inactiveReason", () => {
   });
 });
 
-describe("invitedRooms", () => {
-  it("lists privroom invites, latest inviter wins, ignores others", () => {
-    const inv = (author, id, ts) => ({ id: `i${ts}`, author, ts, body: JSON.stringify({ type: "room_invite", room: { id } }) });
-    const out = R.invitedRooms({
-      a: inv(C.toUpperCase(), RID, 1),
-      b: inv(M, RID, 2),
-      c: inv(C, "river_x", 3),
-      d: { id: "z", author: C, ts: 4, body: "{bad" },
-      e: { id: "y", author: C, ts: 5, body: JSON.stringify({ type: "dm" }) },
-    });
-    assert.deepEqual(out, [{ roomId: RID, inviter: M }]);
-    assert.deepEqual(R.invitedRooms(undefined), []);
-  });
-});
-
 describe("selectOutbound", () => {
   it("sends member messages after the floor, oldest first; no backfill", () => {
     const entries = [chat(U, "late", NOW - 10), chat(C, "early", NOW - 20), chat(U, "old", NOW - 500)];

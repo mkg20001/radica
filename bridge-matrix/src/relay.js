@@ -54,17 +54,6 @@ export function inactiveReason(room, me) {
   return "";
 }
 
-/** Rooms that invited this key, from `inbox/<me>`: `[{roomId, inviter}]` (latest invite per room), for the operator's BRIDGE_ROOMS. */
-export function invitedRooms(inboxEntries) {
-  const out = new Map();
-  for (const e of orderedEntries(inboxEntries)) {
-    let b;
-    try { b = JSON.parse(e?.body); } catch { continue; }
-    if (b?.type === "room_invite" && typeof b.room?.id === "string" && b.room.id.startsWith("privroom_")) out.set(b.room.id, norm(e.author));
-  }
-  return [...out].map(([roomId, inviter]) => ({ roomId, inviter }));
-}
-
 /**
  * Radica -> Matrix: chat messages of `room/<id>` to send, oldest first (`send: [{id, sender, text, ts}]`, `text` still sealed),
  * and ids to mark seen without sending (`skip`): this bridge's or any bridge's own messages (loop guard), non-members,

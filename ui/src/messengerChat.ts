@@ -28,6 +28,7 @@ import { normalizeHandle } from "./handles.ts";
 import { plainMentions, renderChatText } from "./caption.ts";
 import { CHAT_REACTIONS } from "./logfold.ts";
 import { safeStorage } from "./storage.ts";
+import { initSidebarResize } from "./sidebarResize.ts";
 import { durable } from "./durable.ts";
 import { generateDefaultAvatar } from "./avatar.ts";
 import { fillFreetunes, freetunesCard } from "./freetunes.ts";
@@ -254,6 +255,14 @@ export function createMessengerChat(deps: MessengerDeps) {
   const filterBarEl = rootEl.querySelector("#rm-filter-bar") as HTMLElement;
   const chipUnreadCountEl = rootEl.querySelector("#rm-chip-unread-count") as HTMLElement;
   const convListEl = rootEl.querySelector("#rm-conv-list") as HTMLElement;
+  // The avatar rail hides search and chips, so neither may keep filtering the list.
+  const applySidebarWidth = initSidebarResize(workspaceEl, workspaceEl.querySelector(".rm-resizer") as HTMLElement, () => {
+    if (inboxSearchEl.value) {
+      inboxSearchEl.value = "";
+      inboxSearchEl.dispatchEvent(new Event("input"));
+    }
+    if (!filterBarEl.querySelector('[data-filter="all"].active')) filterBarEl.querySelector<HTMLElement>('[data-filter="all"]')!.click();
+  });
 
   const headerAvatarSlotEl = rootEl.querySelector("#rm-header-avatar-slot") as HTMLElement;
   const headerTitleEl = rootEl.querySelector("#rm-header-title") as HTMLElement;
@@ -789,6 +798,7 @@ export function createMessengerChat(deps: MessengerDeps) {
     syncComposerButtons();
     syncTranslateChip();
     voiceCtrl.syncWalkieUi();
+    applySidebarWidth();
   }
 
   function renderReplyBanner() {

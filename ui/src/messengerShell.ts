@@ -74,6 +74,7 @@ export function messengerShellHtml(): string {
         <div class="rm-conv-list" id="rm-conv-list"></div>
 
       </aside>
+      <div class="rm-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize conversation list"></div>
 
       <!-- ACTIVE CONVERSATION STAGE -->
       <main class="rm-stage">

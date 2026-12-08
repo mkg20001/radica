@@ -81,6 +81,7 @@ export const STORAGE_KEY_RULES: readonly StorageKeyRule[] = [
   { prefix: "radica_dm_history_", durable: true },
   { prefix: "radica_dismissed_notice", durable: true },
   { prefix: "radica_chat_read", durable: true },
+  { prefix: "radica_chat_sidebar_w", durable: true },
 
   // Hash-safe non-durable UI/cache prefixes
   { prefix: "radica_profile_", hashSafe: "soft" },

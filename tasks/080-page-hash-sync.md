@@ -130,6 +130,6 @@ No product decision; proceeding.
 - Docs: no new user-facing capability (bug fix of the same feature). `updates.ts` / guide unchanged. `CHANGELOG.md` gets a `**FIX**` line from the tester (close step).
 
 ## Tasks (reopen)
-- [ ] [core] core-5: `ui/src/main.ts` Messenger no-identity boot path: call `routeBootLink("")` after `openIdentityModal()` and before `return` (bug 1).
+- [x] [core] core-5: `ui/src/main.ts` Messenger no-identity boot path: call `routeBootLink("")` after `openIdentityModal()` and before `return` (bug 1).
 - [ ] [core] core-6 (after: core-5, same file): `ui/src/pageHash.ts` add `isWaitingLink(hash)` as in the Plan (reopen); `ui/src/main.ts` `openPageFromHash` calls `syncPageHash()` after the click; `routeBootLink` syncs when `!isWaitingLink(link)` (bug 2: a refused or failed page link falls back to the visible route).
 - [ ] [test] test-3 (after: core-5, core-6): `ui/tests/pageHash.test.ts`: `isWaitingLink` cases (every valid `page=` incl. `welcome` → false; `""`, `#`, `auth_state=` only, unknown `page=` → false; `post=`, `user=`, `wall=`, `article=`+`author=`, bare `greenhouse`, `seed=`, `board=…&author=` → true; with and without `#`). Read-check main.ts: the Messenger no-identity path reaches `routeBootLink("")` before `return` and does not route `postLink`; `openPageFromHash` syncs only after a click; `routeBootLink` uses `isWaitingLink`. Run `npm test` and `npm run build`. Add a `**FIX**` line for TASK-080 in `CHANGELOG.md`. Close the spec and the `ISSUES.md` row.

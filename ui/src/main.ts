@@ -8703,6 +8703,9 @@ async function init() {
       // Standalone Messenger is private E2EE chat only: require sign-in first
       hideBoot();
       openIdentityModal();
+      // Sign-in first: the boot link is not applied (nothing past the sign-in works without a key), but the hash
+      // follows the pages from now on (`page=identity`, then whatever the rail opens).
+      routeBootLink("");
       return;
     }
 

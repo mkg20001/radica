@@ -85,8 +85,8 @@ N/A: no content is created or displayed beyond pages that already apply all 3 la
 
 ## Tasks
 - [x] [core] core-1: create `ui/src/pageHash.ts` (`PAGE_NAMES`, `PageName`, `Route`, `ROUTE_KEYS`, `routeOfHash`, `withRoute`, `pageNameOfHash`, `shellHash`) as in the Plan; pure, no DOM, reuse `parseGreenhouseHash`, inline the `parseBoardHash` rule (no `boards.ts` import).
-- [~] builder [core] core-2 (after: core-1): `ui/src/main.ts`: `railPageNames` map, `visibleRoute()`, `syncPageHash()`, call it from the per-page MutationObserver (both paths) and at the end of `openUserProfile`; `routedBoot` flag gates it.
-- [ ] [core] core-3 (after: core-2): `ui/src/main.ts`: `openPageFromHash()` + `routeHash()`; boot (guest and signed-in) uses `routeHash(postLink)` and then sets `routedBoot`; in the signed-in path it runs after the Messenger chat is open; `page=welcome` is never applied.
+- [x] [core] core-2 (after: core-1): `ui/src/main.ts`: `railPageNames` map, `visibleRoute()`, `syncPageHash()`, call it from the per-page MutationObserver (both paths) and at the end of `openUserProfile`; `routedBoot` flag gates it.
+- [~] builder [core] core-3 (after: core-2): `ui/src/main.ts`: `openPageFromHash()` + `routeHash()`; boot (guest and signed-in) uses `routeHash(postLink)` and then sets `routedBoot`; in the signed-in path it runs after the Messenger chat is open; `page=welcome` is never applied.
 - [ ] [core] core-4 (after: core-3): `ui/src/main.ts`: inbound shell `type:"hash"` branch in the existing message listener (source check, 8192 cut, `replaceState` never `location.hash`, equality / `routedBoot` / same-route guards, feed → `closeRailPages()`, `checkUrlInviteHash()`); popstate→hashchange traversal guard on the `checkUrlPostHash` hashchange listener.
 - [ ] [ui] ui-1: `ui/src/updates.ts` entry (2026-12-09) at the top of `UPDATES`.
 - [ ] [ui] ui-2: `ui/index.html` `#guide-modal`: "🔗 Links to pages" `<details>` next to "🧭 Customizing appearance & shortcuts".

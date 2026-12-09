@@ -163,6 +163,7 @@ import type {
 import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
+import { pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
 import { anteTierOf, parseStoredPoh, serializeStoredPoh, verifiedPohBadgesByAuthor, verifyVisoDelegation, verifyVisoPoh } from "./viso.ts";
@@ -6317,6 +6318,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
   });
 
   userProfileModal.style.display = "flex";
+  syncPageHash(); // from one profile to another the style does not change: the observer may not see it
   uviewFollowBtn.style.display = uviewTalkBtn.style.display = uviewHideBtn.style.display = isSelf ? "none" : "";
   uviewBlockBtn.style.display = uviewTrustBtn.style.display = isSelf ? "none" : "";
   // only the maintainer names global moderators
@@ -6817,6 +6819,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
   void loadProfileActivity(); // tabs show their counts once this node has looked
 
   userProfileModal.style.display = "flex";
+  syncPageHash();
 }
 
 uviewCloseBtn.addEventListener("click", () => {
@@ -7060,6 +7063,7 @@ initChatGlue({
 
 // The rail's places are pages of the main column, one at a time: opening one closes the others, and with none open the
 // feed (or the profile page) shows again.
+const treeModal = document.getElementById("tree-modal") as HTMLElement;
 const railPages: [HTMLElement, string][] = [
   [chatModal, "open-chat-btn"],
   [mailModal, "open-mail-btn"],
@@ -7072,7 +7076,7 @@ const railPages: [HTMLElement, string][] = [
   [greenhouseModal, "greenhouse-open-btn"],
   [appsModal, "open-apps-btn"],
   [mediaModal, "open-media-btn"],
-  [document.getElementById("tree-modal") as HTMLElement, "open-tree-btn"],
+  [treeModal, "open-tree-btn"],
   [communitiesModal, "open-communities-btn"],
   [articlesModal, "open-articles-btn"],
   [musicModal, "open-music-btn"],
@@ -7084,6 +7088,63 @@ const isOpen = (el: HTMLElement) => el.style.display !== "none" && el.style.disp
 // Radica Messenger: the chat is the base layer under every other page, never closed by one and never closing one
 // (a background showChat() — sync, notification, resume — used to close Identity or Settings while they were read)
 const isBaseLayer = (el: HTMLElement) => isMessengerApp && el === chatModal;
+
+// ---- Page route in the URL hash (TASK-080): see pageHash.ts ----
+// The page each rail page stands for in `#page=<name>` (someone's profile is `#user=<pubkey>`, the feed has no route key).
+const railPageNames = new Map<HTMLElement, PageName>([
+  [chatModal, "chat"],
+  [mailModal, "mail"],
+  [notifsModal, "notifs"],
+  [identityModal, "identity"],
+  [settingsModal, "settings"],
+  [updatesModal, "updates"],
+  [supportPage, "support"],
+  [guideModal, "guide"],
+  [greenhouseModal, "greenhouse"],
+  [appsModal, "apps"],
+  [mediaModal, "media"],
+  [treeModal, "tree"],
+  [communitiesModal, "communities"],
+  [articlesModal, "articles"],
+  [musicModal, "music"],
+  [welcomeModal, "welcome"],
+  [blocklistsModal, "blocklists"],
+]);
+// false until boot has routed the link it opened with: a boot-time page change must not rewrite a waiting link
+let routedBoot = false;
+// the last hash the Freenet shell holds (sent by us or forwarded by it): Back can make the iframe hash right while the
+// shell's is stale, so the shell is told whenever its copy differs, not only when the iframe hash changes
+let lastShellHash = window.location.hash || "#";
+
+/** What is on screen, as a route: the first open page over the base layer, else the Messenger chat, else the feed. */
+function visibleRoute(): Route {
+  for (const [el] of railPages) {
+    if (!isOpen(el) || isBaseLayer(el)) continue;
+    if (el === userProfileModal) {
+      const pk = (uviewKey.textContent || "").trim().toLowerCase();
+      return pk ? `user:${pk}` : "feed";
+    }
+    const name = railPageNames.get(el);
+    if (name) return `page:${name}`;
+  }
+  return isOpen(chatModal) ? "page:chat" : "feed";
+}
+
+/** Write the visible page into the iframe hash (no history entry) and tell the shell, so its address bar names it too. */
+function syncPageHash() {
+  if (!routedBoot) return;
+  const cur = window.location.hash;
+  const next = withRoute(cur, visibleRoute());
+  if ((next || "#") !== (cur || "#")) {
+    try {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search + next);
+    } catch {} // opaque origins may refuse it
+  }
+  const forShell = shellHash(next).slice(0, 8192);
+  if (forShell === lastShellHash) return;
+  lastShellHash = forShell;
+  toShell({ type: "hash", hash: forShell });
+}
 function closeRailPages(except?: HTMLElement) {
   stopActiveVideos({ keepHost: except ?? null });
   if (
@@ -7167,6 +7228,7 @@ for (const [page, btnId] of railPages) {
       if (chatModal.dataset.messengerReady) chatModal.style.display = "flex";
       else openChatBtn.click();
       syncBackBridge();
+      syncPageHash();
       return;
     }
     const chatOpen = isOpen(chatModal);
@@ -7182,6 +7244,7 @@ for (const [page, btnId] of railPages) {
     const moreIds = Array.from(document.querySelectorAll(moreSelector), (b) => b.id);
     railMoreBtn?.classList.toggle("active", railPages.some(([el, id]) => moreIds.includes(id) && isOpen(el)));
     syncBackBridge();
+    syncPageHash();
   }).observe(page, { attributes: true, attributeFilter: ["style"] });
 }
 

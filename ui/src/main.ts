@@ -163,7 +163,7 @@ import type {
 import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
-import { pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
+import { isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
 import { anteTierOf, parseStoredPoh, serializeStoredPoh, verifiedPohBadgesByAuthor, verifyVisoDelegation, verifyVisoPoh } from "./viso.ts";
@@ -7165,7 +7165,12 @@ function openPageFromHash(hash: string): boolean {
   const entry = railPages.find(([el]) => railPageNames.get(el) === name);
   if (!entry) return false;
   const [page, btnId] = entry;
-  if (!isOpen(page)) document.getElementById(btnId)?.click();
+  if (!isOpen(page)) {
+    document.getElementById(btnId)?.click();
+    // A refused page (or a lazy chunk that fails) leaves the hash on what is visible, not on a stale `page=`;
+    // a lazy page that does open rewrites `page=<name>` through its observer.
+    syncPageHash();
+  }
   return true;
 }
 
@@ -7196,8 +7201,9 @@ function routeHash(hash: string) {
 function routeBootLink(link: string) {
   if (link) routeHash(link);
   routedBoot = true;
-  // a page link writes itself through the page observer; a post / profile link may still wait for the network
-  if (routeOfHash(link) === "feed" && !new URLSearchParams(link.replace(/^#/, "")).get("post")) syncPageHash();
+  // Page links are synced too: their click ran while `routedBoot` was false, so a refused page would keep a stale
+  // `page=`. A post / profile / article / Greenhouse / board link may still wait for the network: left as is.
+  if (!isWaitingLink(link)) syncPageHash();
 }
 function closeRailPages(except?: HTMLElement) {
   stopActiveVideos({ keepHost: except ?? null });

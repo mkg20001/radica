@@ -97,6 +97,18 @@ export function withRoute(hash: string, route: Route): string {
   return parts.length ? `#${parts.join("&")}` : "";
 }
 
+/**
+ * True when boot routes the hash through `checkUrlPostHash` and it may still wait for the network (post, profile,
+ * article, Greenhouse, board links): boot must not rewrite it yet. A `page=<name>` link, a plain feed hash or an
+ * unknown `page=` value → false. Accepts with or without `#`.
+ */
+export function isWaitingLink(hash: string): boolean {
+  if (pageNameOfHash(hash)) return false;
+  if (routeOfHash(hash) !== "feed") return true;
+  const clean = stripHash(hash);
+  return !!clean && !!new URLSearchParams(clean).get("post");
+}
+
 /** The Freenet shell applies a hash only when it starts with `#`: an empty hash is sent as "#". */
 export function shellHash(h: string): string {
   return h || "#";

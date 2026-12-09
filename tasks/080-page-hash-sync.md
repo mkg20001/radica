@@ -20,7 +20,7 @@ Freenet protocol (`~/freenet-rev/freenet-core/crates/core/src/server/path_handle
 6. Unit tests for the pure hash helpers; `npm test`, `npm run build` green.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-09)
 
 ## Reality check (2026-12-09)
 Checked against `master` + this branch (`4bae9851`); nothing of this has shipped (`updates.ts` has no entry, no `page=` key anywhere).
@@ -93,5 +93,6 @@ N/A: no content is created or displayed beyond pages that already apply all 3 la
 - [x] [ui] ui-1: `ui/src/updates.ts` entry (2026-12-09) at the top of `UPDATES`.
 - [x] [ui] ui-2: `ui/index.html` `#guide-modal`: "🔗 Links to pages" `<details>` next to "🧭 Customizing appearance & shortcuts".
 - [x] [ui] ui-3: `README.md` Key Features bullet; `CHANGELOG.md` `**NEW**` line (TASK-080, files touched) under the current release block.
-- [ ] [test] test-1 (after: core-1): `ui/tests/pageHash.test.ts`: `routeOfHash` for every key family (page names valid/invalid, `user`/`wall` case and malformed key, `post`→feed, `article`+`author`, bare `greenhouse`, `greenhouse&seed=`, `seed=`, `board=…&author=`, empty, with/without `#`); `withRoute` keeps `auth_state=`/`esk=`/invite parts in order, replaces stale route keys (no accumulation across repeated calls), puts the route part first, returns the hash unchanged when the route already matches (article/seed/board/post links kept), returns `""` for feed with nothing else; `shellHash("")==="#"`; nothing but page names / 64-hex keys enters the output.
-- [ ] [test] test-2 (after: core-4, ui-1..3): `npm test` and `npm run build` green; check the main.ts wiring by reading: no `location.hash =` in the inbound path, `syncPageHash` skips when unchanged, boot routes from the captured `postLink`, Messenger order; AGENTS.md docs rules (updates.ts, guide, CHANGELOG, README, CONTEXT); close the spec and the `ISSUES.md` row.
+- [x] [test] test-1 (after: core-1): `ui/tests/pageHash.test.ts`: `routeOfHash` for every key family (page names valid/invalid, `user`/`wall` case and malformed key, `post`→feed, `article`+`author`, bare `greenhouse`, `greenhouse&seed=`, `seed=`, `board=…&author=`, empty, with/without `#`); `withRoute` keeps `auth_state=`/`esk=`/invite parts in order, replaces stale route keys (no accumulation across repeated calls), puts the route part first, returns the hash unchanged when the route already matches (article/seed/board/post links kept), returns `""` for feed with nothing else; `shellHash("")==="#"`; nothing but page names / 64-hex keys enters the output.
+- [x] [test] test-2 (after: core-4, ui-1..3): `npm test` and `npm run build` green; check the main.ts wiring by reading: no `location.hash =` in the inbound path, `syncPageHash` skips when unchanged, boot routes from the captured `postLink`, Messenger order; AGENTS.md docs rules (updates.ts, guide, CHANGELOG, README, CONTEXT); close the spec and the `ISSUES.md` row.
+  > tester (2026-12-09): `ui/tests/pageHash.test.ts` 21/21; `npm test` 910/910 (after `npm ci` in `ui/` and `attester/`: both checkouts had no `node_modules`); `npm run build` OK. Wiring read: inbound shell hash uses `replaceState` only; `syncPageHash` skips the iframe write when unchanged and the shell message when `lastShellHash` matches; boot routes the captured `postLink` via `routeBootLink`, after the chat opens in Messenger; every shell `type:"hash"` (main.ts `syncPageHash`, invite cleanup, `SafeStorage`) starts with `#`. Docs: updates.ts, guide, CHANGELOG (file list matches the diff), README, CONTEXT present. Moderation N/A, no contract change (no `cargo test`).

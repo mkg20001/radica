@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   PAGE_NAMES,
   ROUTE_KEYS,
+  isWaitingLink,
   pageNameOfHash,
   routeOfHash,
   shellHash,
@@ -185,4 +186,61 @@ test("shellHash: always starts with '#'", () => {
     assert.ok(shellHash(withRoute("", r)).startsWith("#"));
     assert.ok(shellHash(withRoute("#page=mail", r)).startsWith("#"));
   }
+});
+
+test("isWaitingLink: every valid page= link (welcome included) is not waiting, with and without '#'", () => {
+  for (const n of PAGE_NAMES) {
+    assert.equal(isWaitingLink(`#page=${n}`), false, n);
+    assert.equal(isWaitingLink(`page=${n}`), false, n);
+    assert.equal(isWaitingLink(`#auth_state=x&page=${n}`), false, n);
+  }
+  assert.equal(isWaitingLink("#page=welcome"), false);
+});
+
+test("isWaitingLink: page= wins over a post / profile link in the same hash", () => {
+  assert.equal(isWaitingLink(`#page=settings&post=p1`), false);
+  assert.equal(isWaitingLink(`#page=chat&user=${PK}`), false);
+});
+
+test("isWaitingLink: plain feed hashes are not waiting", () => {
+  for (const h of ["", "#", "#auth_state=abc", "auth_state=abc", "#esk=k&auth_state=abc", "#page=nope", "page=nope", "#page=", "#page=Chat", "#page=__proto__", "#post="]) {
+    assert.equal(isWaitingLink(h), false, JSON.stringify(h));
+  }
+});
+
+test("isWaitingLink: post / profile / wall / article / greenhouse / board links wait, with and without '#'", () => {
+  const links = [
+    "post=p1",
+    `post=p1&author=${PK}`,
+    "auth_state=x&post=p1",
+    `user=${PK}`,
+    `user=${PK_UPPER}`,
+    `wall=${PK}`,
+    `wall=${PK2}`,
+    `article=a1&author=${PK}`,
+    "greenhouse",
+    "greenhouse=s1",
+    "greenhouse&seed=s1",
+    "seed=s1",
+    `board=b1&author=${PK}`,
+  ];
+  for (const l of links) {
+    assert.equal(isWaitingLink(`#${l}`), true, `#${l}`);
+    assert.equal(isWaitingLink(l), true, l);
+  }
+});
+
+test("isWaitingLink: links that boot cannot open are not waiting", () => {
+  assert.equal(isWaitingLink("#user=bad"), false);
+  assert.equal(isWaitingLink("#wall=abc"), false);
+  assert.equal(isWaitingLink("#article=a1"), false); // article without author
+  assert.equal(isWaitingLink("#board=b1&author=bad"), false);
+});
+
+test("isWaitingLink after withRoute: a page route is never waiting; feed keeps a post link (it names the feed)", () => {
+  for (const n of PAGE_NAMES) assert.equal(isWaitingLink(withRoute(`#auth_state=x&post=p1`, `page:${n}`)), false, n);
+  assert.equal(isWaitingLink(withRoute(`#auth_state=x&page=chat`, "feed")), false);
+  assert.equal(isWaitingLink(withRoute(`#auth_state=x&user=${PK}`, "feed")), false);
+  // withRoute leaves a post= link on the feed route (unchanged route): boot still treats it as waiting
+  assert.equal(isWaitingLink(withRoute(`#auth_state=x&post=p1`, "feed")), true);
 });

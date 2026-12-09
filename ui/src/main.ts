@@ -7027,6 +7027,17 @@ uviewPostsGallery.addEventListener("keydown", (e) => {
 // ---- P2P Chat (Messenger glue): see chatGlue.ts ----
 
 window.addEventListener("message", (e) => {
+  // Freenet's shell forwards its hash (Back/Forward, a hand-edited address): see applyShellHash
+  if (
+    e.source === window.parent &&
+    window.parent !== window &&
+    e.data?.__freenet_shell__ === true &&
+    e.data.type === "hash" &&
+    typeof e.data.hash === "string"
+  ) {
+    applyShellHash(e.data.hash);
+    return;
+  }
   if (e.data && e.data.type === "radica_set_app_mode" && e.data.mode === "messenger") {
     document.documentElement.setAttribute("data-app-mode", "messenger");
     document.title = "Radica Messenger";
@@ -7156,6 +7167,24 @@ function openPageFromHash(hash: string): boolean {
   const [page, btnId] = entry;
   if (!isOpen(page)) document.getElementById(btnId)?.click();
   return true;
+}
+
+/** The shell's hash, forwarded on its hashchange / popstate: write it into the iframe and show what it names.
+ *  `replaceState`, never `location.hash =`: that would push an entry and fire popstate, and Back would close a page. */
+function applyShellHash(raw: string) {
+  const hash = raw.slice(0, 8192);
+  if (!hash.startsWith("#")) return; // the shell only sends fragments
+  lastShellHash = hash;
+  if (hash === window.location.hash) return;
+  try {
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search + hash);
+  } catch {}
+  if (!routedBoot) return; // boot routes the link it captured
+  void checkUrlInviteHash(); // a pasted invite link works like it does on hashchange
+  const route = routeOfHash(hash);
+  if (route === visibleRoute()) return; // already shown: no loop
+  if (route === "feed" && !new URLSearchParams(hash.slice(1)).get("post")) closeRailPages(); // Messenger keeps its base layer
+  else routeHash(hash);
 }
 
 /** Show what a hash names: a page, else a post / profile / article / Greenhouse / board link. */
@@ -7482,7 +7511,14 @@ async function checkUrlPostHash(fromHash = window.location.hash) {
     }
   }
 }
-window.addEventListener("hashchange", () => void checkUrlPostHash());
+// History traversal (Back/Forward) between entries whose hashes differ fires popstate, then hashchange: stepBackInRadica
+// owns that step, so the old entry's link must not reopen (e.g. a `user=` profile while Back is closing it).
+let lastPopstateAt = -Infinity;
+window.addEventListener("popstate", () => (lastPopstateAt = performance.now()));
+window.addEventListener("hashchange", () => {
+  if (performance.now() - lastPopstateAt < 300) return;
+  void checkUrlPostHash();
+});
 
 /** Show a post in the feed: its author's posts (mine by default), no filter, the page that holds it, scrolled to and flashed. */
 async function showMyPost(postId: string, author = currentIdentity?.pubkey, fresh = false) {

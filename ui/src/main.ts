@@ -7145,6 +7145,31 @@ function syncPageHash() {
   lastShellHash = forShell;
   toShell({ type: "hash", hash: forShell });
 }
+
+/** Open the page a `#page=<name>` hash names, through its rail button (identity checks, lazy chunks, Messenger rules).
+ *  False when the hash names no page; `welcome` is written, never opened from a link (first run only). */
+function openPageFromHash(hash: string): boolean {
+  const name = pageNameOfHash(hash);
+  if (!name || name === "welcome") return false;
+  const entry = railPages.find(([el]) => railPageNames.get(el) === name);
+  if (!entry) return false;
+  const [page, btnId] = entry;
+  if (!isOpen(page)) document.getElementById(btnId)?.click();
+  return true;
+}
+
+/** Show what a hash names: a page, else a post / profile / article / Greenhouse / board link. */
+function routeHash(hash: string) {
+  if (!openPageFromHash(hash)) void checkUrlPostHash(hash);
+}
+
+/** Boot: open the link Radica was opened with (captured before the node connected), then keep the hash in sync. */
+function routeBootLink(link: string) {
+  if (link) routeHash(link);
+  routedBoot = true;
+  // a page link writes itself through the page observer; a post / profile link may still wait for the network
+  if (routeOfHash(link) === "feed" && !new URLSearchParams(link.replace(/^#/, "")).get("post")) syncPageHash();
+}
 function closeRailPages(except?: HTMLElement) {
   stopActiveVideos({ keepHost: except ?? null });
   if (
@@ -8714,7 +8739,7 @@ async function init() {
       freenetStatusLabel.textContent = "Local-First Storage";
       freenetStatusLabel.title = `Freenet node unreachable: ${freenet.connectError}`;
     }
-    if (postLink) void checkUrlPostHash(postLink);
+    routeBootLink(postLink);
 
     bootStep("Loading posts…");
     await reloadPosts();
@@ -8947,14 +8972,14 @@ async function init() {
     freenetStatusLabel.textContent = "Local-First Storage";
     freenetStatusLabel.title = `Freenet node unreachable: ${freenet.connectError}`;
   }
-  if (postLink) void checkUrlPostHash(postLink);
-
   if (isMessengerApp) {
     setChatFullscreen(true);
     if (!isOpen(chatModal)) openChatBtn.click();
+    routeBootLink(postLink); // after the chat is open: a page link lands over the base layer, not under it
     hideBoot();
     return;
   }
+  routeBootLink(postLink);
 
   // Load Timeline (Explore by default so all posts on network are immediately visible)
   bootStep("Loading posts…");

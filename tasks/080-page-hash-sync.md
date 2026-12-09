@@ -21,3 +21,75 @@ Freenet protocol (`~/freenet-rev/freenet-core/crates/core/src/server/path_handle
 
 ## Status
 🟡 IN_PROGRESS
+
+## Reality check (2026-12-09)
+Checked against `master` + this branch (`4bae9851`); nothing of this has shipped (`updates.ts` has no entry, no `page=` key anywhere).
+- Shell protocol confirmed in `shell_bridge.js`: inbound `type:"hash"` (~1237) is applied with `history.replaceState` only if it starts with `#`, so no event and no loop on the shell side. `forwardHash` (~1786) **only sends when `location.hash` is non-empty**: a shell URL edited down to no hash never reaches us. Our own hashes go through `replaceState`, so the shell has no history entry per page; shell Back/Forward reaches us only for hand-edited hashes (each edit is a shell history entry). We cannot change the shell, so these are limits, not tasks.
+- `railPages` (`ui/src/main.ts` ~7062): `[element, railButtonId][]`, `welcomeModal` and `userProfileModal` have no button. Each page already has a **MutationObserver on `style`** (~7147) that toggles `page-open`, pushes the Back step and calls `syncBackBridge()`: the hash sync hooks in there, no opener needs touching. In Messenger it returns early after reopening the chat (base layer, `isBaseLayer`).
+- Open profile's pubkey: no variable, `uviewKey.textContent` (set in `openUserProfile` ~6271, already used as the source of truth at ~1852, ~5921, ~6015).
+- `checkUrlPostHash` (~7323) handles `article`+`author`, greenhouse (`parseGreenhouseHash`: bare `greenhouse` part, `greenhouse=`, `seed=`), `board=` (`parseBoardHash` requires it **first**), `post`(+`author`), `user`/`wall`. It returns early on empty hash. It runs on the iframe `hashchange` (~7397) and at boot with `postLink`, a **string captured before the node connects** (guest ~8599/8654, signed-in ~8691/8887). So rewriting the hash after capture cannot lose a link; still, while the visible page is what the link names, the link keys must stay (refresh must reopen the same article / seed / board / post).
+- `SafeStorage` (`storage.ts` ~455) keeps non-`auth_state=` parts in order and puts them first, then posts to the shell and `replaceState`s; invite cleanup (main.ts ~8459) and boot `auth_state` cleanup (~8529) do the same. All three keep route parts: no change needed there.
+- `mobileNav.ts` popstate → `stepBackInRadica()`; main.ts `pushBackStep("page")` (`history.pushState({radica:"page"}, "")`, same URL) when a page opens over the feed. Two conflicts found:
+  1. Setting `location.hash` in the iframe (the brief's suggestion for the inbound message) pushes a history entry and fires **popstate** → `stepBackInRadica()` closes a page. So the inbound message must use `replaceState` + call the routing directly, never `location.hash =`.
+  2. Once the hash changes per page, history entries differ in fragment: Back from a page traverses to the entry with the old hash, which fires **`hashchange`** after popstate → `checkUrlPostHash` reruns the old link (e.g. reopens `user=` profile while Back is closing the page). Needs a guard: ignore a `hashchange` that comes right after a `popstate` (history traversal), and never route `page=` from `hashchange` (only boot and the shell message apply it).
+- Welcome: shown by `maybeShowWelcome()` (~1512) on first run only, and Messenger reopens chat on `finishWelcome`. Opening it from a link makes no sense: `page=welcome` is written, never applied.
+- The user's own profile page (`showProfilePage`) is not a rail page; it maps to the feed (no route key). Out of scope.
+- Moderation: no user-generated content is created or shown by this change; `user=` opens the existing profile page with its existing 3 layers. N/A.
+
+No product decision is open; proceeding.
+
+## Plan
+
+### Route model (new pure module `ui/src/pageHash.ts`)
+A **route** is what the hash says is on screen, as a string key:
+- `"feed"`: no route key, or a `post=` link (the feed shows the post);
+- `"page:<name>"`: `page=<name>` with `<name>` in `PAGE_NAMES` (chat, mail, notifs, identity, settings, updates, support, guide, greenhouse, apps, media, tree, communities, articles, music, blocklists, welcome); also `article=`+`author=` → `page:articles`, greenhouse/seed links → `page:greenhouse`;
+- `"user:<pubkey>"`: `user=`/`wall=` with a 64-hex key (lower-cased); also `board=…&author=<pk>` → `user:<pk>`.
+Unknown `page=` values and malformed keys → `"feed"`.
+
+Exports (no DOM, testable with `node --experimental-strip-types`):
+- `PAGE_NAMES` (readonly tuple) and `type PageName`, `type Route = "feed" | \`page:${PageName}\` | \`user:${string}\``.
+- `ROUTE_KEYS = ["page","user","wall","post","author","article","greenhouse","seed","board"]`.
+- `routeOfHash(hash: string): Route` (accepts with/without `#`; reuses `parseGreenhouseHash` from `greenhouse.ts`, whose imports are type-only. Do **not** import `boards.ts`: it pulls `storage.ts` and `moderation.ts`; apply the same rule as `parseBoardHash` inline — `board=` must be the first part — with a comment pointing to it).
+- `withRoute(hash: string, route: Route): string`: if `routeOfHash(hash) === route` return `hash` unchanged (this is what keeps `article=`, `seed=`, `board=`, `post=` while their page is shown); else drop every part whose key (text before `=`, or the whole part) is in `ROUTE_KEYS`, put the route part **first** (`page=<name>` / `user=<pk>` / nothing for feed), keep the other parts in order. Returns `"#…"` or `""`.
+- `pageNameOfHash(hash): PageName | null`: the `page=` value when valid (used by boot/shell routing).
+- `shellHash(h: string): string`: `h || "#"` (protocol needs a leading `#`).
+No secrets: only page names and public keys ever enter the hash (requirement 5); `withRoute` never adds anything else.
+
+### Wiring in `ui/src/main.ts` (logic, `[core]`)
+1. Next to `railPages`: `const railPageNames = new Map<HTMLElement, PageName>([...])` (17 entries, `userProfileModal` excluded) — no change to the `railPages` tuple type.
+2. `visibleRoute(): Route`: the first open rail page that is not the base layer: `userProfileModal` → `user:${uviewKey.textContent}`, else `page:<name>`; if none and `isOpen(chatModal)` (Messenger base layer) → `page:chat`; else `"feed"`.
+3. `syncPageHash()`: `next = withRoute(location.hash, visibleRoute())`; if `next === location.hash` (treat `""` and `"#"` alike) return; `history.replaceState(history.state, "", pathname + search + next)` (try/catch, opaque origins) and `toShell({ type: "hash", hash: shellHash(next) })`. Keep `history.state` (Back steps live there). Called at the end of the existing per-page MutationObserver (~7147, both the normal path and the Messenger early-return path) and at the end of `openUserProfile` (switching from one profile to another does not change `style`). Not called during boot before routing (`routedBoot` flag, below), so a `user=`/`post=` link waiting for the network is not rewritten to the feed by a boot-time style change.
+4. `openPageFromHash(hash): boolean`: `pageNameOfHash`; `welcome` → false; else find the rail button id in `railPages` and `.click()` it if the page is not already open (the button handlers keep identity checks, lazy chunks, Messenger rules). Unknown name → false.
+5. `routeHash(hash)`: `openPageFromHash(hash) || void checkUrlPostHash(hash)`. Boot: replace both `if (postLink) void checkUrlPostHash(postLink)` with `routeHash(postLink)`, then set `routedBoot = true`. In the signed-in path, run it **after** the Messenger block has opened the chat (so a `page=settings` link lands over the base layer, not under it) — move the call or repeat it inside the Messenger branch before `return`. Guest mode: same call; pages that need an identity show their existing prompt.
+6. Inbound shell message: extend the existing `window.addEventListener("message")` at ~7026 with a branch for `e.source === window.parent && e.data?.__freenet_shell__ === true && e.data.type === "hash" && typeof e.data.hash === "string"`: cut to 8192, ignore if equal to `location.hash`; `replaceState` it in the iframe (never `location.hash =`, see Reality check 1); if `!routedBoot` stop there; if `routeOfHash(hash) === visibleRoute()` stop (no loop); if the route is `"feed"` with no `post=` → `closeRailPages()` (base layer survives in Messenger); else `routeHash(hash)`; also `void checkUrlInviteHash()` so a pasted invite link works like it does on `hashchange`. The resulting page change fires the observer → `syncPageHash()` computes the same hash → no message back.
+7. Traversal guard: a `popstate` listener in main.ts records `lastPopstateAt = performance.now()`; the `hashchange` listener at ~7397 returns when `performance.now() - lastPopstateAt < 300` (history traversal: `stepBackInRadica` owns it). The two `checkUrlInviteHash` hashchange listeners are left alone (an invite cannot be in an older entry after cleanup).
+
+Loop analysis: page change → `replaceState` (no event) + shell `replaceState` (no event, no forward). Shell forward → iframe `replaceState` (no event) → route → page change → `withRoute` equals current → nothing sent. Storage syncs keep route parts first, so `board=` stays first.
+
+### No wire-format / contract change
+Nothing signed or stored changes; old links (`#post=…&author=…`, `#user=`, `#wall=`, `#board=`, `#article=`, `#greenhouse&seed=`) keep working unchanged (`routeOfHash` reads them, `withRoute` keeps them while their page is shown). `legacy.ts` not involved.
+
+### Moderation
+N/A: no content is created or displayed beyond pages that already apply all 3 layers. A `user=` link to a hidden author opens the same profile it opens today.
+
+### Docs (`[ui]`)
+- `ui/src/updates.ts`: entry 2026-12-09: the address bar now names the page (Chat, Settings, a profile…); refresh keeps you there, links to a page can be shared, editing the address opens that page.
+- `#guide-modal`: one short `<details>` "🔗 Links to pages" (refresh stays, copy the address to share a page or a profile; nothing private is in it). Place near "🧭 Customizing appearance & shortcuts".
+- `CHANGELOG.md`: `**NEW**` line under the current block, TASK-080, files.
+- `README.md`: one bullet in Key Features ("Every page has its own link").
+- `CONTEXT.md`: terms below (added by the architect now).
+
+### New `CONTEXT.md` terms
+- **Page route**, **Route keys**, decision **Hash is the page, shell is told** (added under `## Navigation`).
+
+## Tasks
+- [ ] [core] core-1: create `ui/src/pageHash.ts` (`PAGE_NAMES`, `PageName`, `Route`, `ROUTE_KEYS`, `routeOfHash`, `withRoute`, `pageNameOfHash`, `shellHash`) as in the Plan; pure, no DOM, reuse `parseGreenhouseHash`, inline the `parseBoardHash` rule (no `boards.ts` import).
+- [ ] [core] core-2 (after: core-1): `ui/src/main.ts`: `railPageNames` map, `visibleRoute()`, `syncPageHash()`, call it from the per-page MutationObserver (both paths) and at the end of `openUserProfile`; `routedBoot` flag gates it.
+- [ ] [core] core-3 (after: core-2): `ui/src/main.ts`: `openPageFromHash()` + `routeHash()`; boot (guest and signed-in) uses `routeHash(postLink)` and then sets `routedBoot`; in the signed-in path it runs after the Messenger chat is open; `page=welcome` is never applied.
+- [ ] [core] core-4 (after: core-3): `ui/src/main.ts`: inbound shell `type:"hash"` branch in the existing message listener (source check, 8192 cut, `replaceState` never `location.hash`, equality / `routedBoot` / same-route guards, feed → `closeRailPages()`, `checkUrlInviteHash()`); popstate→hashchange traversal guard on the `checkUrlPostHash` hashchange listener.
+- [ ] [ui] ui-1: `ui/src/updates.ts` entry (2026-12-09) at the top of `UPDATES`.
+- [ ] [ui] ui-2: `ui/index.html` `#guide-modal`: "🔗 Links to pages" `<details>` next to "🧭 Customizing appearance & shortcuts".
+- [ ] [ui] ui-3: `README.md` Key Features bullet; `CHANGELOG.md` `**NEW**` line (TASK-080, files touched) under the current release block.
+- [ ] [test] test-1 (after: core-1): `ui/tests/pageHash.test.ts`: `routeOfHash` for every key family (page names valid/invalid, `user`/`wall` case and malformed key, `post`→feed, `article`+`author`, bare `greenhouse`, `greenhouse&seed=`, `seed=`, `board=…&author=`, empty, with/without `#`); `withRoute` keeps `auth_state=`/`esk=`/invite parts in order, replaces stale route keys (no accumulation across repeated calls), puts the route part first, returns the hash unchanged when the route already matches (article/seed/board/post links kept), returns `""` for feed with nothing else; `shellHash("")==="#"`; nothing but page names / 64-hex keys enters the output.
+- [ ] [test] test-2 (after: core-4, ui-1..3): `npm test` and `npm run build` green; check the main.ts wiring by reading: no `location.hash =` in the inbound path, `syncPageHash` skips when unchanged, boot routes from the captured `postLink`, Messenger order; AGENTS.md docs rules (updates.ts, guide, CHANGELOG, README, CONTEXT); close the spec and the `ISSUES.md` row.

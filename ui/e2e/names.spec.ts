@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./offline.ts";
 
 async function signIn(page: Page) {
   page.on("dialog", (d) => d.accept());

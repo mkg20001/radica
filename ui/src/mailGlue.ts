@@ -1074,7 +1074,7 @@ export function initMailGlue(deps: MailGlueDeps) {
       }
       if (mailToInput) {
         mailToInput.value = `${saved.name} <${saved.address}>`;
-        mailSubjectInput?.focus();
+        queueMicrotask(() => mailSubjectInput?.focus()); // the page is inert until the focus guard sees the popup closed
       }
     });
   }

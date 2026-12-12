@@ -95,10 +95,12 @@
   transform: scale(0.98);
 }
 
-:is(button, a, input, select, textarea, [tabindex]):focus-visible {
+/* .focus-spot: a page or popup that only receives focus when it opens (modals.ts), not a control */
+:is(button, a, input, select, textarea, [tabindex]:not(:where(.focus-spot))):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+.focus-spot:focus { outline: none; }
 
 /* forced colours drop box-shadow; !important because many later rules set outline: none */
 @media (forced-colors: active) {

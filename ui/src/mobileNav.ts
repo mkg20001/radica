@@ -1,6 +1,6 @@
 // Back / step-back (popup -> chat drawer/thread -> chat/rail page -> feed) and the phone visual-viewport sync.
 // Moved out of main.ts (TASK-042); initMobileNav runs where the block was.
-import { closeModal } from "./modals";
+import { closeModal, openModals } from "./modals";
 import { resolveMomentsBackAction } from "./reels.ts";
 import { syncNativeCanStepBack } from "./platformBridge.ts";
 import type { createMessengerChat } from "./messengerChat.ts";
@@ -84,8 +84,7 @@ function performStepBack(): boolean {
     S.activeVideoLightboxClose();
     return true;
   }
-  const overlays = Array.from(document.querySelectorAll<HTMLElement>(".modal-overlay")).filter(isOpen);
-  const topOverlay = overlays.pop();
+  const topOverlay = openModals().filter((m) => m.matches(".modal-overlay")).pop();
   if (topOverlay && closeModal(topOverlay)) return true;
   if (isOpen(chatModal)) {
     if (messengerChat.stepBackOnMobile()) return true;

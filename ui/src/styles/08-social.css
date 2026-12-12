@@ -156,7 +156,7 @@
 }
 .mention-menu {
   position: absolute;
-  z-index: 2000;
+  z-index: 2700; /* above the post detail, whose comment box uses it */
   display: flex;
   flex-direction: column;
   min-width: 180px;

@@ -113,3 +113,9 @@ export function isWaitingLink(hash: string): boolean {
 export function shellHash(h: string): string {
   return h || "#";
 }
+
+/** Tab title: the open page first, `home` on the feed (or the Messenger chat); the unread count goes in front. */
+export function documentTitle(page: string | null, unread: number, home: string, messenger: boolean): string {
+  const title = page ? `${page} · ${messenger ? "Radica Messenger" : "Radica"}` : home;
+  return unread ? `(${unread}) ${title}` : title;
+}

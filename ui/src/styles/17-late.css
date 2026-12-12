@@ -5,6 +5,7 @@
 
 .single-post-card {
   width: min(900px, calc(94vw / var(--ui-zoom, 1))); /* as wide as the feed's own reading column (.container), not a cramped dialog */
+  max-width: none; /* .modal-card caps it at 480px */
   max-height: calc(92vh / var(--ui-zoom, 1));
   display: flex;
   flex-direction: column;
@@ -41,7 +42,7 @@
 }
 
 .single-post-body {
-  padding: 16px;
+  padding: 16px 16px 72px; /* room for the ⋯ menu under a short post */
   overflow-y: auto;
   flex: 1;
 }

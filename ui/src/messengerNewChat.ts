@@ -1,6 +1,6 @@
 // New-chat modal for Messenger: contact picker, nearby, DM / Secret start, contact card QR (moved from messengerChat.ts, TASK-050).
 import { confirmDialog } from "./dialogs.ts";
-import { filterContactPeers } from "./messengerLogic.ts";
+import { filterContactPeers, imeComposing } from "./messengerLogic.ts";
 import { personaName } from "./crypto.ts";
 import { fromBase58 } from "./base58.ts";
 import { generateDefaultAvatar } from "./avatar.ts";
@@ -359,6 +359,7 @@ export function createNewChat(ctx: NewChatCtx): { setNewChatSearch: (on: boolean
     deps.showToast("Select a contact or enter @handle/key to start a Secret Chat", "info");
   });
   newChatInputEl.addEventListener("keydown", (e) => {
+    if (imeComposing(e)) return;
     if (e.key === "Enter") {
       e.preventDefault();
       void startDmFromInput(false);

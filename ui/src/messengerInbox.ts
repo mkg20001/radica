@@ -661,7 +661,10 @@ export function createInbox(ctx: InboxCtx) {
     const chip = (e.target as HTMLElement).closest<HTMLButtonElement>(".rm-filter-chip");
     if (!chip) return;
     activeFilter = (chip.dataset.filter as typeof activeFilter) || "all";
-    filterBarEl.querySelectorAll(".rm-filter-chip").forEach((c) => c.classList.toggle("active", c === chip));
+    filterBarEl.querySelectorAll(".rm-filter-chip").forEach((c) => {
+      c.classList.toggle("active", c === chip);
+      c.setAttribute("aria-pressed", String(c === chip));
+    });
     void refreshInbox(false, true);
   });
   }

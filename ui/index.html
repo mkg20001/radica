@@ -15,6 +15,11 @@
       <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='8' fill='%23100e0b'/%3E%3Cg fill='none' stroke='%239bd06f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 4v12'/%3E%3Cpath d='M17 16c0-5 4-8 9-8-1 5-4 8-9 8z'/%3E%3Cpath d='M17 16c-4 0-7-3-8-7 4 0 8 3 8 7z'/%3E%3Cpath d='M17 16v4M17 20c-3 3-7 4-10 4M17 20c3 3 7 4 10 4M17 20v10'/%3E%3C/g%3E%3C/svg%3E" />
   </head>
   <body>
+    <!-- Live regions for showToast (dialogs.ts): they must exist before a toast is added. No whitespace inside (:empty) -->
+    <div id="toast-container">
+      <div id="toast-status" class="toast-region" role="status" aria-atomic="false"></div>
+      <div id="toast-alert" class="toast-region" role="alert" aria-atomic="false"></div>
+    </div>
     <!-- Shown until the first posts are drawn and the startup burst of feeds has settled (main.ts hides it) -->
     <div id="boot-screen" role="status" aria-live="polite">
       <svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 4v12"/><path d="M17 16c0-5 4-8 9-8-1 5-4 8-9 8z"/><path d="M17 16c-4 0-7-3-8-7 4 0 8 3 8 7z"/><path d="M17 16v4M17 20c-3 3-7 4-10 4M17 20c3 3 7 4 10 4M17 20v10"/></svg>
@@ -227,7 +232,7 @@
               <span id="count-poll">0</span>
             </button>
           </div>
-        <div id="trending-tags" class="trending-tags" aria-label="Trending hashtags" hidden></div>
+        <div id="trending-tags" class="trending-tags" role="group" aria-label="Trending hashtags" hidden></div>
         <!-- Active Tag Filter Banner -->
         <div id="active-filter-banner" class="active-filter-banner" style="display: none;">
           <span><span id="active-filter-prefix">Filtered by tag:</span> <b id="active-filter-tag">#tag</b></span>
@@ -375,9 +380,9 @@
         <section id="events-upcoming" class="events-upcoming composer-card" aria-labelledby="events-upcoming-title" hidden>
           <div class="events-upcoming-head">
             <h3 id="events-upcoming-title">Upcoming events</h3>
-            <div class="articles-filter-tabs" id="events-view-tabs" role="tablist" aria-label="Events view">
-              <button type="button" class="articles-filter-btn active" data-view="list" role="tab" aria-selected="true" aria-controls="events-upcoming-list">List</button>
-              <button type="button" class="articles-filter-btn" data-view="month" role="tab" aria-selected="false" aria-controls="events-month">Month</button>
+            <div class="articles-filter-tabs" id="events-view-tabs" role="group" aria-label="Events view">
+              <button type="button" class="articles-filter-btn active" data-view="list" aria-pressed="true" aria-controls="events-upcoming-list">List</button>
+              <button type="button" class="articles-filter-btn" data-view="month" aria-pressed="false" aria-controls="events-month">Month</button>
             </div>
           </div>
           <div id="events-month" class="events-month" hidden>
@@ -532,16 +537,16 @@
 
         <div class="uview-layout">
           <div class="uview-wall-col">
-            <div class="uview-tabs" id="uview-tabs" role="tablist" aria-label="Their posts">
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="posts" aria-selected="true">Posts</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="reposts" aria-selected="false">Reposts</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="moments" aria-selected="false">🖼️ Moments</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="videos" aria-selected="false">📺 Videos</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="boards" aria-selected="false">📌 Boards</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="articles" aria-selected="false">📰 Articles</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="comments" aria-selected="false">💬 Comments</button>
-              <button type="button" class="btn-secondary btn-sm" role="tab" data-tab="likes" aria-selected="false">♥ Likes</button>
-              <button type="button" class="btn-secondary btn-sm uview-tab-connections" role="tab" data-tab="connections" aria-selected="false">🔗 Connections</button>
+            <div class="uview-tabs" id="uview-tabs" role="group" aria-label="Their posts">
+              <button type="button" class="btn-secondary btn-sm" data-tab="posts" aria-pressed="true">Posts</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="reposts" aria-pressed="false">Reposts</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="moments" aria-pressed="false">🖼️ Moments</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="videos" aria-pressed="false">📺 Videos</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="boards" aria-pressed="false">📌 Boards</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="articles" aria-pressed="false">📰 Articles</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="comments" aria-pressed="false">💬 Comments</button>
+              <button type="button" class="btn-secondary btn-sm" data-tab="likes" aria-pressed="false">♥ Likes</button>
+              <button type="button" class="btn-secondary btn-sm uview-tab-connections" data-tab="connections" aria-pressed="false">🔗 Connections</button>
             </div>
             <div id="uview-posts-gallery" class="uview-posts"></div>
           </div>
@@ -1916,11 +1921,11 @@
         </div>
         <div class="apps-toolbar">
           <input type="search" id="apps-search-input" class="apps-search-input" placeholder="Search Freenet apps, keys, authors..." autocomplete="off">
-          <div class="apps-filter-row" role="tablist" aria-label="Filter Freenet apps">
-            <button type="button" class="btn-secondary btn-xs apps-chip active" data-apps-filter="all">All</button>
-            <button type="button" class="btn-secondary btn-xs apps-chip" data-apps-filter="pinned">★ Pinned</button>
-            <button type="button" class="btn-secondary btn-xs apps-chip" data-apps-filter="node">On Node</button>
-            <button type="button" class="btn-secondary btn-xs apps-chip" data-apps-filter="builtin">Built-in</button>
+          <div class="apps-filter-row" role="group" aria-label="Filter Freenet apps">
+            <button type="button" class="btn-secondary btn-xs apps-chip active" data-apps-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="btn-secondary btn-xs apps-chip" data-apps-filter="pinned" aria-pressed="false">★ Pinned</button>
+            <button type="button" class="btn-secondary btn-xs apps-chip" data-apps-filter="node" aria-pressed="false">On Node</button>
+            <button type="button" class="btn-secondary btn-xs apps-chip" data-apps-filter="builtin" aria-pressed="false">Built-in</button>
           </div>
         </div>
         <form id="apps-add-form" class="apps-add-form" style="display: none;">
@@ -2144,7 +2149,7 @@
 
         <div class="comm-page-topbar">
           <input type="search" id="comm-page-search" class="comm-page-search" placeholder="Search r/communities or threads, or type a new name to create…" autocomplete="off" aria-label="Search communities or threads" />
-          <div id="comm-page-pills" class="comm-page-pills" role="tablist" aria-label="Communities switcher"></div>
+          <div id="comm-page-pills" class="comm-page-pills" role="group" aria-label="Communities switcher"></div>
         </div>
 
         <div id="reddit-sub-hero" class="reddit-sub-hero" style="display: none;"></div>
@@ -2237,11 +2242,11 @@
         <div id="articles-list-view">
           <div class="articles-toolbar">
             <input type="search" id="articles-search-input" class="comm-page-search" placeholder="Search articles by title, tag, or author…" autocomplete="off" />
-            <div class="articles-filter-tabs" id="articles-filter-tabs" role="tablist">
-              <button type="button" class="articles-filter-btn active" data-filter="all">All Articles</button>
-              <button type="button" class="articles-filter-btn" data-filter="following">Following</button>
-              <button type="button" class="articles-filter-btn" data-filter="mine">My Articles</button>
-              <button type="button" class="articles-filter-btn" data-filter="drafts">Drafts</button>
+            <div class="articles-filter-tabs" id="articles-filter-tabs" role="group" aria-label="Filter articles">
+              <button type="button" class="articles-filter-btn active" data-filter="all" aria-pressed="true">All Articles</button>
+              <button type="button" class="articles-filter-btn" data-filter="following" aria-pressed="false">Following</button>
+              <button type="button" class="articles-filter-btn" data-filter="mine" aria-pressed="false">My Articles</button>
+              <button type="button" class="articles-filter-btn" data-filter="drafts" aria-pressed="false">Drafts</button>
             </div>
           </div>
           <div id="articles-grid" class="articles-grid"></div>
@@ -2341,9 +2346,9 @@
         </div>
         <div class="articles-toolbar">
           <input type="search" id="music-search-input" class="comm-page-search" placeholder="Search releases or artists on FreeTunes…" autocomplete="off" />
-          <div class="articles-filter-tabs" id="music-filter-tabs" role="tablist">
-            <button type="button" class="music-filter-btn articles-filter-btn active" data-filter="all">All Releases</button>
-            <button type="button" class="music-filter-btn articles-filter-btn" data-filter="following">Following Artists</button>
+          <div class="articles-filter-tabs" id="music-filter-tabs" role="group" aria-label="Filter releases">
+            <button type="button" class="music-filter-btn articles-filter-btn active" data-filter="all" aria-pressed="true">All Releases</button>
+            <button type="button" class="music-filter-btn articles-filter-btn" data-filter="following" aria-pressed="false">Following Artists</button>
           </div>
         </div>
         <div id="music-releases-list" class="music-releases-list"></div>

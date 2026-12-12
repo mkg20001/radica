@@ -61,12 +61,12 @@ export function messengerShellHtml(): string {
           </div>
         </div>
 
-        <div class="rm-filter-bar" id="rm-filter-bar" role="tablist">
-          <button type="button" class="rm-filter-chip active" data-filter="all">All</button>
-          <button type="button" class="rm-filter-chip" data-filter="unread">Unread <span class="rm-chip-count" id="rm-chip-unread-count">0</span></button>
-          <button type="button" class="rm-filter-chip" data-filter="dm">DMs</button>
-          <button type="button" class="rm-filter-chip" data-filter="priv">Groups</button>
-          <button type="button" class="rm-filter-chip" data-filter="channel">Channels</button>
+        <div class="rm-filter-bar" id="rm-filter-bar" role="group" aria-label="Filter conversations">
+          <button type="button" class="rm-filter-chip active" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="rm-filter-chip" data-filter="unread" aria-pressed="false">Unread <span class="rm-chip-count" id="rm-chip-unread-count">0</span></button>
+          <button type="button" class="rm-filter-chip" data-filter="dm" aria-pressed="false">DMs</button>
+          <button type="button" class="rm-filter-chip" data-filter="priv" aria-pressed="false">Groups</button>
+          <button type="button" class="rm-filter-chip" data-filter="channel" aria-pressed="false">Channels</button>
         </div>
 
         <div id="rm-inbox-player-slot"></div>

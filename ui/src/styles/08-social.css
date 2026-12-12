@@ -5,9 +5,20 @@
   right: 24px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   z-index: 999999;
   pointer-events: none;
+}
+
+/* live regions: an empty one must stay rendered, or screen readers miss the next toast */
+.toast-region {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toast-region:not(:empty) + .toast-region:not(:empty) {
+  margin-top: 8px;
 }
 
 .toast {

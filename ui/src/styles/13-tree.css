@@ -1,5 +1,6 @@
 /* --- Living Tree (Albero di Radica) Visual Graph --- */
 .feed-tree-chip {
+  min-height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 3px;

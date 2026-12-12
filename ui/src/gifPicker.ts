@@ -3,6 +3,7 @@
 // and custom GIF/image URL insertion.
 
 import { heavyUrl } from "./heavyAssets.ts";
+import { imeComposing } from "./messengerLogic.ts";
 
 export interface GifItem {
   id: string;
@@ -386,6 +387,7 @@ export function openGifPicker(options: { onSelect: (url: string) => void }): voi
 
   useUrlBtn.addEventListener("click", submitUrl);
   input.addEventListener("keydown", (e) => {
+    if (imeComposing(e)) return;
     if (e.key === "Enter" && isDirectUrl(input.value)) {
       e.preventDefault();
       submitUrl();

@@ -808,7 +808,7 @@ test("calls: the page checks frames fail-closed, reports and hides, only for the
   const shell = {};
   (globalThis as any).window = { parent: shell, addEventListener: (_: string, f: typeof listener) => (listener = f) };
   const el = () => ({ appendChild() {}, setAttribute() {}, addEventListener() {}, remove() {}, classList: { add() {}, remove() {} }, style: {}, dataset: {} });
-  (globalThis as any).document = { baseURI: "https://radica.localhost/", getElementById: () => null, createElement: el, body: el() };
+  (globalThis as any).document = { baseURI: "https://radica.localhost/", getElementById: (id: string) => (id.startsWith("toast-") ? el() : null), createElement: el, body: el() };
 
   const reports: unknown[][] = [];
   const hidden: string[] = [];
@@ -877,7 +877,7 @@ test("calls: the page re-reads my inbox while a call waits and while idle on scr
   const shell = {};
   (globalThis as any).window = { parent: shell, addEventListener: (_: string, f: typeof listener) => (listener = f) };
   const el = () => ({ appendChild() {}, setAttribute() {}, addEventListener() {}, remove() {}, classList: { add() {}, remove() {} }, style: {}, dataset: {} });
-  const doc = { hidden: false, baseURI: "https://radica.localhost/", getElementById: () => null, createElement: el, body: el() };
+  const doc = { hidden: false, baseURI: "https://radica.localhost/", getElementById: (id: string) => (id.startsWith("toast-") ? el() : null), createElement: el, body: el() };
   (globalThis as any).document = doc;
 
   const reads: string[] = [];

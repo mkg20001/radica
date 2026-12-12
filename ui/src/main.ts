@@ -66,7 +66,8 @@ import {
   resolveMailAlias,
   type MailContact,
 } from "./mailClient.ts";
-import { shouldDeferBackgroundRender } from "./messengerLogic.ts";
+import { imeComposing, shouldDeferBackgroundRender } from "./messengerLogic.ts";
+import { feedEmptyText } from "./feedEmpty.ts";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
 import {
   canUseLiveMediaCapture,
@@ -859,7 +860,10 @@ appsSearchInput?.addEventListener("input", renderAppsLauncher);
 document.querySelectorAll<HTMLButtonElement>("[data-apps-filter]").forEach((btn) => {
   btn.addEventListener("click", () => {
     appsFilter = (btn.dataset.appsFilter as AppFilter) || "all";
-    document.querySelectorAll<HTMLButtonElement>("[data-apps-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll<HTMLButtonElement>("[data-apps-filter]").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+      b.setAttribute("aria-pressed", String(b === btn));
+    });
     renderAppsLauncher();
   });
 });
@@ -1623,10 +1627,10 @@ document.getElementById("welcome-name-btn")!.addEventListener("click", async (e)
   }
 });
 document.getElementById("welcome-name-input")!.addEventListener("keydown", (e) => {
-  if ((e as KeyboardEvent).key === "Enter") document.getElementById("welcome-name-btn")!.click();
+  if ((e as KeyboardEvent).key === "Enter" && !imeComposing(e as KeyboardEvent)) document.getElementById("welcome-name-btn")!.click();
 });
 document.getElementById("welcome-handle-input")?.addEventListener("keydown", (e) => {
-  if ((e as KeyboardEvent).key === "Enter") document.getElementById("welcome-name-btn")!.click();
+  if ((e as KeyboardEvent).key === "Enter" && !imeComposing(e as KeyboardEvent)) document.getElementById("welcome-name-btn")!.click();
 });
 document.getElementById("welcome-suggestions")!.addEventListener("click", async (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-welcome-follow], [data-welcome-join]");
@@ -3418,7 +3422,7 @@ document.getElementById("events-view-tabs")?.addEventListener("click", (e) => {
   if (eventsView === "list") eventsSelectedDay = null;
   btn.parentElement!.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => {
     b.classList.toggle("active", b === btn);
-    b.setAttribute("aria-selected", String(b === btn));
+    b.setAttribute("aria-pressed", String(b === btn));
   });
   rerenderEvents();
 });
@@ -3555,9 +3559,15 @@ function renderTimeline() {
         </div>
       `;
     } else {
+      const { title, hint } = feedEmptyText({
+        online: freenet.isNodeOnline,
+        hasPosts: timelinePosts.length > 0,
+        hasFilter: Boolean(searchQuery || activeTagFilter) || currentCategory !== "all" || currentFeedSort !== "recent",
+      });
       postsContainer.innerHTML = `
         <div class="empty-state">
-          <p>No posts match the current filter. Be the first to publish on Freenet!</p>
+          <p style="font-size: 1.1rem; font-weight: 700; margin-bottom: 6px;">${title}</p>
+          <p style="font-size: 0.85rem; color: var(--text-muted);">${hint}</p>
         </div>
       `;
     }
@@ -4756,7 +4766,7 @@ function bindPostCardListeners(container: HTMLElement) {
   // a comment box: Enter sends, Shift+Enter starts a new line; the box grows with its lines
   container.addEventListener("keydown", (e) => {
     const box = (e.target as Element).closest<HTMLTextAreaElement>("textarea.comment-input");
-    if (!box || e.key !== "Enter" || e.shiftKey || e.isComposing || e.defaultPrevented) return;
+    if (!box || e.key !== "Enter" || e.shiftKey || imeComposing(e) || e.defaultPrevented) return;
     e.preventDefault();
     box.form?.requestSubmit();
   });
@@ -6512,7 +6522,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
     userProfileModal.querySelector(".uview-layout")?.classList.toggle("uview-show-connections", tab === "connections");
     uviewTabs.querySelectorAll<HTMLElement>("button").forEach((b) => {
       const t = b.dataset.tab as keyof typeof byTab | "connections";
-      b.setAttribute("aria-selected", String(t === tab));
+      b.setAttribute("aria-pressed", String(t === tab));
       if (t === "connections") {
         b.textContent = "🔗 Connections";
         return;
@@ -7830,7 +7840,7 @@ function renderTrending() {
         )
       : [];
   trendingEl.hidden = tags.length === 0;
-  setHtmlIfChanged(trendingEl, tags.length ? `<span>Trending</span>` + tags.map((t) => `<button type="button" class="trend-chip${t.toLowerCase() === activeTagFilter?.toLowerCase() ? " active" : ""}" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join("") : "");
+  setHtmlIfChanged(trendingEl, tags.length ? `<span>Trending</span>` + tags.map((t) => `<button type="button" class="trend-chip${t.toLowerCase() === activeTagFilter?.toLowerCase() ? " active" : ""}" aria-pressed="${t.toLowerCase() === activeTagFilter?.toLowerCase()}" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join("") : "");
 }
 trendingEl.addEventListener("click", (e) => {
   const tag = (e.target as HTMLElement).closest<HTMLElement>(".trend-chip")?.dataset.tag;

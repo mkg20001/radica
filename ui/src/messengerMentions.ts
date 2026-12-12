@@ -1,5 +1,5 @@
 // @mention popup for the Messenger composer (moved from messengerChat.ts, TASK-050).
-import { detectMentionTrigger, filterMentionCandidates } from "./messengerLogic.ts";
+import { detectMentionTrigger, filterMentionCandidates, imeComposing } from "./messengerLogic.ts";
 import { freenet } from "./freenet.ts";
 import { escapeHtml } from "./html.ts";
 import type { MessengerDeps } from "./messengerChat.ts";
@@ -93,6 +93,7 @@ export function createMentions(ctx: MentionsCtx): { closeMentionPopup: () => voi
   composerInputEl.addEventListener("blur", () => setTimeout(closeMentionPopup, 0)); // after a click on the popup registers
   composerInputEl.addEventListener("keydown", (e) => {
     if (mentionAt === null || mentionPopupEl.hidden) return;
+    if (imeComposing(e)) return e.stopPropagation(); // the key is the IME's: not for the list, nor for the page's Escape
     const items = Array.from(mentionPopupEl.querySelectorAll<HTMLElement>(".rm-mention-item"));
     if (!items.length) return;
     if (e.key === "ArrowDown") {

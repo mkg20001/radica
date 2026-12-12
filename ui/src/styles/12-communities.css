@@ -857,6 +857,7 @@
 }
 
 .reddit-dir-join {
+  min-height: 24px;
   padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--primary);

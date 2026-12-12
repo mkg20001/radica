@@ -98,7 +98,7 @@
   gap: 6px;
   margin-bottom: 10px;
 }
-.uview-tabs button[aria-selected="true"] {
+.uview-tabs button[aria-pressed="true"] {
   background: var(--primary);
   color: var(--on-primary);
 }

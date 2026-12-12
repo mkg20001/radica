@@ -420,6 +420,7 @@
 .draft-translate {
   width: 3.2rem; /* just the 🌐: the open list still shows each language in full */
   flex: none;
+  min-height: 24px;
   padding: 2px 4px;
   font-size: 0.8rem;
   border: 1px solid var(--border);
@@ -594,7 +595,7 @@
 
 /* feed order: quiet text, so it does not read as a second row of the category pills beneath it */
 .feed-sort-nav { gap: 18px; margin: 14px 0 10px; }
-.sort-btn { padding: 2px 0; border: 0; border-radius: 0; background: none; color: var(--text-muted); font-size: 0.82rem; font-weight: 600; }
+.sort-btn { min-height: 24px; padding: 2px 0; border: 0; border-radius: 0; background: none; color: var(--text-muted); font-size: 0.82rem; font-weight: 600; }
 .sort-btn:hover { color: var(--text-main); }
 .sort-btn.active { background: none; color: var(--primary); }
 /* one focus ring for the feed controls, in the app's colour (the browser's white one stuck out on dark) */

@@ -23,6 +23,7 @@ import { sporeRadioCard } from "./sporeRadio.ts";
 import { fillFreetunes, freetunesCard } from "./freetunes.ts";
 import { freenamesCard, fillFreenames } from "./freenames.ts";
 import { promptDialog, showToast } from "./dialogs.ts";
+import { imeComposing } from "./messengerLogic.ts";
 import { escapeHtml, safeUrl } from "./html.ts";
 import { repostCard, repostRef, repostText, type RepostRef } from "./repost.ts";
 import { canEditCommunity, isPostDeletedInCommunity } from "./logfold";
@@ -273,11 +274,11 @@ function renderCommunitiesPage() {
   const slugTaken = typedSlug ? S.allCommunities.some((c) => c.slug === typedSlug) : false;
 
   const pillsHtml = [
-    `<button type="button" class="comm-pill ${!S.selectedRedditCommunity ? "active" : ""}" data-comm-id="">${renderIcon("globe", { className: "icon-xs" })} r/all <span class="comm-pill-count">${allCommPosts.length}</span></button>`,
+    `<button type="button" class="comm-pill ${!S.selectedRedditCommunity ? "active" : ""}" aria-pressed="${!S.selectedRedditCommunity}" data-comm-id="">${renderIcon("globe", { className: "icon-xs" })} r/all <span class="comm-pill-count">${allCommPosts.length}</span></button>`,
     ...finder.shown.map((c) => {
       const active = S.selectedRedditCommunity?.id === c.id;
       const joinedDot = isJoined(c) ? `<span class="comm-pill-joined" title="Joined">●</span>` : "";
-      return `<button type="button" class="comm-pill ${active ? "active" : ""}" data-comm-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)}">${joinedDot}r/${escapeHtml(c.slug)} <span class="comm-pill-count">${postCounts.get(c.id) ?? 0}</span></button>`;
+      return `<button type="button" class="comm-pill ${active ? "active" : ""}" aria-pressed="${active}" data-comm-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)}">${joinedDot}r/${escapeHtml(c.slug)} <span class="comm-pill-count">${postCounts.get(c.id) ?? 0}</span></button>`;
     }),
     typedSlug && !slugTaken
       ? `<button type="button" class="comm-pill comm-pill-create" data-create-slug="${escapeHtml(typedSlug)}">+ Create r/${escapeHtml(typedSlug)}</button>`
@@ -1040,6 +1041,7 @@ export function initCommunitiesRail(deps: CommunitiesRailDeps) {
   });
 
   redditThreadsContainer.addEventListener("keydown", (e) => {
+    if (imeComposing(e)) return;
     const input = e.target as HTMLTextAreaElement;
     if (!input.classList.contains("comment-input")) return;
     if (e.key === "Enter" && !e.shiftKey) {

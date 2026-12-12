@@ -722,7 +722,10 @@ export function createArticlesPage(deps: ArticlesPageDeps) {
     tabsEl?.querySelectorAll<HTMLButtonElement>(".articles-filter-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeFilter = (btn.dataset.filter as ArticlesFilter) || "all";
-        tabsEl.querySelectorAll(".articles-filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        tabsEl.querySelectorAll(".articles-filter-btn").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+          b.setAttribute("aria-pressed", String(b === btn));
+        });
         renderList();
       });
     });

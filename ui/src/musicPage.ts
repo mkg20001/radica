@@ -803,7 +803,10 @@ export function createMusicPage(deps: MusicPageDeps) {
   tabsEl?.querySelectorAll<HTMLButtonElement>(".music-filter-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       onlyFollowing = btn.dataset.filter === "following";
-      tabsEl.querySelectorAll(".music-filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      tabsEl.querySelectorAll(".music-filter-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
       renderReleases();
     });
   });

@@ -1,6 +1,8 @@
 // In-app dialogs (TASK-012): promise-based replacements for native confirm/prompt/alert.
 // No DOM access at import time: Node tests import this module. Keep it out of ui/cli.
 
+import { imeComposing } from "./messengerLogic.ts";
+
 export type ToastType = "info" | "warning" | "error";
 
 export interface ConfirmOptions {
@@ -125,6 +127,7 @@ function renderDialog(req: DialogRequest): Promise<DialogResult> {
       if (e.target === backdrop) finish("cancel");
     });
     dialog.addEventListener("keydown", (e) => {
+      if (imeComposing(e)) return e.stopPropagation(); // the key is the IME's: not for the dialog, nor for the page's Escape
       if (e.key === "Tab") {
         const items = [input, cancelBtn, okBtn].filter((el): el is HTMLInputElement | HTMLButtonElement => !!el);
         const i = items.indexOf(document.activeElement as HTMLInputElement | HTMLButtonElement);
@@ -157,18 +160,13 @@ function renderDialog(req: DialogRequest): Promise<DialogResult> {
   });
 }
 
-/** Moved from main.ts. Error toasts default to 6 s; explicit durations win. */
+/** The two live regions are static in index.html: screen readers only announce text added to a region already on the
+ *  page. Error toasts default to 6 s; explicit durations win. */
 export function showToast(message: string, type: ToastType = "info", duration = type === "error" ? 6000 : 3500) {
-  let container = document.getElementById("toast-container");
-  if (!container) {
-    container = document.createElement("div");
-    container.id = "toast-container";
-    document.body.appendChild(container);
-  }
   const toast = document.createElement("div");
   toast.className = `toast toast-${type}`;
   toast.textContent = message;
-  container.appendChild(toast);
+  document.getElementById(type === "error" ? "toast-alert" : "toast-status")!.appendChild(toast);
 
   setTimeout(() => {
     toast.classList.add("toast-out");

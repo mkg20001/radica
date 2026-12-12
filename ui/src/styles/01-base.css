@@ -1,10 +1,10 @@
 :root {
   /* Radica "Radici": warm paper and soil, one living green for actions, amber for roots (communities, links) */
   color-scheme: light;
-  --primary: #3e7a20;
-  --primary-hover: #346a1a;
+  --primary: #366c1b;
+  --primary-hover: #2d5c16;
   --on-primary: #ffffff;
-  --primary-soft: rgba(62, 122, 32, 0.12);
+  --primary-soft: rgba(54, 108, 27, 0.12);
   --link: #8c5216;
   --dark: #1e1a14;
   --light: #ece4d5;
@@ -15,8 +15,8 @@
   --border: #ddd3c2;
   --border-light: #e8e0d1;
   --text-main: #1e1a14;
-  --text-muted: #6b6152;
-  --accent: #3e7a20;
+  --text-muted: #5f5648;
+  --accent: #366c1b;
   --danger: #c2410c;
   --input-bg: #fbf8f2;
   --input-border: #ddd3c2;
@@ -44,7 +44,7 @@
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-pill: 999px;
-  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--primary) 42%, transparent);
+  --focus-ring: 0 0 0 1px var(--bg), 0 0 0 3px var(--primary);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 140ms;
   --gh-planned: #1f6392;
@@ -69,7 +69,7 @@
   --border: #3a3326; /* lighter than --card-bg so boxes don't blend into the page in low brightness */
   --border-light: #2f2a1f;
   --text-main: #ede6da;
-  --text-muted: #a39a8a;
+  --text-muted: #aaa191;
   --accent: #9bd06f;
   --danger: #f87171;
   --input-bg: #151209;
@@ -93,11 +93,11 @@
 /* Accent themes: the action colour changes (and the surfaces are tinted below), in light and dark. No attribute = Radici green. */
 [data-accent] {
   --accent: var(--primary);
-  --primary-soft: color-mix(in srgb, var(--primary) 14%, transparent);
+  --primary-soft: color-mix(in srgb, var(--primary) 12%, transparent);
 }
-[data-accent="ocean"] { --primary: #1f6392; --primary-hover: #1a547c; --on-primary: #ffffff; }
-[data-accent="plum"] { --primary: #7a3d8f; --primary-hover: #69337b; --on-primary: #ffffff; }
-[data-accent="cyan"] { --primary: #0e7490; --primary-hover: #0b5f77; --on-primary: #ffffff; }
+[data-accent="ocean"] { --primary: #1b5a85; --primary-hover: #174d72; --on-primary: #ffffff; }
+[data-accent="plum"] { --primary: #743a88; --primary-hover: #633174; --on-primary: #ffffff; }
+[data-accent="cyan"] { --primary: #095d74; --primary-hover: #084e61; --on-primary: #ffffff; }
 [data-accent="slate"] { --primary: #4a5059; --primary-hover: #3d424a; --on-primary: #ffffff; }
 [data-theme="dark"][data-accent="ocean"] { --primary: #7cc0ee; --primary-hover: #96cdf2; --on-primary: #0b1a26; }
 [data-theme="dark"][data-accent="plum"] { --primary: #cf9be6; --primary-hover: #dab0ec; --on-primary: #1f0f27; }

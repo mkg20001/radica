@@ -8,6 +8,7 @@ import { linkify } from "./caption.ts";
 import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
 import { renderIcon } from "./icons";
 import { confirmDialog, showToast } from "./dialogs.ts";
+import { imeComposing } from "./messengerLogic.ts";
 import { generateDefaultAvatar } from "./avatar";
 import { canEditCommunity } from "./logfold";
 import { findCommunities, type CommunitySort } from "./communityFinder";
@@ -494,6 +495,7 @@ export function initCommunities(deps: CommunitiesDeps) {
     findCommTimer = window.setTimeout(() => renderCommunities(), 120);
   });
   findCommInput.addEventListener("keydown", (e) => {
+    if (imeComposing(e)) return;
     const q = findCommInput.value.trim().toLowerCase().replace(/^r\//, "");
     if (e.key !== "Enter" || !q) return;
     if (findCommTimer) {

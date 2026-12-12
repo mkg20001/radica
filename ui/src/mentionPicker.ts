@@ -1,6 +1,8 @@
 // "@" in the post or comment box opens a list of people; picking one writes "@Name" in the box and remembers whose
 // key it is. On send, `withMentionKeys` turns each picked "@Name" into "@<key>" (what the post stores, see caption.ts).
 
+import { imeComposing } from "./messengerLogic.ts";
+
 export type Person = { pubkey: string; name: string };
 
 /** `text` with each picked "@Name" as "@<key>"; longer names first, so "@Ann Lee" wins over "@Ann". */
@@ -80,6 +82,7 @@ export function attachMentionPicker(selector: string, people: (query: string) =>
     "keydown",
     (e) => {
       if (menu.hidden || e.target !== box) return;
+      if (imeComposing(e)) return e.stopPropagation(); // the key is the IME's: not for the list, nor for the page's Escape
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         active = (active + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
         draw();

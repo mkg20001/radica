@@ -1,6 +1,7 @@
 // Radica Keyboard Shortcuts System
 // Provides complete keyboard navigation and actions across feed, notifications, chat, audio, and all rail views.
 
+import { imeComposing } from "./messengerLogic.ts";
 import { hasOpenModal } from "./modals.ts";
 
 export interface ShortcutItem {
@@ -649,7 +650,7 @@ export function handleKeyboardShortcut(e: KeyboardEvent): boolean {
   }
 
   // 2. Handle Ctrl+Enter / Cmd+Enter inside text inputs
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !imeComposing(e)) {
     const target = e.target as HTMLElement | null;
     if (target?.id === "post-caption") {
       const publishBtn = document.getElementById("publish-btn") as HTMLButtonElement | null;

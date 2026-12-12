@@ -27,18 +27,18 @@
   --rm-bg-elevated: #ffffff;
   --rm-bg-subtle: #ece4d5;
   --rm-bg-hover: #e5dccb;
-  --rm-bg-active: rgba(62, 122, 32, 0.13);
+  --rm-bg-active: rgba(54, 108, 27, 0.12);
 
   --rm-border: #dfd6c5;
   --rm-border-subtle: #eae2d3;
 
   --rm-text-main: #1e1a14;
   --rm-text-secondary: #5c5346;
-  --rm-text-muted: #847968;
+  --rm-text-muted: #5f5648;
 
-  --rm-accent: #3e7a20;
-  --rm-accent-hover: #336619;
-  --rm-accent-soft: rgba(62, 122, 32, 0.13);
+  --rm-accent: #366c1b;
+  --rm-accent-hover: #2d5c16;
+  --rm-accent-soft: rgba(54, 108, 27, 0.12);
   --rm-on-accent: #ffffff;
 
   --rm-bubble-mine: #366c1b;
@@ -49,14 +49,14 @@
   --rm-bubble-theirs: #ffffff;
   --rm-bubble-theirs-border: #e4dbc9;
   --rm-bubble-theirs-text: #1e1a14;
-  --rm-bubble-theirs-meta: #7d7262;
+  --rm-bubble-theirs-meta: #6b6152;
   --rm-bubble-theirs-quote: #f3ede1;
 
-  --rm-amber-comm: #9a5b13;
-  --rm-amber-soft: rgba(154, 91, 19, 0.12);
+  --rm-amber-comm: #7f4a0e;
+  --rm-amber-soft: rgba(127, 74, 14, 0.12);
   --rm-online: #16a34a;
-  --rm-danger: #c2410c;
-  --rm-danger-soft: rgba(194, 65, 12, 0.1);
+  --rm-danger: #a33408;
+  --rm-danger-soft: rgba(163, 52, 8, 0.1);
 
   --rm-shadow-sm: 0 1px 2px rgba(30, 26, 20, 0.06);
   --rm-shadow-md: 0 6px 20px -4px rgba(30, 26, 20, 0.12);
@@ -105,7 +105,7 @@
 
   --rm-text-main: #ede6da;
   --rm-text-secondary: #b8ae9e;
-  --rm-text-muted: #857b6b;
+  --rm-text-muted: #a39a8a;
 
   --rm-accent: #8ec962;
   --rm-accent-hover: #a1d777;
@@ -148,18 +148,18 @@ html:not([data-theme="dark"]) #chat-modal .rm-messenger-card[data-palette="signa
   --rm-border-subtle: #ebeef4;
   --rm-text-main: #14181f;
   --rm-text-secondary: #4a5362;
-  --rm-text-muted: #768194;
-  --rm-accent: #2c6bed;
-  --rm-accent-hover: #1f5ad3;
+  --rm-text-muted: #5a6474;
+  --rm-accent: #2059cf;
+  --rm-accent-hover: #1a49ab;
   --rm-accent-soft: rgba(44, 107, 237, 0.12);
   --rm-on-accent: #ffffff;
-  --rm-bubble-mine: #2c6bed;
+  --rm-bubble-mine: #2059cf;
   --rm-bubble-mine-text: #ffffff;
-  --rm-bubble-mine-meta: rgba(255, 255, 255, 0.78);
+  --rm-bubble-mine-meta: rgba(255, 255, 255, 0.85);
   --rm-bubble-theirs: #ffffff;
   --rm-bubble-theirs-border: #e1e6ef;
   --rm-bubble-theirs-text: #14181f;
-  --rm-bubble-theirs-meta: #727d90;
+  --rm-bubble-theirs-meta: #5a6474;
   --rm-bubble-theirs-quote: #f1f4f9;
 }
 
@@ -176,14 +176,14 @@ html:not([data-theme="dark"]) #chat-modal .rm-messenger-card[data-palette="signa
   --rm-border-subtle: #1f2633;
   --rm-text-main: #eef2f8;
   --rm-text-secondary: #a9b4c7;
-  --rm-text-muted: #78849b;
+  --rm-text-muted: #919db3;
   --rm-accent: #5b93ff;
   --rm-accent-hover: #76a5ff;
-  --rm-accent-soft: rgba(91, 147, 255, 0.16);
+  --rm-accent-soft: rgba(91, 147, 255, 0.12);
   --rm-on-accent: #09152e;
   --rm-bubble-mine: #275ac7;
   --rm-bubble-mine-text: #f5f8ff;
-  --rm-bubble-mine-meta: rgba(245, 248, 255, 0.75);
+  --rm-bubble-mine-meta: rgba(245, 248, 255, 0.85);
   --rm-bubble-theirs: #1e2430;
   --rm-bubble-theirs-border: #2c3546;
   --rm-bubble-theirs-text: #eef2f8;
@@ -843,8 +843,11 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
 
 #chat-modal .rm-trust-pill.channel {
   background: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
+  color: #1e40af;
   border: 1px solid rgba(37, 99, 235, 0.28);
+}
+[data-theme="dark"] #chat-modal .rm-trust-pill.channel {
+  color: #60a5fa;
 }
 
 #chat-modal .rm-header-link-pill {
@@ -974,6 +977,7 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
   font-size: inherit;
   font-family: inherit;
   padding: 0;
+  min-height: 24px;
 }
 
 /* Signal First-Contact / Empty Room Card */
@@ -3079,8 +3083,11 @@ html[data-fullwidth="true"] #chat-modal #rm-btn-fullwidth {
 /* Trust pill & badges for Secret Chat */
 #chat-modal .rm-trust-pill.secret {
   background: rgba(16, 185, 129, 0.15) !important;
-  color: #10b981 !important;
+  color: #065f46 !important;
   border: 1px solid rgba(16, 185, 129, 0.4) !important;
+}
+[data-theme="dark"] #chat-modal .rm-trust-pill.secret {
+  color: #10b981 !important;
 }
 
 #chat-modal .rm-ttl-btn,
@@ -3543,9 +3550,9 @@ html[data-theme="dark"][data-accent] #chat-modal .rm-messenger-card {
   --rm-bg-drawer: var(--rm-bg-inbox);
   --rm-bg-canvas: color-mix(in srgb, var(--primary) 8%, #f4efe4);
   --rm-bg-header: color-mix(in srgb, var(--primary) 4%, rgba(251, 248, 242, 0.9));
-  --rm-bg-subtle: color-mix(in srgb, var(--primary) 12%, #ece4d5);
-  --rm-bg-hover: color-mix(in srgb, var(--primary) 17%, #e5dccb);
-  --rm-bg-active: color-mix(in srgb, var(--primary) 14%, transparent);
+  --rm-bg-subtle: color-mix(in srgb, var(--primary) 7%, #ece4d5);
+  --rm-bg-hover: color-mix(in srgb, var(--primary) 8%, #e5dccb);
+  --rm-bg-active: color-mix(in srgb, var(--primary) 12%, transparent);
   --rm-border: color-mix(in srgb, var(--primary) 14%, #dfd6c5);
   --rm-border-subtle: color-mix(in srgb, var(--primary) 10%, #eae2d3);
 }
@@ -3556,9 +3563,9 @@ html[data-theme="dark"][data-accent] #chat-modal .rm-messenger-card {
   --rm-bg-canvas: color-mix(in srgb, var(--primary) 6%, #0f0d0a);
   --rm-bg-header: color-mix(in srgb, var(--primary) 7%, rgba(20, 17, 13, 0.9));
   --rm-bg-elevated: color-mix(in srgb, var(--primary) 8%, #1d1913);
-  --rm-bg-subtle: color-mix(in srgb, var(--primary) 11%, #221d16);
-  --rm-bg-hover: color-mix(in srgb, var(--primary) 16%, #2b251c);
-  --rm-bg-active: color-mix(in srgb, var(--primary) 18%, transparent);
+  --rm-bg-subtle: color-mix(in srgb, var(--primary) 8%, #221d16);
+  --rm-bg-hover: color-mix(in srgb, var(--primary) 7%, #2b251c);
+  --rm-bg-active: color-mix(in srgb, var(--primary) 12%, transparent);
   --rm-border: color-mix(in srgb, var(--primary) 14%, #2a241b);
   --rm-border-subtle: color-mix(in srgb, var(--primary) 10%, #211c15);
 }

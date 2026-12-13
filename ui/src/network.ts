@@ -11,6 +11,7 @@ import {
   GetRequest,
   PutRequest,
   RelatedStateAndDeltaUpdate,
+  SubscribeRequest,
   UpdateData,
   UpdateDataType,
   UpdateRequest,
@@ -36,7 +37,7 @@ import { nextDelay, resubscribeDelayMs, watchdog, STABLE_MS, WATCHDOG_TICK_MS } 
 export { resubscribeDelayMs };
 import { changeOf, isInteractiveContract, type Change } from "./refresh.ts";
 import { isProfileExtraLog } from "./profileExtras.ts";
-import { crossRejected, isMissing } from "./getErrors.ts";
+import { crossRejected, isMissing, namedContract } from "./getErrors.ts";
 
 const PROBED = "radica_legacy_probed2"; // contracts carried from every earlier generation (2: the first mark was written too early)
 const TIMEOUT_MS = 45000; // a get/put for a contract the node has not got goes looking on the network
@@ -76,6 +77,67 @@ interface Outstanding { sent: Promise<GetResult>; subscribe: boolean; fetchCode:
 /** Per socket: instance id -> its outstanding GET. Invariant: never two outstanding GETs of one contract on one socket
  *  (two Error replies for one key make freenet-stdlib reject every request in flight, see getErrors.ts). */
 const outstanding = new WeakMap<FreenetWsApi, Map<string, Outstanding>>();
+
+/** Per socket: contract -> settles once its explicit Subscribe went out (rejects if it could not be sent). Once per
+ *  contract per socket; a new socket starts empty, so a reconnect subscribes again. */
+const subscribed = new WeakMap<FreenetWsApi, Map<string, Promise<void>>>();
+/** Per socket: contracts whose Subscribe the stdlib still holds pending (no answer yet: the node sends none today, so
+ *  until its 30 s timeout). An Error reply naming such a key settles the Subscribe and any GET of that key together. */
+const subscribing = new WeakMap<FreenetWsApi, Set<string>>();
+/** Errors that also rejected one of our pending Subscribes: a GET they rejected was not necessarily the one at fault. */
+const subscribeErrors = new WeakSet<object>();
+let subscribeLogged = false;
+
+/** The GET failed with an error naming its own contract that also hit (or may yet hit) a pending Subscribe of that
+ *  contract: the Error reply may have been the Subscribe's, so the GET is asked once more. */
+const bySubscribe = (api: FreenetWsApi, inst: string, e: unknown): boolean =>
+  namedContract(e) !== null &&
+  ((typeof e === "object" && e !== null && subscribeErrors.has(e)) || !!subscribing.get(api)?.has(inst));
+
+/** Subscribe to `key` on `api` with an explicit SubscribeRequest, once per contract per socket: a GET with `subscribe`
+ *  alone registers no notification channel on the node. Fire and forget: the node never answers it today (the stdlib
+ *  times out after 30 s), so nobody waits on it and its rejection is swallowed. It is kept pending in the stdlib on
+ *  purpose: an Error reply naming the key then settles it instead of rejecting every request in flight. Sent only when
+ *  no GET of the same key is outstanding on the socket (an Error reply settles every pending request of a key).
+ *  `onSent` runs once it went out (at once if it already had on this socket), never if it could not be sent. */
+function subscribeOnce(api: FreenetWsApi, key: ContractKey, onSent: () => void): void {
+  const inst = key.encode();
+  let mine = subscribed.get(api);
+  if (!mine) subscribed.set(api, (mine = new Map()));
+  const done = mine;
+  let wentOut = done.get(inst);
+  if (!wentOut) {
+    wentOut = (async () => {
+      for (let o = outstanding.get(api)?.get(inst); o; o = outstanding.get(api)?.get(inst)) await o.sent.catch(() => {});
+      let pend = subscribing.get(api);
+      if (!pend) subscribing.set(api, (pend = new Set()));
+      const pending = pend;
+      const p = api.subscribe(new SubscribeRequest(key)); // sends synchronously (a throw rejects `wentOut`), then waits
+      pending.add(inst);
+      const forget = () => done.get(inst) === wentOut && done.delete(inst);
+      p.then(
+        () => pending.delete(inst),
+        (e: unknown) => {
+          if (typeof e === "object" && e !== null) subscribeErrors.add(e);
+          pending.delete(inst);
+          // no answer is today's normal; anything else may mean no subscription: the next read on this socket sends another
+          if (!/request timeout/i.test(String(e))) forget();
+          if (!subscribeLogged) {
+            subscribeLogged = true;
+            console.debug("[Freenet] Subscribe not confirmed (the node sends no answer today):", e);
+          }
+        }
+      );
+    })();
+    done.set(inst, wentOut);
+    const w = wentOut;
+    w.catch((e) => {
+      if (done.get(inst) === w) done.delete(inst); // never went out: the next read tries again
+      console.debug("[Freenet] Subscribe not sent:", e);
+    });
+  }
+  wentOut.then(onSent, () => {});
+}
 
 /** Error for a GET that another contract's error rejected twice: names no contract, so it reads as neither missing nor ours. */
 const crossFailure = (e: unknown): Error =>
@@ -118,7 +180,10 @@ async function sendGet(
   try {
     return gate ? await gate(run) : await run();
   } catch (e) {
-    if (!crossRejected(e, inst)) throw e;
+    if (!crossRejected(e, inst)) {
+      if (retried || !bySubscribe(api, inst, e)) throw e;
+      return sendGet(api, key, subscribe, fetchCode, gate, ms, true);
+    }
     if (retried) throw crossFailure(e);
     return sendGet(api, key, subscribe, fetchCode, gate, ms, true);
   }
@@ -192,7 +257,8 @@ export class FreenetNetwork {
   private onChange: (id: ContractId, change?: Change) => void;
   private inflightGet = new Map<ContractId, Promise<string | null>>(); // deduplicate concurrent getText calls for the same contract
 
-  /** When each contract was last fetched (and so subscribed to) on this connection; cleared when the socket drops. */
+  /** When each contract was last fetched on this connection, for those an explicit Subscribe went out for on it (the
+   *  node pushes their changes to us); cleared when the socket drops. */
   private live = new Map<ContractId, number>();
 
   /** The contracts this node is subscribed to for us right now: it keeps a copy of each and passes its changes on. */
@@ -200,7 +266,8 @@ export class FreenetNetwork {
     return [...this.live.keys()];
   }
 
-  /** Ms since `id` was fetched on this connection, or null: the node pushes its changes to us meanwhile. */
+  /** Ms since `id` was fetched on this connection, or null when no Subscribe for it went out on this socket: while
+   *  not null the node pushes its changes to us. */
   liveAge(id: ContractId): number | null {
     const t = this.live.get(id);
     return t === undefined ? null : Date.now() - t;
@@ -320,6 +387,14 @@ export class FreenetNetwork {
     );
   }
 
+  /** After a read of `id` on `api` returned state: subscribe (once per socket) and count it live once that went out
+   *  on the current socket. */
+  private subscribe(api: FreenetWsApi, key: ContractKey, id: ContractId): void {
+    subscribeOnce(api, key, () => {
+      if (this.sock === api) this.live.set(id, Date.now());
+    });
+  }
+
   /** The state on the network (and subscribe to its changes), or null when nobody published it yet. */
   async get<T>(id: ContractId, urgent = false): Promise<T | null> {
     const text = await this.getText(id, urgent);
@@ -338,7 +413,7 @@ export class FreenetNetwork {
       try {
         const r = await sendGet(api, key, true, false, gate, timeoutFor(id)); // the timeout starts when the lookup is sent, not while it waits
         if (r.state.length) this.known.add(id); // an empty answer: the first push still PUTs
-        if (r.state.length) this.live.set(id, Date.now()); // nothing published yet: no subscription to rely on
+        if (r.state.length) this.subscribe(api, key, id); // nothing published yet: nothing to subscribe to
         // someone may have written here under this generation before the older state was carried: the merge is a union,
         // so carrying it in later loses nothing (once per contract, see fromLegacy)
         if (r.state.length) void this.fromLegacy(id).catch(() => {});
@@ -377,7 +452,7 @@ export class FreenetNetwork {
     const gate = urgent ? fgGate : bgGate;
     try {
       const r = await sendGet(api, key, !!watch, fetchCode, gate, ms);
-      if (watch && r.state.length) this.live.set(watch, Date.now());
+      if (watch && r.state.length) this.subscribe(api, key, watch);
       return r.state.length ? { state: toU8(r.state), key: contractKeyFromGetResponse(r, key) } : null;
     } catch (e) {
       if (isMissing(e)) return null;

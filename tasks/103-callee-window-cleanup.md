@@ -175,12 +175,29 @@ that clean up. `README.md` unchanged.
   > test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 192 filtered out
   > ```
   > The host destroys the window with no word to it. Committed red; core-2 turns it green.
-- [~] builder-rust [core] core-2: `call.rs`: `CLOSE_GRACE`, `Relay.closing`, `Action::CloseSoon`, `release_window` for page `end`,
+- [x] [core] core-2: `call.rs`: `CLOSE_GRACE`, `Relay.closing`, `Action::CloseSoon`, `release_window` for page `end`,
   page `reset` and `closed_by_user` (window never got its `open` → `[Close]`), `ev:"released"` → `[Close]`, `close_due`,
   `open`/`setup`/`reset`/a second user close while closing → `Close` first. Update the tests that pin the old order
   (`:1330`, `:1340-1347`, `:3333`, `:3403-3419`). New tests: released closes, close_due closes once and a stale id
   does nothing, a stale or foreign `released` is dropped, an unready window closes at once, open during closing closes
   first, engines stop with the `end` (not at `Close`). after: core-1.
+  > core (2026-12-13): `call.rs` `pub const CLOSE_GRACE` (1000 ms), `Relay.closing`, `Action::CloseSoon(String)`,
+  > `release_window` (ready window with its `open` → `[StopEngine(None), ToWindow({v:1,op:"end",call}), CloseSoon(id)]`,
+  > else `[Close]`), `close_releasing` (a page `open` that goes ahead, or `setup`, emits `Close` first; a refused `open`
+  > leaves the releasing window alone), `pub fn close_due(&mut self, call: &str) -> Vec<Action>`. `from_window` checks
+  > `ev:"released"` first: `[Close]` only when `call == closing`, everything else dropped (also a `released` for the
+  > current call, which cannot end it). `closed_by_user` with a ready call → `[StopEngine(None), ToPage(closed),
+  > ToWindow(end), CloseSoon]`; while releasing → `[Close]`. Page `reset` with a ready call releases; a second `reset`
+  > while releasing → `[Close]`. Old-order tests: `:1330` and `:1340-1347` use windows that never sent `ready`, so they
+  > still pin "no `open` → `[Close]` at once" (comments added, assertions unchanged); `:3333` and `:3403-3419` are the
+  > device setup window, unchanged by design (no rtc-node session). New tests:
+  > `a_ready_window_hears_end_and_goes_on_its_released` (engines stop with the `end`; a webview window too),
+  > `close_due_closes_once_and_a_stale_id_does_nothing`, `a_stale_or_foreign_released_is_dropped`,
+  > `a_window_without_its_open_goes_at_once` (not ready; ready but `open` held for the node; user close; reset),
+  > `the_user_s_close_and_the_page_s_reset_let_a_ready_window_release`, `a_new_window_replaces_a_releasing_one_first`
+  > (call, refused call, setup), `nothing_of_the_ended_call_gets_through_while_its_window_releases`,
+  > `close_soon_is_carried_out_like_any_other_action`. core-1's test is green. `cargo test -p radica-desktop`: 201
+  > passed (lib); clippy: the 4 old warnings only. The commit needs core-3's `web.rs` arm to build.
 - [~] builder-rust [core] core-3: `web.rs`: `Action::CloseSoon(id)` → timer thread (`CLOSE_GRACE`) → `Ui::CallCloseDue(id)` →
   `relay.close_due`; `Close` unchanged. after: core-2.
 - [~] builder-rust [core] core-4: `call_libp2p.rs`: stopping the engine ends its session with a close frame (`stopped` inside

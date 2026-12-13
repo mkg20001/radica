@@ -6,6 +6,10 @@
 //! here), switched from the window's Devices menu mid-call (`ev: "devices"`), native audio devices listed for the window
 //! (`ev: "list"`, `op: "native_devices"`), what the engines opened (`op: "device_state"`), and the **device setup
 //! window**: the call window opened without a call (`op: "setup"`, `call: "setup"`) to choose devices in Settings.
+//! TASK-103: a call that ends while its window has its `open` is a **window release**: the window hears `op: "end"`,
+//! releases its media and rtc-node sessions, says `ev: "released"`, and only then goes (or after [`CLOSE_GRACE`]).
+
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -22,6 +26,9 @@ const HOST_FIELDS: [&str; 5] = ["node", "nodeToken", "nodeLocal", "hostMedia", "
 
 /// The device setup window's id: never a call's (a page `open` with it is refused).
 pub const SETUP: &str = "setup";
+
+/// How long a releasing call window may take to say `released` before it is destroyed anyway (TASK-103).
+pub const CLOSE_GRACE: Duration = Duration::from_millis(1000);
 
 /// The kinds of a device choice (`callDevices.ts` `DeviceKind`).
 const DEVICE_KINDS: [&str; 3] = ["audioIn", "videoIn", "audioOut"];
@@ -115,6 +122,9 @@ pub enum Action {
     Open,
     /// Destroy the call window, which releases the microphone and camera.
     Close,
+    /// The window of this call was told `op: "end"` and is releasing (TASK-103): destroy it on its `released`, or when
+    /// [`Relay::close_due`] for this id comes, which `web.rs` sends after [`CLOSE_GRACE`].
+    CloseSoon(String),
     /// This libp2p call needs rtc-node: `node_ready` or `node_failed` follows, now or once the node is up.
     NeedNode(String),
     /// The `rust` backend's engine (`call_rtc.rs`). With an offer, it answers. Deferred (a dual caller's WebRTC leg):
@@ -143,6 +153,8 @@ pub enum Action {
 
 pub struct Relay {
     current: Option<Call>,
+    /// The id of the ended call whose window was told `end` and is releasing (never beside `current` or `setup`).
+    closing: Option<String>,
     /// The device setup window, open without a call (never beside one).
     setup: Option<Setup>,
     /// A native device list was asked for and has not come back.
@@ -444,6 +456,7 @@ impl Relay {
     pub fn new(native_libp2p: bool) -> Self {
         Relay {
             current: None,
+            closing: None,
             setup: None,
             listing: false,
             native_libp2p,
@@ -507,10 +520,10 @@ impl Relay {
                 }
                 None => Vec::new(),
             },
-            Some("end") if self.is_current(&msg) => {
-                self.current = None;
-                vec![Action::Close]
-            }
+            Some("end") if self.is_current(&msg) => match self.current.take() {
+                Some(c) => self.release_window(c),
+                None => Vec::new(),
+            },
             // the debug build's hardware spike (`web.rs`) outlives the reset the page sends as it loads
             Some("reset")
                 if cfg!(debug_assertions)
@@ -518,7 +531,12 @@ impl Relay {
             {
                 Vec::new()
             }
-            Some("reset") if self.current.take().is_some() => vec![Action::Close],
+            Some("reset") if self.current.is_some() => match self.current.take() {
+                Some(c) => self.release_window(c),
+                None => Vec::new(),
+            },
+            // a reload while a window releases: it goes now
+            Some("reset") if self.closing.take().is_some() => vec![Action::Close],
             Some("reset") if self.setup.take().is_some() => vec![Action::Close],
             _ => Vec::new(),
         }
@@ -555,7 +573,8 @@ impl Relay {
             ready: false,
             needs_list: native_audio,
         });
-        let mut actions = vec![Action::Open];
+        let mut actions = self.close_releasing();
+        actions.push(Action::Open);
         if native_audio {
             actions.extend(self.list());
         }
@@ -570,6 +589,42 @@ impl Relay {
                 Action::ToPage(json!({ "v": 1, "ev": "closed", "call": SETUP })),
             ],
             None => Vec::new(),
+        }
+    }
+
+    /// The window of a call that just ended (taken out of `current`), TASK-103. One that has its `open` may hold media
+    /// and rtc-node sessions (window video, the Windows libp2p leg): it hears `end` and goes on its `released` or at
+    /// [`close_due`](Self::close_due). One that never got its `open` holds none and goes now. The engines stop at once
+    /// either way, so the microphone goes off with no added delay.
+    fn release_window(&mut self, c: Call) -> Vec<Action> {
+        if !(c.ready && c.open.is_none()) {
+            return vec![Action::Close];
+        }
+        let end = json!({ "v": 1, "op": "end", "call": c.id });
+        self.closing = Some(c.id.clone());
+        vec![
+            Action::StopEngine(None),
+            Action::ToWindow(end),
+            Action::CloseSoon(c.id),
+        ]
+    }
+
+    /// A window still releasing goes now: a new window (a call's or the device setup's) replaces it.
+    fn close_releasing(&mut self) -> Vec<Action> {
+        match self.closing.take() {
+            Some(_) => vec![Action::Close],
+            None => Vec::new(),
+        }
+    }
+
+    /// [`CLOSE_GRACE`] after a [`Action::CloseSoon`] for `call`: the window goes if it is still releasing that call
+    /// (a timer for a window already gone, or replaced, does nothing).
+    pub fn close_due(&mut self, call: &str) -> Vec<Action> {
+        if self.closing.as_deref() == Some(call) {
+            self.closing = None;
+            vec![Action::Close]
+        } else {
+            Vec::new()
         }
     }
 
@@ -750,8 +805,9 @@ impl Relay {
             .map(str::to_owned);
         let p2p_offer =
             p2p_of(&msg["p2p"]).filter(|_| primary == Transport::Libp2p && native && callee);
-        // a call replaces the device setup window
-        let mut actions = self.close_setup();
+        // a call replaces the device setup window, and a window still releasing goes now
+        let mut actions = self.close_releasing();
+        actions.extend(self.close_setup());
         actions.push(Action::Open);
         if dual {
             // both offers without a device: the microphone opens on the leg the answer chooses
@@ -843,6 +899,18 @@ impl Relay {
         let Some(msg) = parse(text) else {
             return Vec::new();
         };
+        // a releasing window is done (TASK-103): only for the call it was told `end` of
+        if msg["ev"] == "released" {
+            if self
+                .closing
+                .as_ref()
+                .is_some_and(|id| msg["call"] == id.as_str())
+            {
+                self.closing = None;
+                return vec![Action::Close];
+            }
+            return Vec::new();
+        }
         if self.setup.is_some() {
             return self.setup_window_says(&msg);
         }
@@ -1227,16 +1295,22 @@ impl Relay {
         }
     }
 
-    /// The user closed the call window: it goes, and the page hangs up.
+    /// The user closed the call window: the page hangs up, and the window goes, after releasing when it has its
+    /// `open` (TASK-103). Closed again while it releases, it goes now.
     pub fn closed_by_user(&mut self) -> Vec<Action> {
         if self.setup.is_some() {
             return self.close_setup();
         }
-        let mut actions = vec![Action::Close];
-        if let Some(c) = self.current.take() {
-            actions.push(Action::ToPage(
-                json!({ "v": 1, "ev": "closed", "call": c.id }),
-            ));
+        let Some(c) = self.current.take() else {
+            self.closing = None;
+            return vec![Action::Close];
+        };
+        let closed = Action::ToPage(json!({ "v": 1, "ev": "closed", "call": c.id }));
+        let mut actions = self.release_window(c);
+        match actions.first() {
+            // the page hears it as the engines stop, before the window's release
+            Some(Action::StopEngine(_)) => actions.insert(1, closed),
+            _ => actions.push(closed),
         }
         actions
     }
@@ -1327,6 +1401,7 @@ mod tests {
         assert!(matches!(&offer[..], [Action::ToPage(m)] if m["sdp"] == "x"));
         let answer = relay.from_page(r#"{"v":1,"op":"answer","call":"aa"}"#, &["webview"]);
         assert!(matches!(&answer[..], [Action::ToWindow(_)]));
+        // never `ready`, so it never had its `open` and holds nothing: it goes at once (TASK-103 releases the others)
         assert_eq!(
             relay.from_page(r#"{"v":1,"op":"end","call":"aa"}"#, &[]),
             [Action::Close]
@@ -1336,6 +1411,7 @@ mod tests {
 
     #[test]
     fn closing_the_window_tells_the_page_once() {
+        // a window without its `open` goes at once (a ready one releases first, TASK-103)
         let mut relay = opened();
         let actions = relay.closed_by_user();
         assert!(
@@ -3458,5 +3534,235 @@ mod tests {
             !actions.contains(&Action::Close),
             "not destroyed before it released: {actions:?}"
         );
+    }
+
+    /// A libp2p video caller on a native relay whose window has its `open` (window video, its own rtc-node session).
+    fn window_video_call() -> Relay {
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        ready(&mut relay);
+        relay.node_ready("aa", &access(true), Some(&win())).unwrap();
+        relay
+    }
+
+    fn end_of(call: &str) -> Action {
+        Action::ToWindow(json!({ "v": 1, "op": "end", "call": call }))
+    }
+
+    fn released(call: &str) -> String {
+        format!(r#"{{"v":1,"ev":"released","call":"{call}"}}"#)
+    }
+
+    const END: &str = r#"{"v":1,"op":"end","call":"aa"}"#;
+
+    #[test]
+    fn a_ready_window_hears_end_and_goes_on_its_released() {
+        let mut relay = window_video_call();
+        // the engines stop with the `end`, not at the `Close`
+        assert_eq!(
+            relay.from_page(END, ALL),
+            [
+                Action::StopEngine(None),
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        assert!(
+            !relay.busy(),
+            "the call is over: a node stop may be decided"
+        );
+        assert!(
+            relay.from_page(END, ALL).is_empty(),
+            "the page's `end` once"
+        );
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+        assert!(relay.from_window(&released("aa")).is_empty(), "once");
+        assert!(relay.close_due("aa").is_empty(), "its timer finds it gone");
+        // a webview window (a Windows libp2p leg in the window) releases the same way
+        let mut relay = opened();
+        ready(&mut relay);
+        assert_eq!(
+            relay.from_page(END, &["webview"]),
+            [
+                Action::StopEngine(None),
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+    }
+
+    #[test]
+    fn close_due_closes_once_and_a_stale_id_does_nothing() {
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        assert!(relay.close_due("bb").is_empty(), "another call's timer");
+        assert_eq!(relay.close_due("aa"), [Action::Close]);
+        assert!(relay.close_due("aa").is_empty());
+        assert!(relay.from_window(&released("aa")).is_empty(), "too late");
+        assert!(Relay::new(true).close_due("aa").is_empty());
+    }
+
+    #[test]
+    fn a_stale_or_foreign_released_is_dropped() {
+        // nothing releasing: a current call's window cannot end it with `released`
+        let mut relay = window_video_call();
+        assert!(relay.from_window(&released("aa")).is_empty());
+        assert!(relay.busy(), "still on");
+        relay.from_page(END, ALL);
+        for other in [
+            released("bb"),
+            released("setup"),
+            r#"{"v":1,"ev":"released"}"#.to_owned(),
+            r#"{"ev":"released","call":"aa"}"#.to_owned(),
+        ] {
+            assert!(relay.from_window(&other).is_empty(), "{other}");
+        }
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+        // the setup window never releases
+        let mut relay = Relay::default();
+        relay.from_page(r#"{"v":1,"op":"setup"}"#, &["webview"]);
+        assert!(relay.from_window(&released("setup")).is_empty());
+    }
+
+    #[test]
+    fn a_window_without_its_open_goes_at_once() {
+        // not ready yet
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert_eq!(relay.from_page(END, ALL), [Action::Close]);
+        // ready, its `open` held for the node
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert!(ready(&mut relay).is_empty());
+        assert_eq!(relay.from_page(END, ALL), [Action::Close]);
+        assert!(relay.close_due("aa").is_empty(), "nothing releasing");
+        // the user's close and the page's reset too
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert!(matches!(
+            &relay.closed_by_user()[..],
+            [Action::Close, Action::ToPage(m)] if m["ev"] == "closed"
+        ));
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert_eq!(
+            relay.from_page(r#"{"v":1,"op":"reset"}"#, ALL),
+            [Action::Close]
+        );
+    }
+
+    #[test]
+    fn the_user_s_close_and_the_page_s_reset_let_a_ready_window_release() {
+        let closed = Action::ToPage(json!({ "v": 1, "ev": "closed", "call": "aa" }));
+        let mut relay = window_video_call();
+        assert_eq!(
+            relay.closed_by_user(),
+            [
+                Action::StopEngine(None),
+                closed,
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        // the page's `end` that follows is not current
+        assert!(relay.from_page(END, ALL).is_empty());
+        // closed again while it releases: it goes now, and its timer finds it gone
+        assert_eq!(relay.closed_by_user(), [Action::Close]);
+        assert!(relay.close_due("aa").is_empty());
+        assert!(relay.from_window(&released("aa")).is_empty());
+
+        let reset = r#"{"v":1,"op":"reset"}"#;
+        let mut relay = window_video_call();
+        assert_eq!(
+            relay.from_page(reset, ALL),
+            [
+                Action::StopEngine(None),
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        // a second reset (the page loading again) does not wait
+        assert_eq!(relay.from_page(reset, ALL), [Action::Close]);
+        assert!(relay.from_page(reset, ALL).is_empty());
+        assert!(relay.close_due("aa").is_empty());
+    }
+
+    #[test]
+    fn a_new_window_replaces_a_releasing_one_first() {
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        let next = VIDEO_CALLER.replace(r#""aa""#, r#""cc""#);
+        assert_eq!(
+            relay.from_page(&next, ALL),
+            [Action::Close, Action::Open, Action::NeedNode("cc".into())]
+        );
+        assert!(relay.close_due("aa").is_empty(), "the old timer");
+        assert!(relay.from_window(&released("aa")).is_empty());
+        assert!(relay.busy(), "the new call holds the node");
+        // a refused open leaves the releasing window alone
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        let refused = relay.from_page(&next, &["webview"]);
+        assert!(matches!(&refused[..], [Action::ToPage(m)] if m["code"] == "unsupported"));
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+        // the device setup window
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        assert_eq!(
+            relay.from_page(r#"{"v":1,"op":"setup"}"#, &["webview"]),
+            [Action::Close, Action::Open]
+        );
+        assert!(relay.close_due("aa").is_empty());
+    }
+
+    #[test]
+    fn nothing_of_the_ended_call_gets_through_while_its_window_releases() {
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        use crate::call_audio::Event;
+        for event in [
+            Event::Connected,
+            Event::Failed,
+            Event::Offer(mine()),
+            Event::Devices(Opened::default()),
+        ] {
+            assert!(
+                relay
+                    .engine_event("aa", Transport::Libp2p, event)
+                    .is_empty(),
+                "an engine already stopped"
+            );
+        }
+        for ev in [
+            "hangup", "decline", "offer", "frame", "mute", "accept", "devices", "list", "ready",
+        ] {
+            let msg = format!(r#"{{"v":1,"ev":"{ev}","call":"aa","on":true}}"#);
+            assert!(relay.from_window(&msg).is_empty(), "{ev}");
+        }
+        assert!(relay.audio_devices(&native_list()).is_empty());
+        assert!(
+            relay
+                .node_ready("aa", &access(true), Some(&win()))
+                .is_none()
+        );
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+    }
+
+    #[test]
+    fn close_soon_is_carried_out_like_any_other_action() {
+        let mut relay = window_video_call();
+        let actions = relay.from_page(END, ALL);
+        let mut done = Vec::new();
+        assert!(
+            relay
+                .perform(actions, |a| {
+                    done.push(a);
+                    Ok(())
+                })
+                .is_none()
+        );
+        assert_eq!(done.last(), Some(&Action::CloseSoon("aa".into())));
+        assert_eq!(relay.close_due("aa"), [Action::Close]);
     }
 }

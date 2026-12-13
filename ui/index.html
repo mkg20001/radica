@@ -1832,6 +1832,18 @@
           </ul>
         </details>
 
+        <details><summary>🐘 Follow Mastodon accounts (fediverse)</summary>
+          <p>Radica talks to Mastodon and the rest of the fediverse through a <b>fedlink bridge</b> (by default <b>freenet-fedlink.com</b>; you can pick another in <b>Settings → Fediverse bridge</b>). The bridge already mirrors your persona as a fediverse account, <b>@yourname@radica.freenet-fedlink.com</b>.</p>
+          <ul>
+            <li><b>Claim your handle</b>: open <b>Identity → Fediverse</b> and press <b>Claim my handle</b>. The bridge checks that the persona is yours and shows the handle; it takes a minute or two. You need to be signed in.</li>
+            <li><b>Follow someone</b>: type <b>user@mastodon.social</b> (or their profile address) in the same tab and press <b>Follow</b>. <b>Following</b> lists them as pending until their server accepts; <b>Followers</b> shows who follows you. The bridge allows 100 follows and unfollows and 500 likes a day, and 2000 followed accounts.</li>
+            <li><b>Their posts in your feed</b>: posts from accounts you follow appear in <b>Explore</b> and <b>Following</b> with a <b>Fediverse</b> badge. <b>Like</b> and <b>Reply</b> on the card go back to Mastodon through the bridge; <b>Open original</b> opens the post on its own server. Replies, likes, boosts, mentions and new followers show in <b>Activity</b>.</li>
+            <li><b>Pictures stay off until you tap them</b>: loading a picture tells its server your IP address, so each one waits for <b>Load picture</b>. Every picture is checked on your device first: flagged ones are not shown, sensitive ones are blurred, and one that cannot be checked is not shown either. To load them without asking, turn on <b>Load fediverse pictures automatically</b> in <b>Settings → Fediverse bridge</b>.</li>
+            <li><b>Report</b> and <b>Hide author</b> are on every fediverse card and work as for Radica posts: reports reach Radica's moderators, hidden accounts disappear from your feed and Activity, and bad words are masked if you chose that.</li>
+          </ul>
+          <p><b>Privacy</b>: following through a public bridge publishes your handle, who you follow, your likes and your replies on the fediverse, under a name linked to your Radica persona. The bridge operator sees them too.</p>
+        </details>
+
         <details><summary>🧩 Contracts Radica uses on Freenet</summary>
           <p><b>Radica's own</b> (this repo): each contract's code hash is the BLAKE3 of its compiled WASM, so it changes whenever that contract is rebuilt — these are the current ones (<code>ui/src/wasm/</code>):</p>
           <ul>

@@ -7818,7 +7818,7 @@ async function showMyPost(postId: string, author = currentIdentity?.pubkey, fres
 
 /** Whether a notification points anywhere: a post, a profile, a chat or a mail. */
 function notificationHasTarget(n: NotificationItem): boolean {
-  return !!(n.linkPostId || n.linkUrl || n.type === "follow" || n.type === "chat" || n.linkRoomId || n.type === "mail" || n.linkMailId);
+  return !!(n.linkPostId || n.linkUrl || (n.type === "follow" && !isRemoteKey(n.from)) || n.type === "chat" || n.linkRoomId || n.type === "mail" || n.linkMailId);
 }
 
 /** Go to what a notification is about; opening it also marks it read. */

@@ -51,9 +51,23 @@ async function openFediverseTab(h, p) {
  *  holds all of it: xdotool returns before WebKit has handled every key, so clicking a button right after `type` would
  *  act on a half-typed value. */
 async function typeInto(h, p, pick, text) {
-  await clickWhere(h, "A", pick);
+  await until(`A: focus for "${text}"`, async () => {
+    await clickWhere(h, "A", pick).catch(() => {});
+    return p.eval(`document.activeElement === (${pick})`);
+  }, 15_000, 300);
   await h.type("A", text);
   await until(`A: typed "${text}"`, () => p.eval(`(${pick})?.value === ${js(text)}`), 20_000, 200);
+}
+
+/** Press `pick` (a JS expression) until `done()` holds: the feed rebuilds a card when its signature changes (the
+ *  "1m ago" label, a like coming back from the outbox), which can replace the element between marking and clicking it. */
+async function pressUntil(h, p, what, pick, done, ms = 30_000) {
+  await until(what, async () => {
+    if (await done()) return true;
+    await clickWhere(h, "A", pick).catch(() => {});
+    await sleep(700);
+    return done();
+  }, ms, 300);
 }
 
 /** The feed card whose text includes `text` (a JS expression for `clickWhere`). */
@@ -178,8 +192,9 @@ export default async (h) => {
 
   // ---- 5. like → a favourite from Alice on GoToSocial ----
   const tLike = Date.now();
-  await clickWhere(h, "A", `${cardWith(text)}.querySelector('[data-fedi-act="like"]')`);
-  await until("A: Like pressed", () => p.eval(`${cardWith(text)}?.querySelector('[data-fedi-act="like"]')?.getAttribute("aria-pressed") === "true"`), 60_000, 500);
+  const liked = () => p.eval(`${cardWith(text)}?.querySelector('[data-fedi-act="like"]')?.getAttribute("aria-pressed") === "true"`);
+  await pressUntil(h, p, "A: Like pressed", `${cardWith(text)}?.querySelector('[data-fedi-act="like"]:not([disabled])')`, async () => (await liked()) || p.eval(`!!${cardWith(text)}?.querySelector('[data-fedi-act="like"][disabled]')`));
+  await until("A: Like pressed", liked, 60_000, 500);
   log(`Like pressed (written to the outbox) ${((Date.now() - tLike) / 1000).toFixed(1)} s after the click`);
   await h.screenshot("A", "fedi-7-liked");
   const fav = await until("GTS: favourite from Alice", async () => {
@@ -190,12 +205,12 @@ export default async (h) => {
 
   // ---- 6. reply → a descendant from Alice in the status context ----
   const replyText = `Hi gerda, Alice here via fedlink ${stamp}`;
-  await clickWhere(h, "A", `${cardWith(text)}.querySelector('[data-fedi-act="reply"]')`);
-  await until("A: reply composer", () => p.eval(`!!${cardWith(text)}?.querySelector(".fedi-reply-input")`), 15_000, 300);
+  await pressUntil(h, p, "A: reply composer", `${cardWith(text)}?.querySelector('[data-fedi-act="reply"]')`, () => p.eval(`!!${cardWith(text)}?.querySelector(".fedi-reply-input")`));
   await typeInto(h, p, `${cardWith(text)}?.querySelector(".fedi-reply-input")`, replyText);
   await h.screenshot("A", "fedi-8-reply-typed");
   const tReply = Date.now();
-  await clickWhere(h, "A", `${cardWith(text)}.querySelector('[data-fedi-act="reply-send"]')`);
+  const sentOrBusy = () => p.eval(`(() => { const c = ${cardWith(text)}; return !c?.querySelector(".fedi-reply-input") || c.querySelector('[data-fedi-act="reply-send"]')?.getAttribute("aria-busy") === "true" || !!document.querySelector(".app-dialog-ok"); })()`);
+  await pressUntil(h, p, "A: Send pressed", `${cardWith(text)}?.querySelector('[data-fedi-act="reply-send"]')`, sentOrBusy);
   // the analyzer may ask about the text (it should not for this one): a dialog here is a failure to look at
   await until("A: reply sent (listed under the card)", async () => {
     if (await p.eval(`!!document.querySelector(".app-dialog-ok")`)) throw new Error(`dialog after Send: ${await p.eval(`document.querySelector(".app-dialog-message")?.textContent`)}`);
@@ -213,8 +228,7 @@ export default async (h) => {
   if (!mention) throw new Error("gerda got no mention notification for Alice's reply");
 
   // ---- 7. Hide author removes the card ----
-  await clickWhere(h, "A", `${cardWith(text)}.querySelector('[data-fedi-act="hide"]')`);
-  await until("A: hide confirm", () => p.eval(`!!document.querySelector(".app-dialog-ok")`), 10_000, 300);
+  await pressUntil(h, p, "A: hide confirm", `${cardWith(text)}?.querySelector('[data-fedi-act="hide"]')`, () => p.eval(`!!document.querySelector(".app-dialog-ok")`));
   await h.screenshot("A", "fedi-10-hide-confirm");
   await p.clickElement(".app-dialog-ok");
   await until("A: card gone after Hide author", () => p.eval(`!${cardWith(text)}`), 20_000, 500);

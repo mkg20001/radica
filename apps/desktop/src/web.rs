@@ -394,6 +394,15 @@ const OPEN_IN_BROWSER: &str = r#"window.open = function (url) {
 fn native_storage_script(initial_blob: &str, mode: AppMode, target: &WebTarget) -> String {
     let calls = capabilities_json();
     let regex = target.storage_regex();
+    // A second app on one testnet (TASK-093): the page picks its own identity delegate instance from this
+    // (`testnetConfig.ts` `testnetInstance`). Only in override mode, and absent otherwise, not empty.
+    let instance = match (&target.instance, target.testnet) {
+        (Some(i), true) => format!(
+            ",\n    testnetInstance: {}",
+            serde_json::to_string(i).unwrap_or_else(|_| "null".to_string())
+        ),
+        _ => String::new(),
+    };
     format!(
         r#"(function() {{
   if (!/{regex}/.test(String(location.href || ""))) return;
@@ -458,7 +467,7 @@ fn native_storage_script(initial_blob: &str, mode: AppMode, target: &WebTarget) 
     }},
     rtc: function(json) {{
       sendIpc("rtc:" + String(json));
-    }}
+    }}{instance}
   }};
 }})();"#,
         serde_json::to_string(initial_blob).unwrap_or_else(|_| "\"\"".to_string()),
@@ -1082,6 +1091,7 @@ mod tests {
             Some("http://127.0.0.1:7510/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/"),
             Some(&format!("http://127.0.0.1:7510/v1/contract/web/{MOCK_VISO}/")),
             profile.and_then(Path::to_str),
+            None,
         )
         .unwrap()
     }
@@ -1176,6 +1186,19 @@ mod tests {
             r#"if (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):7510\/v1\/contract\/web\/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw(?:[/?#]|$)|https:\/\/radica\.localhost\/|radica:\/\/localhost\/)/.test(String(location.href || ""))) return;"#
         ));
         assert!(!script.contains("7509"));
+    }
+
+    #[test]
+    fn only_a_testnet_instance_tells_the_page_its_name() {
+        assert!(!native_storage_script("{}", AppMode::Full, &WebTarget::published()).contains("testnetInstance"));
+        assert!(!native_storage_script("{}", AppMode::Full, &testnet(None)).contains("testnetInstance"));
+        let b = WebTarget { instance: Some("b".into()), ..testnet(None) };
+        let script = native_storage_script("{}", AppMode::Full, &b);
+        assert!(script.contains("    },\n    testnetInstance: \"b\"\n  };"), "{script}");
+        assert!(loading_html(AppMode::Full, &b).contains("<title>Radica (testnet B)</title>"));
+        // never outside override mode, even if a target carried a name
+        let odd = WebTarget { instance: Some("b".into()), ..WebTarget::published() };
+        assert!(!native_storage_script("{}", AppMode::Full, &odd).contains("testnetInstance"));
     }
 
     #[test]

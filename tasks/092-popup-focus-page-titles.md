@@ -215,6 +215,11 @@ does not make it inert (pages are not modals). ✕ buttons without an `aria-labe
 - [x] [test] test-5: `CHANGELOG.md`, spec status, `ISSUES.md` row (after: test-4)
   > note (test): done; `CONTEXT.md` now says where a new popup must live for the guard to see it.
 
+- [x] [core] core-6: `chatGlue.ts`: opening Chat with no conversation to select draws the conversation list (Notes) at once
+  > fail: CI run of PR #535 and local repro: new identity, wait 20 s, open Chat: the list stays empty (`openChatWithPeer(undefined)` calls only `renderThread()`; older than this task, shown by the e2e isolation)
+- [x] [test] test-6: e2e: Notes is listed when Chat opens after startup has settled; `npm test`, `npm run build`, full e2e; `CHANGELOG.md` (after: core-6)
+  > note (test, 2026-12-13): new test in `app.spec.ts` fails without the fix, passes with it; `npm test` 1054/1054, build clean, e2e 68/76, the 8 failures (7 time limits, 1 missing post card, 2 workers, loaded machine) all pass with 1 worker. No `updates.ts` entry: small fix.
+
 ## Test notes (2026-12-12)
 "before" = parent commit 82f8c194 in its own worktree, "after" = this branch; dev server, Chromium, no node.
 

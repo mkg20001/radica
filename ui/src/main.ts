@@ -165,6 +165,7 @@ import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
 import { getDebugMode } from "./debugInfo.ts";
+import { TESTNET } from "./testnetConfig.ts";
 import { isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
@@ -8699,6 +8700,12 @@ setTimeout(hideBoot, BOOT_MAX_MS); // never stuck behind it, whatever init does
 async function init() {
   initTheme();
   initFullWidth();
+  // Testnet build only (TASK-093): the fixed "Testnet" badge; TESTNET is null in every normal build
+  if (TESTNET) {
+    document.body.classList.add("is-testnet");
+    const badge = document.getElementById("testnet-badge");
+    if (badge) badge.hidden = false;
+  }
 
   // Strip any stale #auth_state= fragment from the URL in normal-origin or native contexts
   try {

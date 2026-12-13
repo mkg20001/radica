@@ -16,5 +16,76 @@ Found by TASK-102's tester (2026-12-13, screenshot `.testnet-harness/runs/202612
 - `npm test`, `npm run build`; a harness screenshot of the no-bridge tab showing the disabled look (port 7530 or free).
 - CHANGELOG line.
 
+## Reality check (2026-12-13)
+Both points still hold on `feat/multi-backend-calls` (`31ae71ef`); nothing shipped for them yet.
+1. **Buttons.** No global disabled style exists for `.btn-primary` / `.btn-secondary` (`styles/03-posts.css:78-96, 1026-1039`,
+   `05-flat-panels.css:98-110`). Their `:hover` (background change) and `:active` (`scale(0.98)`) still apply while disabled.
+   In `19-fediverse.css:105-111` all `#identity-panel-fediverse` disabled controls get `cursor: not-allowed` only, and just
+   `.fedi-follow-row input:disabled` gets `opacity: 0.6`. The app's other disabled buttons use opacity plus a hover guard:
+   `#chat-modal .rm-send-btn:disabled` 0.5 / `not-allowed` with `:hover:not(:disabled)` (`messengerChat.css:1817-1825`),
+   `.rm-quick-media-btn` / `.rm-ptt-btn` 0.45, `.gap-controls button:disabled` 0.4, `.translate-btn:hover:not(:disabled)`.
+   Forced colors: the only rules are focus (`03-posts.css:106`) and borders (`19-fediverse.css:500-508`). Nothing uses `GrayText`.
+   Controls that `fediGlue.ts` can disable (all in `index.html:1060-1110`, plus rows it builds itself):
+   `#fedi-refresh-btn` (:747), `#fedi-claim-btn` (:759), `#fedi-manual-claim-btn` (:764, :1107), `#fedi-follow-input` (:779),
+   `#fedi-follow-btn` (:781), the per-row **Unfollow** `.btn-secondary.btn-sm` in `.fedi-account-list` (:859). Feed cards:
+   `.fedi-card .fedi-action:disabled` already has `opacity: 0.6; cursor: progress` (`19-fediverse.css:464`), but
+   `.fedi-card .fedi-action:hover` (:347) is not guarded. `#fedi-open-settings-btn`, `#fedi-copy-handle-btn` and the
+   `#fedi-manual-handle-input` field are never disabled. `19-fediverse.css` is the last `@import` in `style.css`.
+2. **gerda.** `ui/scripts/gerda.mjs:16-18` has:
+   `START_HINT` = "start a testnet with fedlink on: `nix run .#desktop-testnet -- --fedlink` (or `npm run testnet -- --fedlink` inside `nix develop .#testnet`)"
+   and `START_HINT_HARNESS` = "start the harness testnet with fedlink on: `npm run app:testnet-headless -- run --fedlink --hold`".
+   `notRunningText` (:246-257) and `runGerda` (:288-298) capitalise and append them. The 401 message (:308) says
+   "restart the testnet with fedlink". Since TASK-102 fedlink is on by default in both the runner and the harness
+   (`harness-lib.mjs:88`, `:124-128`), so `--fedlink` is redundant. `ui/tests/testnetGerda.test.ts:252-261` pins
+   `^... Start a testnet` and `includes(START_HINT.slice(1))` / `START_HINT_HARNESS.slice(1)`. `:353-379` matches the
+   leading phrases only, which stay the same.
+
+No product decision is needed.
+
+## Plan
+- **CSS only, `ui/src/styles/19-fediverse.css`** (no markup, no TS, no behaviour change). Replace the rules at :105-111 with:
+  - `#identity-panel-fediverse :is(button, input):disabled { opacity: 0.5; cursor: not-allowed; }` (the chat send button's
+    values; drop the separate `.fedi-follow-row input:disabled` rule).
+  - No hover or active effect while disabled: `#identity-panel-fediverse .btn-primary:disabled:hover { background: var(--primary); }`,
+    `#identity-panel-fediverse .btn-secondary:disabled:hover { background: var(--btn-secondary-bg); }`,
+    `#identity-panel-fediverse :is(.btn-primary, .btn-secondary):disabled:active { transform: none; }`. The id selector
+    beats `03-posts.css` / `05-flat-panels.css`, and the theme tokens keep light, dark and accent correct.
+  - Feed cards: change `.fedi-card .fedi-action:hover` to `:hover:not(:disabled)` and keep the existing `:disabled` rule.
+  - Forced colors, inside the existing `@media (forced-colors: active)` block:
+    `#identity-panel-fediverse :is(button, input):disabled, .fedi-card .fedi-action:disabled { color: GrayText; opacity: 1; }`
+    (the system colour for disabled; opacity over a forced Canvas would only look muddy).
+  - Scoped to the Fediverse tab and fedi cards on purpose. A global `.btn-*:disabled` rule would restyle every page. That
+    is out of scope here and could be a follow-up.
+- **gerda strings, `ui/scripts/gerda.mjs`** (wording only; `notRunningText` and its callers stay as they are):
+  - `START_HINT` = "start a testnet: `nix run .#desktop-testnet` (or `npm run testnet` inside `nix develop .#testnet`); fedlink is on unless it was started with `--no-fedlink`"
+  - `START_HINT_HARNESS` = "start the harness testnet: `npm run app:testnet-headless -- run --hold`; fedlink is on unless it was started with `--no-fedlink`"
+  - :308 becomes "... restart the testnet (it signs her in again)."
+  - Leave `GERDA_USAGE` "(fedlink on)" alone: it describes the state gerda needs, not a flag.
+- No data, contract or wire change, so `legacy.ts` is not affected. Moderation: n/a (no user-generated content touched).
+- No new `CONTEXT.md` terms. Docs: one `CHANGELOG.md` **FIX** line. No `updates.ts` / `#guide-modal` entry (a polish fix,
+  no new capability). `README.md` unchanged (its gerda mention has no hint text).
+
+## Tasks
+- [ ] [ui] ui-1: `ui/src/styles/19-fediverse.css`: disabled look for `#identity-panel-fediverse :is(button, input):disabled`
+  (opacity 0.5, `not-allowed`), hover and active neutralised for `.btn-primary` / `.btn-secondary` while disabled,
+  `.fedi-card .fedi-action:hover:not(:disabled)`, forced-colors `GrayText` + `opacity: 1`, all as in the Plan.
+- [ ] [core] core-1: `ui/scripts/gerda.mjs`: new `START_HINT`, `START_HINT_HARNESS` and 401 message text as in the Plan.
+- [ ] [test] test-1: `ui/tests/testnetGerda.test.ts`: assert neither hint contains a bare `--fedlink`
+  (`/(?<!no-)--fedlink/` does not match). `START_HINT` names `nix run .#desktop-testnet` and `START_HINT_HARNESS` names
+  `run --hold`, and both name `--no-fedlink`. Keep the existing `notRunningText` / `runGerda` cases. The 401 case, if one
+  exists, no longer expects "with fedlink". Then `node --experimental-strip-types --test tests/testnetGerda.test.ts`. (after: core-1)
+- [ ] [test] test-2: new `ui/tests/fediDisabledStyle.test.ts` (source check on `19-fediverse.css`, same style as
+  `a11yQuickFixes.test.ts`): a `#identity-panel-fediverse ... :disabled` rule with `opacity` < 1 and `cursor: not-allowed`.
+  Disabled `:hover` rules reset the `.btn-primary` / `.btn-secondary` backgrounds to their tokens. `.fedi-card .fedi-action:hover`
+  is guarded by `:not(:disabled)`. The forced-colors block sets `GrayText` on disabled fedi controls. (after: ui-1)
+- [ ] [test] test-3: `ui/testnet/e2e/fedi-nobridge.mjs`: in the tab probe, also read `getComputedStyle` of `#fedi-claim-btn`,
+  `#fedi-follow-btn` and `#fedi-follow-input`. Fail unless `opacity` < 1 and `cursor` is `not-allowed`. Run it on a free port,
+  never 7509/7510/7718/7719 or the maintainer's fedlink ports 7711-7713. First check that no harness run is active and
+  `ss -ltn` shows 7530 free. Then run `nix run .#desktop-testnet-headless -- run --no-fedlink --port 7530 --script ui/testnet/e2e/fedi-nobridge.mjs`
+  (no `--fresh`, never touch `.testnet/`). Record the `nobridge-1-fediverse-tab` screenshot path here and check that the disabled
+  look shows. (after: ui-1)
+- [ ] [test] test-4: `npm test`, `npm run build` (zero errors). Add a `CHANGELOG.md` **FIX** line under the current heading
+  (`ui/src/styles/19-fediverse.css`, `ui/scripts/gerda.mjs`, the tests). Mark TASK-104 🟢 DONE in the spec and `ISSUES.md`. (after: test-1..3)
+
 ## Status
 🟡 IN_PROGRESS

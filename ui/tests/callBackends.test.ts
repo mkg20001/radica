@@ -1815,6 +1815,49 @@ test("calls 099 libp2p element: a camera switch plays the new one in the preview
   v.media.close();
 });
 
+test("calls 099 libp2p element: after a switch the preview plays localStream itself; no played stream holds a stopped camera, close detaches first", async (t) => {
+  // core-5 fix: WebKitGTK froze the call window on Hang up when the preview played a second stream holding local's track.
+  const v = windowVideo(t);
+  devicesMachine(t);
+  const pv = v.preview as typeof v.preview & { pause(): void; pauses: number };
+  pv.pauses = 0;
+  pv.pause = () => void pv.pauses++;
+  /** Tracks of the stream the preview plays when `tr` stops (null: no stream). */
+  const atStop = new Map<DevTrack, unknown[] | null>();
+  const watch = (tr: DevTrack) => {
+    const stop = tr.stop.bind(tr);
+    tr.stop = () => {
+      atStop.set(tr, pv.srcObject ? [...(pv.srcObject as FakeStream).getTracks()] : null);
+      stop();
+    };
+  };
+  await v.media.prepare("video");
+  v.picture();
+  await v.media.accept(CALLEE);
+  await settleAll();
+  const local = v.media.localStream!;
+  const cam1 = local.getVideoTracks()[0] as unknown as DevTrack;
+  watch(cam1);
+
+  await v.media.setDevices({ videoIn: CAM2 });
+  assert.equal(v.preview.srcObject, v.media.localStream, "one stream: the preview plays localStream after the switch");
+  assert.equal(v.media.localStream, local, "the same MediaStream object");
+  const cam2 = local.getVideoTracks()[0] as unknown as DevTrack;
+  assert.deepEqual([cam1.readyState, cam2.label, local.getVideoTracks().length], ["ended", "Mock video device 2", 1]);
+  assert.ok(atStop.has(cam1) && !atStop.get(cam1)?.includes(cam1), "the old camera stopped while in no stream the preview plays");
+  watch(cam2);
+
+  await v.media.setDevices({ videoIn: CAM1 });
+  assert.equal(v.preview.srcObject, v.media.localStream, "still one stream after a second switch");
+  assert.ok(atStop.has(cam2) && !atStop.get(cam2)?.includes(cam2), "nor the second one");
+  const cam1b = local.getVideoTracks()[0] as unknown as DevTrack;
+  watch(cam1b);
+
+  v.media.close();
+  assert.deepEqual([atStop.get(cam1b), v.preview.srcObject, pv.pauses >= 1], [null, null, true], "close: preview paused and emptied before the camera stops");
+  assert.equal(cam1b.readyState, "ended");
+});
+
 test("calls 099 libp2p element: a new camera that does not play is stopped and the old one stays in the preview", async (t) => {
   let fail = false;
   const v = windowVideo(t, { play: () => (fail ? Promise.reject(new Error("no play")) : Promise.resolve()) });

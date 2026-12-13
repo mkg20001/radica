@@ -230,14 +230,17 @@ export function createCallMedia({ onState, onRemoteStream, onDeviceFallback }: C
     videoStats(): CallVideoStats | null {
       return null;
     },
-    /** Hang up and release the microphone and camera. */
-    close(): void {
+    /** Hang up and release the microphone and camera. The promise (TASK-103: what the call window waits for before
+     *  it is destroyed) resolves at once here, since `pc.close()` is synchronous; libp2p's waits for its rtc-node
+     *  session. Never rejects. */
+    close(): Promise<void> {
       closed = true;
       clearTimeout(lost);
       local?.getTracks().forEach((t) => t.stop());
       local = null;
       pc?.close();
       pc = null;
+      return Promise.resolve();
     },
   };
 }

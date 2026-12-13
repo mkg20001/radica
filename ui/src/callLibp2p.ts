@@ -174,6 +174,10 @@ export function createCallLibp2p(
   let audio: { ctx: AudioContext; out: MediaStreamAudioDestinationNode } | null = null;
   let kind: CallMediaKind = "audio";
   let closed = false;
+  /** `release`'s promise, once released; `late`: the close of a session that connected after the hang-up. */
+  let released: Promise<void> | null = null;
+  let late: Promise<void> | null = null;
+  const noop = () => {};
   let muted = false;
   let cameraOff = false;
   let audioOnly = false; // a video call the callee took as voice only
@@ -441,7 +445,7 @@ export function createCallLibp2p(
   /** Video-only mode: the session is gone, so is video both ways; the call goes on. */
   function stopVideo(reason: CallVideoError): void {
     if (closed) return;
-    release();
+    void release();
     hooks.onVideoError?.(reason);
   }
 
@@ -683,7 +687,7 @@ export function createCallLibp2p(
         : undefined,
     });
     if (access.local && n.token) hooks.onToken?.(n.token);
-    if (closed) n.close();
+    if (closed) late = n.close(); // hung up while connecting: `release` waits for this close
     alive();
     node = n;
     n.addEventListener("close", () => fail("the connection to rtc-node closed"));
@@ -739,8 +743,10 @@ export function createCallLibp2p(
     }
   }
 
-  /** Hang up: devices, codecs, channels and the session released. */
-  function release(): void {
+  /** Hang up: devices, codecs, channels and the session released. Resolves once the session's socket closed (one
+   *  still connecting included, a refused one at once); never rejects. A later call releases again (anything a late
+   *  async step left) and returns the first call's promise. */
+  function release(): Promise<void> {
     closed = true;
     clearTimeout(lostTimer);
     clearTimeout(keyAsked);
@@ -753,10 +759,13 @@ export function createCallLibp2p(
     codecs.clear();
     videoEncoder = null;
     for (const channel of [...Object.values(sending), ...Object.values(receiving)]) channel.reset();
-    node?.close();
+    const n = node;
     node = null;
     void audio?.ctx.close();
     audio = null;
+    const done = n?.close();
+    released ??= done ?? (connecting ? connecting.then(noop, noop).then(() => late ?? undefined) : Promise.resolve());
+    return released;
   }
 
   return {
@@ -787,7 +796,8 @@ export function createCallLibp2p(
       if (videoOnly) {
         if (answer.media === "audio") {
           audioOnly = true;
-          return release();
+          void release(); // not waiting for the socket's close
+          return;
         }
         await captureVideo();
       } else if (prepared && !local) {

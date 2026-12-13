@@ -908,12 +908,6 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
         native_libp2p,
     );
     let mut monitor: Option<Monitor> = None;
-    // the libp2p call engine reaches the node as the host does; the call window (Windows) as itself
-    let node_client = if native_libp2p {
-        rtc_host::Client::Native
-    } else {
-        rtc_host::Client::Window
-    };
     // core-1 spike (TASK-084), until the camera check on hardware has passed: `RADICA_CALL_SPIKE=1 cargo run` opens
     // the call window at start
     #[cfg(debug_assertions)]
@@ -965,8 +959,11 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 if let Some(call) = relay.waiting_for_node().map(str::to_owned) {
                     match host.readiness() {
                         rtc_host::Readiness::Ready => {
-                            if let Some(access) = host.access(node_client) {
-                                calls.extend(relay.node_ready(&call, &access).unwrap_or_default());
+                            // the native engine reaches the node as the host does, the call window (its libp2p leg on
+                            // Windows, window video elsewhere) as itself, with its own grant
+                            if let Some(engine) = host.access(rtc_host::Client::Native) {
+                                let window = host.access(rtc_host::Client::Window);
+                                calls.extend(relay.node_ready(&call, &engine, window.as_ref()).unwrap_or_default());
                             }
                         }
                         rtc_host::Readiness::Failed(e) => {
@@ -1118,8 +1115,9 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
                 match ready {
                     rtc_host::Readiness::Ready => {
-                        if let Some(access) = host.access(node_client) {
-                            calls.extend(relay.node_ready(&call, &access).unwrap_or_default());
+                        if let Some(engine) = host.access(rtc_host::Client::Native) {
+                            let window = host.access(rtc_host::Client::Window);
+                            calls.extend(relay.node_ready(&call, &engine, window.as_ref()).unwrap_or_default());
                         }
                     }
                     rtc_host::Readiness::Failed(e) => {

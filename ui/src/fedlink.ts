@@ -9,7 +9,7 @@
 import type { ContractKey } from "@freenetorg/freenet-stdlib";
 import * as ed from "@noble/ed25519";
 import { pointerKey } from "./pointer.ts";
-import { fedlinkCacheKey, fedlinkDomainMismatch, fedlinkKeyHex, type FedlinkBridge } from "./fedlinkConfig.ts";
+import { assertFedlinkBridgeAllowed, fedlinkCacheKey, fedlinkDomainMismatch, fedlinkKeyHex, type FedlinkBridge } from "./fedlinkConfig.ts";
 import { fromBase58 } from "./base58.ts";
 import {
   FOLLOWS_PER_DAY,
@@ -828,8 +828,10 @@ export class FedlinkClient {
 // ---------------------------------------------------------------- the app's wiring
 
 /** Radica's dependencies: the node through `freenet`, the session from `whoiam.ts`, `safeStorage`, the bundled shard
- *  contract. Imported lazily, so this module loads without a browser (tests build their own deps). */
+ *  contract. Imported lazily, so this module loads without a browser (tests build their own deps). A testnet build
+ *  never builds a client for the production bridge: throws before anything is imported (TASK-102). */
 export async function appFedlinkDeps(bridge: FedlinkBridge): Promise<FedlinkDeps> {
+  assertFedlinkBridgeAllowed(bridge);
   const [{ freenet }, whoiam, { safeStorage }, { toBase58 }, { TESTNET }] = await Promise.all([
     import("./freenet.ts"),
     import("./whoiam.ts"),

@@ -1,6 +1,6 @@
 // The fedlink bridge Radica talks to (TASK-098, Plan §2): a domain and the bridge's Ed25519 key, set per device in
 // Settings → Fediverse bridge, with the maintainer's instance as the default (a testnet build: the local bridge from
-// `TESTNET.fedlink`). The bridge key is the trust anchor: its pointer, meta contract and inbox shards are checked against
+// `TESTNET.fedlink`, else no bridge at all: a testnet build never uses the production bridge, TASK-102). The bridge key is the trust anchor: its pointer, meta contract and inbox shards are checked against
 // it; the domain is only compared with the bridge's own signed config. Also the per-device picture switch and the
 // per-persona cache key names. Validators are pure; the load/save helpers go through `safeStorage`.
 import { fromBase58, toBase58 } from "./base58.ts";
@@ -28,10 +28,40 @@ export const DEFAULT_FEDLINK_BRIDGE: Readonly<FedlinkBridge> = Object.freeze({
   key: "DCm9tzWRvkxzho3tqFExfCVmjx756P1i1uQuiY9N7gSg",
 });
 
-/** The default bridge of this build: the testnet's local bridge in a testnet build that has one, else the maintainer's. */
-export function defaultFedlinkBridge(testnet: TestnetConfig | null = TESTNET): FedlinkBridge {
-  const f = testnet?.fedlink;
-  return f ? { domain: f.domain, key: f.bridgeKey } : { ...DEFAULT_FEDLINK_BRIDGE };
+/** The default bridge of this build: the maintainer's in a normal build; in a testnet build its local bridge
+ *  (`TESTNET.fedlink`), or null when it has none (a testnet never falls back to the production bridge). */
+export function defaultFedlinkBridge(testnet: TestnetConfig | null = TESTNET): FedlinkBridge | null {
+  if (!testnet) return { ...DEFAULT_FEDLINK_BRIDGE };
+  const f = testnet.fedlink;
+  return f ? { domain: f.domain, key: f.bridgeKey } : null;
+}
+
+/** What a testnet build without a bridge shows in Identity → Fediverse and Settings (one line, no production domain). */
+export const TESTNET_NO_BRIDGE_TEXT =
+  "This testnet has no fediverse bridge: start it with `nix run .#desktop-testnet` or `npm run app:testnet` (without --no-fedlink); <testnet dir>/fedlink/status.json says why it did not start.";
+
+/** The host of a bridge domain as typed or stored: trimmed, lower case, without scheme, trailing `/` and port. */
+function bridgeHost(domain: unknown): string {
+  if (typeof domain !== "string") return "";
+  return domain
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/:[0-9]*$/, "");
+}
+
+/** The production bridge, by its key or its domain (exact host, any port; a subdomain is another bridge). */
+export function isProductionFedlinkBridge(b: { domain?: unknown; key?: unknown } | null | undefined): boolean {
+  if (!b) return false;
+  const key = typeof b.key === "string" ? b.key.trim() : "";
+  return key === DEFAULT_FEDLINK_BRIDGE.key || bridgeHost(b.domain) === DEFAULT_FEDLINK_BRIDGE.domain;
+}
+
+/** Defence in depth for the client wiring (`fedlink.ts` `appFedlinkDeps`): a testnet build never talks to the production
+ *  bridge. Throws then; a normal build passes everything. */
+export function assertFedlinkBridgeAllowed(b: FedlinkBridge, testnetBuild: boolean = !!TESTNET): void {
+  if (testnetBuild && isProductionFedlinkBridge(b)) throw new Error("fedlink: a testnet build never uses the production bridge");
 }
 
 /** A bridge key as typed: trimmed canonical base58 of exactly 32 bytes, else null. */
@@ -73,25 +103,40 @@ export function validFedlinkDomain(input: unknown, allowPort: boolean = !!TESTNE
   return s;
 }
 
-export type FedlinkBridgeCheck = { ok: true; bridge: FedlinkBridge } | { ok: false; error: "domain" | "key" };
+export type FedlinkBridgeError = "domain" | "key" | "production";
+export type FedlinkBridgeCheck = { ok: true; bridge: FedlinkBridge } | { ok: false; error: FedlinkBridgeError };
 
-/** Validate a `{domain, key}` pair (the Settings form). */
-export function validateFedlinkBridge(input: { domain?: unknown; key?: unknown }, allowPort: boolean = !!TESTNET): FedlinkBridgeCheck {
+/** Validate a `{domain, key}` pair (the Settings form). A bad domain or key wins; then, in a testnet build
+ *  (`testnetBuild`), the production bridge (its key or domain) is refused with `error: "production"`. */
+export function validateFedlinkBridge(
+  input: { domain?: unknown; key?: unknown },
+  allowPort: boolean = !!TESTNET,
+  testnetBuild: boolean = !!TESTNET,
+): FedlinkBridgeCheck {
   const domain = validFedlinkDomain(input?.domain, allowPort);
   if (!domain) return { ok: false, error: "domain" };
   const key = validFedlinkKey(input?.key);
   if (!key) return { ok: false, error: "key" };
-  return { ok: true, bridge: { domain, key } };
+  const bridge = { domain, key };
+  if (testnetBuild && isProductionFedlinkBridge(bridge)) return { ok: false, error: "production" };
+  return { ok: true, bridge };
 }
 
-/** The stored bridge, or `fallback` when nothing (or nothing valid in this build) is stored. Pure. */
-export function parseStoredBridge(raw: string | null, fallback: FedlinkBridge, allowPort: boolean = !!TESTNET): FedlinkBridge {
-  if (!raw) return { ...fallback };
+/** The stored bridge, or (a copy of) `fallback` when nothing, or nothing valid in this build, is stored (a testnet
+ *  build ignores a stored production bridge). `fallback` null: no bridge. Pure. */
+export function parseStoredBridge(
+  raw: string | null,
+  fallback: FedlinkBridge | null,
+  allowPort: boolean = !!TESTNET,
+  testnetBuild: boolean = !!TESTNET,
+): FedlinkBridge | null {
+  const dflt = fallback ? { ...fallback } : null;
+  if (!raw) return dflt;
   try {
-    const r = validateFedlinkBridge(JSON.parse(raw), allowPort);
-    return r.ok ? r.bridge : { ...fallback };
+    const r = validateFedlinkBridge(JSON.parse(raw), allowPort, testnetBuild);
+    return r.ok ? r.bridge : dflt;
   } catch {
-    return { ...fallback };
+    return dflt;
   }
 }
 
@@ -103,29 +148,38 @@ export function fedlinkDomainMismatch(bridge: FedlinkBridge, configDomain: strin
   return configDomain.trim().toLowerCase() === bridge.domain.toLowerCase() ? null : configDomain;
 }
 
-/** The bridge this device uses. */
-export function loadFedlinkBridge(): FedlinkBridge {
+/** The bridge this device uses, or null (a testnet build without a bridge, and nothing valid stored). */
+export function loadFedlinkBridge(): FedlinkBridge | null {
   return parseStoredBridge(safeStorage.getItem(FEDLINK_BRIDGE_KEY), defaultFedlinkBridge());
 }
 
-export const isDefaultFedlinkBridge = (b: FedlinkBridge): boolean => sameFedlinkBridge(b, defaultFedlinkBridge());
+/** `b` is this build's default bridge (never true when the build has none). */
+export function isDefaultFedlinkBridge(b: FedlinkBridge | null): boolean {
+  const d = defaultFedlinkBridge();
+  return !!b && !!d && sameFedlinkBridge(b, d);
+}
 
 /** Save the Settings form. The default is stored as "nothing" (so a new default reaches this device). A different bridge
- *  key drops every fedlink cache. Returns the check result and whether the bridge changed. */
+ *  key drops every fedlink cache. Returns the check result and whether the bridge changed. A testnet build refuses the
+ *  production bridge (`error: "production"`). */
 export function saveFedlinkBridge(input: { domain?: unknown; key?: unknown }): FedlinkBridgeCheck & { changed?: boolean } {
   const r = validateFedlinkBridge(input);
   if (!r.ok) return r;
   const before = loadFedlinkBridge();
   if (isDefaultFedlinkBridge(r.bridge)) safeStorage.removeItem(FEDLINK_BRIDGE_KEY);
   else safeStorage.setItem(FEDLINK_BRIDGE_KEY, JSON.stringify(r.bridge));
-  if (before.key !== r.bridge.key) dropFedlinkCache();
-  return { ...r, changed: !sameFedlinkBridge(before, r.bridge) };
+  if (before?.key !== r.bridge.key) dropFedlinkCache();
+  return { ...r, changed: !before || !sameFedlinkBridge(before, r.bridge) };
 }
 
-/** Back to the default bridge (drops the caches if the key changes). */
-export function resetFedlinkBridge(): FedlinkBridge {
-  const r = saveFedlinkBridge(defaultFedlinkBridge());
-  return r.ok ? r.bridge : defaultFedlinkBridge();
+/** Back to the default bridge, or to none in a testnet build without one: removes the stored value (drops the caches if
+ *  the key changes). Returns the bridge now in use. */
+export function resetFedlinkBridge(): FedlinkBridge | null {
+  const before = loadFedlinkBridge();
+  safeStorage.removeItem(FEDLINK_BRIDGE_KEY);
+  const after = loadFedlinkBridge();
+  if (before?.key !== after?.key) dropFedlinkCache();
+  return after;
 }
 
 /** Load fediverse pictures without asking (default off: they load on tap). */

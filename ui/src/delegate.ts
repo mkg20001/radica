@@ -2,30 +2,26 @@
 // dropped by the Viso redirect). Same delegate as freetunes. Optional: callers fall back to the page's own storage.
 import { FreenetWsApi, DelegateRequest, type DelegateResponse } from "@freenetorg/freenet-stdlib";
 import { ApplicationMessageT } from "@freenetorg/freenet-stdlib/common";
-import {
-  ApplicationMessagesT, ClientRequestT, ClientRequestType, DelegateCodeT, DelegateContainerT, DelegateKeyT,
-  DelegateRequestType, DelegateType, InboundDelegateMsgT, InboundDelegateMsgType, RegisterDelegateT, WasmDelegateV1T,
-} from "@freenetorg/freenet-stdlib/client-request";
+import { ClientRequestT, ClientRequestType, DelegateKeyT } from "@freenetorg/freenet-stdlib/client-request";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import identityWasm from "./wasm/identity.wasm?url";
 import { offNodeHost } from "./nodeAddress.ts";
-import { delegateKeyFor, identityParams } from "./delegateKey.ts";
+import {
+  applicationMessageRequest, delegateInstance, delegateKeyFor, identityParams, registerRequest, type DelegateInstance,
+} from "./delegateKey.ts";
 
 export { delegateKeyFor, identityParams };
 
 const TIMEOUT_MS = 8000;
-const asBytes = (b: Uint8Array): number[] => b as unknown as number[];
-const ZERO_32 = asBytes(new Uint8Array(32));
-const ZERO_24 = asBytes(new Uint8Array(24));
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 let waiters: { resolve(r: DelegateResponse): void; reject(e: Error): void }[] = [];
 let apiP: Promise<FreenetWsApi> | undefined;
 let chain: Promise<unknown> = Promise.resolve();
-let key: Promise<DelegateKeyT> | undefined;
-const others = new Map<string, Promise<DelegateKeyT>>(); // other delegates by wasm url (ante)
+let key: Promise<DelegateInstance> | undefined; // the identity delegate
+const others = new Map<string, Promise<DelegateInstance>>(); // other delegates by wasm url (ante)
 
 function wsEndpoint(): { url: URL; token: string } {
   const loc = globalThis.location; // undefined in Node (the terminal chat, the testnet seed): RADICA_WEB_URL's node or the default, as network.ts
@@ -77,15 +73,13 @@ function send(req: DelegateRequest, timeoutMs = TIMEOUT_MS): Promise<DelegateRes
   return p;
 }
 
-async function register(url: string, expectHash?: string, params: Uint8Array = new Uint8Array(0)): Promise<DelegateKeyT> {
+async function register(url: string, expectHash?: string, params: Uint8Array = new Uint8Array(0)): Promise<DelegateInstance> {
   const code = new Uint8Array(await (await fetch(url)).arrayBuffer());
   const hash = blake3(code);
   if (expectHash && bytesToHex(hash) !== expectHash) throw new Error("unexpected delegate code");
-  const k = new DelegateKeyT(asBytes(delegateKeyFor(hash, params)), asBytes(hash));
-  const wasm = new WasmDelegateV1T(asBytes(params), new DelegateCodeT(asBytes(code), asBytes(hash)), k);
-  await send(new DelegateRequest(DelegateRequestType.RegisterDelegate,
-    new RegisterDelegateT(new DelegateContainerT(DelegateType.WasmDelegateV1, wasm), ZERO_32, ZERO_24))); // node ignores cipher and nonce
-  return k;
+  const inst = delegateInstance(hash, params);
+  await send(registerRequest(code, inst));
+  return inst;
 }
 
 function extractPayload(r: DelegateResponse): Uint8Array {
@@ -95,10 +89,8 @@ function extractPayload(r: DelegateResponse): Uint8Array {
   return m.payload instanceof Uint8Array ? m.payload : new Uint8Array(m.payload);
 }
 
-async function message(k: DelegateKeyT, payload: Uint8Array, timeoutMs?: number): Promise<Uint8Array> {
-  const msg = new InboundDelegateMsgT(InboundDelegateMsgType.common_ApplicationMessage, new ApplicationMessageT(asBytes(payload), [], false));
-  const r = await send(new DelegateRequest(DelegateRequestType.ApplicationMessages, new ApplicationMessagesT(k, [], [msg])), timeoutMs);
-  return extractPayload(r);
+async function message(inst: DelegateInstance, payload: Uint8Array, timeoutMs?: number): Promise<Uint8Array> {
+  return extractPayload(await send(applicationMessageRequest(inst, payload), timeoutMs)); // with the registered params
 }
 
 /** One message to another app's delegate (registered on first use, refused unless its code hashes to `expectHash`). */
@@ -114,9 +106,8 @@ export async function ghostkeyDelegateMessage(vault: string, payload: Uint8Array
   const r = await fetch(`/v1/contract/web/${vault}/delegate-key.json`, { credentials: "omit" }).catch(() => null);
   const j = r?.ok ? await r.json().catch(() => null) : null;
   if (!Array.isArray(j?.delegate_key_bytes) || !Array.isArray(j?.code_hash_bytes)) throw new Error("GhostKey is not available on this node");
-  const k = new DelegateKeyT(j.delegate_key_bytes, j.code_hash_bytes);
-  const msg = new InboundDelegateMsgT(InboundDelegateMsgType.common_ApplicationMessage, new ApplicationMessageT(asBytes(payload), [], false));
-  const req = new ClientRequestT(ClientRequestType.DelegateRequest, new DelegateRequest(DelegateRequestType.ApplicationMessages, new ApplicationMessagesT(k, [], [msg])));
+  const vaultDelegate = { key: new DelegateKeyT(j.delegate_key_bytes, j.code_hash_bytes), params: new Uint8Array(0) }; // vault-owned, no params
+  const req = new ClientRequestT(ClientRequestType.DelegateRequest, applicationMessageRequest(vaultDelegate, payload));
   const { url, token } = wsEndpoint();
   return new Promise<Uint8Array>((resolve, reject) => {
     let sock: FreenetWsApi | undefined;

@@ -15,7 +15,7 @@ use rtc::rtp_transceiver::rtp_sender::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::call_audio::{Audio, FRAME, Io, MAX_CONCEALED, RATE, devices};
+use crate::call_audio::{Audio, AudioChoice, FRAME, Io, MAX_CONCEALED, Opened, RATE, devices_for};
 pub use crate::call_audio::{Desc, Event};
 use webrtc::media_stream::track_local::TrackLocal;
 use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
@@ -33,6 +33,7 @@ const LOST_TIMEOUT: Duration = Duration::from_secs(15);
 enum Cmd {
     Answer(String),
     Mute(bool),
+    Devices(AudioChoice),
 }
 
 /// One call's audio. Dropping it hangs up and releases the microphone.
@@ -43,12 +44,13 @@ pub struct Engine {
 
 impl Engine {
     /// A caller's engine (`offer` None, which emits `Offer`) or a callee's, which answers `offer`. Turns the
-    /// microphone on: a callee's is started only after Accept. `deferred` (a caller with two offers, TASK-095): the
+    /// microphone (`choice`'s, TASK-099) on: a callee's is started only after Accept. `deferred` (a caller with two offers, TASK-095): the
     /// offer comes first and the microphone opens only at [`Engine::accept`], so a call answered on its other
     /// transport, or dropped while ringing, never touches the audio devices.
     pub fn start(
         offer: Option<String>,
         deferred: bool,
+        choice: AudioChoice,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
         Self::spawn(
@@ -56,7 +58,8 @@ impl Engine {
             deferred,
             "0.0.0.0:0",
             vec![STUN.into()],
-            devices,
+            devices_for,
+            choice,
             emit,
         )
     }
@@ -69,6 +72,11 @@ impl Engine {
         let _ = self.cmds.send(Cmd::Mute(on));
     }
 
+    /// Use these audio devices (TASK-099): switched now when open, kept for the open while deferred.
+    pub fn set_devices(&self, choice: AudioChoice) {
+        let _ = self.cmds.send(Cmd::Devices(choice));
+    }
+
     /// `open` runs on the engine's own thread: `cpal` streams cannot leave the one that made them (a deferred one
     /// in the session, which `block_on` polls on this thread too).
     fn spawn<G: 'static>(
@@ -76,7 +84,8 @@ impl Engine {
         deferred: bool,
         bind: &'static str,
         stun: Vec<String>,
-        open: impl FnOnce() -> Result<(Io, G), String> + Send + 'static,
+        open: impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String> + Send + 'static,
+        choice: AudioChoice,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
         let (cmds, commands) = mpsc::unbounded_channel();
@@ -85,10 +94,13 @@ impl Engine {
         let deferred = deferred && offer.is_none();
         std::thread::spawn(move || {
             let (audio, io) = if deferred {
-                Audio::later(open)
+                Audio::later(open, choice)
             } else {
-                match Audio::now(open) {
-                    Ok(x) => x,
+                match Audio::now(open, choice) {
+                    Ok((audio, io, opened)) => {
+                        emit(Event::Devices(opened));
+                        (audio, io)
+                    }
                     Err(e) => return emit(Event::Error(e)),
                 }
             };
@@ -176,7 +188,7 @@ async fn session<G>(
     offer: Option<String>,
     bind: &str,
     stun: Vec<String>,
-    mut audio: Audio<impl FnOnce() -> Result<(Io, G), String>, G>,
+    mut audio: Audio<impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G>,
     mut io: Io,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
     emit: &impl Fn(Event),
@@ -291,11 +303,24 @@ async fn session<G>(
                     let answer = RTCSessionDescription::answer(sdp).map_err(err)?;
                     pc.set_remote_description(answer).await.map_err(err)?;
                     // a deferred caller's microphone: now that this transport won
-                    audio.open(&mut io)?;
+                    if let Some(opened) = audio.open(&mut io)? {
+                            emit(Event::Devices(opened));
+                        }
                 }
                 Some(Cmd::Mute(on)) => muted = on,
+                Some(Cmd::Devices(choice)) => {
+                    if let Some(opened) = audio.switch(&mut io, choice)? {
+                        emit(Event::Devices(opened));
+                    }
+                }
                 None => break,
             },
+            // a device went away mid-call (unplugged): its default instead
+            Some(dir) = io.lost.recv() => {
+                if let Some(opened) = audio.lost(&mut io, dir)? {
+                    emit(Event::Devices(opened));
+                }
+            }
             Some(chunk) = io.mic.recv() => {
                 pcm.extend(chunk);
                 while pcm.len() >= FRAME {
@@ -366,8 +391,61 @@ async fn session<G>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use std::sync::mpsc::{Receiver, channel};
+
+    /// What a test engine's devices did: each choice it opened, each `Event::Devices` it told.
+    #[derive(Clone, Default)]
+    struct Opens {
+        choices: Arc<Mutex<Vec<AudioChoice>>>,
+        told: Arc<Mutex<Vec<Opened>>>,
+        /// The newest open's `Io.lost`, to play an unplugged device.
+        lost: Arc<Mutex<Option<mpsc::UnboundedSender<crate::call_audio::Dir>>>>,
+    }
+
+    impl Opens {
+        fn count(&self) -> usize {
+            self.choices.lock().unwrap().len()
+        }
+
+        /// Unplug the open device of `dir`.
+        fn unplug(&self, dir: crate::call_audio::Dir) {
+            let lost = self.lost.lock().unwrap();
+            lost.as_ref().expect("no device open").send(dir).unwrap();
+        }
+
+        fn choices(&self) -> Vec<AudioChoice> {
+            self.choices.lock().unwrap().clone()
+        }
+
+        /// The first `n` `Event::Devices`, once there are that many.
+        fn told(&self, n: usize) -> Vec<Opened> {
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                let told = self.told.lock().unwrap().clone();
+                if told.len() >= n || std::time::Instant::now() > until {
+                    return told;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    /// The `Opened` of a test factory: the ids it was asked for, as labels.
+    fn labels_of(choice: &AudioChoice) -> Opened {
+        Opened {
+            input: choice.input.clone(),
+            output: choice.output.clone(),
+            ..Opened::default()
+        }
+    }
+
+    fn mic(id: &str) -> AudioChoice {
+        AudioChoice {
+            input: Some(id.into()),
+            output: None,
+        }
+    }
 
     fn engine(offer: Option<String>, tone: bool) -> (Engine, Receiver<Event>, Receiver<Vec<i16>>) {
         let (engine, events, heard, _) = counted(offer, tone, false);
@@ -380,18 +458,25 @@ mod tests {
         offer: Option<String>,
         tone: bool,
         deferred: bool,
-    ) -> (
-        Engine,
-        Receiver<Event>,
-        Receiver<Vec<i16>>,
-        Arc<AtomicUsize>,
-    ) {
+    ) -> (Engine, Receiver<Event>, Receiver<Vec<i16>>, Opens) {
+        counted_with(offer, tone, deferred, AudioChoice::default())
+    }
+
+    /// [`counted`] with these devices chosen.
+    fn counted_with(
+        offer: Option<String>,
+        tone: bool,
+        deferred: bool,
+        choice: AudioChoice,
+    ) -> (Engine, Receiver<Event>, Receiver<Vec<i16>>, Opens) {
         let (events, got) = channel();
         let (played, heard) = channel();
-        let opened = Arc::new(AtomicUsize::new(0));
-        let count = opened.clone();
-        let open = move || {
-            count.fetch_add(1, Ordering::SeqCst);
+        let opened = Opens::default();
+        let choices = opened.choices.clone();
+        let unplug = opened.lost.clone();
+        let open = move |choice: &AudioChoice| {
+            choices.lock().unwrap().push(choice.clone());
+            let played = played.clone();
             let (tx, mic) = mpsc::channel(16);
             std::thread::spawn(move || {
                 let mut t = 0u32;
@@ -413,11 +498,25 @@ mod tests {
             let speaker = Box::new(move |pcm: &[i16]| {
                 let _ = played.send(pcm.to_vec());
             });
-            Ok((Io { mic, speaker }, ()))
+            let (lost, lost_rx) = mpsc::unbounded_channel();
+            *unplug.lock().unwrap() = Some(lost);
+            Ok((Io::with_lost(mic, speaker, lost_rx), (), labels_of(choice)))
         };
-        let engine = Engine::spawn(offer, deferred, "127.0.0.1:0", vec![], open, move |e| {
-            let _ = events.send(e);
-        });
+        let told = opened.told.clone();
+        let engine = Engine::spawn(
+            offer,
+            deferred,
+            "127.0.0.1:0",
+            vec![],
+            open,
+            choice,
+            move |e| match e {
+                Event::Devices(o) => told.lock().unwrap().push(o),
+                e => {
+                    let _ = events.send(e);
+                }
+            },
+        );
         (engine, got, heard, opened)
     }
 
@@ -440,21 +539,17 @@ mod tests {
         let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
             panic!("no offer");
         };
-        assert_eq!(opened.load(Ordering::SeqCst), 0, "no device while ringing");
+        assert_eq!(opened.count(), 0, "no device while ringing");
         a.set_muted(true); // before the answer: remembered
         let (_b, b_events, b_heard) = engine(Some(offer), false);
         let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
             panic!("no answer");
         };
-        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        assert_eq!(opened.count(), 0);
         a.accept(answer);
         assert_eq!(next(&a_events), Event::Connected);
         assert_eq!(next(&b_events), Event::Connected);
-        assert_eq!(
-            opened.load(Ordering::SeqCst),
-            1,
-            "opened once, at the answer"
-        );
+        assert_eq!(opened.count(), 1, "opened once, at the answer");
         loudness(&b_heard, FRAME * 10); // Opus' start-up
         assert!(
             loudness(&b_heard, FRAME * 25) < 100.0,
@@ -463,7 +558,7 @@ mod tests {
         a.set_muted(false);
         loudness(&b_heard, FRAME * 25);
         assert!(loudness(&b_heard, FRAME * 25) > 4000.0, "the tone arrives");
-        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert_eq!(opened.count(), 1);
     }
 
     #[test]
@@ -472,7 +567,7 @@ mod tests {
         assert!(matches!(next(&a_events), Event::Offer(Desc::Sdp(_))));
         drop(a);
         assert!(a_events.recv_timeout(Duration::from_secs(2)).is_err());
-        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        assert_eq!(opened.count(), 0);
         // a deferred engine whose devices fail says so at the answer, not before
         let (events, got) = channel();
         let a = Engine::spawn(
@@ -480,7 +575,8 @@ mod tests {
             true,
             "127.0.0.1:0",
             vec![],
-            || Err::<(Io, ()), _>("No microphone was found".into()),
+            |_: &AudioChoice| Err::<(Io, (), Opened), _>("No microphone was found".into()),
+            AudioChoice::default(),
             move |e| {
                 let _ = events.send(e);
             },
@@ -504,14 +600,21 @@ mod tests {
         };
         let (_b, b_events, _, opened) = counted(Some(offer), false, true);
         assert!(matches!(next(&b_events), Event::Answer(_)));
-        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert_eq!(opened.count(), 1);
         drop(a);
     }
 
+    /// The next event but `Devices`.
     fn next(events: &Receiver<Event>) -> Event {
-        events
-            .recv_timeout(Duration::from_secs(20))
-            .expect("no event from the engine")
+        loop {
+            match events
+                .recv_timeout(Duration::from_secs(20))
+                .expect("no event from the engine")
+            {
+                Event::Devices(_) => {}
+                e => return e,
+            }
+        }
     }
 
     #[test]
@@ -579,14 +682,22 @@ mod tests {
             pc.create_offer(None).await.unwrap().sdp
         });
         assert!(offer.contains("m=video 9"), "{offer}");
-        let open = || {
+        let open = |_: &AudioChoice| {
             let (_tx, mic) = mpsc::channel(1);
             let speaker = Box::new(|_: &[i16]| {});
-            Ok((Io { mic, speaker }, ()))
+            Ok((Io::new(mic, speaker), (), Opened::default()))
         };
-        let _engine = Engine::spawn(Some(offer), false, "127.0.0.1:0", vec![], open, move |e| {
-            let _ = events.send(e);
-        });
+        let _engine = Engine::spawn(
+            Some(offer),
+            false,
+            "127.0.0.1:0",
+            vec![],
+            open,
+            AudioChoice::default(),
+            move |e| {
+                let _ = events.send(e);
+            },
+        );
         let Event::Answer(Desc::Sdp(answer)) = next(&got) else {
             panic!("no answer");
         };
@@ -602,11 +713,115 @@ mod tests {
             false,
             "127.0.0.1:0",
             vec![],
-            || Err::<(Io, ()), _>("No microphone was found".into()),
+            |_: &AudioChoice| Err::<(Io, (), Opened), _>("No microphone was found".into()),
+            AudioChoice::default(),
             move |e| {
                 let _ = events.send(e);
             },
         );
         assert_eq!(next(&got), Event::Error("No microphone was found".into()));
+    }
+
+    #[test]
+    fn a_switch_mid_call_reopens_once_with_the_new_choice() {
+        let (a, a_events, _a_heard, opened) =
+            counted_with(None, true, false, mic("aaaaaaaaaaaaaaaa"));
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
+            panic!("no offer");
+        };
+        assert_eq!(
+            opened.told(1),
+            [labels_of(&mic("aaaaaaaaaaaaaaaa"))],
+            "told at the open"
+        );
+        let (_b, b_events, b_heard) = engine(Some(offer), false);
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
+            panic!("no answer");
+        };
+        a.accept(answer);
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        loudness(&b_heard, FRAME * 10); // Opus' start-up
+        a.set_devices(mic("bbbbbbbbbbbbbbbb"));
+        assert_eq!(
+            opened.told(2),
+            [
+                labels_of(&mic("aaaaaaaaaaaaaaaa")),
+                labels_of(&mic("bbbbbbbbbbbbbbbb"))
+            ]
+        );
+        assert_eq!(
+            opened.choices(),
+            [mic("aaaaaaaaaaaaaaaa"), mic("bbbbbbbbbbbbbbbb")],
+            "reopened once"
+        );
+        loudness(&b_heard, FRAME * 25);
+        assert!(
+            loudness(&b_heard, FRAME * 25) > 4000.0,
+            "the new microphone is heard"
+        );
+        // the same choice again (a camera change): nothing reopens
+        a.set_devices(mic("bbbbbbbbbbbbbbbb"));
+        a.set_muted(true); // after it in the queue
+        loudness(&b_heard, FRAME * 25);
+        assert!(loudness(&b_heard, FRAME * 25) < 100.0);
+        assert_eq!(opened.count(), 2);
+        assert_eq!(opened.told.lock().unwrap().len(), 2, "told once per open");
+    }
+
+    #[test]
+    fn a_deferred_caller_opens_the_choice_it_has_at_the_answer() {
+        let (a, a_events, _, opened) = counted_with(None, true, true, mic("aaaaaaaaaaaaaaaa"));
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
+            panic!("no offer");
+        };
+        a.set_devices(mic("bbbbbbbbbbbbbbbb")); // while ringing: kept
+        let (_b, b_events, _b_heard) = engine(Some(offer), false);
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
+            panic!("no answer");
+        };
+        assert_eq!(opened.count(), 0, "no device while ringing");
+        a.accept(answer);
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        assert_eq!(opened.choices(), [mic("bbbbbbbbbbbbbbbb")]);
+        assert_eq!(opened.told(1), [labels_of(&mic("bbbbbbbbbbbbbbbb"))]);
+    }
+
+    #[test]
+    fn a_device_unplugged_mid_call_falls_back_to_the_default_and_says_so() {
+        let (a, a_events, _a_heard, opened) =
+            counted_with(None, true, false, mic("aaaaaaaaaaaaaaaa"));
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
+            panic!("no offer");
+        };
+        let (_b, b_events, b_heard) = engine(Some(offer), false);
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
+            panic!("no answer");
+        };
+        a.accept(answer);
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        loudness(&b_heard, FRAME * 10); // Opus' start-up
+        opened.unplug(crate::call_audio::Dir::In);
+        let told = opened.told(2);
+        assert_eq!(
+            told[1],
+            Opened {
+                fallback_input: true,
+                ..Opened::default()
+            },
+            "the default microphone, and a notice"
+        );
+        assert_eq!(
+            opened.choices(),
+            [mic("aaaaaaaaaaaaaaaa"), AudioChoice::default()]
+        );
+        loudness(&b_heard, FRAME * 25);
+        assert!(loudness(&b_heard, FRAME * 25) > 4000.0, "the call goes on");
+        // the choice is kept: choosing it again tries it again
+        a.set_devices(mic("aaaaaaaaaaaaaaaa"));
+        assert_eq!(opened.told(3)[2], labels_of(&mic("aaaaaaaaaaaaaaaa")));
+        assert_eq!(opened.count(), 3);
     }
 }

@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod call;
 pub mod call_audio;
+pub mod call_libp2p;
 pub mod call_rtc;
 pub mod host;
 pub mod install;

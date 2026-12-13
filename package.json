@@ -26,7 +26,8 @@
     "freenet:litert:update": "npm run freenet:build && node ui/scripts/split-freenet-dist.mjs litert && fdev website update ui/dist-litert --key radica-litert",
     "chat": "npm --prefix ui run chat",
     "testnet": "node ui/scripts/testnet.mjs --no-app",
-    "app:testnet": "node ui/scripts/testnet.mjs"
+    "app:testnet": "node ui/scripts/testnet.mjs",
+    "app:testnet-b": "node ui/scripts/testnet.mjs --attach"
   },
   "keywords": [
     "freenet",

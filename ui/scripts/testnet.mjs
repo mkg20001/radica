@@ -2,6 +2,10 @@
 // <checkout>/.testnet/, this checkout's Radica and a mock Viso published to it, test data seeded, then the desktop app
 // opened on it. Never touches the real node (7509), the real fdev keys or the real Radica profile.
 //   node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger]      (npm run app:testnet / npm run testnet)
+//   node ui/scripts/testnet.mjs --attach [--messenger]                   (npm run app:testnet-b)
+// --attach opens a second app (instance B, its own profile .testnet/desktop-b) on the testnet a runner without --attach
+// already started on the same port: it starts no node, writes nothing of A's (no node.pid, keys, build, publish, seed)
+// and on every way out stops only its own app.
 // Cross-platform: path.join everywhere, children spawned without a shell. The node is stopped on every way out (app
 // closed, Ctrl-C, SIGTERM/SIGHUP, any failure); only a SIGKILL of this script leaves it running, and the next run says so.
 import { spawn, spawnSync } from "node:child_process";
@@ -10,6 +14,7 @@ import path from "node:path";
 import {
   NODE_ENV_DROP,
   USAGE,
+  attachPlan,
   buildConfig,
   childEnv,
   fdevEnv,
@@ -18,6 +23,7 @@ import {
   isVersionRace,
   newFdevKey,
   newPohIssuer,
+  noTestnetMessage,
   parseFdevList,
   parseOptions,
   parsePublishOutput,
@@ -318,15 +324,23 @@ async function seed(radicaUrl, radicaKey) {
   }
 }
 
-function runApp(radicaUrl, mockUrl) {
+/** Open the desktop app on the testnet. `profileDir`: A's `.testnet/desktop`, or B's `.testnet/desktop-b` with
+ *  `instance` "b" when attached (its own delegate instance and title, read by the desktop as RADICA_TESTNET_INSTANCE). */
+function runApp(radicaUrl, mockUrl, profileDir = P.desktop, instance = undefined) {
   const args = ["run", "--manifest-path", path.join(root, "apps", "Cargo.toml"), "-p", "radica-desktop", ...(opts.messenger ? ["--bin", "radica-messenger"] : [])];
-  say(`opening the desktop app on ${radicaUrl}`);
+  say(`opening the desktop app${instance ? ` (instance ${instance.toUpperCase()}, profile ${path.relative(root, profileDir)})` : ""} on ${radicaUrl}`);
   app = spawn("cargo", args, {
     shell: false,
     windowsHide: false,
     stdio: "inherit",
     cwd: root,
-    env: childEnv(process.env, { RADICA_WEB_URL: radicaUrl, RADICA_TESTNET_VISO_URL: mockUrl, RADICA_PROFILE_DIR: P.desktop }),
+    env: childEnv(process.env, {
+      RADICA_WEB_URL: radicaUrl,
+      RADICA_TESTNET_VISO_URL: mockUrl,
+      RADICA_PROFILE_DIR: profileDir,
+      // B sets it; A drops one inherited from the shell (A is always the default instance)
+      RADICA_TESTNET_INSTANCE: instance,
+    }),
   });
   app.on("error", (e) => {
     console.error(`[testnet] cargo: ${e.message}${e.code === "ENOENT" ? " (install Rust: https://rustup.rs, or use --no-app)" : ""}`);
@@ -338,7 +352,42 @@ function runApp(radicaUrl, mockUrl) {
   });
 }
 
+/** Whether `.testnet/node.pid` names a live process (another user's process counts: EPERM). */
+function nodePidAlive() {
+  let pid;
+  try {
+    pid = Number(fs.readFileSync(P.nodePid, "utf8").trim());
+  } catch {
+    return false;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+}
+
+/** --attach: check that A's testnet runs, then open app B. Reads published.json and node.pid, writes only B's profile dir. */
+async function attach() {
+  say(`checkout ${root}, port ${port}, attaching (instance B)`);
+  const plan = attachPlan(P, readJson(P.published, null), port, fdevView.names);
+  const miss = (why) => new Fail(`${noTestnetMessage(port)}\n  (${why})`);
+  if (!plan.ok) throw miss(plan.reason);
+  if (!nodePidAlive()) throw miss(`${P.nodePid} does not name a running node`);
+  const v = await probe(`http://127.0.0.1:${port}/v1/version`);
+  if (v.status !== 200) throw miss(`nothing answers /v1/version on 127.0.0.1:${port}: ${v.status ?? v.error?.cause?.code ?? v.error?.message}`);
+  const res = await probe(plan.radicaUrl, 30_000);
+  if (res.status !== 200) throw miss(`the node does not serve Radica at ${plan.radicaUrl} (${res.status ?? res.error?.message})`);
+  say(`testnet node up on 127.0.0.1:${port} (${v.text.trim()}); it keeps running when this app closes`);
+  fs.mkdirSync(plan.profileDir, { recursive: true });
+  console.log(`\n  Radica (testnet B):  ${plan.radicaUrl}\n  Mock Viso:           ${plan.mockUrl}\n`);
+  runApp(plan.radicaUrl, plan.mockUrl, plan.profileDir, plan.instance);
+}
+
 async function main() {
+  if (opts.attach) return attach();
   say(`checkout ${root}, port ${port}${opts.fresh ? ", fresh" : ""}`);
   await checkTools();
   await checkPortFree();

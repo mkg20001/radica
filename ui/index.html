@@ -1111,6 +1111,8 @@
                 <p id="fedi-follow-error" class="settings-field-error" role="alert" hidden></p>
                 <p id="fedi-follow-hint" class="fedi-hint">Their public posts appear in your feed with a <b>Fediverse</b> badge. Who you follow is public on the fediverse.</p>
               </form>
+              <!-- The account's last problem as the bridge reports it (a follow it could not resolve, a limit): fediGlue.ts, textContent only -->
+              <p id="fedi-account-error" class="fedi-status-text fedi-account-error" data-tone="error" role="status" aria-live="polite" hidden></p>
             </div>
 
             <!-- Section: who I follow -->

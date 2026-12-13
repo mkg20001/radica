@@ -506,3 +506,12 @@
     outline: 2px solid Highlight;
   }
 }
+
+/* ui-3: the account's last bridge problem under the follow box */
+.fedi-account-error {
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+}
+.fedi-account-error[hidden] {
+  display: none;
+}

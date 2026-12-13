@@ -136,6 +136,20 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-103 test-4: Window release: 10× A hangs up, 3× B hangs up, 2× B declines a libp2p video call; both call
+    // windows closed ≤ 2 s and both sides' rtc-node sessions/channels back ≤ 5 s each round (native audio: fake device)
+    id: "e2e-call-hangup",
+    title: "E2E: call hang-up releases rtc-node sessions (15 rounds)",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call-hangup.mjs"],
+    script: "ui/testnet/e2e/call-hangup.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 25,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "e2e-matrix",
     title: "E2E: Matrix bridge with continuwuity (no display)",
     cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"],
@@ -208,9 +222,9 @@ const harnessPlatformError = (platform) => (platform === "linux" ? null : "harne
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
  *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
  *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
- *  steps (`e2e-call`, `e2e-call-matrix`, `e2e-call-video`, `e2e-call-devices`) required. */
+ *  steps (`e2e-call`, `e2e-call-matrix`, `e2e-call-video`, `e2e-call-devices`, `e2e-call-hangup`) required. */
 /** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
-export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices"];
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"];
 
 /** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
 export function stepEnv(step, base) {

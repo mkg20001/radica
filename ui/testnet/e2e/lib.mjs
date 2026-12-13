@@ -383,8 +383,9 @@ const num = (v) => (v === undefined || v === null || v === "" ? null : Number(v)
 
 /** rtc-node's sessions and channels of `w` (Debug view), null where it has none (its node is not running). The view
  *  keeps its last rows until the host answers its fresh `status`: they are cleared first, so only a status asked for
- *  after this call counts; wait up to `ms` for a running node's rows. */
-export async function nodeLoad(h, w, ms = 12_000) {
+ *  after this call counts; wait up to `ms` for a running node's rows, looking every `every` ms (call-hangup.mjs polls
+ *  faster to time the release). */
+export async function nodeLoad(h, w, ms = 12_000, every = 1000) {
   await (await h.page(w)).eval(`document.getElementById("debug-rtc-dl")?.replaceChildren()`);
   const p = await openDebug(h, w);
   let rows = {};
@@ -392,7 +393,7 @@ export async function nodeLoad(h, w, ms = 12_000) {
     await until(`${w}: rtc-node rows`, async () => {
       rows = await debugRows(p, "debug-rtc-dl");
       return rows.State === "running" && rows.Sessions !== undefined && /^12D3/.test(rows["Peer id"] ?? "");
-    }, ms, 1000);
+    }, ms, every);
   } catch {}
   await closeDebug(h, w);
   return rows.State === "running" ? { sessions: num(rows.Sessions), channels: num(rows.Channels), peer: rows["Peer id"] } : null;

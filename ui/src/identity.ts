@@ -234,7 +234,7 @@ function applyIdentityTabs() {
   document.querySelectorAll<HTMLElement>("#identity-tabs [data-identity-tab]").forEach((button) => {
     button.hidden = !visible.includes(button.dataset.identityTab as IdentityTab);
   });
-  // Fediverse tab: a guest sees why there is nothing to do yet (TASK-098)
+  // Fediverse tab: a guest sees why there is nothing to do yet (TASK-105)
   const fediGuest = document.getElementById("fedi-guest-note");
   const fediAccount = document.getElementById("fedi-account-box");
   if (fediGuest) fediGuest.hidden = ctx.signedIn;
@@ -401,7 +401,7 @@ const handleSignOut = async () => {
   ) {
     return;
   }
-  stopFediverse(); // TASK-098: stop polling the fediverse bridge, drop this persona's bridge cache
+  stopFediverse(); // TASK-105: stop polling the fediverse bridge, drop this persona's bridge cache
   await signOut();
   restart();
 };
@@ -494,7 +494,7 @@ export function initIdentity(deps: IdentityDeps) {
     });
   }
 
-  // Fediverse (TASK-098): Identity tab <-> Settings section. Behaviour lives in fediGlue.ts.
+  // Fediverse (TASK-105): Identity tab <-> Settings section. Behaviour lives in fediGlue.ts.
   document.getElementById("fedi-open-settings-btn")?.addEventListener("click", () => {
     identityModal.style.display = "none";
     openSettingsModal();

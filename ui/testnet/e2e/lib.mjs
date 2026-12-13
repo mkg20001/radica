@@ -480,7 +480,7 @@ export function deviceMonitor(h, everyMs = 100) {
   };
 }
 
-/** Open Identity → Fediverse in window `w` (default A) with real clicks (TASK-098; shared since TASK-102): the rail's
+/** Open Identity → Fediverse in window `w` (default A) with real clicks (TASK-105; shared since TASK-102): the rail's
  *  Identity button (behind "More" on a short window), else Settings → "Open the Fediverse tab". */
 export async function openFediverseTab(h, p, w = "A") {
   const shown = () => p.eval(`(() => { const e = document.getElementById("identity-panel-fediverse"); return !!e && !e.hidden && !!e.offsetParent; })()`);
@@ -510,12 +510,12 @@ export async function openFediverseTab(h, p, w = "A") {
   }, 45_000, 200);
 }
 
-// ---- call devices (call-devices.mjs: TASK-099) ----
+// ---- call devices (call-devices.mjs: TASK-106) ----
 
 /** The call window's selects per device kind (`#call-device-…`). */
 export const DEVICE_SELECTS = { videoIn: "call-device-camera", audioIn: "call-device-mic", audioOut: "call-device-speaker" };
 
-/** `w`'s call (or device setup) window's `window.radicaCallDevices()` (TASK-099: `{ menu, setup, chosen, camera,
+/** `w`'s call (or device setup) window's `window.radicaCallDevices()` (TASK-106: `{ menu, setup, chosen, camera,
  *  cameraId, microphone, microphoneId, state, fallback, note }`), or null. */
 export const callDevices = async (h, w) => (await callPage(h, w)).eval(`window.radicaCallDevices?.() ?? null`);
 

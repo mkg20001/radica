@@ -1,4 +1,4 @@
-// Fediverse post cards in the home feed (TASK-098, Plan §3). Two halves:
+// Fediverse post cards in the home feed (TASK-105, Plan §3). Two halves:
 //
 // - `fediCardHtml` (pure string builder): the card's skeleton. It carries NO remote data: no names, handles, text,
 //   URLs or ids from the bridge. Only app-made values (a sanitized card key, counts, the "12m ago" label, booleans) and

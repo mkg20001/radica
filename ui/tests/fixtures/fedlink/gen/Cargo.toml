@@ -1,4 +1,4 @@
-# TASK-098 core-1: test vectors for Radica's TypeScript port of fedlink's portal protocol (`ui/src/fedlinkWire.ts`),
+# TASK-105 core-1: test vectors for Radica's TypeScript port of fedlink's portal protocol (`ui/src/fedlinkWire.ts`),
 # made by fedlink's own Rust at a pinned rev. A dev tool only: never built by CI, never bundled (fedlink-meta-contract
 # is AGPL through viso-auth). Regenerate: `cargo run -- --write ..` from this directory (in `nix develop`), then commit
 # the JSON files next to it. Bump `rev` together with `ui/testnet/fedlink/clover-pins.json` and the flake input.

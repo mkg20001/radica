@@ -11,7 +11,7 @@
   <body class="call-window">
     <main class="call-main">
       <h1 id="call-name" class="call-in-call">Radica call</h1>
-      <!-- Device setup (TASK-099, `body.call-setup`): the window opened from Settings without a call -->
+      <!-- Device setup (TASK-106, `body.call-setup`): the window opened from Settings without a call -->
       <h1 id="call-setup-title" class="call-setup-only">Camera and microphone</h1>
       <p id="call-setup-help" class="call-note call-setup-only">Choose what Radica uses for calls on this device. Your choice stays on this device.</p>
       <p id="call-status" role="status">Waiting for the call…</p>
@@ -21,7 +21,7 @@
       <p id="call-audio-only" hidden>Audio only</p>
       <!-- window video (TASK-096, Linux/macOS): our camera failed (receive-only) or video stopped; the call goes on -->
       <p id="call-video-note" class="call-note" role="status" hidden></p>
-      <!-- device fallback (TASK-099): "Your chosen camera is not available: using the default camera." Never `hidden`:
+      <!-- device fallback (TASK-106): "Your chosen camera is not available: using the default camera." Never `hidden`:
            set or clear its text (collapsed while empty) so the live region is in the page before the notice arrives -->
       <p id="call-device-note" class="call-note" role="status" aria-atomic="true"></p>
 
@@ -38,11 +38,11 @@
         <button type="button" class="btn-secondary" id="call-mute" aria-pressed="false" hidden>Mute</button>
         <button type="button" class="btn-secondary" id="call-camera" aria-pressed="false" hidden>Camera off</button>
         <button type="button" class="btn-secondary call-danger" id="call-hangup" hidden>Hang up</button>
-        <!-- TASK-099: only when `open.devices` is an object (desktop with the `devices` capability) -->
+        <!-- TASK-106: only when `open.devices` is an object (desktop with the `devices` capability) -->
         <button type="button" class="btn-secondary" id="call-devices-btn" aria-expanded="false" aria-controls="call-devices" hidden>Devices</button>
       </div>
 
-      <!-- TASK-099: the camera, microphone and speaker for this call (in-call, from the Devices button) or for every call
+      <!-- TASK-106: the camera, microphone and speaker for this call (in-call, from the Devices button) or for every call
            (setup). Options are built with createElement + textContent: device names never go through innerHTML.
            A row is hidden when its kind does not apply (no local camera, no speaker choice). -->
       <section id="call-devices" class="call-devices" aria-labelledby="call-devices-title" hidden>

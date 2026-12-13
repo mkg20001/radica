@@ -78,7 +78,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     assert.ok(s.timeoutMin > 0 && s.timeoutMin <= 30, s.id);
     for (const n of s.needs) assert.ok(IDS.indexOf(n) < IDS.indexOf(s.id), `${s.id} needs ${n}, which runs later`);
   }
-  // only the calls and the fediverse step (TASK-098) are best-effort
+  // only the calls and the fediverse step (TASK-105) are best-effort
   assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
   assert.deepEqual(CALL_STEPS, ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"]);
   assert.equal(STEPS.find((s) => s.id === "tools").cmd, null);
@@ -98,7 +98,7 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   assert.ok(harness[0].cmd.includes("--fresh"));
   for (const s of harness.slice(1)) {
     assert.ok(!s.cmd.includes("--fresh"), `${s.id} reuses the testnet`);
-    // e2e-fedlink (TASK-098) and e2e-fedi-nobridge (TASK-102) run A alone
+    // e2e-fedlink (TASK-105) and e2e-fedi-nobridge (TASK-102) run A alone
     if (s.id !== "e2e-fedlink" && s.id !== "e2e-fedi-nobridge") assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
     // TASK-102: fedlink is on by default; every harness step but e2e-fedlink keeps it off, right after `run`
     if (s.id === "e2e-fedlink") assert.ok(!s.cmd.includes("--no-fedlink") && !s.cmd.includes("--fedlink"), "e2e-fedlink proves the default");
@@ -135,7 +135,7 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   const video = STEPS.find((s) => s.id === "e2e-call-video");
   assert.equal(video.script, "ui/testnet/e2e/call-video.mjs");
   assert.deepEqual(video.env, { RADICA_CALL_FAKE_AUDIO: "1" });
-  // TASK-099: device choice, the fake native microphones and speakers ("Fake microphone 1/2", "Fake speaker 1/2")
+  // TASK-106: device choice, the fake native microphones and speakers ("Fake microphone 1/2", "Fake speaker 1/2")
   const dev = STEPS.find((s) => s.id === "e2e-call-devices");
   assert.equal(dev.script, "ui/testnet/e2e/call-devices.mjs");
   assert.deepEqual(dev.env, { RADICA_CALL_FAKE_AUDIO: "1" });
@@ -167,7 +167,7 @@ test("STEPS: e2e-matrix runs the Matrix bridge e2e on the harness testnet, requi
   const s = STEPS.find((x) => x.id === "e2e-matrix");
   assert.ok(s, "e2e-matrix is a step");
   assert.equal(IDS.indexOf("e2e-matrix"), IDS.indexOf("e2e-call-hangup") + 1, "right after the call steps (e2e-call, e2e-call-matrix, e2e-call-video, e2e-call-devices, e2e-call-hangup)");
-  assert.equal(IDS.indexOf("e2e-fedlink"), IDS.indexOf("e2e-matrix") + 1, "right before e2e-fedlink (TASK-098), then no-testnet-after");
+  assert.equal(IDS.indexOf("e2e-fedlink"), IDS.indexOf("e2e-matrix") + 1, "right before e2e-fedlink (TASK-105), then no-testnet-after");
   assert.equal(s.kind, "required");
   assert.deepEqual([...s.needs].sort(), ["build", "tools"]);
   assert.ok(!s.needs.includes("desktop-build"), "no desktop app, no display");
@@ -325,7 +325,7 @@ test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes every cal
   assert.deepEqual(req.filter((s) => s.kind !== "required").map((s) => s.id), ["e2e-fedlink"]);
 });
 
-test("missingStepTools / planSteps hasTool: e2e-fedlink skipped outside the e2e-fedlink shell (TASK-098)", () => {
+test("missingStepTools / planSteps hasTool: e2e-fedlink skipped outside the e2e-fedlink shell (TASK-105)", () => {
   const fed = STEPS.find((s) => s.id === "e2e-fedlink");
   const why = "fedlink-bridge/gotosocial not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink / nix develop .#testnet)";
   assert.equal(missingStepTools(fed), null, "default: every tool present");
@@ -338,7 +338,7 @@ test("missingStepTools / planSteps hasTool: e2e-fedlink skipped outside the e2e-
   // outside the shell: preset skipped (best-effort), every other step untouched
   const plan = planSteps(STEPS, { hasTool: (t) => !["fedlink-bridge", "gotosocial"].includes(t) });
   for (const s of plan) assert.deepEqual(s.preset, s.id === "e2e-fedlink" ? { status: "skipped", reason: why } : null, s.id);
-  // the default hasTool leaves every preset null (as before TASK-098)
+  // the default hasTool leaves every preset null (as before TASK-105)
   assert.ok(planSteps(STEPS).every((s) => s.preset === null));
   // off Linux the platform reason wins over the tools
   assert.deepEqual(planSteps(STEPS, { platform: "darwin", hasTool: () => false }).find((s) => s.id === "e2e-fedlink").preset, { status: "skipped", reason: "harness is Linux only" });

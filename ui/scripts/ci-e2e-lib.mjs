@@ -137,7 +137,7 @@ export const STEPS = [
     harness: true,
   },
   {
-    // TASK-099 test-5: device choice: Settings' device setup window (mock cameras, the fake native microphones and
+    // TASK-106 test-5: device choice: Settings' device setup window (mock cameras, the fake native microphones and
     // speakers), a libp2p video call with the chosen devices, switching camera and microphone mid-call, a device that is
     // gone falling back to the default with the notice, hang up; the native engine needs the debug build's fake audio
     id: "e2e-call-devices",
@@ -178,7 +178,7 @@ export const STEPS = [
     runs: ".testnet-harness/matrix/runs",
   },
   {
-    // TASK-098: the testnet fediverse (fedlink bridge + GoToSocial on harness port + 201..203). Only the e2e-fedlink shell
+    // TASK-105: the testnet fediverse (fedlink bridge + GoToSocial on harness port + 201..203). Only the e2e-fedlink shell
     // has the tools (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e); elsewhere it is skipped. No --fresh: the harness
     // testnet of the steps before is reused (the runner rebuilds Radica with the local bridge either way). No fedlink
     // flag (TASK-102): it proves the default.

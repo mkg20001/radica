@@ -1,5 +1,5 @@
 // Fails when a build directory holds testnet settings (TASK-093): the marker string, or the mock Viso key / test PoH issuer
-// key / local fedlink bridge key (TASK-098) of every testnet config of this checkout that exists: `.testnet/build/config.json` (interactive testnet) and
+// key / local fedlink bridge key (TASK-105) of every testnet config of this checkout that exists: `.testnet/build/config.json` (interactive testnet) and
 // `.testnet-harness/testnet/build/config.json` (the headless harness's testnet, TASK-094). Run on the normal `ui/dist` after `npm run build`.
 // Usage: node ui/scripts/check-no-testnet.mjs [dir]   (default: ui/dist)
 import { existsSync, readdirSync, readFileSync } from "node:fs";

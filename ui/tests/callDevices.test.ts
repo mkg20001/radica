@@ -1,5 +1,5 @@
 // Run with: npm test
-// TASK-099 test-1: the call device choice (callDevices.ts). Parsing and its limits (the host's `devices_of` applies the
+// TASK-106 test-1: the call device choice (callDevices.ts). Parsing and its limits (the host's `devices_of` applies the
 // same), resolving a stored choice in a device space, merging the webview and native lists by label, the Settings
 // summary, `openCapture`'s exact ids with the fallback to the default, and `listWebDevices`' one permission prompt. A fake
 // `mediaDevices` stands in for WebKit's mock capture devices: no camera, microphone or window.
@@ -176,7 +176,7 @@ type Info = { kind: string; deviceId: string; label: string };
 type FakeTrack = { kind: string; deviceId: string; label: string; stopped: boolean; stop(): void };
 const gone = (name: string) => Object.assign(new Error(`${name}!`), { name });
 
-/** WebKit's capture as probed (TASK-099 reality check): an exact unknown id rejects (`OverconstrainedError` by default),
+/** WebKit's capture as probed (TASK-106 reality check): an exact unknown id rejects (`OverconstrainedError` by default),
  *  no id opens the first device of the kind. `fail` overrides the next answers. */
 function fakeDevices(list: Info[], o: { error?: string; enumerate?: false | "throw" } = {}) {
   const asked: MediaStreamConstraints[] = [];

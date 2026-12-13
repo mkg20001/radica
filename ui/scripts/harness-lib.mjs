@@ -42,7 +42,7 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
     --b          also open instance B (attached to A's testnet)
     --messenger  open the messenger window(s) instead of Radica
     --no-fedlink A's testnet runs no fedlink bridge and no GoToSocial (its build has no fediverse bridge). By default
-                 (or --fedlink) it does (TASK-098, TASK-102; ports = harness port + 201..203, best-effort:
+                 (or --fedlink) it does (TASK-105, TASK-102; ports = harness port + 201..203, best-effort:
                  <state>/fedlink/status.json; needs fedlink-bridge and gotosocial: nix run .#desktop-testnet-headless,
                  nix develop .#testnet or .#e2e-fedlink). A's runner always gets --fedlink or --no-fedlink, never
                  RADICA_TESTNET_FEDLINK

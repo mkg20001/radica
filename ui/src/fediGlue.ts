@@ -1,4 +1,4 @@
-// Fediverse glue (TASK-098, Plan §4): Settings → Fediverse bridge, Identity → Fediverse (claim, follow, lists), the
+// Fediverse glue (TASK-105, Plan §4): Settings → Fediverse bridge, Identity → Fediverse (claim, follow, lists), the
 // fediverse cards' actions (like, reply, picture gate, content warning, Report, Hide author, Remove) and Activity items.
 // The protocol lives in fedlink.ts, the inbox → cards/Activity folding in fediFeed.ts, the card markup in fediCard.ts;
 // main.ts merges the cards into the feed (`fediItems`, `fediFeedEntry`, `fillFediCards`).

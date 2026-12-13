@@ -1,4 +1,4 @@
-// Keys for fediverse (Mastodon) authors and notes reached through the fedlink bridge (TASK-098).
+// Keys for fediverse (Mastodon) authors and notes reached through the fedlink bridge (TASK-105).
 // A remote author has no persona key: moderation keys it by its ActivityPub actor id instead, so Hide Author, curator
 // blocklists, reports, AI holds and the moderators' queue all work on the same strings as for Radica authors.
 // Dependency-free on purpose: the moderation plumbing (logfold, moderationPolicy, freenet) imports it without pulling

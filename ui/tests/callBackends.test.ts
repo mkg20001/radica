@@ -1434,7 +1434,7 @@ test("calls 096 detectCallVideo: no answer within 2 s is false", async (t) => {
   assert.equal(result, false);
 });
 
-// ---- TASK-099: the chosen camera and microphone on the webview paths ----
+// ---- TASK-106: the chosen camera and microphone on the webview paths ----
 
 type DevInfo = { kind: string; deviceId: string; label: string };
 const DEVS: DevInfo[] = [
@@ -1500,7 +1500,7 @@ class DevTrack {
   }
 }
 
-/** `navigator.mediaDevices` as WebKit's mock capture devices behave (TASK-099 probe): an exact unknown id rejects with
+/** `navigator.mediaDevices` as WebKit's mock capture devices behave (TASK-106 probe): an exact unknown id rejects with
  *  `OverconstrainedError`, no id opens the first device of the kind. `unplug(id)` takes a device away and ends its live
  *  tracks; `refuse` makes every `getUserMedia` reject. One per test (it restores the previous one after it). */
 function devicesMachine(t: TestContext) {
@@ -1596,7 +1596,7 @@ function webrtcSwitch(t: TestContext, devices?: CallDevices) {
   return { m, media, fallbacks, live, sender };
 }
 
-test("calls 099 callMedia: the chosen devices open exact; a switch replaceTracks the new one, then stops the old, toggles kept", async (t) => {
+test("calls 106 callMedia: the chosen devices open exact; a switch replaceTracks the new one, then stops the old, toggles kept", async (t) => {
   const r = webrtcSwitch(t, { videoIn: CAM1 });
   await r.media.offer("video");
   assert.deepEqual(r.m.asked, [{ audio: true, video: { deviceId: { exact: "cam1" } } }]);
@@ -1626,7 +1626,7 @@ test("calls 099 callMedia: the chosen devices open exact; a switch replaceTracks
   assert.equal(r.m.asked.length, n + 1, "after close: nothing opens");
 });
 
-test("calls 099 callMedia: prepared leg: the choice is stored while ringing, opened at accept, switched on the prepared senders", async (t) => {
+test("calls 106 callMedia: prepared leg: the choice is stored while ringing, opened at accept, switched on the prepared senders", async (t) => {
   const r = webrtcSwitch(t);
   await r.media.prepare("video");
   await r.media.setDevices({ audioIn: MIC2 });
@@ -1639,7 +1639,7 @@ test("calls 099 callMedia: prepared leg: the choice is stored while ringing, ope
   r.media.close();
 });
 
-test("calls 099 callMedia: a video call that turned voice-only opens no camera on a switch", async (t) => {
+test("calls 106 callMedia: a video call that turned voice-only opens no camera on a switch", async (t) => {
   const r = webrtcSwitch(t);
   await r.media.prepare("video");
   await r.media.accept({ sdp: SDP_AUDIO });
@@ -1649,7 +1649,7 @@ test("calls 099 callMedia: a video call that turned voice-only opens no camera o
   r.media.close();
 });
 
-test("calls 099 callMedia: setDevices never rejects; fallback is told only for a chosen kind (gone at a switch or unplugged)", async (t) => {
+test("calls 106 callMedia: setDevices never rejects; fallback is told only for a chosen kind (gone at a switch or unplugged)", async (t) => {
   const r = webrtcSwitch(t, { audioIn: MIC2 });
   await r.media.offer("video");
   assert.equal(r.live("video").label, "Mock video device 1");
@@ -1727,7 +1727,7 @@ function mstpCall(t: TestContext, devices?: CallDevices) {
   return { m, media, fallbacks, live, frame, sound, chOf, enc: () => vid.encoders.at(-1)! };
 }
 
-test("calls 099 libp2p MSTP: a camera switch restarts its loop on the same encoder with a key next; a microphone switch gets a new encoder", async (t) => {
+test("calls 106 libp2p MSTP: a camera switch restarts its loop on the same encoder with a key next; a microphone switch gets a new encoder", async (t) => {
   const c = mstpCall(t, { videoIn: CAM1 });
   await c.media.offer("video");
   await c.media.accept(CALLEE);
@@ -1771,7 +1771,7 @@ test("calls 099 libp2p MSTP: a camera switch restarts its loop on the same encod
   c.media.close();
 });
 
-test("calls 099 libp2p MSTP: a call taken as voice opens no camera on a switch; the microphone still switches", async (t) => {
+test("calls 106 libp2p MSTP: a call taken as voice opens no camera on a switch; the microphone still switches", async (t) => {
   const c = mstpCall(t);
   await c.media.offer("video");
   await c.media.accept({ ...CALLEE, media: "audio" });
@@ -1783,7 +1783,7 @@ test("calls 099 libp2p MSTP: a call taken as voice opens no camera on a switch; 
   c.media.close();
 });
 
-test("calls 099 libp2p element: a camera switch plays the new one in the preview, a key next, timestamps strictly increasing", async (t) => {
+test("calls 106 libp2p element: a camera switch plays the new one in the preview, a key next, timestamps strictly increasing", async (t) => {
   const v = windowVideo(t);
   const m = devicesMachine(t);
   await v.media.setDevices({ videoIn: CAM2 });
@@ -1821,7 +1821,7 @@ test("calls 099 libp2p element: a camera switch plays the new one in the preview
   v.media.close();
 });
 
-test("calls 099 libp2p element: after a switch the preview plays localStream itself; no played stream holds a stopped camera, close detaches first", async (t) => {
+test("calls 106 libp2p element: after a switch the preview plays localStream itself; no played stream holds a stopped camera, close detaches first", async (t) => {
   // core-5 fix: WebKitGTK froze the call window on Hang up when the preview played a second stream holding local's track.
   const v = windowVideo(t);
   devicesMachine(t);
@@ -1864,7 +1864,7 @@ test("calls 099 libp2p element: after a switch the preview plays localStream its
   assert.equal(cam1b.readyState, "ended");
 });
 
-test("calls 099 libp2p element: a new camera that does not play is stopped and the old one stays in the preview", async (t) => {
+test("calls 106 libp2p element: a new camera that does not play is stopped and the old one stays in the preview", async (t) => {
   let fail = false;
   const v = windowVideo(t, { play: () => (fail ? Promise.reject(new Error("no play")) : Promise.resolve()) });
   const m = devicesMachine(t);
@@ -1881,7 +1881,7 @@ test("calls 099 libp2p element: a new camera that does not play is stopped and t
   v.media.close();
 });
 
-test("calls 099 libp2p video-only: an unplugged chosen camera falls back to the default; with none left it is receive-only", async (t) => {
+test("calls 106 libp2p video-only: an unplugged chosen camera falls back to the default; with none left it is receive-only", async (t) => {
   const v = windowVideo(t);
   const m = devicesMachine(t);
   await v.media.setDevices({ videoIn: CAM2 });

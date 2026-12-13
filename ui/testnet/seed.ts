@@ -3,7 +3,7 @@
 //   node seed.mjs --out <.testnet/seed>        with RADICA_WEB_URL, RADICA_TESTNET_POH_KEY, RADICA_NO_MESH=1
 //   node seed.mjs --seed-version               prints SEED_VERSION (the runner compares it with seeded.json)
 //   node seed.mjs --directory-id               prints the directory log's instance id (base58) for RADICA_WEB_URL's app
-//                                              path: what the testnet fedlink bridge mirrors (TASK-098, --fedlink)
+//                                              path: what the testnet fedlink bridge mirrors (TASK-105, --fedlink)
 // This process only orchestrates: each persona's phase runs in its own process (its own store, RADICA_HOME=<out>/<id>),
 // phase 1 for everyone, then phase 2 with the post ids phase 1 reported, then a check by a fresh reader. On success it
 // writes <out>/seeded.json and prints a summary; on any failure it exits 1 naming the step and its chat.log.

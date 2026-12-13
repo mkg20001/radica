@@ -3,7 +3,7 @@
 // 1 s later). Runs on Linux through the headless harness with the debug build's fake native audio
 // (`RADICA_CALL_FAKE_AUDIO=1`) and WebKit's mock camera: no real camera or sound device is ever opened. Rounds:
 //   - 10× A video-calls B, B accepts, both Connected with frames decoded both ways, then A hangs up (B is the remote side,
-//     the case TASK-099's tester saw leak a session on B for 30 s+)
+//     the case TASK-106's tester saw leak a session on B for 30 s+)
 //   - 3× the same with B hanging up (A remote)
 //   - 2× A calls and B declines (A's ringing window video, opened at once by a caller, must go too)
 // Each round: both call windows closed ≤ 2 s after the click (`CLOSED_MS`), and both sides' rtc-node sessions/channels

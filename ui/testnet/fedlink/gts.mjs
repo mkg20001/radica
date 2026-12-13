@@ -1,4 +1,4 @@
-// The testnet GoToSocial (TASK-098 core-10): seeding the test user gerda (created, signed in, API token through GTS's
+// The testnet GoToSocial (TASK-105 core-10): seeding the test user gerda (created, signed in, API token through GTS's
 // OAuth pages with an out-of-band code, unlocked so follows need no approval) and API helpers for the runner
 // (scripts/testnet.mjs --fedlink) and e2e scripts. As fedlink's scripts/local-federation.sh (b30cb92), in Node.
 import { execFile } from "node:child_process";

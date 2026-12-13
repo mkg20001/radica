@@ -36,7 +36,7 @@ const TABS: Record<string, string> = {
     viso-url-input viso-signin-btn viso-use-official-btn viso-status-msg identity-create-section create-new-key-btn
     local-create-msg import-key-input import-key-btn local-import-msg identity-settings-link id-open-settings-btn`,
   devices: `identity-devices-section identity-devices-list`,
-  // TASK-098 ui-1, plus ui-3's fedi-account-error
+  // TASK-105 ui-1, plus ui-3's fedi-account-error
   fediverse: `fedi-guest-note fedi-account-box fedi-bridge-section fedi-bridge-status fedi-bridge-domain fedi-refresh-btn
     fedi-open-settings-btn fedi-claim-section fedi-handle-val fedi-copy-handle-btn fedi-claim-btn fedi-claim-status
     fedi-manual-claim fedi-manual-handle-input fedi-manual-claim-btn fedi-follow-section fedi-follow-form fedi-follow-input
@@ -79,7 +79,7 @@ test("identity tabs: ARIA wiring, initial state, Messenger hiding", () => {
   for (const id of ["identity-tab-extra", "identity-panel-extra", "identity-fmail-section", "supporter-section"]) {
     assert.match(openTag(id), /class="[^"]*messenger-hide/, id);
   }
-  // the Fediverse tab shows in Messenger too (TASK-098)
+  // the Fediverse tab shows in Messenger too (TASK-105)
   for (const id of ["identity-tab-fediverse", "identity-panel-fediverse"]) assert.doesNotMatch(openTag(id), /messenger-hide/, id);
 });
 

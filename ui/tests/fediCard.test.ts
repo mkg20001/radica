@@ -1,5 +1,5 @@
 // Run with: npm test
-// TASK-098 test-3: the fediverse card skeleton (`src/fediCard.ts` `fediCardHtml`, pure). It must carry no remote data
+// TASK-105 test-3: the fediverse card skeleton (`src/fediCard.ts` `fediCardHtml`, pure). It must carry no remote data
 // at all: a hostile note (names, text, content warning, alt text, URLs, ids with markup, event handlers, quotes) leaves
 // none of its values in the HTML; the card key is a token or a hash; Remove only for global moderators; the content
 // warning hides the body; the signature changes when the note, my like or the time label change; own `fedi-*` classes

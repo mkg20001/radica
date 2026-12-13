@@ -1,4 +1,4 @@
-// TASK-098 test-2: `FedlinkClient` (`src/fedlink.ts`) against a fake Freenet network built from fedlink's fixtures
+// TASK-105 test-2: `FedlinkClient` (`src/fedlink.ts`) against a fake Freenet network built from fedlink's fixtures
 // (`tests/fixtures/fedlink/`): connect, register, requests and answers, claim (incl. the dormant `claim_author`
 // fallback), resend rules on a fake clock, the outbox (follow/unfollow/like/unlike/reply, limits, raw unknown entries),
 // the "no meta contract, no writes" rule, the inbox, polling and sign-out. No live bridge.

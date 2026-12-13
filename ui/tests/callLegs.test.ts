@@ -443,12 +443,12 @@ test("callMedia prepare: the losing leg closed before any answer never opened a 
   assert.equal(gum.length, 0);
 });
 
-// ---- TASK-099: the device choice held until a leg is chosen ----
+// ---- TASK-106: the device choice held until a leg is chosen ----
 
 const CAM2 = { label: "Mock video device 2", web: "cam2" };
 const MIC2 = { label: "Mock audio device 2", web: "mic2" };
 
-test("callLegs 099: setDevices is kept until the answer, given to the chosen leg before its accept, live after; never the loser", async () => {
+test("callLegs 106: setDevices is kept until the answer, given to the chosen leg before its accept, live after; never the loser", async () => {
   for (const chosen of ["libp2p", "webrtc"] as const) {
     const r = rig();
     const legs = createCallLegs(dual(), r.deps);
@@ -469,7 +469,7 @@ test("callLegs 099: setDevices is kept until the answer, given to the chosen leg
   }
 });
 
-test("callLegs 099: a host-carried leg gets nothing from setDevices (the window posts ev devices itself)", async () => {
+test("callLegs 106: a host-carried leg gets nothing from setDevices (the window posts ev devices itself)", async () => {
   const r = rig();
   const legs = createCallLegs(dual({ backend: "libp2p", hostMedia: true }), r.deps);
   legs.start();
@@ -485,7 +485,7 @@ test("callLegs 099: a host-carried leg gets nothing from setDevices (the window 
   await none.setDevices({ videoIn: CAM2 });
 });
 
-test("callLegs 099: a device fallback reaches the window from the chosen leg only", async () => {
+test("callLegs 106: a device fallback reaches the window from the chosen leg only", async () => {
   const r = rig();
   const legs = createCallLegs(dual(), r.deps);
   legs.start();
@@ -499,7 +499,7 @@ test("callLegs 099: a device fallback reaches the window from the chosen leg onl
   assert.deepEqual(r.fallbacks, ["videoIn"]);
 });
 
-test("enable callee 099: setDevices kept until the media is made, applied before answer, live after; host media gets nothing", async () => {
+test("enable callee 106: setDevices kept until the media is made, applied before answer, live after; host media gets nothing", async () => {
   const r = rig();
   const e = createEnableCallee(enableOpen({ backend: "webview", enable: "webrtc", offer: "the-offer" }), r.deps);
   await e.setDevices({ videoIn: CAM2 });
@@ -519,7 +519,7 @@ test("enable callee 099: setDevices kept until the media is made, applied before
   assert.deepEqual([h.made.length, h.take()], [0, [{ ev: "enable" }]], "the window posts ev devices itself");
 });
 
-test("callLegs 099 with the real webview leg: no device while ringing, the chosen devices open exact at the answer", async () => {
+test("callLegs 106 with the real webview leg: no device while ringing, the chosen devices open exact at the answer", async () => {
   reset();
   const r = rig();
   const legs = createCallLegs(dual(), { ...r.deps, webrtc: (d) => createCallMedia(d) });

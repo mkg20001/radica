@@ -2,7 +2,7 @@
 //! (`call.html`), which captures and plays, or only shows the controls when the host carries the media (the `rust`
 //! backend, and native libp2p on Linux and macOS). Every message is JSON with `v: 1`. This holds the one call and says
 //! what to do; `web.rs` does it. TASK-096: a native libp2p video call's video is the window's (its own rtc-node session,
-//! **window video**), its audio the native engine's. TASK-099: the page's choice of devices (`open.devices`, rebuilt
+//! **window video**), its audio the native engine's. TASK-106: the page's choice of devices (`open.devices`, rebuilt
 //! here), switched from the window's Devices menu mid-call (`ev: "devices"`), native audio devices listed for the window
 //! (`ev: "list"`, `op: "native_devices"`), what the engines opened (`op: "device_state"`), and the **device setup
 //! window**: the call window opened without a call (`op: "setup"`, `call: "setup"`) to choose devices in Settings.
@@ -129,7 +129,7 @@ pub enum Action {
     NeedNode(String),
     /// The `rust` backend's engine (`call_rtc.rs`). With an offer, it answers. Deferred (a dual caller's WebRTC leg):
     /// it offers without opening the microphone, which waits for `EngineAnswer`.
-    /// It opens the chosen audio devices (TASK-099).
+    /// It opens the chosen audio devices (TASK-106).
     StartEngine(String, Option<String>, bool, AudioChoice),
     EngineAnswer(String),
     /// The native libp2p engine (`call_libp2p.rs`). With an offer, it answers. Deferred as `StartEngine`.
@@ -163,7 +163,7 @@ pub struct Relay {
     native_libp2p: bool,
 }
 
-/// The device setup window (TASK-099): its `op: "setup"` waits for the window's `ready` and, when this host carries
+/// The device setup window (TASK-106): its `op: "setup"` waits for the window's `ready` and, when this host carries
 /// audio, for the native device list.
 struct Setup {
     open: Option<Value>,
@@ -220,7 +220,7 @@ struct Call {
     video: Option<bool>,
     /// The libp2p engine's offer or answer for the page, held until the verdict says whether it is video.
     held: Option<Value>,
-    /// The device choice (TASK-099), rebuilt by [`devices_of`]; Null when the page sent none.
+    /// The device choice (TASK-106), rebuilt by [`devices_of`]; Null when the page sent none.
     devices: Value,
     /// Its native part, for the engines.
     audio: AudioChoice,
@@ -987,7 +987,7 @@ impl Relay {
                     .into_iter()
                     .collect()
             }
-            // the window's Devices menu (TASK-099): the page keeps the choice, the host's engines switch
+            // the window's Devices menu (TASK-106): the page keeps the choice, the host's engines switch
             Some("devices") if self.is_current(&msg) => {
                 let Some(devices) = msg.get("devices").and_then(devices_of) else {
                     return Vec::new();
@@ -2999,7 +2999,7 @@ mod tests {
         assert_eq!(native_libp2p(), !cfg!(windows));
     }
 
-    // TASK-099: device choice, native device lists, the device setup window
+    // TASK-106: device choice, native device lists, the device setup window
 
     const MIC2: &str = "0123456789abcdef";
     const SPK2: &str = "fedcba9876543210";

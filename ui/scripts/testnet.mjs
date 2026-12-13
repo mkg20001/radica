@@ -6,7 +6,7 @@
 // --attach opens a second app (instance B, its own profile .testnet/desktop-b) on the testnet a runner without --attach
 // already started on the same port: it starts no node, writes nothing of A's (no node.pid, keys, build, publish, seed)
 // and on every way out stops only its own app.
-// fedlink (TASK-098; on by default since TASK-102, --no-fedlink or RADICA_TESTNET_FEDLINK=0 turns it off): a local fedlink
+// fedlink (TASK-105; on by default since TASK-102, --no-fedlink or RADICA_TESTNET_FEDLINK=0 turns it off): a local fedlink
 // bridge (approval mode "allow": requests are carried out at once) and a GoToSocial on loopback, best-effort: whatever
 // fails, the testnet runs on and <state>/fedlink/status.json says why. Missing tools (outside `nix run .#desktop-testnet` /
 // `nix develop .#testnet`) or a clash of the default fedlink ports give one line and a build without a bridge (Identity →
@@ -287,7 +287,7 @@ async function buildAll(keys, fedlink = null) {
   await node22(path.join(P.ui, "testnet", "build.mjs"), [P.T]);
 }
 
-// ---- fedlink (TASK-098, on by default since TASK-102): best-effort ----
+// ---- fedlink (TASK-105, on by default since TASK-102): best-effort ----
 
 const FEDLINK_BRIDGE = process.env.FEDLINK_BRIDGE_BIN || "fedlink-bridge";
 const GOTOSOCIAL = process.env.GOTOSOCIAL_BIN || "gotosocial";
@@ -471,7 +471,7 @@ async function finishFedlink(pre, flConfig, radicaUrl) {
     }
   }
   say(`GoToSocial: @${GERDA.username}@localhost:${FL.gts} ready (unlocked)`);
-  // the open risk (TASK-098 reality check 2, 12): GTS is Go; can it reach the extractor subdomain radica.localhost:<b>?
+  // the open risk (TASK-105 reality check 2, 12): GTS is Go; can it reach the extractor subdomain radica.localhost:<b>?
   // The source's group account lives there as soon as the bridge has read the directory log.
   const group = `@${FEDLINK_SOURCE}@${FEDLINK_SOURCE}.${flConfig.domain}`;
   const api = gtsApi(gtsUrl(FL), gerda.token);

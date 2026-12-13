@@ -50,7 +50,7 @@ export interface WindowVideoDeps {
   /** Our camera, once it plays (already in `#call-local` on WebKit: do not reassign it). */
   onLocalStream(stream: MediaStream): void;
   onUnavailable(reason: WindowVideoUnavailable): void;
-  /** TASK-099: the chosen camera could not be opened or went away: the default is used (the window's notice). */
+  /** TASK-106: the chosen camera could not be opened or went away: the default is used (the window's notice). */
   onDeviceFallback?(kind: DeviceKind): void;
 }
 
@@ -65,7 +65,7 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
   let started = false;
   let closed = false;
   let cameraOff = false;
-  /** TASK-099: a choice made in the window before the media exists (null: none; the factory's own applies). */
+  /** TASK-106: a choice made in the window before the media exists (null: none; the factory's own applies). */
   let devices: CallDevices | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The caller's answer from the host, if it comes before the verdict. */
@@ -203,7 +203,7 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
       cameraOff = on;
       media?.setCameraOff(on);
     },
-    /** TASK-099: kept until the media exists, then applied (a live camera switches; the microphone is the host's). */
+    /** TASK-106: kept until the media exists, then applied (a live camera switches; the microphone is the host's). */
     setDevices(d: CallDevices): Promise<void> {
       devices = d;
       return media ? media.setDevices(d) : Promise.resolve();

@@ -12,7 +12,7 @@
   border-top: 1px solid var(--border);
 }
 
-/* Settings → Voice & Video Calls → Camera and microphone (TASK-099): long device names wrap, never widen the panel */
+/* Settings → Voice & Video Calls → Camera and microphone (TASK-106): long device names wrap, never widen the panel */
 .settings-calls-devices-label {
   margin: 0 0 4px;
   font-size: 0.85rem;

@@ -1,6 +1,6 @@
 //! What both native call engines share (TASK-092): the microphone and speaker through `cpal` at 48 kHz mono, a
 //! resampler, Opus' frame size, and the events an engine reports. Moved from `call_rtc.rs`, so the `rust` backend
-//! (`call_rtc.rs`) and native libp2p (`call_libp2p.rs`) run the same audio code. TASK-099: the user's choice of
+//! (`call_rtc.rs`) and native libp2p (`call_libp2p.rs`) run the same audio code. TASK-106: the user's choice of
 //! devices ([`AudioChoice`], opaque ids from [`device_id`]), listed by [`list_devices`], opened by [`devices_for`] with
 //! the default in place of a device that is gone, and switched mid-call by [`Audio::switch`].
 
@@ -34,7 +34,7 @@ pub enum Dir {
     Out,
 }
 
-/// The audio devices the user chose (TASK-099): opaque [`device_id`]s, None for the system default.
+/// The audio devices the user chose (TASK-106): opaque [`device_id`]s, None for the system default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AudioChoice {
     pub input: Option<String>,
@@ -202,7 +202,7 @@ impl Io {
 
 /// A session's audio devices (TASK-095 deferred capture): opened before the session, or only once the call is
 /// answered on this engine's transport. Until then the session reads a microphone that never speaks and plays into
-/// nothing, and no device was touched. TASK-099: `open` opens the devices of an [`AudioChoice`], which
+/// nothing, and no device was touched. TASK-106: `open` opens the devices of an [`AudioChoice`], which
 /// [`Audio::switch`] changes, also mid-call.
 pub struct Audio<F, G> {
     open: F,

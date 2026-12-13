@@ -1,6 +1,6 @@
 // The testnet build's settings (TASK-093), as the JSON text Vite's `define` puts in place of `__RADICA_TESTNET__`.
 // Only the testnet runner sets RADICA_TESTNET_CONFIG (the path of `.testnet/build/config.json`); every other build gets
-// "null", so the mock Viso's key, the test PoH issuer, the local fedlink bridge (TASK-098) and the marker string never
+// "null", so the mock Viso's key, the test PoH issuer, the local fedlink bridge (TASK-105) and the marker string never
 // enter a normal `ui/dist`.
 
 export const TESTNET_MARKER = "radica-testnet-build";
@@ -9,7 +9,7 @@ const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,64}$/;
 const HEX = /^(?:[0-9a-f]{2})+$/;
 const ISSUER_FIELDS = ["keyId", "provider", "tier", "epoch", "spkiDerHex"];
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-/** `host` or `host:port` of the local fedlink bridge (TASK-098): DNS labels or an IPv4 address, lower case. */
+/** `host` or `host:port` of the local fedlink bridge (TASK-105): DNS labels or an IPv4 address, lower case. */
 const FEDLINK_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::([1-9][0-9]{0,4}))?$/;
 
 /** True when `s` is canonical base58 (Bitcoin alphabet) of exactly 32 bytes, as a fedlink bridge key. */
@@ -44,7 +44,7 @@ export function validateTestnetConfig(c) {
     return Object.fromEntries(ISSUER_FIELDS.map((f) => [f, i[f]]));
   });
   const out = { marker: c.marker, visoKey: c.visoKey, pohIssuers };
-  // the local fedlink bridge (TASK-098): optional, only when the runner started one
+  // the local fedlink bridge (TASK-105): optional, only when the runner started one
   if (c.fedlink != null) {
     const f = c.fedlink;
     if (typeof f !== "object" || Array.isArray(f)) bad("fedlink must be an object");

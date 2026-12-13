@@ -1,5 +1,5 @@
 // Run with: npm test
-// TASK-098 test-3: remote (fediverse) moderation keys (`src/fediKeys.ts`) and the moderation plumbing that carries them:
+// TASK-105 test-3: remote (fediverse) moderation keys (`src/fediKeys.ts`) and the moderation plumbing that carries them:
 // curator blocklists, reports, AI holds, the moderators' queue and handled list (`logfold.ts`) with `fedi:` targets, the
 // report body's `fedi {url, handle}` field, `submitContentReport` for a remote author (extra passed, no post link), and
 // incoming network notifications losing any `linkUrl` (`freenet.ts`).

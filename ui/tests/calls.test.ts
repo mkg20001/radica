@@ -1803,16 +1803,16 @@ test("calls 096: a callee on a new Linux host opens video; a voice-tagged answer
   assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "a pre-096 host: voice, as before");
 });
 
-// ---- TASK-099: the call device choice (storage, capability, open.devices, the glue) ----
+// ---- TASK-106: the call device choice (storage, capability, open.devices, the glue) ----
 
 const CAM2 = { label: "Mock video device 2", web: "cam2" };
 const MIC2 = { label: "Fake microphone 2", native: "0123456789abcdef" };
-/** A desktop host whose caps have (or lack) TASK-099's `devices`. */
+/** A desktop host whose caps have (or lack) TASK-106's `devices`. */
 const devicesHost = (devices: unknown, extra: object = {}) => {
   (globalThis as any).__radicaNative = { callCapabilities: () => JSON.stringify({ v: 1, backends: ["webview"], ...(devices === undefined ? {} : { devices }) }), call: () => {}, ...extra };
 };
 
-test("calls 099: the device choice is stored parsed, read back, and an empty one removes the key", (t) => {
+test("calls 106: the device choice is stored parsed, read back, and an empty one removes the key", (t) => {
   t.mock.method(console, "warn", () => {});
   safeStorage.removeItem("radica_call_devices");
   assert.deepEqual(getCallDevices(), {});
@@ -1834,7 +1834,7 @@ test("calls 099: the device choice is stored parsed, read back, and an empty one
   assert.equal(safeStorage.getItem("radica_call_devices"), null, "junk is the defaults too");
 });
 
-test("calls 099: every setCallDevices tells the listeners the clean choice; a throwing one does not stop the rest", (t) => {
+test("calls 106: every setCallDevices tells the listeners the clean choice; a throwing one does not stop the rest", (t) => {
   t.mock.method(console, "warn", () => {});
   const heard: CallDevices[] = [];
   const offA = onCallDevicesChange(() => {
@@ -1851,7 +1851,7 @@ test("calls 099: every setCallDevices tells the listeners the clean choice; a th
   setCallDevices({});
 });
 
-test("calls 099: hasCallDevices only with caps devices === true; SETUP_CALL is reserved", (t) => {
+test("calls 106: hasCallDevices only with caps devices === true; SETUP_CALL is reserved", (t) => {
   const old = (globalThis as any).__radicaNative;
   t.after(() => ((globalThis as any).__radicaNative = old));
   devicesHost(true);
@@ -1865,7 +1865,7 @@ test("calls 099: hasCallDevices only with caps devices === true; SETUP_CALL is r
   assert.equal(SETUP_CALL, "setup");
 });
 
-test("calls 099: open carries devices only when the deps give an object, parsed, on both sides", (t) => {
+test("calls 106: open carries devices only when the deps give an object, parsed, on both sides", (t) => {
   // no dep (Android, older desktops through the glue): no field, byte for byte as before
   let r = rig(t);
   r.calls.start(PEER, "video");
@@ -1901,7 +1901,7 @@ test("calls 099: open carries devices only when the deps give an object, parsed,
   r.calls.end();
 });
 
-test("calls 099 glue: devices with the capability only; ev devices is saved; setup events never reach the controller", async (t) => {
+test("calls 106 glue: devices with the capability only; ev devices is saved; setup events never reach the controller", async (t) => {
   t.mock.method(console, "warn", () => {});
   t.mock.method(console, "log", () => {});
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

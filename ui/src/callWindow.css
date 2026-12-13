@@ -141,7 +141,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- Device choice (TASK-099): Devices button, panel, fallback note, setup mode ---- */
+/* ---- Device choice (TASK-106): Devices button, panel, fallback note, setup mode ---- */
 
 /* fallback notice: a state of the call, main text colour; never `hidden` (a live region must exist before its text),
    so while empty it leaves the layout (absolute, out of the flex gaps) but stays in the accessibility tree */

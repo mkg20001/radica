@@ -1,4 +1,4 @@
-// The testnet fedlink bridge's admin API (TASK-098 core-10), for the runner (scripts/testnet.mjs --fedlink) and e2e
+// The testnet fedlink bridge's admin API (TASK-105 core-10), for the runner (scripts/testnet.mjs --fedlink) and e2e
 // scripts. The admin API is unauthenticated and answers only to a loopback Host: it listens on 127.0.0.1:<admin port>.
 // fedlink b30cb92: GET /api/status → { domain, bridge_key, sources: [{ config, handle, accounts: [{ handle, author, … }],
 // last_error, … }], portal: { settings: { mode }, pending: [{ app_key, id, … }], appeals, … } }; POST /api/sources and

@@ -44,7 +44,7 @@ pub struct Engine {
 
 impl Engine {
     /// A caller's engine (`offer` None, which emits `Offer`) or a callee's, which answers `offer`. Turns the
-    /// microphone (`choice`'s, TASK-099) on: a callee's is started only after Accept. `deferred` (a caller with two offers, TASK-095): the
+    /// microphone (`choice`'s, TASK-106) on: a callee's is started only after Accept. `deferred` (a caller with two offers, TASK-095): the
     /// offer comes first and the microphone opens only at [`Engine::accept`], so a call answered on its other
     /// transport, or dropped while ringing, never touches the audio devices.
     pub fn start(
@@ -72,7 +72,7 @@ impl Engine {
         let _ = self.cmds.send(Cmd::Mute(on));
     }
 
-    /// Use these audio devices (TASK-099): switched now when open, kept for the open while deferred.
+    /// Use these audio devices (TASK-106): switched now when open, kept for the open while deferred.
     pub fn set_devices(&self, choice: AudioChoice) {
         let _ = self.cmds.send(Cmd::Devices(choice));
     }

@@ -2,7 +2,7 @@
 // Signed out  -> visible tabs: access, fediverse, extra (default: access).
 // Signed in   -> profile, access, devices, fediverse, extra (default: profile).
 // Messenger mode hides "extra" (Mail + Supporter are both messenger-hide).
-// "fediverse" (TASK-098) shows in Radica and Messenger; signed out it only explains, so Messenger's sign-in gate hides it.
+// "fediverse" (TASK-105) shows in Radica and Messenger; signed out it only explains, so Messenger's sign-in gate hides it.
 // A tab that is not visible never resolves: it falls back to the default tab.
 
 export const IDENTITY_TABS = ["profile", "access", "devices", "fediverse", "extra"] as const;

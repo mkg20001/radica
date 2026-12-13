@@ -1,4 +1,4 @@
-// TASK-099 test-5: choosing the camera, microphone and speaker for calls, on Linux through the headless harness. The
+// TASK-106 test-5: choosing the camera, microphone and speaker for calls, on Linux through the headless harness. The
 // camera is WebKit's mock capture (the call window's window video: "Mock video device 1/2"), the microphone and speaker
 // the native libp2p engine's (`RADICA_CALL_FAKE_AUDIO=1`: the debug build's "Fake microphone 1/2", "Fake speaker 1/2";
 // the harness has no sound card by design). No real camera or sound device is ever opened. Checks:

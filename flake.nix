@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
-    # TASK-098: the fedlink bridge for the testnet fediverse (`nix develop .#e2e-fedlink`, `--fedlink`). Pinned to the
+    # TASK-105: the fedlink bridge for the testnet fediverse (`nix develop .#e2e-fedlink`, `--fedlink`). Pinned to the
     # fedlink `feat/radica-follow` commit Radica's fedlink client is checked against (1a39f1b: `trunk` b30cb92 + clover-extract
     # e701bc7, which reads a testnet Radica's feeds; production stays at b30cb92); bump it with
     # ui/testnet/fedlink/clover-pins.json. No `follows`: fedlink builds with its own pinned nixpkgs and Rust. Local fedlink
@@ -69,7 +69,7 @@
           export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
         '';
 
-        # TASK-098/102: the testnet fediverse tools (a fedlink bridge and GoToSocial), only where both exist; elsewhere
+        # TASK-105/102: the testnet fediverse tools (a fedlink bridge and GoToSocial), only where both exist; elsewhere
         # empty, and `testnet.mjs` says the tools are missing and starts the testnet without the fediverse.
         fedlinkBridge = fedlink.packages.${system}.fedlink-bridge or null;
         fedlinkTools = lib.optionals
@@ -104,7 +104,7 @@
                 [ pkgs.matrix-continuwuity ];
             shellHook = devShellHook + lib.optionalString stdenv.hostPlatform.isLinux e2eGlHook;
           };
-          # TASK-098: the e2e shell plus a fedlink bridge and GoToSocial, for the testnet fediverse (`testnet.mjs --fedlink`,
+          # TASK-105: the e2e shell plus a fedlink bridge and GoToSocial, for the testnet fediverse (`testnet.mjs --fedlink`,
           # the best-effort `e2e-fedlink` step: RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e). Apart from `e2e` so the
           # plain e2e run never builds fedlink. Keeps the e2e shell's continuwuity, so a full run here also has `e2e-matrix`.
           e2e-fedlink = pkgs.mkShell {

@@ -155,7 +155,7 @@ export interface CallLibp2pOptions {
    *  Camera only (`getUserMedia({video})`), no `AudioContext`, registers, opens and takes only `/radica/call/video/1`,
    *  never calls `onState` (the host reports the call's connection), reports through `hooks.onVideoError`. */
   audio?: boolean;
-  /** TASK-099: the device choice capture opens (absent: the defaults); `setDevices` changes it later. */
+  /** TASK-106: the device choice capture opens (absent: the defaults); `setDevices` changes it later. */
   devices?: CallDevices | null;
 }
 
@@ -311,7 +311,7 @@ export function createCallLibp2p(
     });
   }
 
-  /** TASK-099: opens the device for `k` (the choice, or the default after an unplug) and moves its send loop onto it:
+  /** TASK-106: opens the device for `k` (the choice, or the default after an unplug) and moves its send loop onto it:
    *  audio gets a new loop (and its own encoder); video a new loop on the same encoder with a keyframe next (MSTP: sized
    *  from its first frame, reconfigured when that differs; element capture: the new camera takes the old one's place in
    *  `local`, which the preview plays again first). Then the old track stops. Receive-only and voice-only calls open no
@@ -339,7 +339,7 @@ export function createCallLibp2p(
     if (element) {
       // One stream in the preview, `local` itself: the new camera takes the old one's place in it and plays first; the
       // old camera stops only once it is in no stream a <video> plays (WebKitGTK froze the window on Hang up when the
-      // preview played a second stream holding `local`'s track, TASK-099).
+      // preview played a second stream holding `local`'s track, TASK-106).
       const shown = local!;
       shown.removeTrack(old);
       shown.addTrack(track);
@@ -419,7 +419,7 @@ export function createCallLibp2p(
   }
 
   /** Element capture: the preview lets go of the camera (paused, no stream) before its tracks stop, so no <video> plays
-   *  a stopped camera (WebKitGTK could freeze the call window on Hang up, TASK-099). With `MediaStreamTrackProcessor`
+   *  a stopped camera (WebKitGTK could freeze the call window on Hang up, TASK-106). With `MediaStreamTrackProcessor`
    *  the window owns the preview: untouched. */
   function detachPreview(): void {
     const preview = opts.preview;
@@ -816,7 +816,7 @@ export function createCallLibp2p(
       cameraOff = on;
       applyToggles();
     },
-    /** TASK-099: a new device choice. Before capture it is stored (capture opens it); live, each changed input kind
+    /** TASK-106: a new device choice. Before capture it is stored (capture opens it); live, each changed input kind
      *  switches its send loop (`switchKind`); video-only ignores the microphone. Never rejects. */
     setDevices(d: CallDevices): Promise<void> {
       const changed = changedInputs(devices, d).filter((k) => k === "videoIn" || !videoOnly);

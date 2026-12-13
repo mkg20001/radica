@@ -1857,7 +1857,7 @@ function renderBlocklists() {
   setHtmlIfChanged(document.getElementById("blocklists-mine")!,
     [...freenet.blockedBy(me)].map((t) => row(t, "", "unblock")).join("") || "<small>Empty.</small>");
 
-  // fediverse authors and notes (TASK-098) get DOM rows (handle as text, no profile link) in a slot after the HTML rows
+  // fediverse authors and notes (TASK-105) get DOM rows (handle as text, no profile link) in a slot after the HTML rows
   const fediSlot = (el: HTMLElement, rows: HTMLElement[]) => {
     let slot = el.querySelector<HTMLElement>(":scope > [data-fedi-rows]");
     if (!slot && rows.length) {
@@ -2161,7 +2161,7 @@ async function refreshBlocklistsAndModeration(triggerBtn?: HTMLButtonElement | n
 
 blocklistsRefreshBtn?.addEventListener("click", () => void refreshBlocklistsAndModeration(blocklistsRefreshBtn));
 
-/** A reported or handled fediverse note in the Moderation tab (TASK-098): who, where, which buttons it drives. */
+/** A reported or handled fediverse note in the Moderation tab (TASK-105): who, where, which buttons it drives. */
 interface FediModFill {
   author: string;
   id: string;
@@ -2231,7 +2231,7 @@ function renderModDashboard() {
     ...handled.map((h) => splitReportTarget(h.target).author),
     ...handled.map((h) => h.moderator),
   ].filter((pk) => pk && !isRemoteKey(pk) && !warmedModPeers.has(pk)); // a fediverse author has no Radica feed to fetch
-  // fediverse notes (TASK-098): skeleton rows here, handle/link/preview/button data filled in by textContent and dataset
+  // fediverse notes (TASK-105): skeleton rows here, handle/link/preview/button data filled in by textContent and dataset
   const fediFills: FediModFill[] = [];
 
   if (peersToWarm.length) {
@@ -2424,7 +2424,7 @@ const notifsSoundBtn = document.getElementById("notifs-sound-btn") as HTMLButton
 
 function getAuthorDisplayName(pubkey: string): string {
   if (!pubkey) return "";
-  // a fediverse author (TASK-098): name or handle from the inbox, else @user@host from the actor URL. Plain text.
+  // a fediverse author (TASK-105): name or handle from the inbox, else @user@host from the actor URL. Plain text.
   if (isRemoteKey(pubkey)) return fediAuthorLabel(pubkey) ?? pubkey;
   if (pubkey.includes("<") && pubkey.includes(">")) {
     const match = pubkey.match(/^(.*?)\s*<.*?>$/);
@@ -3700,7 +3700,7 @@ function renderTimeline() {
     return;
   }
 
-  // fediverse cards (TASK-098): followed accounts' notes, merged by time in Explore/Following (All or Thought, Recent);
+  // fediverse cards (TASK-105): followed accounts' notes, merged by time in Explore/Following (All or Thought, Recent);
   // hidden or blocked remote authors and reported, removed or AI-held notes are dropped by the same policy
   const timeline: TimelineEntry<Post>[] = mergeTimeline(filtered, visibleFediItems(fediItems(), policy), {
     scope: currentFeedScope,
@@ -7605,7 +7605,7 @@ async function notifCounts(): Promise<(n: NotificationItem) => boolean> {
       const mine = freenet.eventRsvps(n.from, n.linkPostId).get(currentIdentity!.pubkey)?.status;
       return mine === "going" || mine === "interested";
     }
-    // fediverse activity (TASK-098, recorded on this device from my bridge inbox): replies, likes, boosts and follows
+    // fediverse activity (TASK-105, recorded on this device from my bridge inbox): replies, likes, boosts and follows
     // count; a mention comes from someone I do not follow, so it waits under "Others" like a stranger's
     if (isRemoteKey(n.from)) return n.type !== "mention";
     if (isKnownSender(n.from)) return true;
@@ -7648,7 +7648,7 @@ async function renderNotifs(notifs: NotificationItem[]) {
   };
 
   const icon = (paths: string) => `<svg viewBox="0 0 24 24" class="svg-icon icon-md" aria-hidden="true">${paths}</svg>`;
-  // a fediverse row (TASK-098) carries no remote text in its HTML: name, text and id are filled in below
+  // a fediverse row (TASK-105) carries no remote text in its HTML: name, text and id are filled in below
   const remoteRows: NotificationItem[] = [];
   const row = (n: NotificationItem) => `
       <div class="notif-item ${n.read ? "" : "unread"}" ${isRemoteKey(n.from) ? `data-fedi-notif="${remoteRows.push(n) - 1}"` : `data-notif-id="${escapeHtml(n.id)}"`}>
@@ -8755,7 +8755,7 @@ initMailGlue({
   mailUserAddressDisplay,
 });
 
-// Fediverse (TASK-098): Settings → Fediverse bridge, Identity → Fediverse, fediverse cards in the feed and Activity
+// Fediverse (TASK-105): Settings → Fediverse bridge, Identity → Fediverse, fediverse cards in the feed and Activity
 initFediGlue({
   me: () => currentIdentity?.pubkey ?? null,
   policy: () => getModerationPolicy(),

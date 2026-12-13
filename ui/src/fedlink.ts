@@ -1,4 +1,4 @@
-// Radica's client of a fedlink bridge (TASK-098, Plan §1): find the bridge's meta contract for Radica's app path,
+// Radica's client of a fedlink bridge (TASK-105, Plan §1): find the bridge's meta contract for Radica's app path,
 // register this device's app key with the persona's sign-in certificate, send sealed requests (claim the mirrored
 // account, name the device) and read the sealed answers. The wire formats are `fedlinkWire.ts`; the network, the
 // identity, the clock and the cache come in through `FedlinkDeps` so tests run it against a fake net.

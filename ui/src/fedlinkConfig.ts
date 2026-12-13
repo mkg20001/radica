@@ -1,4 +1,4 @@
-// The fedlink bridge Radica talks to (TASK-098, Plan §2): a domain and the bridge's Ed25519 key, set per device in
+// The fedlink bridge Radica talks to (TASK-105, Plan §2): a domain and the bridge's Ed25519 key, set per device in
 // Settings → Fediverse bridge, with the maintainer's instance as the default (a testnet build: the local bridge from
 // `TESTNET.fedlink`, else no bridge at all: a testnet build never uses the production bridge, TASK-102). The bridge key is the trust anchor: its pointer, meta contract and inbox shards are checked against
 // it; the domain is only compared with the bridge's own signed config. Also the per-device picture switch and the

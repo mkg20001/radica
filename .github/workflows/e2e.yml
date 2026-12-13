@@ -103,7 +103,7 @@ jobs:
           # .testnet-harness/ is a dot directory: excluded by default since upload-artifact v4.4
           include-hidden-files: true
 
-  # TASK-098: the testnet fediverse (a fedlink bridge and GoToSocial on loopback next to the harness testnet) in the
+  # TASK-105: the testnet fediverse (a fedlink bridge and GoToSocial on loopback next to the harness testnet) in the
   # flake's e2e-fedlink shell, which builds fedlink-bridge from the pinned fedlink input. Best-effort: a failure shows in
   # this job's summary and never fails the workflow. Locally the same:
   # RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-fedlink

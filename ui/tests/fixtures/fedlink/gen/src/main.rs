@@ -1,4 +1,4 @@
-//! Test vectors for Radica's port of fedlink's portal protocol, made with fedlink's own helpers (TASK-098 core-1).
+//! Test vectors for Radica's port of fedlink's portal protocol, made with fedlink's own helpers (TASK-105 core-1).
 //!
 //! `cargo run` prints every fixture as one JSON object keyed by file name; `cargo run -- --write <dir>` writes them
 //! as `<dir>/<name>.json`; `--wasm <file>` also writes the shard contract wasm fedlink embeds (to compare with

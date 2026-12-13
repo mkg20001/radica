@@ -63,7 +63,7 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
   let closed = false;
   let muted = false;
   let cameraOff = false;
-  /** TASK-099: a choice made in the window before the accept (null: none; the factories' own applies). */
+  /** TASK-106: a choice made in the window before the accept (null: none; the factories' own applies). */
   let devices: CallDevices | null = null;
 
   /** Before the choice a leg's failure is its own (`error` with `transport`, the page drops it); after, only the chosen
@@ -164,7 +164,7 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
       const leg = current();
       if (leg && leg !== "host") leg.setCameraOff(on);
     },
-    /** TASK-099: kept until the choice, then applied to the chosen window leg (switching live devices). A host leg's
+    /** TASK-106: kept until the choice, then applied to the chosen window leg (switching live devices). A host leg's
      *  native part is the host's: the window posts `ev: "devices"` itself. */
     setDevices(d: CallDevices): Promise<void> {
       devices = d;
@@ -255,7 +255,7 @@ export function createEnableCallee(open: WindowOpen, deps: CallLegsDeps) {
       cameraOff = on;
       rtc?.setCameraOff(on);
     },
-    /** TASK-099: kept until the media is made, then applied (live switch after the answer). Host media: the window
+    /** TASK-106: kept until the media is made, then applied (live switch after the answer). Host media: the window
      *  posts `ev: "devices"` itself. */
     setDevices(d: CallDevices): Promise<void> {
       devices = d;

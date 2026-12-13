@@ -1,4 +1,4 @@
-// TASK-098 test-1: fedlink's portal protocol as ported to TS (`src/fedlinkWire.ts`), checked byte for byte against the
+// TASK-105 test-1: fedlink's portal protocol as ported to TS (`src/fedlinkWire.ts`), checked byte for byte against the
 // fixtures fedlink's own Rust made at `b30cb92` (`tests/fixtures/fedlink/`, generator in `gen/`), plus the tolerant
 // parsers (unknown entries skipped, or kept raw in my own outbox; malformed input refused).
 import test from "node:test";

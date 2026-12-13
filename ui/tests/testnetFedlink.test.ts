@@ -1,5 +1,5 @@
 // Run with: npm test
-// TASK-098 test-4: the testnet fediverse (fedlink bridge + GoToSocial) in the testnet runner's helpers
+// TASK-105 test-4: the testnet fediverse (fedlink bridge + GoToSocial) in the testnet runner's helpers
 // (scripts/testnet-lib.mjs): `--fedlink` options, the port plan and its refusals, the state paths, the config writers
 // (`fedlink.toml`, GoToSocial's `config.yaml`), the build config (never the production bridge key), the clover-extract
 // pin check against the committed wasm, and the bridge status/log readers. No processes are started.

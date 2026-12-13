@@ -1,7 +1,7 @@
 # TASK-103: a callee's video rtc-node session can outlive the call
 
 ## Context & Goal
-Found by TASK-099's tester (2026-12-13, 1 of 11 runs; run `.testnet-harness/runs/20261213-194459/call-devices.json`
+Found by TASK-106's tester (2026-12-13, 1 of 11 runs; run `.testnet-harness/runs/20261213-194459/call-devices.json`
 in the devices worktree): after the **caller** hangs up a libp2p video call, both call windows close in under a second
 and the caller's rtc-node returns to 1 session / 0 channels, but the **callee** (B, no device switch) keeps one extra
 rtc-node session for 30 s+ (`now {"sessions":2,"channels":0}`). Cause per the tester: when the other side hangs up,
@@ -27,7 +27,7 @@ the call window's rtc-node session promptly and deterministically, on both sides
 🟢 DONE (2026-12-13)
 
 ## Reality check (2026-12-13)
-Checked on `feat/call-devices` (TASK-095/096/099 merged, HEAD `54838cd7`). Nothing of this spec has shipped. The
+Checked on `feat/call-devices` (TASK-095/096/106 merged, HEAD `54838cd7`). Nothing of this spec has shipped. The
 tester's diagnosis holds, and the bug is wider than the callee.
 
 **The reproduction (deterministic in the code, intermittent in the harness):**

@@ -65,7 +65,7 @@ function calls(): CallController | null {
         peerName: (peer) => deps.peerName(peer),
         notify: (text) => showToast(text, "info"),
         debug: getDebugMode,
-        // TASK-099: only a host that knows the field gets it (Android and older desktops: defaults, as before)
+        // TASK-106: only a host that knows the field gets it (Android and older desktops: defaults, as before)
         devices: () => (hasCallDevices() ? getCallDevices() : undefined),
       }),
     };
@@ -94,7 +94,7 @@ export { onCallDevicesChange } from "./calls.ts";
 
 const BUSY_SETUP = "Hang up first: during a call, choose devices in the call window's Devices menu.";
 
-/** Settings' **Choose…** (TASK-099): opens the call window in device setup mode with the current choice. False, and
+/** Settings' **Choose…** (TASK-106): opens the call window in device setup mode with the current choice. False, and
  *  nothing sent, without the host's `devices` capability or while a call is on (a toast says why). */
 export function openDeviceSetup(): boolean {
   if (!hasCallDevices()) return false;
@@ -149,7 +149,7 @@ export function initCalls(d: CallGlueDeps): void {
   window.addEventListener("message", (e) => {
     const m = readCallEvent(e, window);
     if (!m) return;
-    // TASK-099: a new device choice from any call window (setup included) is the page's to keep, never the controller's
+    // TASK-106: a new device choice from any call window (setup included) is the page's to keep, never the controller's
     if (m.ev === "devices") {
       setCallDevices(m.devices);
       return;

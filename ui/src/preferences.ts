@@ -273,7 +273,7 @@ function initCallSettings() {
   initCallDeviceSettings();
 }
 
-/** Camera and microphone (TASK-099): the summary of the choice and **Choose…** (the call window in device setup mode).
+/** Camera and microphone (TASK-106): the summary of the choice and **Choose…** (the call window in device setup mode).
  *  Only on a host with the `devices` capability: Android and older desktops use the default devices, as before. */
 function initCallDeviceSettings() {
   const block = document.getElementById("calls-devices-block");

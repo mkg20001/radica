@@ -440,12 +440,12 @@ test("window video: an open without window video never starts", async (t) => {
   }
 });
 
-// ---- TASK-099: the chosen camera ----
+// ---- TASK-106: the chosen camera ----
 
 const CAM2 = { label: "Mock video device 2", web: "cam2" };
 const CAM1 = { label: "Mock video device 1", web: "cam1" };
 
-test("window video 099: setDevices is kept until the media exists, applied before prepare, live after, nothing after close", async (t) => {
+test("window video 106: setDevices is kept until the media exists, applied before prepare, live after, nothing after close", async (t) => {
   const r = rig(t, callee());
   await r.wv.setDevices({ videoIn: CAM2 }); // resolves with no media
   await r.wv.setDevices({ videoIn: CAM1, audioIn: { label: "host mic" } }); // the last one wins
@@ -461,14 +461,14 @@ test("window video 099: setDevices is kept until the media exists, applied befor
   assert.equal(r.m().devices.length, 2, "after close: the media is gone");
 });
 
-test("window video 099: no choice made in the window: the media gets none (the factory's own applies)", async (t) => {
+test("window video 106: no choice made in the window: the media gets none (the factory's own applies)", async (t) => {
   const r = rig(t, single());
   await r.yes();
   assert.deepEqual([r.m().devices, r.log.includes("setDevices")], [[], false]);
   r.wv.close();
 });
 
-test("window video 099: an unplugged camera: fallback told, then with no camera left the call is receive-only, not voice", async (t) => {
+test("window video 106: an unplugged camera: fallback told, then with no camera left the call is receive-only, not voice", async (t) => {
   const r = rig(t, single());
   await r.wv.setDevices({ videoIn: CAM2 });
   await r.yes();

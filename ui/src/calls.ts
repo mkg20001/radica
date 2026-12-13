@@ -58,7 +58,7 @@ type OpenFields = {
   /** **Window video** (TASK-096, Linux/macOS): this host-media libp2p leg's video runs in the call window, on its own
    *  rtc-node session (the node fields are the window's grant); the window posts its video verdict. Host only. */
   windowVideo?: true;
-  /** The device choice (TASK-099), sent by the page only to a host with `devices: true` (an object, `{}` = defaults,
+  /** The device choice (TASK-106), sent by the page only to a host with `devices: true` (an object, `{}` = defaults,
    *  so the window shows its Devices menu); the host rebuilds it from known fields, never a host field. */
   devices?: CallDevices;
 } & Pick<CallDescription, "p2p">;
@@ -82,12 +82,12 @@ export type HostMessage = { v: 1 } & (
    *  `ev: "released"`; the host destroys it then, or after its `CLOSE_GRACE` (1 s). Android closes at once. */
   | { op: "end"; call: string }
   | { op: "reset" }
-  /** TASK-099, `devices` hosts only: open the call window in **device setup** mode (no call) with the current choice.
+  /** TASK-106, `devices` hosts only: open the call window in **device setup** mode (no call) with the current choice.
    *  Refused during a call (`ev: "error"`, `call: "setup"`, `code: "busy"`). */
   | { op: "setup"; devices: CallDevices }
 );
 
-/** The reserved call id of the device setup window (TASK-099): never a call, a page `open` with it is refused. */
+/** The reserved call id of the device setup window (TASK-106): never a call, a page `open` with it is refused. */
 export const SETUP_CALL = "setup";
 
 /** A dual call's libp2p leg as the host hands it to the window: `hostMedia` when the host's native engine carries it,
@@ -102,7 +102,7 @@ export type WindowOpen = { v: 1 } & OpenFields & { also?: WindowLeg };
 export type WindowMessage =
   | Exclude<HostMessage, { op: "open" } | { op: "setup" }>
   | WindowOpen
-  /** Device setup (TASK-099): the window with no call. `native`: the host's devices (null: none it carries); `web.audio`:
+  /** Device setup (TASK-106): the window with no call. `native`: the host's devices (null: none it carries); `web.audio`:
    *  this host uses webview audio (list webview microphones); `web.video`: any video path (list cameras, preview). */
   | { v: 1; op: "setup"; call: typeof SETUP_CALL; devices: CallDevices; native: NativeDeviceList | null; web: { audio: boolean; video: boolean } }
   /** The host's native devices, after the window's `ev: "list"`. */
@@ -127,9 +127,9 @@ export type CallWindowHostEvent = { v: 1; call: string } & (
   /** Window video's verdict (TASK-096), once per call: the host holds the native engine's libp2p offer/answer for it
    *  and passes it on with `media: "audio"` when `ok` is false. */
   | { ev: "video"; ok: boolean }
-  /** TASK-099: enumerate the host's native audio devices (answered with `op: "native_devices"`). */
+  /** TASK-106: enumerate the host's native audio devices (answered with `op: "native_devices"`). */
   | { ev: "list" }
-  /** TASK-099: the device setup window is done (Save or Cancel): close it. */
+  /** TASK-106: the device setup window is done (Save or Cancel): close it. */
   | { ev: "done" }
   /** TASK-103: the answer to the host's `op: "end"`, once per call: the window's media and rtc-node sessions are
    *  released (or `RELEASE_MAX_MS`, `callLegs.ts`, passed). The host destroys the window now. */
@@ -148,7 +148,7 @@ export type CallWindowEvent = { v: 1; call: string } & (
   | { ev: "report"; reason: string }
   | { ev: "error"; code: string; message?: string; transport?: CallTransport }
   | { ev: "path"; path: "direct" | "relayed" }
-  /** TASK-099: the device choice changed in the call window (Devices menu or setup Save): the page saves it
+  /** TASK-106: the device choice changed in the call window (Devices menu or setup Save): the page saves it
    *  (`callGlue.ts`, never the controller), the host also applies the native part. Also with `call: "setup"`. */
   | { ev: "devices"; devices: CallDevices }
 );
@@ -358,11 +358,11 @@ function readCaps(): Record<string, any> | null {
  *  Android and older desktops: one transport per call, as before. */
 export const hasDualHost = (): boolean => readCaps()?.dual === true;
 
-/** The host speaks TASK-099's device choice (`open.devices`, `op: "setup"`, `ev: "devices"`). Absent on Android and
+/** The host speaks TASK-106's device choice (`open.devices`, `op: "setup"`, `ev: "devices"`). Absent on Android and
  *  older desktops: they get neither, and calls use the default devices. */
 export const hasCallDevices = (): boolean => readCaps()?.devices === true;
 
-// The device choice (TASK-099): this device only. Not durable and not hashSafe: the ids mean nothing on another device,
+// The device choice (TASK-106): this device only. Not durable and not hashSafe: the ids mean nothing on another device,
 // and the labels stay off the delegate.
 const DEVICES_KEY = "radica_call_devices";
 const deviceListeners = new Set<(d: CallDevices) => void>();
@@ -523,7 +523,7 @@ export interface CallControllerDeps {
   now?: () => number;
   /** Debug mode is on (`debugInfo.ts` `getDebugMode`): the window then gets `op: "debug"` with the call's PeerIds. */
   debug?(): boolean;
-  /** TASK-099: the device choice for `open.devices`, or undefined to send none (a host without `devices`). */
+  /** TASK-106: the device choice for `open.devices`, or undefined to send none (a host without `devices`). */
   devices?(): CallDevices | undefined;
 }
 

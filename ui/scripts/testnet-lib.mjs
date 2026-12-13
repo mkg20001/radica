@@ -12,7 +12,7 @@ export const KEY_NAMES = { radica: "radica-testnet", mock: "radica-viso-mock" };
 /** Variables freenet and fdev read in place of their flags: removed from their environment, every value goes as a flag. */
 export const NODE_ENV_DROP = ["MODE", "WS_API_PORT", "DATA_DIR", "CONFIG_DIR", "LOG_DIR", "FREENET_NODE_URL"];
 export const TESTNET_POH_KEY_ID = "google:verified:testnet";
-/** fedlink (TASK-098): the base of the bridge's and GoToSocial's ports is the testnet port plus this. */
+/** fedlink (TASK-105): the base of the bridge's and GoToSocial's ports is the testnet port plus this. */
 export const FEDLINK_PORT_OFFSET = 200;
 /** Ports no fedlink process ever takes: the real node, the interactive testnet, the harness testnet. */
 export const FEDLINK_REFUSED_PORTS = [REAL_NODE_PORT, 7510, 7520];
@@ -23,7 +23,7 @@ export const USAGE = `Usage: node ui/scripts/testnet.mjs [--fresh] [--no-app] [-
   --fresh       wipe the state dir (.testnet/ or RADICA_TESTNET_DIR) first (also RADICA_TESTNET_FRESH=1)
   --no-app      node + publish + seed, then wait for Ctrl-C (npm run testnet)
   --messenger   open the messenger window (radica-messenger) instead of Radica
-  (default)     also a local fedlink bridge and a GoToSocial on loopback (TASK-098, TASK-102), best-effort:
+  (default)     also a local fedlink bridge and a GoToSocial on loopback (TASK-105, TASK-102), best-effort:
                 <state>/fedlink/status.json says whether they run and why not; missing tools (fedlink-bridge, gotosocial:
                 nix run .#desktop-testnet or nix develop .#testnet has them) or a fedlink port clash only turn fedlink off
   --fedlink     fedlink on (as the default), but a bad fedlink port plan fails the run (also RADICA_TESTNET_FEDLINK=1)
@@ -170,7 +170,7 @@ export function testnetPaths(root, dir = path.join(root, ".testnet")) {
     seedMarker: path.join(seed, "seeded.json"),
     desktop: path.join(T, "desktop"),
     desktopB: path.join(T, "desktop-b"),
-    // fedlink (TASK-098, on by default since TASK-102): state wiped by --fresh with the rest; logs next to the node's (copied by ci:e2e)
+    // fedlink (TASK-105, on by default since TASK-102): state wiped by --fresh with the rest; logs next to the node's (copied by ci:e2e)
     fedlink,
     fedlinkStatus: path.join(fedlink, "status.json"),
     fedlinkBridge: fbridge,
@@ -294,7 +294,7 @@ export const seedIsCurrent = (marker, key, version) =>
 export const tailLines = (text, n) => String(text).replace(/(\r?\n)+$/, "").split(/\r?\n/).slice(-n).join("\n");
 
 /** The build config (`.testnet/build/config.json`, `__RADICA_TESTNET__`) for the mock's key and the issuer; with
- *  `fedlink` (`{ domain, bridgeKey }`, only when the runner's bridge started) the local bridge (TASK-098), never the
+ *  `fedlink` (`{ domain, bridgeKey }`, only when the runner's bridge started) the local bridge (TASK-105), never the
  *  production key. Without it the build has no fediverse bridge (TASK-102). */
 export function buildConfig(visoKey, issuer, fedlink = null) {
   const c = { marker: "radica-testnet-build", visoKey, pohIssuers: [issuer] };
@@ -303,7 +303,7 @@ export function buildConfig(visoKey, issuer, fedlink = null) {
   return { ...c, fedlink: { domain: fedlink.domain, bridgeKey: fedlink.bridgeKey } };
 }
 
-// ---- fedlink on the testnet (TASK-098 core-10) ----
+// ---- fedlink on the testnet (TASK-105 core-10) ----
 
 /** The production bridge's key (`fedlinkConfig.ts` DEFAULT_FEDLINK_BRIDGE): a testnet build must never carry it. */
 export const PRODUCTION_FEDLINK_KEY = "DCm9tzWRvkxzho3tqFExfCVmjx756P1i1uQuiY9N7gSg";
@@ -332,7 +332,7 @@ const q = (s) => JSON.stringify(String(s));
 /** `fedlink.toml` for the testnet bridge (the keys of fedlink's `scripts/local-federation.sh`, b30cb92). */
 export function fedlinkToml({ ports, nodePort, database, portal, radicaKey }) {
   return [
-    `# written by ui/scripts/testnet.mjs --fedlink (TASK-098); rewritten at every start`,
+    `# written by ui/scripts/testnet.mjs --fedlink (TASK-105); rewritten at every start`,
     `domain = ${q(fedlinkDomain(ports))}`,
     `bind = ${q(`127.0.0.1:${ports.bridge}`)}`,
     `admin_bind = ${q(`127.0.0.1:${ports.admin}`)}`,
@@ -350,7 +350,7 @@ export function fedlinkToml({ ports, nodePort, database, portal, radicaKey }) {
  *  reach loopback peers (the bridge) over HTTP. `webDir`: `<gotosocial>/share/gotosocial/web`. */
 export function gtsConfigYaml({ port, db, storage, webDir }) {
   return [
-    `# written by ui/scripts/testnet.mjs --fedlink (TASK-098); rewritten at every start`,
+    `# written by ui/scripts/testnet.mjs --fedlink (TASK-105); rewritten at every start`,
     `host: ${q(`localhost:${port}`)}`,
     `protocol: "http"`,
     `bind-address: "127.0.0.1"`,

@@ -1,4 +1,4 @@
-// TASK-098 test-1: freenet-migrate pointer records (`src/pointer.ts`, moved out of `delta.ts` by core-2): Delta keeps its
+// TASK-105 test-1: freenet-migrate pointer records (`src/pointer.ts`, moved out of `delta.ts` by core-2): Delta keeps its
 // behaviour, and fedlink's meta pointer (`pointerKey(bridge, "fedlink.meta")`) matches fedlink's own fixture.
 import test from "node:test";
 import assert from "node:assert/strict";

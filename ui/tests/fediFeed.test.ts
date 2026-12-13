@@ -1,5 +1,5 @@
 // Run with: npm test
-// TASK-098 test-3: the fediverse inbox → feed cards and Activity (`src/fediFeed.ts`): remote HTML to plain text (hostile
+// TASK-105 test-3: the fediverse inbox → feed cards and Activity (`src/fediFeed.ts`): remote HTML to plain text (hostile
 // markup, entities, links, bidi), cards vs mentions, Activity items and their Radica post links, rebuilds on remote
 // edit/delete, the `published` clamp, unfollowed accounts, follow/like/reply folds, moderation layer 2 (local hide,
 // curator block, my report, moderator Remove, AI hold) through the real `buildModerationPolicy`, the timeline merge, and

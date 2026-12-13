@@ -641,7 +641,7 @@ export async function startHarness({
     externalUrls,
     /** Called with (instance, code, signal) when a runner exits on its own (not during stop). */
     onRunnerExit: (fn) => exitListeners.push(fn),
-    /** A's `<state>/fedlink/status.json` (TASK-098, fedlink on by default): `{ ok: true, bridge, gts, gerda }`, `{ ok: false,
+    /** A's `<state>/fedlink/status.json` (TASK-105, fedlink on by default): `{ ok: true, bridge, gts, gerda }`, `{ ok: false,
      *  reason }` (with `bridge` when only GoToSocial is off, TASK-102), or null (not written yet, or `--no-fedlink`). */
     fedlinkStatus() {
       try {

@@ -1,4 +1,4 @@
-// The camera, microphone and speaker chosen for calls (TASK-099). One choice per kind, kept by the page
+// The camera, microphone and speaker chosen for calls (TASK-106). One choice per kind, kept by the page
 // (`radica_call_devices`, `calls.ts`) and sent in every call `open`: the call window applies the webview part (`deviceId`
 // exact constraints, `setSinkId`), the host the native part (cpal device by opaque id). A choice joins two **device
 // spaces** by its label: `web` is the call window's `deviceId` (hashed per origin and profile), `native` the host's
@@ -9,7 +9,7 @@ export type DeviceKind = "audioIn" | "videoIn" | "audioOut";
 /** One chosen device (or one option of a list). `label` joins the spaces; `web`: the call window's deviceId;
  *  `native`: the host's opaque id. */
 export type DeviceRef = { label: string; web?: string; native?: string };
-/** Absent kind = the system default (the behaviour before TASK-099). */
+/** Absent kind = the system default (the behaviour before TASK-106). */
 export type CallDevices = Partial<Record<DeviceKind, DeviceRef>>;
 export type NativeDevice = { id: string; label: string };
 export type NativeDeviceList = { inputs: NativeDevice[]; outputs: NativeDevice[] };

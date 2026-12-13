@@ -19,12 +19,12 @@ export interface CallMediaDeps {
   onState(state: RTCPeerConnectionState): void;
   /** The other side's audio and video (called once per track, with the same stream). */
   onRemoteStream(stream: MediaStream): void;
-  /** TASK-099: the chosen device of `kind` could not be opened (at capture or a switch) or went away mid-call: the
+  /** TASK-106: the chosen device of `kind` could not be opened (at capture or a switch) or went away mid-call: the
    *  default is used now (the choice stays). Not called for a kind left at the default. */
   onDeviceFallback?(kind: DeviceKind): void;
 }
 
-/** TASK-099: the device choice the media opens (absent: the defaults). `setDevices` changes it later. */
+/** TASK-106: the device choice the media opens (absent: the defaults). `setDevices` changes it later. */
 export type CallMediaOptions = { devices?: CallDevices | null };
 
 type TrackKind = "audio" | "video";
@@ -211,7 +211,7 @@ export function createCallMedia({ onState, onRemoteStream, onDeviceFallback }: C
       cameraOff = on;
       applyToggles();
     },
-    /** TASK-099: a new device choice. Before capture it is stored (capture opens it); live, each changed input kind is
+    /** TASK-106: a new device choice. Before capture it is stored (capture opens it); live, each changed input kind is
      *  switched (`replaceTrack`). Resolves when done; never rejects (a failed switch keeps the old device). */
     setDevices(d: CallDevices): Promise<void> {
       const changed = changedInputs(devices, d);

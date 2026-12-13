@@ -1,4 +1,4 @@
-// TASK-098 test-1: the fedlink bridge setting (`src/fedlinkConfig.ts`): default, validation, storage, cache keys; and the
+// TASK-105 test-1: the fedlink bridge setting (`src/fedlinkConfig.ts`): default, validation, storage, cache keys; and the
 // testnet build's optional local bridge (`scripts/testnet-define.mjs`, `scripts/check-no-testnet.mjs`).
 // TASK-102 test-1: a testnet build never uses the production bridge (no default without `TESTNET.fedlink`, a stored or
 // typed production bridge refused); a normal build is unchanged.

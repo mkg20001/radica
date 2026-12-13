@@ -1,4 +1,4 @@
-// Fediverse inbox → feed cards and Activity (TASK-098, Plan §3). Pure and DOM-free: everything here works on the
+// Fediverse inbox → feed cards and Activity (TASK-105, Plan §3). Pure and DOM-free: everything here works on the
 // parsed inbox (`fedlinkWire.parseInbox`), the claimed account (`OwnedAccount`) and my outboxes (`fedlink.ts`
 // `DeviceOutbox`), so tests run it without a node or a browser.
 //

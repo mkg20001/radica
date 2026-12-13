@@ -1,4 +1,4 @@
-# TASK-098: follow Mastodon accounts through fedlink
+# TASK-105: follow Mastodon accounts through fedlink
 
 ## Context & Goal
 fedlink (`~/freenet-activitypub-bridge`, github.com/free-network/fedlink) bridges Freenet to the fediverse. It already

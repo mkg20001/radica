@@ -1,4 +1,4 @@
-// TASK-098 test-5: follow a GoToSocial account from Radica through a local fedlink bridge (the testnet fediverse).
+// TASK-105 test-5: follow a GoToSocial account from Radica through a local fedlink bridge (the testnet fediverse).
 // A signs in as Alice (Mock Viso), opens Identity → Fediverse, claims `@alice…@radica.localhost:<bridge>`, follows gerda
 // on the testnet GoToSocial; gerda posts (GTS API) and the post shows in Alice's feed as a fediverse card with Report
 // and Hide author; Alice likes it and replies, both seen on GoToSocial (notifications, status context); Hide author

@@ -1,5 +1,5 @@
 // fedlink's portal protocol, ported from its Rust (`fedlink-core` `lib.rs`/`portal.rs`, `fedlink-meta-contract`, fedlink
-// `b30cb92`) and checked byte for byte against fixtures fedlink's own code made (`tests/fixtures/fedlink/`, TASK-098).
+// `b30cb92`) and checked byte for byte against fixtures fedlink's own code made (`tests/fixtures/fedlink/`, TASK-105).
 // Pure and DOM-free: no storage, no network. `fedlink.ts` puts it on the wire.
 //
 // * Signed shards (freenet-shared `signed-shard-contract`): params `writer key ‖ name`, state `version u64 BE ‖ sig 64 ‖

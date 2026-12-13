@@ -98,7 +98,7 @@ enum Ui {
     Monitor(u64, MonitorMsg),
     /// The host's call engine (`rust` or native libp2p) of this call id and transport.
     Engine(String, call::Transport, crate::call_audio::Event),
-    /// The native audio devices, listed off the event loop (TASK-099).
+    /// The native audio devices, listed off the event loop (TASK-106).
     AudioDevices(crate::call_audio::NativeDeviceList),
     /// [`call::CLOSE_GRACE`] has passed for the releasing window of this call (TASK-103).
     CallCloseDue(String),
@@ -184,7 +184,7 @@ impl HostEngines {
         }
     }
 
-    /// TASK-099: the audio devices to use, switched in a running engine or kept for a deferred one's open.
+    /// TASK-106: the audio devices to use, switched in a running engine or kept for a deferred one's open.
     fn set_devices(&self, choice: &crate::call_audio::AudioChoice) {
         if let Some(e) = &self.rtc {
             e.set_devices(choice.clone());
@@ -567,7 +567,7 @@ fn capabilities_json() -> String {
         // TASK-095: this host and its call window take `open.also`, `open.enable`, `drop`, `peer_setup` and
         // `answer.transport`
         "dual": true,
-        // TASK-099: `open.devices`, `op: "setup"` (the device setup window), the window's Devices menu
+        // TASK-106: `open.devices`, `op: "setup"` (the device setup window), the window's Devices menu
         "devices": true,
     })
     .to_string()
@@ -1365,7 +1365,7 @@ mod tests {
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
         // TASK-095: two legs per caller, enable-and-answer
         assert_eq!(caps["dual"], true);
-        // TASK-099: device choice and the device setup window
+        // TASK-106: device choice and the device setup window
         assert_eq!(caps["devices"], true);
         // TASK-096: libp2p video in the call window on Linux and macOS, `audioOnly` unchanged for old pages
         assert_eq!(caps["videoInWindow"], serde_json::json!(call::video_in_window()));

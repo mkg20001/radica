@@ -3,7 +3,7 @@
 // (`open.also`: WebRTC and libp2p offered at once, `callLegs.ts`) and the callee's "Enable … and answer" (`open.enable`);
 // a single-transport call (and Android, which shares this file) takes exactly the pre-095 path. TASK-096 adds **window
 // video** (Linux/macOS): a host-media libp2p leg with `windowVideo` keeps its audio in the host's native engine and
-// carries its video here (`callWindowVideo.ts`); calls without it take the pre-096 path. TASK-099 adds the **Devices**
+// carries its video here (`callWindowVideo.ts`); calls without it take the pre-096 path. TASK-106 adds the **Devices**
 // menu (camera, microphone, speaker; only when `open.devices` is an object, so Android and older hosts are unchanged)
 // and **device setup** (`op: "setup"`: the window opened from Settings with no call, `body.call-setup`). TASK-103: the
 // host tells a call window `op: "end"` before destroying it; the window releases its media and rtc-node sessions
@@ -44,7 +44,7 @@ declare global {
     ipc?: { postMessage(message: string): void };
     /** The e2e's inspector (TASK-096): the call's video counts (chunks sent, frames decoded, key requests), no content. */
     radicaCallStats?: () => CallVideoStats | null;
-    /** The e2e's inspector (TASK-099): the live capture's device labels and ids, the choice, the host's last
+    /** The e2e's inspector (TASK-106): the live capture's device labels and ids, the choice, the host's last
      *  `device_state` and the kinds on their default after a fallback. Device names only, no content. */
     radicaCallDevices?: () => CallDevicesInfo;
   }
@@ -133,7 +133,7 @@ let wv: WindowVideo | null = null;
 /** A dual caller whose two legs are both the host's: without window video, voice only either way. */
 let dualHostOnly = false;
 
-/** TASK-099: the device choice (this call's, or the setup window's); null: no Devices menu (Android, older hosts). */
+/** TASK-106: the device choice (this call's, or the setup window's); null: no Devices menu (Android, older hosts). */
 let devices: CallDevices | null = null;
 /** The host's native engine carries this call's audio: microphone and speaker options come from its `ev: "list"`. */
 let hostAudio = false;
@@ -156,7 +156,7 @@ let setupWeb = { audio: false, video: false };
 let setupNative = false;
 let setupDone = false;
 
-/** The factories' window-level choice (TASK-099): only with the Devices menu on. */
+/** The factories' window-level choice (TASK-106): only with the Devices menu on. */
 const deviceOpts = (): { devices?: CallDevices } => (devices ? { devices } : {});
 
 const mediaDeps: CallMediaDeps = {
@@ -341,7 +341,7 @@ function showVideoStats(): void {
   $<HTMLElement>("debug-video").textContent = s ? `${n(s.sent)} sent, ${n(s.decoded)} received` : "";
 }
 
-// ---- Devices (TASK-099): the menu during a call, and device setup ----
+// ---- Devices (TASK-106): the menu during a call, and device setup ----
 
 /** A webview media opened a kind's default because its chosen device is gone (or was unplugged mid-call). */
 function deviceFallback(kind: DeviceKind): void {
@@ -516,7 +516,7 @@ const stopStream = (x: unknown) => {
 };
 
 /** `#call-local` lets go of its stream (paused, none) and returns it, so its tracks stop with no <video> playing them
- *  (WebKitGTK could freeze the window when a playing camera stopped under it, TASK-099). */
+ *  (WebKitGTK could freeze the window when a playing camera stopped under it, TASK-106). */
 function detachLocal(): unknown {
   const stream = local.srcObject;
   if (!stream) return null;
@@ -557,7 +557,7 @@ async function startPreview(): Promise<void> {
   }
 }
 
-/** `op: "setup"` (TASK-099): the window opened from Settings with no call. Lists the webview's devices for the host's
+/** `op: "setup"` (TASK-106): the window opened from Settings with no call. Lists the webview's devices for the host's
  *  `web` kinds (one permission prompt) merged with its native ones, previews the camera; Save posts the choice then
  *  `done`, Cancel only `done` (the host closes the window). Never a call: no frames, no Report/Hide, no engines. */
 function openSetup(m: Extract<WindowMessage, { op: "setup" }>): void {
@@ -643,7 +643,7 @@ window.radicaCall = (m) => {
     peerName = m.peer?.name || "";
     $<HTMLElement>("name").textContent = m.peer?.name || "Radica call";
     $<HTMLElement>("stage").dataset.media = media;
-    // TASK-099: a host with `devices` sends the choice (an object, `{}` = defaults); without it no menu, as before
+    // TASK-106: a host with `devices` sends the choice (an object, `{}` = defaults); without it no menu, as before
     devices = m.devices && typeof m.devices === "object" && !Array.isArray(m.devices) ? parseCallDevices(m.devices) : null;
     hostAudio = !!(m.hostMedia || m.backend === "rust" || m.also?.hostMedia);
     if (windowVideoLeg(m)) wv = createWindowVideo(m, windowVideoDeps);

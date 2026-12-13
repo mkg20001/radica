@@ -17,7 +17,7 @@ const messengerOut = { signedIn: false, messenger: true };
 test("identityTabs: visible tabs per state, in tab order", () => {
   assert.deepEqual([...IDENTITY_TABS], ["profile", "access", "devices", "fediverse", "extra"]);
   assert.deepEqual(visibleIdentityTabs(signedIn), ["profile", "access", "devices", "fediverse", "extra"]);
-  assert.deepEqual(visibleIdentityTabs(signedOut), ["access", "fediverse", "extra"]); // requirement 2; Fediverse explains (TASK-098)
+  assert.deepEqual(visibleIdentityTabs(signedOut), ["access", "fediverse", "extra"]); // requirement 2; Fediverse explains (TASK-105)
   assert.deepEqual(visibleIdentityTabs(messenger), ["profile", "access", "devices", "fediverse"]);
   assert.deepEqual(visibleIdentityTabs(messengerOut), ["access"]);
 });

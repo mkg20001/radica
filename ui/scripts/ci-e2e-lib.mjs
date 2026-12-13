@@ -192,16 +192,16 @@ export function checkTools(outputs, pin) {
   for (const tool of ["freenet", "fdev"]) {
     const raw = outputs?.[tool];
     const out = typeof raw === "string" ? { code: 0, stdout: raw } : raw ?? { missing: true };
-    const hint = `run inside \`nix develop .#e2e\` or \`nix run .#ci-e2e\` (the pinned tools, ${PIN_FILE})`;
+    const hint = "run inside `nix develop .#e2e` or `nix run .#ci-e2e`";
     if (out.missing) {
       versions[tool] = null;
-      problems.push(`${tool} not found: ${hint}`);
+      problems.push(`${tool} not found (pinned in ${PIN_FILE}): ${hint}`);
       continue;
     }
     const v = parseToolVersion(tool, `${out.stdout ?? ""}\n${out.stderr ?? ""}`);
     versions[tool] = v;
-    if (out.code !== 0 && out.code !== undefined) problems.push(`${tool} --version exited ${out.code}: ${hint}`);
-    else if (v === null) problems.push(`${tool} --version printed no version (${String(out.stdout ?? "").trim().split(/\r?\n/)[0] || "nothing"}): ${hint}`);
+    if (out.code !== 0 && out.code !== undefined) problems.push(`${tool} --version exited ${out.code} (pinned in ${PIN_FILE}): ${hint}`);
+    else if (v === null) problems.push(`${tool} --version printed no version (${String(out.stdout ?? "").trim().split(/\r?\n/)[0] || "nothing"}; pinned in ${PIN_FILE}): ${hint}`);
     else if (v !== want[tool]) problems.push(`${tool} is ${v}, the pin (${PIN_FILE}) wants ${want[tool]}: ${hint}`);
   }
   return { ok: problems.length === 0, versions, problems };

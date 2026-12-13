@@ -1,0 +1,282 @@
+// Pure helpers of the CI end-to-end sequence (TASK-097: scripts/ci-e2e.mjs, `npm run ci:e2e`, `nix run .#ci-e2e`,
+// .github/workflows/e2e.yml). No I/O, no spawning: the step table, the arguments, which steps run, the tool version
+// check against the pin, how a finished step is classified and the summary, so `ui/tests/ciE2e.test.ts` checks them
+// without a node, a display or cargo.
+
+/** The Freenet tools pin (checkout-relative): read by the flake (`packages.freenet-bin`/`fdev-bin`) and the `tools` step. */
+export const PIN_FILE = "ui/testnet/freenet-tools.json";
+/** Where the runner writes its logs, node log copies and the summary (checkout-relative; wiped at every start). */
+export const CI_DIR = ".testnet-harness/ci";
+/** The file an e2e script writes into its run dir when it skips itself (`skip(h, reason)` in ui/testnet/e2e/lib.mjs). */
+export const SKIP_FILE = "e2e-skip.txt";
+/** After a timeout or an interrupt: SIGTERM to the step's process group, this long for the harness to tear down, then SIGKILL. */
+export const GRACE_MS = 60_000;
+
+const HEADLESS = ["node", "ui/scripts/testnet-headless.mjs", "run"];
+
+/** The sequence, in order. `cmd`: argv ("node" = the runner's own node; null for `tools`, which the runner checks itself);
+ *  `timeoutMin`: per step; `kind`: "required" (a failure fails the run) or "best-effort" (reported, never fails it);
+ *  `needs`: steps that must have passed (when they are part of the run) for this one to run; `harness`: a run of the
+ *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs. */
+export const STEPS = [
+  { id: "tools", title: "Pinned freenet and fdev", cmd: null, timeoutMin: 1, kind: "required", needs: [] },
+  { id: "unit", title: "UI unit tests", cmd: ["npm", "run", "test:ui"], timeoutMin: 10, kind: "required", needs: [] },
+  { id: "build", title: "UI production build", cmd: ["npm", "run", "build:ui"], timeoutMin: 10, kind: "required", needs: [] },
+  {
+    id: "no-testnet",
+    title: "No testnet settings in ui/dist",
+    cmd: ["node", "ui/scripts/check-no-testnet.mjs", "ui/dist"],
+    timeoutMin: 2,
+    kind: "required",
+    needs: ["build"],
+  },
+  {
+    id: "desktop-test",
+    title: "Desktop app tests",
+    // build.rs embeds ui/dist
+    cmd: ["cargo", "test", "--locked", "--manifest-path", "apps/Cargo.toml", "-p", "radica-desktop"],
+    timeoutMin: 30,
+    kind: "required",
+    needs: ["build"],
+  },
+  {
+    id: "desktop-build",
+    title: "Desktop app debug build",
+    // the debug build the harness's `cargo run` reuses
+    cmd: ["cargo", "build", "--locked", "--manifest-path", "apps/Cargo.toml", "-p", "radica-desktop", "--bins"],
+    timeoutMin: 30,
+    kind: "required",
+    needs: ["build"],
+  },
+  {
+    id: "e2e-signin",
+    title: "E2E: sign in as Alice (fresh testnet)",
+    cmd: [...HEADLESS, "--fresh", "--script", "ui/testnet/e2e/signin-alice.mjs"],
+    script: "ui/testnet/e2e/signin-alice.mjs",
+    timeoutMin: 15,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    id: "e2e-two-users",
+    title: "E2E: two users (follow, DM)",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/two-users.mjs"],
+    script: "ui/testnet/e2e/two-users.mjs",
+    timeoutMin: 15,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    id: "e2e-close-b",
+    title: "E2E: closing B",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/close-b.mjs"],
+    script: "ui/testnet/e2e/close-b.mjs",
+    timeoutMin: 10,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    id: "e2e-call",
+    title: "E2E: call A to B (libp2p, rtc-node)",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call.mjs"],
+    script: "ui/testnet/e2e/call.mjs",
+    timeoutMin: 12,
+    // networked (rtc-node from the nightly release): RADICA_E2E_CALL_REQUIRED=1 makes it required
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    id: "no-testnet-after",
+    title: "No testnet settings in ui/dist (with the harness testnet's keys)",
+    cmd: ["node", "ui/scripts/check-no-testnet.mjs", "ui/dist"],
+    timeoutMin: 2,
+    kind: "required",
+    needs: ["build"],
+  },
+];
+
+export const CI_USAGE = `Usage: node ui/scripts/ci-e2e.mjs [--only id,…] [--skip id,…] [--list]
+  (also: npm run ci:e2e -- …, nix run .#ci-e2e -- …)
+Runs the CI end-to-end sequence: pinned tools, UI unit tests and build, check-no-testnet, desktop tests and build, the
+headless harness e2e scripts on a fresh testnet (.testnet-harness/), check-no-testnet again. Same as the GitHub workflow.
+  --only id,…  run only these steps (their needs outside the selection count as done)
+  --skip id,…  leave these steps out
+  --list       print the plan and exit
+Steps: ${STEPS.map((s) => s.id).join(", ")}
+Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call step fails the run), RADICA_E2E_* (scripts).
+Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/.
+Exit: 0 every required step passed, 1 a required step failed or did not run, 2 bad arguments, 130/143 interrupted.`;
+
+/** CLI arguments → `{ only: string[] | null, skip: string[], list, help }`. `--only`/`--skip` take a comma list (also
+ *  `--only=a,b`, repeatable). Throws on an unknown flag, a missing value or an unknown step id. */
+export function parseCiArgs(argv, ids = STEPS.map((s) => s.id)) {
+  const o = { only: null, skip: [], list: false, help: false };
+  const args = [...argv];
+  const idList = (flag, raw) => {
+    if (raw === undefined || raw === "" || raw.startsWith("--")) throw new Error(`${flag} needs a comma-separated list of steps\n${CI_USAGE}`);
+    const list = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (!list.length) throw new Error(`${flag} needs a comma-separated list of steps\n${CI_USAGE}`);
+    const bad = list.filter((id) => !ids.includes(id));
+    if (bad.length) throw new Error(`unknown step${bad.length > 1 ? "s" : ""} ${bad.join(", ")} (steps: ${ids.join(", ")})`);
+    return list;
+  };
+  while (args.length) {
+    let a = args.shift();
+    let value;
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    if (eq > 0) {
+      value = a.slice(eq + 1);
+      a = a.slice(0, eq);
+      if (a !== "--only" && a !== "--skip") throw new Error(`unknown option ${a}=…\n${CI_USAGE}`);
+    }
+    if (a === "--only") o.only = [...(o.only ?? []), ...idList(a, eq > 0 ? value : args.shift())];
+    else if (a === "--skip") o.skip = [...o.skip, ...idList(a, eq > 0 ? value : args.shift())];
+    else if (a === "--list") o.list = true;
+    else if (a === "--help" || a === "-h") o.help = true;
+    else throw new Error(`unknown option ${a}\n${CI_USAGE}`);
+  }
+  return o;
+}
+
+/** Why the harness cannot run on `platform` (`process.platform`), or null on Linux. */
+const harnessPlatformError = (platform) => (platform === "linux" ? null : "harness is Linux only");
+
+/** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
+ *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
+ *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
+ *  step required. */
+export function planSteps(steps = STEPS, { only = null, skip = [], platform = "linux", ci = false, env = {} } = {}) {
+  const callRequired = env.RADICA_E2E_CALL_REQUIRED === "1";
+  return steps
+    .filter((s) => (only === null || only.includes(s.id)) && !skip.includes(s.id))
+    .map((s) => {
+      const kind = s.id === "e2e-call" && callRequired ? "required" : s.kind;
+      let preset = null;
+      const pErr = s.harness ? harnessPlatformError(platform) : null;
+      if (pErr) preset = ci ? { status: "failed", reason: `${pErr} (CI must run on Linux)` } : { status: "skipped", reason: pErr };
+      return { ...s, needs: [...s.needs], kind, preset };
+    });
+}
+
+/** The need of `step` that keeps it from running, given the results so far (`[{ id, status }]`) and the plan's ids:
+ *  `{ status: "not run", reason }`, or null. A need outside the plan counts as done; one in the plan must have passed. */
+export function blockedBy(step, results, planIds) {
+  for (const need of step.needs) {
+    if (!planIds.includes(need)) continue;
+    const r = results.find((x) => x.id === need);
+    if (!r) return { status: "not run", reason: `${need} has not run` };
+    if (r.status !== "passed") return { status: "not run", reason: `${need} ${r.status === "skipped" ? "was skipped" : "failed"}` };
+  }
+  return null;
+}
+
+/** The version a tool's `--version` output names, or null. freenet: "Freenet version: 0.2.177 (725d894a545d)";
+ *  fdev: "Freenet Development Tool 0.3.339". */
+export function parseToolVersion(tool, stdout) {
+  const re = tool === "freenet" ? /Freenet version:\s*v?([0-9][0-9A-Za-z.+-]*)/ : tool === "fdev" ? /Freenet Development Tool\s+v?([0-9][0-9A-Za-z.+-]*)/ : null;
+  if (!re) throw new Error(`parseToolVersion: unknown tool ${tool}`);
+  const m = re.exec(String(stdout ?? ""));
+  return m ? m[1] : null;
+}
+
+/** `outputs`: `{ freenet, fdev }`, each `{ code, stdout, stderr, missing }` of `<tool> --version` (or a stdout string).
+ *  → `{ ok, versions: { freenet, fdev }, problems: [message] }` against the pin (`version`, `fdevVersion`). */
+export function checkTools(outputs, pin) {
+  const want = { freenet: pin.version, fdev: pin.fdevVersion };
+  const versions = {};
+  const problems = [];
+  for (const tool of ["freenet", "fdev"]) {
+    const raw = outputs?.[tool];
+    const out = typeof raw === "string" ? { code: 0, stdout: raw } : raw ?? { missing: true };
+    const hint = `run inside \`nix develop .#e2e\` or \`nix run .#ci-e2e\` (the pinned tools, ${PIN_FILE})`;
+    if (out.missing) {
+      versions[tool] = null;
+      problems.push(`${tool} not found: ${hint}`);
+      continue;
+    }
+    const v = parseToolVersion(tool, `${out.stdout ?? ""}\n${out.stderr ?? ""}`);
+    versions[tool] = v;
+    if (out.code !== 0 && out.code !== undefined) problems.push(`${tool} --version exited ${out.code}: ${hint}`);
+    else if (v === null) problems.push(`${tool} --version printed no version (${String(out.stdout ?? "").trim().split(/\r?\n/)[0] || "nothing"}): ${hint}`);
+    else if (v !== want[tool]) problems.push(`${tool} is ${v}, the pin (${PIN_FILE}) wants ${want[tool]}: ${hint}`);
+  }
+  return { ok: problems.length === 0, versions, problems };
+}
+
+/** The line of a step's output that best says why it failed: the last `[harness] … failed: …` line, else the last
+ *  `[harness]` / `[testnet]` / `check-no-testnet:` line, else the last non-empty line; at most 200 characters; "" if none. */
+export function failureLine(output) {
+  const lines = String(output ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim())
+    .filter(Boolean);
+  const pick =
+    lines.findLast((l) => /^\[harness\] .*failed:/.test(l)) ??
+    lines.findLast((l) => /^(\[harness\]|\[testnet\]|check-no-testnet:)/.test(l)) ??
+    lines.at(-1) ??
+    "";
+  return pick.length > 200 ? `${pick.slice(0, 199)}…` : pick;
+}
+
+/** A finished step → `{ status, reason }`. `code`: exit code (null when killed by `signal`); `timedOut` with
+ *  `timeoutMin`; `skipReason`: the run dir's skip file (the script skipped itself); `lastLine`: `failureLine` of its
+ *  output. Exit 0 → passed; timeout → failed (best-effort) / failed "timed out after N min"; a skip → skipped
+ *  (best-effort) / failed "skipped: …" (required: a skip is not a pass); other nonzero → failed (best-effort) / failed. */
+export function classify({ kind, code, signal = null, timedOut = false, timeoutMin = null, skipReason = null, lastLine = "" }) {
+  const failed = kind === "best-effort" ? "failed (best-effort)" : "failed";
+  if (timedOut) return { status: failed, reason: `timed out after ${timeoutMin ?? "?"} min` };
+  if (code === 0 && !signal) return { status: "passed", reason: "" };
+  if (skipReason) return kind === "best-effort" ? { status: "skipped", reason: skipReason } : { status: "failed", reason: `skipped: ${skipReason}` };
+  const why = signal ? `killed by ${signal}` : `exit ${code}`;
+  return { status: failed, reason: lastLine ? `${lastLine} (${why})` : why };
+}
+
+/** The run dir a harness step created: the new name in the runs listing after vs before (the latest if several), or null. */
+export function newRunDir(before, after) {
+  const old = new Set(before);
+  const fresh = after.filter((n) => !old.has(n)).sort();
+  return fresh.length ? fresh.at(-1) : null;
+}
+
+/** "passed", "skipped: why", "failed (best-effort): why", … */
+export const statusText = (r) => (r.reason ? `${r.status}: ${r.reason}` : r.status);
+
+/** Milliseconds → "850 ms", "12.3 s", "4 min 05 s". */
+export function formatMs(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
+/** 1 if a required step failed or did not run, else 0 (best-effort failures and skips never fail the run). */
+export function exitCodeOf(results) {
+  return results.some((r) => r.kind === "required" && (r.status === "failed" || r.status === "not run")) ? 1 : 0;
+}
+
+const cell = (s) => String(s ?? "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
+
+/** The summary as markdown (the job summary and `summary.md`): a verdict line and one table row per step
+ *  (`[{ id, title, kind, status, reason, ms, run }]`). */
+export function renderSummary(results, { title = "E2E (ci:e2e)", interrupted = null } = {}) {
+  const code = exitCodeOf(results);
+  const count = (pred) => results.filter(pred).length;
+  const parts = [
+    `${count((r) => r.status === "passed")} passed`,
+    `${count((r) => r.status === "failed")} failed`,
+    `${count((r) => r.status === "failed (best-effort)")} failed (best-effort)`,
+    `${count((r) => r.status === "skipped")} skipped`,
+    `${count((r) => r.status === "not run")} not run`,
+  ];
+  const verdict = interrupted ? `interrupted (${interrupted})` : code === 0 ? "passed" : "failed";
+  const rows = results.map(
+    (r) =>
+      `| \`${cell(r.id)}\` ${cell(r.title)}${r.kind === "best-effort" ? " _(best-effort)_" : ""} | ${cell(statusText(r))} | ${cell(formatMs(r.ms))} | ${r.run ? `\`${cell(r.run)}\`` : ""} |`
+  );
+  return [`## ${title}: ${verdict}`, "", `${parts.join(", ")}.`, "", "| Step | Result | Time | Run dir |", "|---|---|---|---|", ...rows, ""].join("\n");
+}

@@ -1,5 +1,5 @@
 // The local Radica testnet (TASK-093): an isolated `freenet local` node on 127.0.0.1:7510 with all its state in
-// <checkout>/.testnet/, this checkout's Radica and a mock Viso published to it, test data seeded, then the desktop app
+// <checkout>/.testnet/ (or RADICA_TESTNET_DIR), this checkout's Radica and a mock Viso published to it, test data seeded, then the desktop app
 // opened on it. Never touches the real node (7509), the real fdev keys or the real Radica profile.
 //   node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger]      (npm run app:testnet / npm run testnet)
 //   node ui/scripts/testnet.mjs --attach [--messenger]                   (npm run app:testnet-b)
@@ -34,7 +34,6 @@ import {
 } from "./testnet-lib.mjs";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
-const P = testnetPaths(root);
 const say = (msg) => console.log(`[testnet] ${msg}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -51,6 +50,8 @@ if (opts.help) {
   console.log(USAGE);
   process.exit(0);
 }
+// RADICA_TESTNET_DIR (opts.dir) moves the whole state dir; unset, it is <checkout>/.testnet
+const P = testnetPaths(root, opts.dir);
 
 const FREENET = process.env.FREENET_BIN || "freenet";
 const FDEV = process.env.FDEV_BIN || "fdev";
@@ -180,7 +181,7 @@ async function checkPortFree() {
 
 function freshStart() {
   if (!opts.fresh) return;
-  say(`--fresh: removing ${P.T}`);
+  say(`--fresh: wiping ${P.T}`);
   fs.rmSync(P.T, { recursive: true, force: true });
   if (fdevView.outside)
     for (const name of Object.values(fdevView.names)) fs.rmSync(path.join(fdevView.dir, `${name}.toml`), { force: true });
@@ -371,7 +372,7 @@ function nodePidAlive() {
 
 /** --attach: check that A's testnet runs, then open app B. Reads published.json and node.pid, writes only B's profile dir. */
 async function attach() {
-  say(`checkout ${root}, port ${port}, attaching (instance B)`);
+  say(`checkout ${root}, state ${P.T}, port ${port}, attaching (instance B)`);
   const plan = attachPlan(P, readJson(P.published, null), port, fdevView.names);
   const miss = (why) => new Fail(`${noTestnetMessage(port)}\n  (${why})`);
   if (!plan.ok) throw miss(plan.reason);
@@ -388,7 +389,7 @@ async function attach() {
 
 async function main() {
   if (opts.attach) return attach();
-  say(`checkout ${root}, port ${port}${opts.fresh ? ", fresh" : ""}`);
+  say(`checkout ${root}, state ${P.T}, port ${port}${opts.fresh ? ", fresh" : ""}`);
   await checkTools();
   await checkPortFree();
   freshStart();

@@ -186,11 +186,43 @@ that clean up. `README.md` unchanged.
   handles `op:"end"` for the current call before the `ended` guard: `finish("Call ended")` if not ended, then post
   `ev:"released"` once (also after a local Hang up). Setup mode untouched. Check that Android is unaffected (it never
   sends `op:"end"` to the window). after: core-5.
-- [ ] [test] test-1: failing TS tests first. `callBackends.test.ts`: `RtcNode.close()` returns a promise that settles
+- [x] [test] test-1: failing TS tests first. `callBackends.test.ts`: `RtcNode.close()` returns a promise that settles
   only after the FakeSocket's `close`; `createCallLibp2p` `close()` waits for its node, including one still
   connecting; `createCallMedia` `close()` resolves. `callWindowVideo.test.ts`: `wv.close()` returns the media's close
   promise. `callLegs.test.ts`: `closeAll()` waits for every leg, and `releaseWithin` settles when all settle or at
   `ms` (fake timers) and never rejects. Run them and record the failures under this task.
+  > test (2026-12-13, red on `feat/call-devices` 368b2d53, no production code touched): 18 new tests, all failing for
+  > the intended reason (`close()` returns `undefined`, `releaseWithin`/`RELEASE_MAX_MS` not exported, the window ignores
+  > `op:"end"`). `npm test`: 1418 tests, 1400 pass, 18 fail (exactly these). They were checked passable against a
+  > scratch copy of the Plan's design (outside the repo, 115/115 in the 3 files). Read off the module namespace, so a
+  > missing export fails only its own tests. `FakeSocket` gained `holdClose`/`finishClose()` (the close event on demand);
+  > the fakes' `close()` in `callLegs.test.ts`/`callWindowVideo.test.ts` now return a promise the test settles.
+  > - `callBackends.test.ts`: `calls 103 rtcNode: close() resolves only after the socket's close event, at once when
+  >   already gone, never rejects` (also two closes before the event, a node-dropped socket, a throwing `ws.close`);
+  >   `calls 103 libp2p: close() resolves only after its rtc-node socket closed; without a session at once; never
+  >   rejects` (audio and video-only); `calls 103 libp2p: close() while the session is still connecting waits for that
+  >   session's close` (and a refused session resolves); `calls 103 callMedia: the WebRTC close() resolves at once,
+  >   prepared or never used`; `calls 103 window: op end from the host closes the window-video session, then posts
+  >   released once (remote hang-up)` (the bug: today the session stays open, `op:"end"` is ignored); `calls 103 window:
+  >   after a local Hang up the host's op end gets released once, only then`; `calls 103 window: a session whose close
+  >   hangs is released at RELEASE_MAX_MS (600 ms), not before`; `calls 103 window: controls only (rust) or a ringing
+  >   callee: op end posts released at once; Windows' whole-libp2p window too`.
+  > - `callLegs.test.ts`: `callLegs 103: RELEASE_MAX_MS is 600 (below the host's 1 s CLOSE_GRACE) and releaseWithin is
+  >   exported`; `callLegs 103: releaseWithin settles once every promise settled (rejections and non-promises included),
+  >   never rejects`; `callLegs 103: releaseWithin resolves at ms when a close hangs, not before; a rejection never makes
+  >   it reject`; `callLegs 103: closeAll() resolves only after every leg's close resolved, even after one failed; never
+  >   rejects`; `callLegs 103: closeAll() waits for the chosen leg; a loser closed at the answer and host legs are not
+  >   waited for`; `enable callee 103: close() waits for its media's close; without media (host, not clicked, waiting)
+  >   at once; never rejects`; `callMedia 103: the WebRTC close() resolves at once, prepared or never used`.
+  > - `callWindowVideo.test.ts`: `window video 103: close() returns the media's close: pending until its session closed,
+  >   then resolved`; `window video 103: close() during the verdict (session still preparing) waits for the media's
+  >   close too`; `window video 103: close() never rejects; with no media (before detection, never started) it resolves
+  >   at once`.
+  > Notes for core-5/ui-1: `releaseWithin` must count a rejected close as settled; `wv.close()` and
+  > `EnableCallee.close()` must swallow a rejecting media close; a second `wv.close()` must not close the media again;
+  > `released` is posted only in answer to `op:"end"` for the current call (not after a local Hang up alone, not for
+  > another call's id), once. In `callLibp2p.ts`, `accept` with `media:"audio"` (video-only) does `return release()`:
+  > once `release` returns a promise, `void release(); return;` keeps `accept` from waiting for the socket's close.
 - [ ] [test] test-2: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets` in the nix dev
   shell (core-1..4 tests green, core-1's red test now green). after: core-3, core-4.
 - [ ] [test] test-3: `npm test`, `npm run build` (zero errors). after: core-5, ui-1, test-1.

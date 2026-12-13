@@ -63,8 +63,17 @@ export async function signInViaMock(h, w, persona) {
     log(`${w} is already signed in as ${persona}`);
     return;
   }
-  // the guest banner shows once the first feed is drawn; click it (again) until the identity panel is open
-  await until(`${w}: guest banner`, () => p.eval(`!!document.getElementById("guest-signin-btn")?.offsetParent`), 90_000);
+  // the guest banner shows once the first feed is drawn; a profile signed in before restores its session only after the
+  // first check above may have run (TASK-102 test-5: a step right after e2e-signin), so either one ends the wait
+  const first = await until(`${w}: guest banner`, async () => {
+    if ((await signedInName(h, w).catch(() => null)) === persona) return "signed-in";
+    return (await p.eval(`!!document.getElementById("guest-signin-btn")?.offsetParent`)) && "guest";
+  }, 90_000);
+  if (first === "signed-in") {
+    log(`${w} is already signed in as ${persona} (session restored)`);
+    return;
+  }
+  // click it (again) until the identity panel is open
   const visoUrl = await until(`${w}: identity panel`, async () => {
     const v = await p.eval(`!!document.getElementById("viso-signin-btn")?.offsetParent && document.getElementById("viso-url-input").value`);
     if (!v) {

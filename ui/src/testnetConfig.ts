@@ -13,3 +13,17 @@ export interface TestnetConfig {
 declare const __RADICA_TESTNET__: TestnetConfig | null;
 
 export const TESTNET: TestnetConfig | null = typeof __RADICA_TESTNET__ === "object" ? __RADICA_TESTNET__ : null;
+
+/** A testnet instance name (desktop `RADICA_TESTNET_INSTANCE`, `target.rs` `is_instance_name`): 1 to 8 of a-z, 0-9. */
+export function validTestnetInstance(value: unknown): string | null {
+  return typeof value === "string" && /^[a-z0-9]{1,8}$/.test(value) ? value : null;
+}
+
+/** Which app this is on a shared testnet node (the desktop's `__radicaNative.testnetInstance`, "b" for the second app),
+ *  or null. Always null outside a testnet build, whatever the page sees, so a normal build keeps the one identity
+ *  delegate it always had (delegate.ts `identityParams`). */
+export function testnetInstance(): string | null {
+  if (!TESTNET) return null;
+  const native = (globalThis as { __radicaNative?: { testnetInstance?: unknown } }).__radicaNative;
+  return validTestnetInstance(native?.testnetInstance);
+}

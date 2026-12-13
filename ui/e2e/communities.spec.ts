@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./offline.ts";
 
 // The r/slug page (TASK-041): a thread posted there is published, and a stranger's thread card has Hide and Report.
 // Offline: publishPost keeps the post in the local feed, putMedia keeps the image bytes locally.

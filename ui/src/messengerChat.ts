@@ -2454,6 +2454,9 @@ export function createMessengerChat(deps: MessengerDeps) {
     if (!img || !img.src) return;
     const box = document.createElement("div");
     box.className = "lightbox";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "Photo");
     box.innerHTML = `<img src="${safeUrl(img.src)}" alt="Chat photo" />`;
     const close = () => {
       box.remove();

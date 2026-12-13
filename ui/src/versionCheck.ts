@@ -107,14 +107,17 @@ function showReloadModal(build: string, notes: string[]): void {
     el.remove();
   };
   el.querySelector("#version-modal-later")!.addEventListener("click", later);
-  el.addEventListener("keydown", (e) => e.key === "Escape" && later());
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation(); // the popup or page underneath stays open
+    later();
+  });
   const btn = el.querySelector<HTMLButtonElement>("#version-modal-reload")!;
   btn.addEventListener("click", () => {
     btn.disabled = true;
     btn.textContent = "Reloading…";
     restart();
   });
-  btn.focus();
 }
 
 /** Show native update notification modal for Desktop & Android releases. */
@@ -149,13 +152,16 @@ export function showNativeUpdateModal(version: string, downloadUrl: string, rele
     el.remove();
   };
   el.querySelector("#native-update-later")!.addEventListener("click", later);
-  el.addEventListener("keydown", (e) => e.key === "Escape" && later());
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation(); // the popup or page underneath stays open
+    later();
+  });
   const btn = el.querySelector<HTMLButtonElement>("#native-update-download")!;
   btn.addEventListener("click", () => {
     openExternalUrl(downloadUrl, { fallbackWindowOpen: true });
     el.remove();
   });
-  btn.focus();
 }
 
 /** Queries GitHub Releases API (falling back to raw package.json) for the newest tagged release. */

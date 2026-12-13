@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./offline.ts";
 
 // Posts and comments from other people, handed to the page as if a peer had sent them (no Freenet node here).
 

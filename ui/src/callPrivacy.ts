@@ -15,8 +15,12 @@ export const CALL_PRIVACY: Record<Transport, string> = {
     "libp2p calls go through rtc-node: the other person sees your IP address, and so do the libp2p relays a call may pass through. The first start downloads rtc-node (about 43 MB).",
 };
 
-/** Settings' extra note under the libp2p switch: what its media can carry here. */
-export const LIBP2P_VOICE_NOTE = "On Linux and macOS libp2p calls are voice only.";
+/** Settings' extra note under the libp2p switch on Linux and macOS (TASK-096): video there runs in the call window,
+ *  through the system webview's WebCodecs VP8, and falls back to voice per call when that is missing. */
+export const LIBP2P_VIDEO_NOTE = "On Linux and macOS libp2p video needs the system webview's VP8 video codec; without it libp2p calls are voice only.";
+
+/** The same note with an older host, whose libp2p is voice only on this device (no `videoInWindow`). */
+export const LIBP2P_VOICE_NOTE = "On this device libp2p calls are voice only.";
 
 /** Who can ring, whatever the transport. */
 export const CALL_RINGING_NOTE = "Calls ring only while Radica is open, and only people you have written to can ring you.";

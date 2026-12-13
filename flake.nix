@@ -5,10 +5,11 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     # TASK-098: the fedlink bridge for the testnet fediverse (`nix develop .#e2e-fedlink`, `--fedlink`). Pinned to the
-    # commit Radica's fedlink client is checked against (fedlink `trunk` = `feat/radica-follow` b30cb92); bump it with
+    # fedlink `feat/radica-follow` commit Radica's fedlink client is checked against (1a39f1b: `trunk` b30cb92 + clover-extract
+    # e701bc7, which reads a testnet Radica's feeds; production stays at b30cb92); bump it with
     # ui/testnet/fedlink/clover-pins.json. No `follows`: fedlink builds with its own pinned nixpkgs and Rust. Local fedlink
     # work: --override-input fedlink git+file:///path/to/freenet-activitypub-bridge?ref=feat/radica-follow
-    fedlink.url = "github:free-network/fedlink/b30cb92cf0f3f334952c960fd3233fa997fafdef";
+    fedlink.url = "github:free-network/fedlink/1a39f1bf2ba793eef5efac24d5daa465ba48111d";
   };
 
   outputs = { self, nixpkgs, flake-utils, fedlink }:

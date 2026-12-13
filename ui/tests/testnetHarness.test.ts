@@ -169,6 +169,10 @@ test("parseHarnessArgs: defaults, flags, commands", () => {
   const c = parseHarnessArgs(["ctl", "shot", "B", "after"], {});
   assert.equal(c.cmd, "ctl");
   assert.deepEqual(c.ctl, { op: "shot", window: "B", name: "after" });
+  // TASK-098: --fedlink is absent unless asked for (the default deepEqual above holds)
+  assert.equal(parseHarnessArgs(["run", "--fedlink"], {}).fedlink, true);
+  assert.equal(parseHarnessArgs(["--fedlink", "--script", "x.mjs", "--port", "7530"], {}).script, "x.mjs");
+  assert.ok(!("fedlink" in parseHarnessArgs(["run", "--b"], {})));
 });
 
 test("parseHarnessArgs: refused ports, bad values, unknown flags", () => {

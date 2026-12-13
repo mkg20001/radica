@@ -20,6 +20,7 @@ import {
   STEPS,
   blockedBy,
   checkTools,
+  missingStepTools,
   classify,
   exitCodeOf,
   failureLine,
@@ -58,6 +59,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     "e2e-two-users",
     "e2e-close-b",
     "e2e-call",
+    "e2e-fedlink",
     "no-testnet-after",
   ]);
   assert.equal(new Set(IDS).size, IDS.length);
@@ -66,8 +68,8 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     assert.ok(s.timeoutMin > 0 && s.timeoutMin <= 30, s.id);
     for (const n of s.needs) assert.ok(IDS.indexOf(n) < IDS.indexOf(s.id), `${s.id} needs ${n}, which runs later`);
   }
-  // only the call is best-effort
-  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call"]);
+  // only the call and the fediverse step (TASK-098) are best-effort
+  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call", "e2e-fedlink"]);
   assert.equal(STEPS.find((s) => s.id === "tools").cmd, null);
   assert.equal(GRACE_MS, 60_000);
   assert.equal(CI_DIR, ".testnet-harness/ci");
@@ -75,7 +77,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
 
 test("STEPS: harness steps run the headless harness on existing e2e scripts, the first one fresh", () => {
   const harness = STEPS.filter((s) => s.harness);
-  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-call"]);
+  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-call", "e2e-fedlink"]);
   for (const s of harness) {
     assert.deepEqual(s.cmd.slice(0, 3), ["node", "ui/scripts/testnet-headless.mjs", "run"]);
     assert.equal(s.cmd.at(-1), s.script);
@@ -85,8 +87,14 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   assert.ok(harness[0].cmd.includes("--fresh"));
   for (const s of harness.slice(1)) {
     assert.ok(!s.cmd.includes("--fresh"), `${s.id} reuses the testnet`);
-    assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
+    // e2e-fedlink (TASK-098) runs A alone, with the testnet fediverse
+    if (s.id !== "e2e-fedlink") assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
   }
+  const fed = STEPS.find((s) => s.id === "e2e-fedlink");
+  assert.deepEqual(fed.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--fedlink", "--script", "ui/testnet/e2e/fedlink.mjs"]);
+  assert.ok(!fed.cmd.includes("--b"));
+  assert.deepEqual(fed.tools, ["fedlink-bridge", "gotosocial"]);
+  assert.ok(IDS.indexOf("e2e-fedlink") === IDS.indexOf("no-testnet-after") - 1, "right before no-testnet-after");
   assert.equal(STEPS.find((s) => s.id === "e2e-call").script, "ui/testnet/e2e/call.mjs");
   // desktop-test needs ui/dist (build.rs embeds it); the --locked cargo commands
   for (const id of ["desktop-test", "desktop-build"]) {
@@ -183,9 +191,34 @@ test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes the call 
   assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "0" }), "best-effort");
   assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "" }), "best-effort");
   assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "true" }), "best-effort");
-  // nothing else changes kind
+  // nothing else changes kind: the fediverse step stays best-effort
   const req = planSteps(STEPS, { env: { RADICA_E2E_CALL_REQUIRED: "1" } });
-  assert.ok(req.every((s) => s.kind === "required"));
+  assert.deepEqual(req.filter((s) => s.kind !== "required").map((s) => s.id), ["e2e-fedlink"]);
+});
+
+test("missingStepTools / planSteps hasTool: e2e-fedlink skipped outside the e2e-fedlink shell (TASK-098)", () => {
+  const fed = STEPS.find((s) => s.id === "e2e-fedlink");
+  const why = "fedlink-bridge/gotosocial not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink)";
+  assert.equal(missingStepTools(fed), null, "default: every tool present");
+  assert.equal(missingStepTools(fed, () => true), null);
+  assert.equal(missingStepTools(fed, () => false), why);
+  assert.match(missingStepTools(fed, (t) => t !== "gotosocial"), /^gotosocial not in this shell/);
+  assert.equal(missingStepTools(STEPS.find((s) => s.id === "e2e-call"), () => false), null, "a step without tools never misses any");
+  // only e2e-fedlink names tools
+  assert.deepEqual(STEPS.filter((s) => s.tools).map((s) => s.id), ["e2e-fedlink"]);
+  // outside the shell: preset skipped (best-effort), every other step untouched
+  const plan = planSteps(STEPS, { hasTool: (t) => !["fedlink-bridge", "gotosocial"].includes(t) });
+  for (const s of plan) assert.deepEqual(s.preset, s.id === "e2e-fedlink" ? { status: "skipped", reason: why } : null, s.id);
+  // the default hasTool leaves every preset null (as before TASK-098)
+  assert.ok(planSteps(STEPS).every((s) => s.preset === null));
+  // off Linux the platform reason wins over the tools
+  assert.deepEqual(planSteps(STEPS, { platform: "darwin", hasTool: () => false }).find((s) => s.id === "e2e-fedlink").preset, { status: "skipped", reason: "harness is Linux only" });
+  // a required step with missing tools would fail, not skip
+  const req = planSteps([{ ...fed, kind: "required" }], { hasTool: () => false });
+  assert.deepEqual(req[0].preset, { status: "failed", reason: why });
+  // the CI job's selection
+  assert.deepEqual(planSteps(STEPS, { only: ["tools", "build", "desktop-build", "e2e-fedlink"] }).map((s) => s.id), ["tools", "build", "desktop-build", "e2e-fedlink"]);
+  assert.match(CI_USAGE, /RADICA_E2E_SHELL=e2e-fedlink/);
 });
 
 // ---------- needs ----------

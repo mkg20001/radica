@@ -177,11 +177,37 @@ that clean up. `README.md` unchanged.
   `session`'s loop → `client.close()` → ≤ 200 ms flush), not by dropping the runtime under it. Test with `FakeNode`:
   a dropped engine's session is seen closed by a close frame within 1 s (add a close counter to the fake in
   `rtc_client.rs`'s test module if needed).
-- [ ] [core] core-5: TS: `rtcNode.ts` `close(): Promise<void>`. `callMedia.ts` / `callLibp2p.ts` `close():
+- [x] [core] core-5: TS: `rtcNode.ts` `close(): Promise<void>`. `callMedia.ts` / `callLibp2p.ts` `close():
   Promise<void>` (libp2p waits for the node's close, a still-connecting session included). `callLegs.ts`
   `closeAll()` / `EnableCallee.close()` as promises, plus `releaseWithin` and `RELEASE_MAX_MS = 600`.
   `callWindowVideo.ts` `close(): Promise<void>`. `calls.ts` `CallWindowHostEvent` `{ev:"released"}` and the
   `op:"end"` doc. Never rejects. after: test-1.
+  > core (2026-12-13, builder-ts): done. `npm test` 1418 tests, 1414 pass; the 4 failing are exactly the window tests
+  > that go through `callWindow.ts` (ui-1): `calls 103 window: op end from the host closes the window-video session,
+  > then posts released once (remote hang-up)`, `calls 103 window: after a local Hang up the host's op end gets released
+  > once, only then`, `calls 103 window: a session whose close hangs is released at RELEASE_MAX_MS (600 ms), not
+  > before`, `calls 103 window: controls only (rust) or a ringing callee: op end posts released at once; Windows'
+  > whole-libp2p window too`. All other test-1 tests in `callBackends`/`callLegs`/`callWindowVideo` pass (111/115).
+  > `npx tsc --noEmit` and `npm run build` clean. Callers that ignore the promises behave as before (every close still
+  > starts synchronously).
+  > Exports for ui-1: `releaseWithin(ps, ms): Promise<void>` and `RELEASE_MAX_MS = 600` (`callLegs.ts`);
+  > `CallLegs.closeAll(): Promise<void>`, `EnableCallee.close(): Promise<void>`, `WindowVideo.close(): Promise<void>`,
+  > `CallMedia.close(): Promise<void>` (WebRTC at once, libp2p after its rtc-node socket closed), `RtcNode.close():
+  > Promise<void>`; `CallWindowHostEvent` `{ev:"released"}` (`calls.ts`). None of them rejects.
+  > - `rtcNode.ts`: `close()` resolves on the node's `close` event (after `gone()`), at once when already closed; a
+  >   throwing `ws.close()` resolves at once. Two closes share one promise.
+  > - `callLibp2p.ts`: `release()` returns the first call's promise (later calls still re-run the cleanup, as before):
+  >   the node's close; a session still connecting waits for `connecting` to settle, then the late session's close
+  >   (`late`, set in `openSession` when `closed`); a refused session at once. Video-only `accept` with
+  >   `media:"audio"` and `stopVideo` do `void release()`.
+  > - `callLegs.ts`: `closeAll()` waits for every window leg's close (a rejection counts as settled); losers dropped at
+  >   the answer and failed legs are not waited for (`void`). `EnableCallee.close()` swallows a rejecting media close.
+  >   `releaseWithin` clears its timer when all settle.
+  > - `callWindowVideo.ts`: `close()` returns the media's close, kept in `releasing` also when the media was closed
+  >   earlier (verdict no, accept failed); a second `close()` does not close the media again. `answer`/`drop` ignore it.
+  > - `calls.ts`: `op:"end"` doc (forwarded to the window, `CLOSE_GRACE`) and `{ev:"released"}`.
+  > Note for ui-1: `finish` can pass `[detach, wv?.close(), legs?.closeAll() ?? enabler?.close() ?? rtc?.close()]`
+  > straight to `releaseWithin(..., RELEASE_MAX_MS)`; it ignores `void`/null/undefined entries.
 - [ ] [ui] ui-1: `callWindow.ts`: `finish` keeps `released = releaseWithin([...], RELEASE_MAX_MS)`. `window.radicaCall`
   handles `op:"end"` for the current call before the `ended` guard: `finish("Call ended")` if not ended, then post
   `ev:"released"` once (also after a local Hang up). Setup mode untouched. Check that Android is unaffected (it never

@@ -113,6 +113,7 @@ export class RtcNode extends EventTarget {
   private readonly channels = new Map<number, RtcChannel>();
   private readonly handlers = new Map<string, (channel: RtcChannel) => void>();
   private granted: { resolve(msg: any): void; reject(err: Error): void } | null = null;
+  private closing: Promise<void> | null = null;
 
   /** Connects to `url` (`ws://…/v3`) and says hello, authorized by `options.token`. */
   static async connect(url: string, options: RtcConnectOptions = {}): Promise<RtcNode> {
@@ -133,7 +134,7 @@ export class RtcNode extends EventTarget {
     try {
       await node.hello(options);
     } catch (e) {
-      node.close();
+      void node.close();
       throw e;
     }
     return node;
@@ -161,8 +162,20 @@ export class RtcNode extends EventTarget {
     this.hint = typeof ours.hint === "string" ? ours.hint : "";
   }
 
-  close(): void {
-    this.ws.close();
+  /** Closes the socket to the node. Resolves once it is closed (the `close` event, after every channel closed), at
+   *  once when it already is; never rejects (TASK-103: the call window waits for it before the host destroys it). */
+  close(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (!this.closing) {
+      this.closing = new Promise<void>((resolve) => this.addEventListener("close", () => resolve(), { once: true }));
+      try {
+        this.ws.close();
+      } catch {
+        // no close event will follow: nothing left to wait for
+        this.closing = Promise.resolve();
+      }
+    }
+    return this.closing;
   }
 
   sendFrame(frame: Uint8Array): void {

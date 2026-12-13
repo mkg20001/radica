@@ -27,6 +27,28 @@ export function nodeAccess(m: { node?: string; nodeToken?: string; nodeLocal?: t
   return m.node ? { url: m.node, ...(m.nodeToken ? { token: m.nodeToken } : {}), ...(m.nodeLocal ? { local: true } : {}) } : null;
 }
 
+/** TASK-103: how long a call window waits for its media and rtc-node sessions to release on the host's `op: "end"`
+ *  before it posts `ev: "released"` anyway. Below the host's 1 s `CLOSE_GRACE` (`apps/desktop/src/call.rs`). */
+export const RELEASE_MAX_MS = 600;
+
+const noop = () => {};
+/** Settles when `p` settles; a rejection counts as done. */
+const settledOf = (p: PromiseLike<unknown> | void | null | undefined): Promise<void> => Promise.resolve(p).then(noop, noop);
+
+/** Resolves once every promise in `ps` settled (a rejected close counts as settled; `void`/null/undefined are nothing
+ *  to wait for), or after `ms`, whichever comes first. Never rejects. Pure: the timer is cleared when all settle. */
+export function releaseWithin(ps: ReadonlyArray<PromiseLike<unknown> | void | null | undefined>, ms: number): Promise<void> {
+  const waits = ps.filter((p): p is PromiseLike<unknown> => !!p && typeof (p as PromiseLike<unknown>).then === "function");
+  if (waits.length === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void Promise.all(waits.map(settledOf)).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 const errorEvent = (e: unknown) => {
   const err = e as Partial<Error> | null;
   return { code: err?.name || "Error", message: err?.message || String(e) };
@@ -64,7 +86,7 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
   function fail(t: CallTransport, e: unknown) {
     const leg = legs[t];
     if (!leg || chosen || closed) return;
-    if (typeof leg === "object") leg.close();
+    if (typeof leg === "object") void leg.close();
     delete legs[t];
     deps.post({ ev: "error", ...errorEvent(e), transport: t });
   }
@@ -84,7 +106,7 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
   function drop(t: CallTransport) {
     const leg = legs[t];
     if (!leg || chosen === t) return;
-    if (typeof leg === "object") leg.close();
+    if (typeof leg === "object") void leg.close(); // a loser: not waited for
     delete legs[t];
   }
 
@@ -161,11 +183,14 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
     get transports(): CallTransport[] {
       return Object.keys(legs) as CallTransport[];
     },
-    /** Hang up: every window leg closes and releases what it holds. */
-    closeAll(): void {
+    /** Hang up: every window leg closes and releases what it holds. Resolves once every leg's close settled (a failed
+     *  one counts as done; nothing in the window: at once); never rejects. Host legs are the host's. */
+    closeAll(): Promise<void> {
       closed = true;
-      for (const leg of Object.values(legs)) if (typeof leg === "object") leg.close();
+      const closes: Promise<void>[] = [];
+      for (const leg of Object.values(legs)) if (typeof leg === "object") closes.push(leg.close());
       for (const t of Object.keys(legs) as CallTransport[]) delete legs[t];
+      return Promise.all(closes.map(settledOf)).then(noop);
     },
   };
 }
@@ -240,11 +265,13 @@ export function createEnableCallee(open: WindowOpen, deps: CallLegsDeps) {
     get media(): CallMedia | null {
       return rtc;
     },
-    close(): void {
+    /** Hang up. Resolves once the media's close settled (no media: at once); never rejects. */
+    close(): Promise<void> {
       closed = true;
-      rtc?.close();
+      const done = rtc?.close();
       waiting?.reject(new Error("The call has ended"));
       waiting = null;
+      return settledOf(done);
     },
   };
 }

@@ -77,6 +77,9 @@ export type HostMessage = { v: 1 } & (
   /** Debug mode only: the call's transport and libp2p PeerIds for the window's debug line (forwarded); null hides it. */
   | { op: "debug"; call: string; info: CallDebug | null }
   | { op: "verdict"; call: string; blocked: boolean; label?: string }
+  /** The call is over. A desktop host also forwards it to a call window that has its `open` (TASK-103, **window
+   *  release**): the window finishes (if it has not), releases its media and rtc-node sessions and answers
+   *  `ev: "released"`; the host destroys it then, or after its `CLOSE_GRACE` (1 s). Android closes at once. */
   | { op: "end"; call: string }
   | { op: "reset" }
   /** TASK-099, `devices` hosts only: open the call window in **device setup** mode (no call) with the current choice.
@@ -115,8 +118,8 @@ export type WindowMessage =
   /** Node access for a libp2p window leg that comes after `open` (dual caller, or enable-and-answer on Windows). */
   | { v: 1; op: "node"; call: string; node: string; nodeToken?: string; nodeLocal?: true };
 
-/** Call window -> host only (`cw:`), for the current libp2p call on a local rtc-node; never reaches the page.
- *  `node_approve`: open the node's approval page `ui` in the system browser. `node_token`: keep (string) or forget
+/** Call window -> host only (`cw:`); never reaches the page. `node_approve`/`node_token`: for the current libp2p call on
+ *  a local rtc-node. `node_approve`: open the node's approval page `ui` in the system browser. `node_token`: keep (string) or forget
  *  (null, refused) the window's grant for the local node. */
 export type CallWindowHostEvent = { v: 1; call: string } & (
   | { ev: "node_approve"; ui: string }
@@ -128,6 +131,9 @@ export type CallWindowHostEvent = { v: 1; call: string } & (
   | { ev: "list" }
   /** TASK-099: the device setup window is done (Save or Cancel): close it. */
   | { ev: "done" }
+  /** TASK-103: the answer to the host's `op: "end"`, once per call: the window's media and rtc-node sessions are
+   *  released (or `RELEASE_MAX_MS`, `callLegs.ts`, passed). The host destroys the window now. */
+  | { ev: "released" }
 );
 
 /** Call window (or the host) -> page. `frame`, `report` and `hide` are not the controller's: `callGlue.ts` handles them.

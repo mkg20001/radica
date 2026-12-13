@@ -52,6 +52,7 @@ import {
 import { safeStorage } from "./storage.ts";
 import { getCallsEnabled, parseCallSignal, pendingCallEntries, type CallSignal } from "./calls.ts";
 import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
+import { createVisoLookup } from "./visoLookup.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT, BEFORE_DM_SPLIT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
@@ -185,6 +186,8 @@ export class FreenetClient {
   private net = new FreenetNetwork((id, change) =>
     void (id.startsWith("mail:") ? this.mailChanged(id.slice(5), change) : id.startsWith("feed:") ? this.feedChanged(id.slice(5), change ?? {}) : this.logChanged(id.slice(4), change ?? {}))
   );
+  /** Viso identity contracts, one lookup per persona for the session whoever asks (badges, profiles, ante, GhostKey). */
+  private visoLookup = createVisoLookup((pk) => this.net.visoIdentity(pk));
   private mailWatch = new Map<string, () => void>();
 
   /** Subscribe to a Freenet Mail inbox (this persona's own): `onChange` runs when the node says it changed, so new mail
@@ -2256,16 +2259,16 @@ export class FreenetClient {
   /** An image a post names (see media.ts). */
   /** The name and bio a Viso persona published in Viso, checked against its key; null for a local key or no profile. */
   public visoProfile(pubkey: string): Promise<{ name: string; bio: string } | null> {
-    return this.net
-      .visoIdentity(pubkey)
+    return this.visoLookup
+      .get(pubkey)
       .then((state) => (state ? visoProfileOf(state, pubkey) : null))
       .catch(() => null);
   }
 
   /** The GhostKey proof a Viso persona linked in Viso (unchecked), or null. */
   public visoGhostkey(pubkey: string): Promise<string | null> {
-    return this.net
-      .visoIdentity(pubkey)
+    return this.visoLookup
+      .get(pubkey)
       .then((state) => (state ? visoGhostkeyOf(state) : null))
       .catch(() => null);
   }
@@ -2296,14 +2299,14 @@ export class FreenetClient {
   /** Verified Viso Proof-of-Personhood badges published on `pubkey`'s Viso contract (or via a verified Viso delegation). */
   public async visoPoh(pubkey: string): Promise<PohBadge[]> {
     try {
-      const state = await this.net.visoIdentity(pubkey);
+      const state = await this.visoLookup.get(pubkey);
       if (state) {
         const direct = await visoPohOf(state, pubkey);
         if (direct.length) return direct;
       }
       const del = await this.visoDelegationOf(pubkey);
       if (!del) return [];
-      const targetState = await this.net.visoIdentity(del.verified.toHex);
+      const targetState = await this.visoLookup.get(del.verified.toHex);
       return targetState ? await visoPohOf(targetState, del.verified.toHex) : [];
     } catch {
       return [];
@@ -2318,7 +2321,7 @@ export class FreenetClient {
   ): Promise<{ proofHex: string; badge: PohBadge; delegation?: DelegationProofV1 } | null> {
     const slots = slot ? [slot] : ["poh:github", "poh:google"];
     try {
-      const state = await this.net.visoIdentity(pubkey);
+      const state = await this.visoLookup.get(pubkey);
       if (state) {
         for (const s of slots) {
           const raw = visoPohRawOf(state, s);
@@ -2330,7 +2333,7 @@ export class FreenetClient {
       }
       const del = await this.visoDelegationOf(pubkey);
       if (!del) return null;
-      const targetState = await this.net.visoIdentity(del.verified.toHex);
+      const targetState = await this.visoLookup.get(del.verified.toHex);
       if (!targetState) return null;
       for (const s of slots) {
         const targetRaw = visoPohRawOf(targetState, s);
@@ -2358,14 +2361,14 @@ export class FreenetClient {
   /** Verified Viso `ante` commitment bits published on `pubkey`'s Viso contract (or via a verified Viso delegation). */
   public async visoAnte(pubkey: string): Promise<number | null> {
     try {
-      const state = await this.net.visoIdentity(pubkey);
+      const state = await this.visoLookup.get(pubkey);
       if (state) {
         const direct = await visoAnteBits(state, pubkey);
         if (direct !== null) return direct;
       }
       const del = await this.visoDelegationOf(pubkey);
       if (!del) return null;
-      const targetState = await this.net.visoIdentity(del.verified.toHex);
+      const targetState = await this.visoLookup.get(del.verified.toHex);
       return targetState ? await visoAnteBits(targetState, del.verified.toHex) : null;
     } catch {
       return null;

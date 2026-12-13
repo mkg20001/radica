@@ -320,6 +320,11 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > stream), `fallback` -> notice. Save -> `{ev:"devices", call:"setup", devices}` then `{ev:"done"}`; Cancel ->
   > `{ev:"done"}`; both stop the preview, disable the selects/buttons; `pagehide` stops it too. The frame sampler skips
   > setup (no `frame` ever), Report/Hide stay hidden there.
+  > ui (after core-9's note): when `native` was a list, setup refreshes it with `{ev:"list", call:"setup"}` on
+  > `devicechange` and when a microphone/speaker select gets focus (at most every 5 s), and takes `op:"native_devices"`
+  > (the only message setup hears after `op:"setup"`). A call window stores an unasked `native_devices` without error
+  > (merged only when the host carries its audio; ignored before `open`). The page's `ev:"closed"` after `done` is
+  > `callGlue.ts`'s (nothing in the window).
 - [x] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
   > ui: `index.html`: `#calls-devices-block` (`hidden`, `role="group"` labelled by `#calls-devices-label` "Camera and
   > microphone") last in `#settings-calls-section`, `#calls-devices-summary` (`aria-live="polite"`), `#calls-devices-btn`

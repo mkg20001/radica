@@ -137,6 +137,8 @@ const unlisted = new Set<DeviceKind>();
 /** Device setup (`op: "setup"`): no call, Save or Cancel closes the window. */
 let setupMode = false;
 let setupWeb = { audio: false, video: false };
+/** Setup: the host carries native audio here (`native` was a list): its list can be refreshed with `ev: "list"`. */
+let setupNative = false;
 let setupDone = false;
 
 /** The factories' window-level choice (TASK-099): only with the Devices menu on. */
@@ -423,9 +425,9 @@ async function refreshWebDevices(): Promise<void> {
   if (!setupMode) applySink();
 }
 
-/** The host's native devices, for a call whose audio it carries (answered by `op: "native_devices"`). */
+/** The host's native devices, for a call (or setup) whose audio it carries (answered by `op: "native_devices"`). */
 function askNativeDevices(): void {
-  if (devices && hostAudio && !setupMode && !ended) post({ ev: "list" });
+  if (devices && !ended && !setupDone && (setupMode ? setupNative : hostAudio)) post({ ev: "list" });
 }
 
 /** The webview's speaker (WebView2 only, `setSinkId`): the chosen one, or the default. A host-carried call's speaker
@@ -539,6 +541,7 @@ function openSetup(m: Extract<WindowMessage, { op: "setup" }>): void {
   devices = parseCallDevices(m.devices);
   setupWeb = { audio: m.web?.audio === true, video: m.web?.video === true };
   nativeList = m.native ? sanitizeList(m.native) : null;
+  setupNative = !!nativeList;
   devicesPanel.hidden = false;
   if (setupWeb.video) $<HTMLElement>("stage").dataset.media = "video";
   statusEl.textContent = setupWeb.audio || setupWeb.video ? "Looking for your devices…" : "";
@@ -584,7 +587,14 @@ window.radicaCall = (m) => {
     if (!call && !setupMode) openSetup(m);
     return;
   }
-  if (setupMode) return; // setup hears nothing else
+  if (setupMode) {
+    // setup hears only its refreshed native list (`ev: "list"` after a device change); nothing of a call
+    if (m.op === "native_devices" && setupNative && !setupDone) {
+      nativeList = sanitizeList(m.list);
+      renderDevices();
+    }
+    return;
+  }
   if (m.op === "open") {
     call = m.call;
     media = m.media;
@@ -661,6 +671,7 @@ window.radicaCall = (m) => {
   } else if (m.op === "debug") {
     showDebug(m.info);
   } else if (m.op === "native_devices") {
+    // may come unasked (a late list meant for a replaced setup window): stored, shown only when the host carries audio
     if (!devices) return;
     nativeList = sanitizeList(m.list);
     renderDevices();
@@ -746,16 +757,25 @@ window.addEventListener("pagehide", () => {
   if (setupMode) stopPreview();
 });
 for (const k of DEVICE_KINDS) DEVICE_UI[k].select.addEventListener("change", () => chooseFrom(k));
+// setup: a native microphone or speaker plugged in later may not fire the webview's `devicechange`; reaching its select
+// asks the host again (at most every few seconds; ALSA enumeration opens every device)
+let lastNativeAsk = 0;
+for (const k of ["audioIn", "audioOut"] as const)
+  DEVICE_UI[k].select.addEventListener("focus", () => {
+    if (!setupMode || Date.now() - lastNativeAsk < 5000) return;
+    lastNativeAsk = Date.now();
+    askNativeDevices();
+  });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || setupMode || devicesPanel.hidden) return;
   e.preventDefault();
   setPanel(false, true);
 });
-// a device plugged in or out: the lists follow (the host's too while the panel shows)
+// a device plugged in or out: the lists follow (the host's too while the panel shows, and always in setup)
 navigator.mediaDevices?.addEventListener?.("devicechange", () => {
-  if (!devices || ended) return;
+  if (!devices || ended || setupDone) return;
   void refreshWebDevices();
-  if (!devicesPanel.hidden) askNativeDevices();
+  if (setupMode || !devicesPanel.hidden) askNativeDevices();
 });
 
 report.addEventListener("click", async () => {

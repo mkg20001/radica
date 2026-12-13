@@ -26,5 +26,141 @@ Goal (maintainer, 2026-12-13): the testnet's Fediverse tab works out of the box.
 4. Docs: README testnet section, CONTEXT, CHANGELOG; `updates.ts` not needed (developer-only).
 Never touch the production bridge in tests.
 
+## Reality check (2026-12-13)
+Reproduced from code, no live run (and never against the production bridge):
+1. `ui/src/fedlinkConfig.ts` `defaultFedlinkBridge(testnet)` returns `{ ...DEFAULT_FEDLINK_BRIDGE }` whenever
+   `testnet?.fedlink` is missing, so a testnet build without `--fedlink` defaults to `freenet-fedlink.com` /
+   `DCm9tzWR…`. `ui/tests/fedlinkConfig.test.ts:46` asserts exactly that as intended behaviour
+   (`defaultFedlinkBridge({ ...testnet, fedlink: undefined })` deepEquals the production bridge). Scratch check:
+   `node --experimental-strip-types` on `defaultFedlinkBridge({marker, visoKey, pohIssuers: []})` →
+   `{"domain":"freenet-fedlink.com","key":"DCm9tzWRvkxzho3tqFExfCVmjx756P1i1uQuiY9N7gSg"}`.
+   `parseStoredBridge(<production bridge JSON>, <local>, allowPort = true)` also returns the production bridge: a
+   testnet build accepts it from Settings or storage too.
+2. `fedlink.ts` `FedlinkClient.findMeta` reads the bridge's pointer and the meta contract for `appPath()` through the
+   node; the testnet node has no meta contract of the production bridge for the testnet app path
+   (`/v1/contract/web/<testnet key>/`), so `connect()` gives `unsupported` (`no-pointer` / `no-meta`) and
+   `fediGlue.ts` `connectionNote` shows "This bridge does not support Radica yet." Existing coverage:
+   `ui/tests/fedlink.test.ts:323` (an app path not in `client_apps` → `no-meta`). The client only talks to the node
+   (`appFedlinkDeps` → `freenet.appContract`), so on the isolated `freenet local` node nothing reached
+   `freenet-fedlink.com` itself; the risk is a build *configured* for production (domain used for remote URLs once
+   connected, a stored production key carried along).
+3. Fedlink is opt-in today: `testnet-lib.mjs` `parseOptions` sets `o.fedlink` only for `--fedlink` /
+   `RADICA_TESTNET_FEDLINK=1`; `harness-lib.mjs` the same; `flake.nix` apps `desktop-testnet`, `-b`, `-headless` run
+   in `devShells.default`, which has neither `fedlink-bridge` nor `gotosocial` (only `e2e-fedlink` has them, plus the
+   pinned freenet/fdev and the software-GL hook `e2eGlHook`, wrong for an interactive app).
+   `ui/scripts/matrix-bridge-e2e.mjs` and every `ci-e2e-lib.mjs` harness step start `testnet.mjs` without a fedlink
+   flag: they would all start fedlink once it is the default.
+4. A partial failure already has a bad edge: after the build carries the local bridge, a `FedlinkOff` in
+   `finishFedlink` (source, GoToSocial, `*.localhost` DNS, mirror) stops the bridge too (`fedlinkOff` →
+   `stopFedlink`), leaving a build that points at a dead bridge (meta contract still on the node: "Connected", claims
+   never answered). As the default, this hits every non-NixOS host whose Go resolver cannot map `*.localhost`
+   (TASK-098 core-11 note).
+Nothing of this shipped elsewhere (`updates.ts`, `git log` up to `035c6411`). No product decision open: the spec's
+goal is explicit; the choices below are implementation ones.
+
+## Plan
+Reuse: `fedlinkConfig.ts` (default, validators, storage helpers), `fedlink.ts` `appFedlinkDeps`, `fediGlue.ts`
+render/settings, `testnet-lib.mjs` (`parseOptions`, `fedlinkPorts`, `fedlinkStatus`, `PRODUCTION_FEDLINK_KEY`),
+`testnet.mjs` (`fedlinkPreflight`, `fedlinkStep`, `FedlinkOff`), `harness-lib.mjs`/`harness.mjs`,
+`ci-e2e-lib.mjs` (`STEPS`, `missingStepTools`), `flake.nix` shells, `ui/testnet/e2e/lib.mjs` (`skip`, `until`).
+No wire format, contract or signed message change; the stored setting `radica_fedlink_bridge` keeps its shape (no
+`legacy.ts` work): a testnet profile that stored the production bridge now ignores it (falls back to the build's
+default), a normal build reads it as before.
+
+### 1. A testnet build never uses the production bridge (`fedlinkConfig.ts`, `fedlink.ts`)
+- `defaultFedlinkBridge(testnet = TESTNET): FedlinkBridge | null`: normal build → production (unchanged); testnet
+  with `fedlink` → the local bridge; testnet without → `null` ("no bridge").
+- `isProductionFedlinkBridge(b)`: key equals `DEFAULT_FEDLINK_BRIDGE.key` or domain equals its domain.
+- `validateFedlinkBridge(input, allowPort = !!TESTNET, testnetBuild = !!TESTNET)`: in a testnet build a production
+  key/domain gives `{ ok: false, error: "production" }` (new error kind). `parseStoredBridge(raw, fallback:
+  FedlinkBridge | null, allowPort, testnetBuild)` → `FedlinkBridge | null` (a refused stored value → fallback).
+- `loadFedlinkBridge(): FedlinkBridge | null`; `isDefaultFedlinkBridge(b)` false for everything when the default is
+  null; `saveFedlinkBridge` stores any valid non-production bridge (nothing equals a null default);
+  `resetFedlinkBridge(): FedlinkBridge | null` removes the stored value directly (no `saveFedlinkBridge(default)`
+  round trip), drops caches when the key changes.
+- `TESTNET_NO_BRIDGE_TEXT` (exported constant, one sentence): "This testnet has no fediverse bridge: start it with
+  `nix run .#desktop-testnet` (without --no-fedlink); <testnet dir>/fedlink/status.json says why it did not start."
+  (wording final in core-1).
+- Defence in depth: `appFedlinkDeps(bridge)` throws when `TESTNET && isProductionFedlinkBridge(bridge)`.
+- `fediGlue.ts` (ui): `ensureClient`/`start` do nothing without a bridge; the tab shows status state `none` ("No
+  bridge"), `#fedi-bridge-domain` "none", `#fedi-claim-status` = `TESTNET_NO_BRIDGE_TEXT`, claim/follow/Refresh
+  disabled; Settings shows empty inputs and the same sentence in `#fedi-bridge-msg`; error `production` → "A testnet
+  build never talks to the production bridge (freenet-fedlink.com)."; Reset → "This testnet has no default bridge."
+  when the default is null. CSS: `data-state="none"` styled like `idle`.
+- `buildConfig` (throws on the production key) and `check-no-testnet` stay as they are.
+
+### 2. Fedlink on by default in the runner (`testnet-lib.mjs`, `testnet.mjs`)
+- `parseOptions`: fedlink is on for a runner that starts the testnet (not `--attach`). Precedence: flag > env >
+  default. `--no-fedlink` / `RADICA_TESTNET_FEDLINK=0` → off (`o.fedlink` absent, no status.json, as today without
+  `--fedlink`); `--fedlink` / `=1` → on, port-plan errors throw (as today); unset/empty → on, but a port-plan error
+  (e.g. `RADICA_TESTNET_PORT=7309` → bridge 7509, or a bad `RADICA_TESTNET_FEDLINK_PORT`) does not fail the run:
+  `o.fedlinkSkip = "<reason>"`. Other `RADICA_TESTNET_FEDLINK` values throw ("must be 0 or 1"). `--fedlink` with
+  `--no-fedlink` throws; `--attach` with either flag throws (only A starts fedlink; the env is ignored by attach, as
+  `RADICA_TESTNET_FRESH`). `RADICA_TESTNET_FRESH`, ports, refusals unchanged. `USAGE` updated.
+- `fedlinkToolsMissingText(missing)` (pure): "fedlink off: fedlink-bridge (FEDLINK_BRIDGE_BIN), gotosocial
+  (GOTOSOCIAL_BIN) not found: this testnet runs without a fediverse bridge (Identity → Fediverse says so). They come
+  with `nix run .#desktop-testnet` or `nix develop .#testnet`; --no-fedlink skips fedlink." Used by
+  `fedlinkPreflight` in place of the `e2e-fedlink` hint.
+- `fedlinkStatus(ok, fields, extra?)`: an off verdict may carry `bridge` (`{ ok: false, reason, bridge }`) when the
+  bridge keeps running. Readers that check `ok` (fedlink.mjs) keep skipping.
+- `testnet.mjs`: `o.fedlinkSkip` → `fedlinkOff(reason)` before anything starts (status.json written, testnet goes
+  on); preflight failures as today (best-effort; clover pin check unchanged). After the build carries the bridge, a
+  `FedlinkOff` in `finishFedlink` stops GoToSocial only and keeps the bridge (stopped by cleanup at exit), writes
+  `{ ok: false, reason, bridge: {domain, key, url, admin} }` and says "fedlink partly off: <reason>; the bridge keeps
+  running (claims work, GoToSocial does not)". A failure before the build is unchanged (no `fedlink` in the build →
+  section 1's no-bridge text).
+- Cost of the default: per TASK-098 core-11 timings, ≈ 11 s after the seed (GTS + first mirror) on a working host,
+  build moved after the node start; a refused `*.localhost` resolution costs the 90 s window (then the bridge
+  stays, GTS stops). `--no-fedlink` restores today's run exactly.
+
+### 3. Shells and flake apps (`flake.nix`)
+- `fedlinkTools` = `fedlink.packages.${system}.fedlink-bridge` + `pkgs.gotosocial`, only where both exist
+  (`or null` guard on the fedlink package, `lib.meta.availableOn` for gotosocial).
+- New `devShells.testnet` = `devPackages ++ fedlinkTools`, `devShellHook` only: the user's own freenet/fdev as
+  `desktop-testnet` has today, no pinned tools, no software GL. `default` stays as is (no fedlink build for
+  `nix develop` / `nix run .#desktop`); `e2e-fedlink` reuses `fedlinkTools` (no change in content).
+- `apps.desktop-testnet` and `apps.desktop-testnet-headless` run in `"${RADICA_FLAKE:-.}#${RADICA_TESTNET_SHELL:-testnet}"`
+  (`RADICA_TESTNET_SHELL=default` skips the fedlink build; the runner then says the tools are missing and goes on).
+  `apps.desktop-testnet-b` stays in `default` (attaching starts nothing; B sees A's bridge through the build).
+- Cost: the first `nix run .#desktop-testnet` builds `fedlink-bridge` from source with fedlink's own pinned nixpkgs
+  and Rust (minutes, once; the same derivation as `e2e-fedlink`, so free where that shell was entered) and fetches
+  `gotosocial` from the binary cache; later runs only evaluate. `flake.lock` unchanged.
+
+### 4. Harness and CI (`harness-lib.mjs`, `harness.mjs`, `testnet-headless.mjs`, `ci-e2e-lib.mjs`, `matrix-bridge-e2e.mjs`)
+- `parseHarnessArgs`: `--no-fedlink` → `o.fedlink = false`, `--fedlink` → `true`, absent by default, both → error;
+  `testnet-headless.mjs` passes `fedlink: o.fedlink !== false`; `startHarness({ fedlink = true })` gives A's runner
+  `--fedlink` or `--no-fedlink` explicitly (an exported `RADICA_TESTNET_FEDLINK` never decides for the harness).
+  `HARNESS_USAGE` updated.
+- `ci:e2e` keeps today's behaviour: every harness step except `e2e-fedlink` gets `--no-fedlink` (deterministic,
+  nothing new started in the `e2e` shell); `e2e-fedlink` drops `--fedlink` from its command, so CI proves the default;
+  new required step `e2e-fedi-nobridge` (`run --no-fedlink --script ui/testnet/e2e/fedi-nobridge.mjs`, A alone, after
+  `e2e-close-b`, needs build/tools/desktop-build) checks the no-bridge text. `matrix-bridge-e2e.mjs` passes
+  `--no-fedlink` and drops `RADICA_TESTNET_FEDLINK` from the runner's env. `.github/workflows/e2e.yml` unchanged.
+- `missingStepTools` hint names `nix develop .#testnet` too.
+
+### 5. Moderation
+No new user-generated content or display path: the fediverse cards keep TASK-098's 3 layers (masking + on-device
+scans, `visibleFediItems` / `buildFediFeed` policy, Report + Hide author on every card). This change only decides
+which bridge (or none) a build talks to.
+
+### 6. Docs
+README §8 "Testnet fediverse" (on by default, `--no-fedlink`, `RADICA_TESTNET_FEDLINK=0|1`, `devShells.testnet`,
+`RADICA_TESTNET_SHELL`, missing tools outside Nix, the no-bridge text, partial-off status); CHANGELOG fix entry;
+CONTEXT (done by the architect: "Bridge settings", "Testnet fediverse", new "No-bridge testnet build"); no
+`updates.ts` / `#guide-modal` entry (developer-only, per Requirement 4).
+
+## Tasks
+- [ ] [test] test-1 (first, must fail before core-1): `ui/tests/fedlinkConfig.test.ts`: replace line 46's expectation with `defaultFedlinkBridge({ ...testnet, fedlink: undefined }) === null`; add: `parseStoredBridge(<production JSON>, local, true, true)` → `local`, `validateFedlinkBridge(<production key or domain>, true, true)` → `{ok:false, error:"production"}` while a normal build (`false, false`) accepts it; `isProductionFedlinkBridge`; `TESTNET_NO_BRIDGE_TEXT` names `--no-fedlink` and `status.json`. Run it, record the failure here as the reproduction.
+- [ ] [core] core-1 (after: test-1): `ui/src/fedlinkConfig.ts` per Plan §1 (nullable default, `isProductionFedlinkBridge`, `error: "production"`, `testnetBuild` params, nullable `parseStoredBridge`/`loadFedlinkBridge`/`resetFedlinkBridge`, `TESTNET_NO_BRIDGE_TEXT`); `ui/src/fedlink.ts` `appFedlinkDeps` guard. Note: `npm run build` is red until ui-1 adapts `fediGlue.ts` to the nullable types.
+- [ ] [core] core-2: `ui/scripts/testnet-lib.mjs` per Plan §2: `parseOptions` default on, `--no-fedlink`, `RADICA_TESTNET_FEDLINK=0|1` (else throw), precedence, `o.fedlinkSkip` for default-mode port-plan errors, `--attach` refusals, `USAGE`; `fedlinkToolsMissingText(missing)`; `fedlinkStatus(ok, fields, extra)` with `bridge` on an off verdict.
+- [ ] [core] core-3 (after: core-2): `ui/scripts/testnet.mjs`: `o.fedlinkSkip` → `fedlinkOff` before start, preflight uses `fedlinkToolsMissingText`, a `FedlinkOff` after the build stops GoToSocial only and keeps the bridge (partial status, message), header comment. Smoke in a scratch state dir on port 7540 (never 7509/7510/7520, never `.testnet/`): `nix develop .#testnet -c node ui/scripts/testnet.mjs --fresh --no-app` → `status.json ok:true`; `nix develop -c …` (no tools) → the missing-tools line, testnet up, build without `fedlink`; `--no-fedlink` → no status.json. Note timings here.
+- [ ] [core] core-4 (after: core-2): `ui/scripts/harness-lib.mjs` (`--no-fedlink`, conflict, usage), `harness.mjs` (`startHarness({fedlink = true})`, explicit `--fedlink`/`--no-fedlink` to A), `testnet-headless.mjs` (`fedlink: o.fedlink !== false`), `ci-e2e-lib.mjs` (`--no-fedlink` on every harness step but `e2e-fedlink`, `e2e-fedlink` without `--fedlink`, new required step `e2e-fedi-nobridge` after `e2e-close-b`, `missingStepTools` hint, `CI_USAGE`), `matrix-bridge-e2e.mjs` (`--no-fedlink`, drop `RADICA_TESTNET_FEDLINK`).
+- [ ] [core] core-5: `flake.nix` per Plan §3: `fedlinkTools`, `devShells.testnet`, `e2e-fedlink` on `fedlinkTools`, apps `desktop-testnet` / `-headless` on `${RADICA_TESTNET_SHELL:-testnet}`, `-b` unchanged, comments. Check: `nix flake show` and `nix develop .#testnet -c sh -c 'command -v fedlink-bridge gotosocial freenet'` (freenet = the user's own); `flake.lock` unchanged.
+- [ ] [ui] ui-1 (after: core-1): `ui/src/fediGlue.ts` per Plan §1 (no client without a bridge, status `none` "No bridge", domain "none", `TESTNET_NO_BRIDGE_TEXT` in the tab and Settings, controls disabled, `production` error text, Reset text when the default is null); `ui/src/styles/19-fediverse.css` `data-state="none"` (and the state list comment). No `updates.ts` / `#guide-modal` change (developer-only).
+- [ ] [test] test-2 (after: core-2): `ui/tests/testnetFedlink.test.ts` + `testnetLib.test.ts`: default options now carry the port plan; `--no-fedlink`, `=0`/`=1`/invalid env, flag beats env, `--fedlink --no-fedlink` and `--attach` with either refused, attach ignores the env; default-mode port problems → `fedlinkSkip` (no throw), explicit → throw; `fedlinkToolsMissingText`; `fedlinkStatus` with `bridge`; a static check that `flake.nix` has `devShells.testnet` with both tools and the two apps use `RADICA_TESTNET_SHELL:-testnet` while `desktop-testnet-b` does not.
+- [ ] [test] test-3 (after: core-4): `ui/tests/testnetHarness.test.ts` (`--no-fedlink`, conflict, default absent) and `ui/tests/ciE2e.test.ts` (every harness step but `e2e-fedlink` has `--no-fedlink`; `e2e-fedlink` cmd `run --script ui/testnet/e2e/fedlink.mjs`; `e2e-fedi-nobridge` required, order, needs; hint text).
+- [ ] [test] test-4 (after: core-3, core-4, core-5, ui-1): e2e scripts: `ui/testnet/e2e/fedlink.mjs` also asserts `#fedi-bridge-status[data-state=connected]` and `#fedi-bridge-domain` = `status.bridge.domain` (never `freenet-fedlink.com`), skip text says `--no-fedlink`; new `ui/testnet/e2e/fedi-nobridge.mjs` (sign in, Identity → Fediverse: `data-state="none"`, `TESTNET_NO_BRIDGE_TEXT`, no production domain anywhere in the tab or Settings, claim disabled). Run with `RADICA_HARNESS_PORT=7530`: `nix run .#desktop-testnet-headless -- run --script ui/testnet/e2e/fedlink.mjs` (no flag: the default) and `nix develop .#e2e -c npm run app:testnet-headless -- run --no-fedlink --script ui/testnet/e2e/fedi-nobridge.mjs`.
+- [ ] [test] test-5 (after: all): `npm test`, `npm run build`, `node ui/scripts/check-no-testnet.mjs ui/dist`; `RADICA_HARNESS_PORT=7530 nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-signin,e2e-fedi-nobridge,e2e-matrix` and `RADICA_E2E_SHELL=e2e-fedlink RADICA_HARNESS_PORT=7530 nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-fedlink`; README §8 and CI steps list, CHANGELOG fix entry (Plan §6); AGENTS checks (no moderation surface added, updates/guide not needed); close the spec and its `ISSUES.md` row.
+
 ## Status
 🟡 IN_PROGRESS

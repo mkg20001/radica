@@ -25,11 +25,11 @@ import {
   continuwuityEnv,
   encodeDriverRequest,
   expectedInbound,
-  expectedOutbound,
   findLeaks,
   freenetWsUrl,
   matrixE2ePaths,
   matrixPort,
+  outboundBodies,
   parseDriverReply,
   parseMatrixE2eArgs,
   quietWindowMs,
@@ -74,6 +74,7 @@ const checks = [];
 const ids = { run: id };
 const views = { matrix: null, radica: null };
 const procs = {}; // runner, homeserver, driver, bridge: { child, exited: Promise }
+const streams = []; // log write streams, flushed before the leak check reads the files
 let interrupted = null;
 let tearingDown = null;
 let viewCtx = null; // { G, R, mxTester } once both sides exist, for the views of a failed run
@@ -161,6 +162,7 @@ function startDriver(radicaUrl) {
   const bundle = path.join(T.build, "persona.mjs");
   if (!fs.existsSync(bundle)) throw new Error(`${rel(bundle)} is missing (the testnet runner's build makes it)`);
   const log = fs.createWriteStream(M.files.personaLog, { flags: "a" });
+  streams.push(log);
   const env = childEnv(process.env, { RADICA_HOME: M.alice, RADICA_WEB_URL: radicaUrl, RADICA_NO_MESH: "1" });
   for (const k of Object.keys(env)) if (k.toUpperCase().endsWith("_TOKEN")) delete env[k];
   const child = spawn(process.execPath, [bundle, "--persona", "alice"], { cwd: root, env, stdio: ["pipe", "pipe", "pipe"] });
@@ -268,6 +270,19 @@ function teardown() {
       await stop("runner", 30_000);
       await killStrayNode();
     }
+    // every child is gone: end the log streams (a piped one ends with its child's output) and wait until written
+    await Promise.all(
+      streams.map((st) =>
+        st.writableFinished
+          ? null
+          : new Promise((r) => {
+              st.once("finish", r);
+              st.once("error", r);
+              setTimeout(() => (st.writableEnded ? r() : st.end()), 2000).unref();
+              setTimeout(r, 5000).unref();
+            })
+      )
+    );
     // the driver's client log joins its stderr in persona.log
     const chatLog = path.join(M.alice, "chat.log");
     if (M.files.personaLog && fs.existsSync(chatLog)) {
@@ -323,6 +338,7 @@ async function preflight() {
 async function startTestnet(port) {
   say(`testnet: ${rel(M.testnet)} on 127.0.0.1:${port}${opts.fresh ? " (fresh)" : ""}`);
   const log = fs.createWriteStream(M.files.runnerLog, { flags: "a" });
+  streams.push(log);
   const env = childEnv(process.env, { RADICA_TESTNET_DIR: M.testnet, RADICA_TESTNET_PORT: String(port) }, ["RADICA_TESTNET_FRESH", "RADICA_HOME"]);
   const child = spawn(process.execPath, [path.join(root, "ui", "scripts", "testnet.mjs"), "--no-app", ...(opts.fresh ? ["--fresh"] : [])], {
     cwd: root,
@@ -340,6 +356,7 @@ async function startTestnet(port) {
   };
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
+  child.on("close", () => log.end());
   const res = await Promise.race([isReady, p.exited.then((x) => ({ exited: x })), sleep(10 * 60_000).then(() => "timeout")]);
   if (res === "timeout") throw new Error(`the testnet runner was not ready within 10 min (see ${rel(M.files.runnerLog)})`);
   if (res !== true) throw new Error(`the testnet runner exited (${res.exited.signal ?? `exit ${res.exited.code}`}) before the node was ready (see ${rel(M.files.runnerLog)})`);
@@ -517,7 +534,8 @@ async function run() {
 
   // 9. delivery both ways
   const inbound = expectedInbound("tester", text.m2r);
-  const outbound = expectedOutbound(me.pubkey, text.r2m);
+  // `Alice (testnet): …` when the bridge verified her profile name, `<8 hex>: …` when it cannot (see outboundBodies)
+  const outbound = outboundBodies(me.pubkey, me.name, text.r2m);
   const inG1 = await waitFor(async () => {
     const msgs = await driver("messages", { roomId: G.G1 });
     return msgs.find((m) => m.sender === bridgePk && m.text === inbound) ?? null;
@@ -527,12 +545,13 @@ async function run() {
     inG1 && inG1.relay?.net === "matrix" && inG1.relay?.name === "tester",
     inG1 ? `"${inG1.text}" from the bridge key, relay ${JSON.stringify(inG1.relay)}` : `no "${inbound}" from the bridge key in G1 after 120 s`
   );
-  const inR1 = await waitFor(async () => (await roomMessages(mxTester, R.R1)).find((e) => e.sender === botMxid && e.body === outbound) ?? null, 120_000, 3000);
-  // `<alice 8 hex>: …`, not her name: the bridge cannot verify a local persona's profile (TASK-100 reality check finding)
+  const inR1 = await waitFor(async () => (await roomMessages(mxTester, R.R1)).find((e) => e.sender === botMxid && outbound.includes(e.body)) ?? null, 120_000, 3000);
   check(
     "radica-to-matrix",
     inR1 && inR1.bridge?.msg_id === r2m.id,
-    inR1 ? `"${inR1.body}" from ${botMxid}, msg_id ${inR1.bridge?.msg_id === r2m.id ? "matches" : `${inR1.bridge?.msg_id} != ${r2m.id}`}` : `no "${outbound}" from the bot in R1 after 120 s`
+    inR1
+      ? `"${inR1.body}" from ${botMxid} (${inR1.body === outbound[0] ? "verified profile name" : "unverified profile: key prefix"}), msg_id ${inR1.bridge?.msg_id === r2m.id ? "matches" : `${inR1.bridge?.msg_id} != ${r2m.id}`}`
+      : `no ${outbound.map((b) => `"${b}"`).join(" or ")} from the bot in R1 after 120 s`
   );
 
   // 10. quiet window, then nothing else may have crossed
@@ -547,7 +566,7 @@ async function run() {
   const inGroups = (s) => allGroupTexts.some((t) => t.includes(s));
   const inMatrix = (s) => allMxBodies.some((b) => b.includes(s));
   const m2rCount = groupMsgs.G1.messages.filter((m) => m.sender === bridgePk && m.text === inbound).length;
-  const r2mCount = mxMsgs.R1.events.filter((e) => e.sender === botMxid && e.body === outbound).length;
+  const r2mCount = mxMsgs.R1.events.filter((e) => e.sender === botMxid && outbound.includes(e.body)).length;
   const botEcho = mxMsgs.R1.events.filter((e) => e.sender === botMxid && (String(e.body).includes(ANNOUNCEMENT) || String(e.body).includes("[Matrix]")));
   check(
     "loop-guard",
@@ -605,7 +624,10 @@ function finish(code) {
       }
       scrubDir(M.run, secretValues(secrets), say);
     }
-    say(`${interrupted ? `interrupted (${interrupted})` : ok ? "passed" : "failed"} in ${((Date.now() - t0) / 1000).toFixed(1)} s; run dir ${rel(M.run)}`);
+    // the last line: what ci:e2e's summary shows for the step, so a failure names its check
+    const failed = checks.find((c) => !c.ok);
+    const verdict = interrupted ? `interrupted (${interrupted})` : ok ? "passed" : failed ? `failed: ${failed.id}: ${failed.detail}` : "failed";
+    say(`${verdict} (${((Date.now() - t0) / 1000).toFixed(1)} s, run dir ${rel(M.run)})`);
     process.exit(interrupted ? SIGNAL_CODES[interrupted] : ok ? 0 : code === 0 ? 1 : code);
   })();
   return finishing;

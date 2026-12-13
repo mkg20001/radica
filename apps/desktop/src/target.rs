@@ -179,6 +179,12 @@ impl WebTarget {
         )
     }
 
+    /// Whether the app may join the LAN mesh (UDP 47509, `mesh.rs`). Not on a testnet: its identities must never
+    /// exchange packets with real Radica apps on the network.
+    pub fn lan_mesh(&self) -> bool {
+        !self.testnet
+    }
+
     /// Appended to profile folder and file names: `""` normally, `"-testnet"` on a testnet.
     pub fn suffix(&self) -> &'static str {
         if self.testnet { "-testnet" } else { "" }
@@ -357,6 +363,20 @@ mod tests {
         assert_eq!(t.title("Radica"), "Radica (testnet)");
         assert_eq!(t.title("Radica Messenger"), "Radica Messenger (testnet)");
         assert_eq!(t.version_url(), "http://127.0.0.1:7510/v1/version");
+    }
+
+    #[test]
+    fn only_the_published_target_joins_the_lan_mesh() {
+        assert!(WebTarget::published().lan_mesh());
+        assert!(!testnet(None).lan_mesh());
+        let profile = std::env::temp_dir().join("radica-testnet-profile");
+        let with_profile = WebTarget::from_vars(
+            Some(&format!("http://localhost:7509/v1/contract/web/{KEY}/")),
+            None,
+            profile.to_str(),
+        )
+        .unwrap();
+        assert!(!with_profile.lan_mesh());
     }
 
     #[test]

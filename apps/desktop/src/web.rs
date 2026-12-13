@@ -721,9 +721,14 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     let radica_opened_ipc = Arc::clone(&radica_opened);
     let storage_path = paths.storage.clone();
     let mesh_proxy = event_loop.create_proxy();
-    let mesh = crate::mesh::Mesh::start(move |packet| {
-        let _ = mesh_proxy.send_event(Ui::Mesh(packet));
-    });
+    // a testnet stays off the LAN: without a mesh, `meshSend` is a no-op, as when the port can't be bound
+    let mesh = if web.lan_mesh() {
+        crate::mesh::Mesh::start(move |packet| {
+            let _ = mesh_proxy.send_event(Ui::Mesh(packet));
+        })
+    } else {
+        None
+    };
     let initial_storage_blob = storage_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_html(loading_html(mode, web))

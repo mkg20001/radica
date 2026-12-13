@@ -13,10 +13,6 @@ export { redact, REDACTED };
 export const MATRIX_SERVER_NAME = "radica-e2e.localhost";
 /** Matrix localparts the test registers: the test user (creates the rooms, sends from the Matrix side) and the bot. */
 export const MATRIX_USERS = { tester: "tester", bot: "radicabot", intruder: "intruder" };
-/** The version of the rooms the test creates. Not continuwuity's default 12: v12 room ids have no `:server` part
- *  (`!<hash>`), and the bridge's `BRIDGE_ROOMS` check (bridge-matrix/src/config.js `MATRIX_ROOM`) rejects them today
- *  (TASK-100 finding). */
-export const MATRIX_ROOM_VERSION = "11";
 /** The bridge's poll interval in the test (`POLL_MS`; the long-poll timeout of its Matrix sync). */
 export const E2E_POLL_MS = 2000;
 /** Ports a Matrix e2e homeserver never uses: the real node and the interactive testnet. */
@@ -141,7 +137,8 @@ export function registerBody(user, password, token = undefined, session = undefi
   return body;
 }
 
-/** `{ privroom_…: "!room:server" }` → the `BRIDGE_ROOMS` value (`a=!x:s,b=!y:s`). */
+/** `{ privroom_…: "!room:server" | "!<43 chars>" }` → the `BRIDGE_ROOMS` value (`a=!x:s,b=!<43 chars>`): room versions
+ *  1-11 and 12+ (no server) alike, ids are passed through as they are. */
 export function bridgeRoomsValue(rooms) {
   return Object.entries(rooms ?? {}).map(([g, r]) => `${g}=${r}`).join(",");
 }

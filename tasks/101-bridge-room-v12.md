@@ -128,12 +128,31 @@ weigh if the maintainer wants one: TASK-073 (bridge fix) had an entry, TASK-070 
   > id is still a pair-ignored warning that names the v12 form". Passing now and must stay so: "still rejects ids that
   > are neither !id:server nor a 43-character v12 id" (`!x`, 42/44 chars, `+`, `/`, `=`, `.`, `#<43>`, `#alias`, bare
   > or `$`-prefixed 43 chars), plus all 55 old cases ("rejects bad ids" unchanged).
-- [ ] [core] core-1 (after: test-1): `bridge-matrix/src/config.js`: export `MATRIX_ROOM_ID_V12`, accept it in
+- [x] [core] core-1 (after: test-1): `bridge-matrix/src/config.js`: export `MATRIX_ROOM_ID_V12`, accept it in
   `MATRIX_ROOM`, new error text, spec-citing comment (Plan above). `npm --prefix bridge-matrix test` green (incl.
   test-1), `bridge-telegram` tests unchanged.
-- [ ] [core] core-2 (after: core-1): `ui/scripts/matrix-e2e-lib.mjs` drop `MATRIX_ROOM_VERSION` (+ comment, doc example);
+  > core: 2026-12-13, `bridge-matrix/src/config.js`: exported `MATRIX_ROOM_ID_V12 = /^![A-Za-z0-9_-]{43}$/`, the old
+  > pattern kept as `MATRIX_ROOM_SERVER` (`!id:server` / `#alias:server`), `MATRIX_ROOM` = `new RegExp` of both sources
+  > joined by `|` (each anchored), still a `RegExp` so `parseBridgeRooms(value, name, right, what)` and `bridge-telegram`
+  > are unchanged. Default error text: "a Matrix room id (!id:server, or !id for room version 12+) or alias
+  > (#alias:server)". Comment cites spec v1.16+ Room IDs, MSC4291 and room v4 event ids. `npm --prefix bridge-matrix
+  > test`: 64/64 pass (8 test-1 cases now green); `npm --prefix bridge-telegram test`: 8/8, no diff in `bridge-telegram/`.
+- [x] [core] core-2 (after: core-1): `ui/scripts/matrix-e2e-lib.mjs` drop `MATRIX_ROOM_VERSION` (+ comment, doc example);
   `ui/scripts/matrix-bridge-e2e.mjs` default room version in `createRoom`, drop the workaround comment, add checks
   `matrix-room-v12` and `bridge-config` (Plan above).
+  > core: 2026-12-13, `ui/scripts/matrix-e2e-lib.mjs`: `MATRIX_ROOM_VERSION` and its comment gone, `bridgeRoomsValue`
+  > doc shows both id shapes. `ui/scripts/matrix-bridge-e2e.mjs`: `createRoom` sends no `room_version` (homeserver
+  > default); check `matrix-room-v12` right after the 4 rooms exist (each matches `MATRIX_ROOM_ID_V12`, imported from
+  > `bridge-matrix/src/config.js`; detail lists any non-v12 id); check `bridge-config` right after `bridge-bot` (no
+  > `pair ignored` in `bridgeLog(...).warnings`; detail lists them). Run `RADICA_HARNESS_PORT=7690 RADICA_MATRIX_PORT=7695
+  > nix develop .#e2e --command npm run e2e:matrix`: exit 0, 17 checks ok in 36.1 s, run dir
+  > `.testnet-harness/matrix/runs/20261213-172443`, continuwuity 26.11.0 default rooms all `!<43 chars>` (e.g. R1
+  > `!Reuw_oooKyhZHeXnB83X58H4SYFon_MhxWaSywWBBS8`), `bridge-config: 0 config warnings`; afterwards 7690/7695 free, no
+  > conduwuit/driver/bridge process left. `npx tsc --noEmit` in `ui/` clean.
+  > For test-3: `ui/tests/matrixE2e.test.ts` now fails at load (`does not provide an export named
+  > 'MATRIX_ROOM_VERSION'`, line 18 import + line 69 assert). With those two lines removed (scratch copy) the rest pass;
+  > "room version pin: loadConfig still rejects v12 room ids…" (line 332) still passes (its 19-char id stays rejected)
+  > but its name/comment pin the old behaviour and need the flip the task describes. Not edited (tester's file).
 - [ ] [test] test-2 (after: core-1): `bridge-matrix/src/matrix.test.js` one case: `join`, `isEncrypted`, `sendText` on a
   v12 id hit `/join/%21<id>` and `/rooms/%21<id>/…` (no other escaping); `bridge-matrix/src/main.test.js` one dry run
   with a v12 id in `config.rooms` and `matrix.join` returning it: joined, announcement sent to that id, an inbound

@@ -15,7 +15,6 @@ import { HARNESS_DEFAULT_PORT, harnessPort, runId } from "./harness-lib.mjs";
 import {
   E2E_POLL_MS,
   MATRIX_E2E_USAGE,
-  MATRIX_ROOM_VERSION,
   MATRIX_SERVER_NAME,
   MATRIX_USERS,
   appPathOf,
@@ -427,16 +426,19 @@ async function run() {
   const { createMatrixClient } = await import("../../bridge-matrix/src/matrix.js");
   const mxTester = createMatrixClient({ homeserver: hs, accessToken: secrets.testerToken, maxRetries: 3 });
   const mxBot = createMatrixClient({ homeserver: hs, accessToken: secrets.botToken, maxRetries: 3 });
-  // room version 11, not continuwuity's default 12: v12 room ids have no `:server` part (`!<hash>`), which the bridge's
-  // BRIDGE_ROOMS check (bridge-matrix/src/config.js MATRIX_ROOM) rejects today (TASK-100 finding, see the spec)
+  // the homeserver's default room version (12 on continuwuity 26.11: `!<43 chars>` ids, no `:server`, TASK-101)
   const createRoom = async (name, extra = {}) =>
-    (await mxTester.request("POST", "/createRoom", { body: { preset: "private_chat", room_version: MATRIX_ROOM_VERSION, name: `Matrix e2e ${id} ${name}`, invite: [botMxid], ...extra } })).room_id;
+    (await mxTester.request("POST", "/createRoom", { body: { preset: "private_chat", name: `Matrix e2e ${id} ${name}`, invite: [botMxid], ...extra } })).room_id;
   const R = {
     R1: await createRoom("R1"),
     R3: await createRoom("R3"),
     R4: await createRoom("R4 (encrypted)", { initial_state: [{ type: "m.room.encryption", state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }] }),
     R5: await createRoom("R5 (not listed)"),
   };
+  // proves TASK-101 on real ids: fails (instead of passing on older ids) if the homeserver's default stops being v12+
+  const { MATRIX_ROOM_ID_V12 } = await import("../../bridge-matrix/src/config.js");
+  const notV12 = Object.entries(R).filter(([, r]) => typeof r !== "string" || !MATRIX_ROOM_ID_V12.test(r));
+  check("matrix-room-v12", notV12.length === 0, notV12.length ? `not room version 12 ids: ${notV12.map(([k, r]) => `${k} ${r}`).join(", ")}` : `${Object.keys(R).length} rooms, all !<43 chars>`);
   await mxBot.join(R.R5);
   ids.rooms = R;
   say(`Matrix rooms: R1 ${R.R1}, R3 ${R.R3}, R4 ${R.R4} (encrypted), R5 ${R.R5} (not listed, the bot joined)`);
@@ -481,6 +483,9 @@ async function run() {
   check("bridge-key", L.key === bridgePk && !L.createdKey, `log key ${L.key ? `${L.key.slice(0, 8)}…` : "missing"}, expected ${bridgePk.slice(0, 8)}…${L.createdKey ? ", but it created a new key" : ""}`);
   check("bridge-app", L.app === appPath, `log ${L.app}, expected ${appPath}`);
   check("bridge-bot", L.bot === botMxid, `log ${L.bot}, expected ${botMxid}`);
+  // every BRIDGE_ROOMS pair was taken (TASK-101: v12 ids used to be "pair ignored" here)
+  const ignored = L.warnings.filter((w) => /pair ignored/.test(w));
+  check("bridge-config", ignored.length === 0, ignored.length ? ignored.join(" / ") : `${L.warnings.length} config warnings, no pair ignored`);
 
   // 6. announcement, consent and encryption as the bridge sees them
   const fromBridge = (msgs) => msgs.filter((m) => m.sender === bridgePk);

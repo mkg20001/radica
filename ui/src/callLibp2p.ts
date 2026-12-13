@@ -4,7 +4,7 @@
 // sends on the channels it opens and plays the ones the other opens, all with `live` framing (rtc-node drops old frames
 // rather than queue them while the peer is behind). Codecs are fixed, so the example's config message is neither sent
 // nor read.
-import type { CallMedia, CallMediaDeps } from "./callMedia.ts";
+import type { CallMedia, CallMediaDeps, CallVideoStats } from "./callMedia.ts";
 import type { CallDescription, CallMediaKind, P2pInfo } from "./calls.ts";
 import { RtcNode, type Framing, type RtcChannel } from "./rtcNode.ts";
 
@@ -20,6 +20,8 @@ const MAX_CHUNK_BYTES = 512 * 1024;
 const MAX_HELD_CHANNELS = 8;
 const LOST_TIMEOUT_MS = 15_000;
 const RETRY_MS = 2000;
+/** A video-only session whose protocol is still held (the previous call window's session not gone yet) tries again once. */
+const TAKEN_RETRY_MS = 1000;
 /** Every call channel, both ways (contract 7 of TASK-092). */
 export const CALL_FRAMING: Framing = "live";
 
@@ -105,12 +107,22 @@ export interface CallLibp2pHooks {
   onApproval?(ui: string): void;
   /** The local node's grant for this window: a new token to keep, or null to forget the stored one (refused). */
   onToken?(token: string | null): void;
+  /** Video-only mode: video stopped or went receive-only, the call goes on. `camera`: no camera (missing, refused, busy,
+   *  or its preview never played): receive-only. `encoder`: our encoder failed: receive-only. `node`: the session to
+   *  rtc-node closed: no video either way. */
+  onVideoError?(reason: CallVideoError): void;
 }
+
+export type CallVideoError = "camera" | "encoder" | "node";
 
 export interface CallLibp2pOptions {
   /** The call window's own preview (`#call-local`, already in the DOM). Without `MediaStreamTrackProcessor` (WebKit) the
    *  camera plays in it and frames are drawn from it on a timer; the module sets its `srcObject` then. */
   preview?: HTMLVideoElement;
+  /** false: **window video** (TASK-096, Linux/macOS): the host's native engine carries the audio, this one only video.
+   *  Camera only (`getUserMedia({video})`), no `AudioContext`, registers, opens and takes only `/radica/call/video/1`,
+   *  never calls `onState` (the host reports the call's connection), reports through `hooks.onVideoError`. */
+  audio?: boolean;
 }
 
 export function createCallLibp2p(
@@ -135,6 +147,10 @@ export function createCallLibp2p(
   const receiving: Partial<Record<Kind, RtcChannel>> = {};
   const codecs = new Set<{ state: CodecState; close(): void }>();
   const remote = new MediaStream();
+  const videoOnly = opts.audio === false;
+  let receiveOnly = false; // video-only: no camera (or no encoder), we still see them
+  let connecting: Promise<CallDescription> | null = null;
+  const stats: CallVideoStats = { sent: 0, decoded: 0, keyRequests: 0 };
 
   const alive = () => {
     if (closed) throw new Error("The call has ended");
@@ -142,14 +158,23 @@ export function createCallLibp2p(
   const fail = (e: unknown) => {
     if (closed) return;
     console.warn("[Calls] libp2p media:", e);
+    if (videoOnly) return stopVideo("node");
     onState("failed");
   };
+  /** Our video failed: video-only goes receive-only, a whole call fails. */
+  const sendFailed = (e: unknown) => {
+    if (!videoOnly) return fail(e);
+    if (closed || receiveOnly) return;
+    console.warn("[Calls] libp2p video:", e);
+    goReceiveOnly("encoder");
+  };
   const lost = () => {
-    if (closed || lostTimer) return;
+    if (videoOnly || closed || lostTimer) return;
     onState("disconnected");
     lostTimer = setTimeout(() => onState("failed"), LOST_TIMEOUT_MS);
   };
   const connected = () => {
+    if (videoOnly) return;
     clearTimeout(lostTimer);
     lostTimer = undefined;
     onState("connected");
@@ -172,8 +197,9 @@ export function createCallLibp2p(
           output: (c) => {
             if (!sending.video || (needKey && c.type !== "key")) return;
             needKey = !sending.video.send(packChunk(c)); // no credit: the other side is behind
+            if (!needKey) stats.sent++;
           },
-          error: fail,
+          error: sendFailed,
         }),
       );
     if (encodedSize !== `${width}x${height}`) {
@@ -190,6 +216,7 @@ export function createCallLibp2p(
   };
 
   async function capture(media: CallMediaKind): Promise<void> {
+    if (videoOnly) return captureVideo();
     alive();
     kind = media;
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -206,7 +233,56 @@ export function createCallLibp2p(
     remote.addTrack(audio.out.stream.getAudioTracks()[0]);
     const element = !hasTrackProcessor() && stream.getVideoTracks().length > 0;
     if (element) await showPreview(stream);
-    for (const track of stream.getTracks()) void (element && track.kind === "video" ? grabFrames(track) : encode(track)).catch(fail);
+    for (const track of stream.getTracks()) void (element && track.kind === "video" ? grabFrames(track) : encode(track)).catch(track.kind === "video" ? sendFailed : fail);
+  }
+
+  /** Video-only mode: the camera alone (asking for audio too fails on a machine without a microphone). A camera that
+   *  fails leaves us receive-only; only a hang-up throws. */
+  async function captureVideo(): Promise<void> {
+    alive();
+    kind = "video";
+    if (receiveOnly || local) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { ...FRAME_MAX, frameRate: VIDEO.framerate } });
+      if (closed) stream.getTracks().forEach((t) => t.stop()); // hung up while the camera was opening
+      alive();
+      local = stream;
+      applyToggles();
+      const element = !hasTrackProcessor();
+      if (element) await showPreview(stream);
+      for (const track of stream.getVideoTracks()) void (element ? grabFrames(track) : encode(track)).catch(sendFailed);
+    } catch (e) {
+      alive();
+      console.warn("[Calls] camera:", e);
+      goReceiveOnly("camera");
+    }
+  }
+
+  /** Video-only mode: stop sending (camera off and out, encoder closed), keep showing the other side. */
+  function goReceiveOnly(reason: "camera" | "encoder"): void {
+    receiveOnly = true;
+    dropSending();
+    local?.getTracks().forEach((t) => t.stop());
+    local = null;
+    if (opts.preview && !hasTrackProcessor()) opts.preview.srcObject = null;
+    hooks.onVideoError?.(reason);
+  }
+
+  /** Our video encoder and sending channel, gone. */
+  function dropSending(): void {
+    if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
+    if (videoEncoder) codecs.delete(videoEncoder);
+    videoEncoder = null;
+    encodedSize = "";
+    sending.video?.reset();
+    delete sending.video;
+  }
+
+  /** Video-only mode: the session is gone, so is video both ways; the call goes on. */
+  function stopVideo(reason: CallVideoError): void {
+    if (closed) return;
+    release();
+    hooks.onVideoError?.(reason);
   }
 
   /** Element capture: the camera plays in the preview (it must be in the DOM before `srcObject`, or `play()` hangs). */
@@ -247,7 +323,7 @@ export function createCallLibp2p(
     };
     await new Promise<void>((resolve, reject) => {
       const tick = () => {
-        if (closed || kind !== "video" || track.readyState === "ended") return resolve();
+        if (closed || kind !== "video" || receiveOnly || track.readyState === "ended") return resolve();
         try {
           grab();
         } catch (e) {
@@ -270,7 +346,7 @@ export function createCallLibp2p(
       const { value, done } = await reader.read();
       if (done) return;
       try {
-        if (closed || (track.kind === "video" && kind !== "video")) return void reader.cancel().catch(() => {});
+        if (closed || (track.kind === "video" && (kind !== "video" || receiveOnly))) return void reader.cancel().catch(() => {});
         if (track.kind === "audio") {
           if (!audioEncoder) {
             audioEncoder = keep(new AudioEncoder({ output: (c) => void sending.audio?.send(packChunk(c)), error: fail }));
@@ -331,6 +407,7 @@ export function createCallLibp2p(
             const h = Math.max(1, Math.round(frame.displayHeight * scale));
             if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
             // the track exists only from the first real picture: a blank one would pass the filter and unblur
+            stats.decoded++;
             const first = !shown && !closed;
             if (first) remote.addTrack(canvas.captureStream().getVideoTracks()[0]);
             paint.drawImage(frame, 0, 0, w, h);
@@ -368,7 +445,8 @@ export function createCallLibp2p(
 
   const gate = createPeerGate<RtcChannel>((channel) => {
     const k: Kind = channel.protocol === VIDEO_PROTOCOL ? "video" : "audio";
-    if (closed || channel.closed || !audio || (k === "video" && kind !== "video")) return channel.reset();
+    const unwanted = videoOnly ? k !== "video" : !audio || (k === "video" && kind !== "video");
+    if (closed || channel.closed || unwanted) return channel.reset();
     receiving[k]?.reset();
     receiving[k] = channel;
     const play = k === "video" ? videoSink() : audioSink();
@@ -377,11 +455,30 @@ export function createCallLibp2p(
       if (chunk) play(chunk);
     });
     watch(channel, () => receiving[k] === channel);
+    // video-only: `remote` has no track before the first picture (the video sink tells it then)
+    if (videoOnly) return;
     onRemoteStream(remote);
     connected();
   });
 
-  async function connect(): Promise<CallDescription> {
+  /** One session per call: `prepare` makes it, `answer`/`offer` reuse it. */
+  function connect(): Promise<CallDescription> {
+    return (connecting ??= openSession());
+  }
+
+  /** Registers `protocol`; video-only tries once more after a second when it is still taken. */
+  async function register(n: RtcNode, protocol: string): Promise<void> {
+    try {
+      await n.register(protocol, gate.offer, { framing: CALL_FRAMING });
+    } catch (e) {
+      if (!videoOnly || (e as { code?: unknown })?.code !== "protocol_taken") throw e;
+      await new Promise((r) => setTimeout(r, TAKEN_RETRY_MS));
+      alive();
+      await n.register(protocol, gate.offer, { framing: CALL_FRAMING });
+    }
+  }
+
+  async function openSession(): Promise<CallDescription> {
     const n = await RtcNode.connect(access.url, {
       token: access.token || undefined,
       statusScope: false,
@@ -398,8 +495,8 @@ export function createCallLibp2p(
     alive();
     node = n;
     n.addEventListener("close", () => fail("the connection to rtc-node closed"));
-    await n.register(VIDEO_PROTOCOL, gate.offer, { framing: CALL_FRAMING });
-    await n.register(AUDIO_PROTOCOL, gate.offer, { framing: CALL_FRAMING });
+    await register(n, VIDEO_PROTOCOL);
+    if (!videoOnly) await register(n, AUDIO_PROTOCOL);
     return { p2p: { peerId: n.peerId, hint: n.hint } };
   }
 
@@ -408,29 +505,26 @@ export function createCallLibp2p(
     if (kind !== "video") return;
     kind = "audio";
     audioOnly = true;
-    if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
-    if (videoEncoder) codecs.delete(videoEncoder);
-    videoEncoder = null;
-    encodedSize = "";
+    dropSending();
     for (const t of local?.getVideoTracks() ?? []) {
       t.stop();
       local!.removeTrack(t);
     }
-    sending.video?.reset();
-    delete sending.video;
     receiving.video?.reset();
     delete receiving.video;
   }
 
   /** Opens our sending channels to `peer`, retrying until it works or the call ends. */
+  const sends = (k: Kind): boolean => (k === "video" ? kind === "video" && !receiveOnly : !videoOnly);
+
   function openTo({ peerId, hint }: P2pInfo): void {
-    for (const k of (kind === "video" ? ["audio", "video"] : ["audio"]) as Kind[]) {
+    for (const k of (["audio", "video"] as Kind[]).filter(sends)) {
       void (async () => {
         let h = hint;
         while (!closed) {
           try {
             const channel = await node!.open(peerId, k === "video" ? VIDEO_PROTOCOL : AUDIO_PROTOCOL, { hint: h, framing: CALL_FRAMING });
-            if (closed || (k === "video" && kind !== "video")) return channel.reset();
+            if (closed || !sends(k)) return channel.reset();
             sending[k] = channel;
             if (k === "video") needKey = true;
             return watch(channel, () => sending[k] === channel);
@@ -444,15 +538,32 @@ export function createCallLibp2p(
     }
   }
 
+  /** Hang up: devices, codecs, channels and the session released. */
+  function release(): void {
+    closed = true;
+    clearTimeout(lostTimer);
+    local?.getTracks().forEach((t) => t.stop());
+    local = null;
+    for (const c of codecs) if (c.state !== "closed") c.close();
+    codecs.clear();
+    videoEncoder = null;
+    for (const channel of [...Object.values(sending), ...Object.values(receiving)]) channel.reset();
+    node?.close();
+    node = null;
+    void audio?.ctx.close();
+    audio = null;
+  }
+
   return {
     async offer(media: CallMediaKind): Promise<CallDescription> {
       await capture(media);
       return connect();
     },
-    /** A dual call's leg (TASK-095): connects and registers, no device opened; `accept` opens them if this leg is the
-     *  chosen one. */
+    /** A dual call's leg (TASK-095), and window video before its verdict: connects and registers, no device opened;
+     *  `accept` (caller) or `answer` (callee) opens them, on the same session. */
     async prepare(media: CallMediaKind): Promise<CallDescription> {
-      kind = media;
+      alive();
+      kind = videoOnly ? "video" : media;
       prepared = true;
       return connect();
     },
@@ -465,10 +576,16 @@ export function createCallLibp2p(
       openTo(offer.p2p);
       return mine;
     },
-    /** `media: "audio"`: the callee took our video call as voice only. */
+    /** `media: "audio"`: the callee took our video call as voice only (video-only mode: no video at all, it releases). */
     async accept(answer: CallDescription & { media?: CallMediaKind }): Promise<void> {
       if (!node || !answer.p2p) throw new Error("The call has no answer");
-      if (prepared && !local) {
+      if (videoOnly) {
+        if (answer.media === "audio") {
+          audioOnly = true;
+          return release();
+        }
+        await captureVideo();
+      } else if (prepared && !local) {
         // prepared: the devices open only now, and no camera for a call taken as voice only
         if (answer.media === "audio" && kind === "video") audioOnly = true;
         await capture(answer.media === "audio" ? "audio" : kind);
@@ -491,19 +608,10 @@ export function createCallLibp2p(
     get audioOnly(): boolean {
       return audioOnly;
     },
-    close(): void {
-      closed = true;
-      clearTimeout(lostTimer);
-      local?.getTracks().forEach((t) => t.stop());
-      local = null;
-      for (const c of codecs) if (c.state !== "closed") c.close();
-      codecs.clear();
-      videoEncoder = null;
-      for (const channel of [...Object.values(sending), ...Object.values(receiving)]) channel.reset();
-      node?.close();
-      node = null;
-      void audio?.ctx.close();
-      audio = null;
+    /** Video chunks sent, frames decoded, key requests sent (counts only), for the e2e and the debug panel. */
+    videoStats(): CallVideoStats {
+      return { ...stats };
     },
+    close: release,
   };
 }

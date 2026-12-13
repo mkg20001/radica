@@ -3433,4 +3433,30 @@ mod tests {
             [Action::Open, Action::ListAudio]
         );
     }
+
+    /// TASK-103: a call that ends while its window has its `open` gives the window a moment to release its media and
+    /// rtc-node sessions (window video) before the host destroys it.
+    #[test]
+    fn a_page_end_lets_a_ready_window_release_first() {
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        ready(&mut relay);
+        let sent = relay.node_ready("aa", &access(true), Some(&win())).unwrap();
+        assert!(
+            sent.iter()
+                .any(|a| matches!(a, Action::ToWindow(m) if m["op"] == "open" && m["windowVideo"] == true)),
+            "{sent:?}"
+        );
+        let actions = relay.from_page(r#"{"v":1,"op":"end","call":"aa"}"#, ALL);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::ToWindow(m) if m["op"] == "end" && m["call"] == "aa")),
+            "the window hears the end: {actions:?}"
+        );
+        assert!(
+            !actions.contains(&Action::Close),
+            "not destroyed before it released: {actions:?}"
+        );
+    }
 }

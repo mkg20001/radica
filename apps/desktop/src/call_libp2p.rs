@@ -1,0 +1,666 @@
+//! Native libp2p calls (TASK-092): on Linux and macOS, whose webviews lack WebCodecs, the app itself is the rtc-node
+//! client. Audio only: `cpal` capture and playback (`call_audio.rs`), Opus mono 48 kHz, on `/radica/call/audio/1` with
+//! live framing, each chunk framed as `callLibp2p.ts`'s `packChunk`, so a Windows call window and this engine talk to
+//! each other. Each side sends on the channel it opens and plays the one the peer opens; the peer is the PeerId from the
+//! sealed call signal (`PeerGate`, as `createPeerGate`).
+
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+
+use crate::call_audio::{Desc, Event, FRAME, Io, MAX_CONCEALED, RATE, devices};
+use crate::rtc_client::{self, Client, NodeAccess, SessionEvent};
+
+pub const AUDIO_PROTOCOL: &str = "/radica/call/audio/1";
+const AUDIO_BITRATE: i32 = 32_000;
+/// A chunk is at most this big (`callLibp2p.ts`).
+const MAX_CHUNK_BYTES: usize = 512 * 1024;
+/// Channels held while the peer's PeerId is not known yet.
+const MAX_HELD_CHANNELS: usize = 8;
+const RETRY: Duration = Duration::from_secs(2);
+const LOST_TIMEOUT: Duration = Duration::from_secs(15);
+/// One Opus frame, in the microseconds WebCodecs timestamps count.
+const FRAME_US: f64 = 20_000.0;
+
+/// A node's identity as the call signal carries it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct P2p {
+    pub peer_id: String,
+    pub hint: String,
+}
+
+/// `0x01 | f64 BE timestamp | data`: a `packChunk` "key" chunk, which every audio chunk is.
+pub fn pack_chunk(timestamp: f64, data: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(9 + data.len());
+    bytes.push(1);
+    bytes.extend_from_slice(&timestamp.to_be_bytes());
+    bytes.extend_from_slice(data);
+    bytes
+}
+
+/// A peer's chunk, as `parseChunk` reads it.
+#[derive(Debug, PartialEq)]
+pub struct Chunk<'a> {
+    pub key: bool,
+    pub timestamp: f64,
+    pub data: &'a [u8],
+}
+
+/// None for a wrong type, an empty or oversized chunk, or a timestamp that is not a safe integer once truncated.
+pub fn parse_chunk(bytes: &[u8]) -> Option<Chunk<'_>> {
+    if bytes.len() <= 9 || bytes.len() > MAX_CHUNK_BYTES || !matches!(bytes[0], 1 | 2) {
+        return None;
+    }
+    let timestamp = f64::from_be_bytes(bytes[1..9].try_into().ok()?);
+    // JavaScript's Number.MAX_SAFE_INTEGER
+    if !timestamp.is_finite() || timestamp.trunc().abs() > 9_007_199_254_740_991.0 {
+        return None;
+    }
+    Some(Chunk {
+        key: bytes[0] == 1,
+        timestamp,
+        data: &bytes[9..],
+    })
+}
+
+/// What to do with an incoming channel.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gate {
+    Accept,
+    Hold,
+    Reset,
+}
+
+/// Lets through only channels of the PeerId named in the sealed signal. Until that is known, up to 8 are held.
+#[derive(Default)]
+pub struct PeerGate {
+    peer: Option<String>,
+    held: Vec<(u32, String)>,
+}
+
+impl PeerGate {
+    pub fn offer(&mut self, ch: u32, peer: &str) -> Gate {
+        match &self.peer {
+            Some(p) if p == peer => Gate::Accept,
+            None if self.held.len() < MAX_HELD_CHANNELS => {
+                self.held.push((ch, peer.to_owned()));
+                Gate::Hold
+            }
+            _ => Gate::Reset,
+        }
+    }
+
+    /// The peer is known now: the held channels it opened are accepted (in order), the others reset.
+    pub fn verify(&mut self, peer_id: &str) -> (Vec<u32>, Vec<u32>) {
+        self.peer = Some(peer_id.to_owned());
+        let (accept, reset): (Vec<_>, Vec<_>) =
+            self.held.drain(..).partition(|(_, p)| p == peer_id);
+        (
+            accept.into_iter().map(|(ch, _)| ch).collect(),
+            reset.into_iter().map(|(ch, _)| ch).collect(),
+        )
+    }
+
+    /// Forget a held channel that closed.
+    pub fn drop_held(&mut self, ch: u32) {
+        self.held.retain(|(c, _)| *c != ch);
+    }
+}
+
+/// How many lost frames a `gap` of `lost` conceals with Opus' loss concealment.
+pub fn concealed(lost: u64) -> usize {
+    lost.min(u64::from(MAX_CONCEALED)) as usize
+}
+
+enum Cmd {
+    Accept(P2p),
+    Mute(bool),
+}
+
+/// One native libp2p call's audio. Dropping it hangs up and releases the microphone.
+pub struct Engine {
+    cmds: mpsc::UnboundedSender<Cmd>,
+    _stop: oneshot::Sender<()>,
+}
+
+impl Engine {
+    /// A caller's engine (`offer` None: it emits `Offer`, then waits for `accept`) or a callee's, which opens to the
+    /// offer's peer and emits `Answer`. Turns the microphone on: a callee's is started only after Accept.
+    pub fn start(
+        access: NodeAccess,
+        offer: Option<P2p>,
+        emit: impl Fn(Event) + Send + 'static,
+    ) -> Engine {
+        Self::spawn(access, offer, devices, emit)
+    }
+
+    /// The callee's answer reached a caller.
+    pub fn accept(&self, answer: P2p) {
+        let _ = self.cmds.send(Cmd::Accept(answer));
+    }
+
+    pub fn set_muted(&self, on: bool) {
+        let _ = self.cmds.send(Cmd::Mute(on));
+    }
+
+    /// `open` runs on the engine's own thread: `cpal` streams cannot leave the one that made them.
+    fn spawn<G>(
+        access: NodeAccess,
+        offer: Option<P2p>,
+        open: impl FnOnce() -> Result<(Io, G), String> + Send + 'static,
+        emit: impl Fn(Event) + Send + 'static,
+    ) -> Engine {
+        let (cmds, commands) = mpsc::unbounded_channel();
+        let (stop, stopped) = oneshot::channel();
+        std::thread::spawn(move || {
+            let (io, _streams) = match open() {
+                Ok(x) => x,
+                Err(e) => return emit(Event::Error(e)),
+            };
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build();
+            match runtime {
+                Ok(runtime) => runtime.block_on(async {
+                    tokio::select! {
+                        _ = stopped => {}
+                        r = session(access, offer, io, commands, &emit) => {
+                            if let Err(e) = r {
+                                emit(Event::Error(e));
+                            }
+                        }
+                    }
+                }),
+                Err(e) => emit(Event::Error(e.to_string())),
+            }
+        });
+        Engine { cmds, _stop: stop }
+    }
+}
+
+/// Opens our sending channel to `peer`, every 2 s until it works; a failed hint is dropped so the node looks the peer
+/// up. Ends with the runtime when the call does.
+fn open_to(client: Client, peer: P2p, opened: mpsc::UnboundedSender<u32>) {
+    tokio::spawn(async move {
+        let mut hint = peer.hint;
+        loop {
+            match client.open(&peer.peer_id, AUDIO_PROTOCOL, &hint).await {
+                Ok(ch) => {
+                    let _ = opened.send(ch);
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("Radica: libp2p open: {e}");
+                    if client.is_gone() {
+                        return;
+                    }
+                    hint.clear();
+                    tokio::time::sleep(RETRY).await;
+                }
+            }
+        }
+    });
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// The call, until it fails for good; the caller of `block_on` cancels it to hang up.
+async fn session(
+    access: NodeAccess,
+    offer: Option<P2p>,
+    mut io: Io,
+    mut commands: mpsc::UnboundedReceiver<Cmd>,
+    emit: &impl Fn(Event),
+) -> Result<(), String> {
+    let local = access.local;
+    let (session, grant) = rtc_client::connect(&access.url, access.token.as_deref(), true, |c| {
+        if c.rejected.is_some() && local {
+            emit(Event::Token(None));
+        }
+        emit(Event::Approval(c.ui.clone()));
+    })
+    .await?;
+    if local && let Some(token) = grant.new_token {
+        emit(Event::Token(Some(token)));
+    }
+    let rtc_client::Session {
+        client,
+        mut events,
+        peer_id,
+        hint,
+    } = session;
+    client.register(AUDIO_PROTOCOL).await.map_err(err)?;
+
+    let (opened_tx, mut opened) = mpsc::unbounded_channel();
+    let mut gate = PeerGate::default();
+    let mut sending: Option<u32> = None;
+    let mut receiving: Option<u32> = None;
+    let mut peer: Option<P2p> = None;
+    let mut lost: Option<tokio::time::Instant> = None;
+    let mut muted = false;
+
+    let mut encoder =
+        opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip).map_err(err)?;
+    encoder
+        .set_bitrate(opus::Bitrate::Bits(AUDIO_BITRATE))
+        .map_err(err)?;
+    let mut decoder = opus::Decoder::new(RATE, opus::Channels::Mono).map_err(err)?;
+    let mut pcm: Vec<i16> = Vec::new();
+    let mut packet = [0u8; 4000];
+    let mut heard = [0i16; FRAME * 6]; // room for Opus' longest frame, 120 ms
+    let mut frames: u64 = 0;
+
+    let mine = P2p { peer_id, hint };
+    // a callee knows its peer from the offer; a caller learns it from the answer
+    let verify = |gate: &mut PeerGate,
+                  receiving: &mut Option<u32>,
+                  lost: &mut Option<tokio::time::Instant>,
+                  p: &P2p| {
+        let (accept, reset) = gate.verify(&p.peer_id);
+        for ch in reset {
+            client.reset(ch);
+        }
+        accept_channels(&client, accept, receiving, lost, emit);
+        open_to(client.clone(), p.clone(), opened_tx.clone());
+    };
+    match offer {
+        Some(o) => {
+            verify(&mut gate, &mut receiving, &mut lost, &o);
+            peer = Some(o);
+            emit(Event::Answer(Desc::P2p {
+                peer_id: mine.peer_id.clone(),
+                hint: mine.hint.clone(),
+            }));
+        }
+        None => emit(Event::Offer(Desc::P2p {
+            peer_id: mine.peer_id.clone(),
+            hint: mine.hint.clone(),
+        })),
+    }
+
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(Cmd::Accept(answer)) => {
+                    if peer.is_none() {
+                        verify(&mut gate, &mut receiving, &mut lost, &answer);
+                        peer = Some(answer);
+                    }
+                }
+                Some(Cmd::Mute(on)) => muted = on,
+                None => break,
+            },
+            Some(chunk) = io.mic.recv() => {
+                pcm.extend(chunk);
+                while pcm.len() >= FRAME {
+                    let mut frame: Vec<i16> = pcm.drain(..FRAME).collect();
+                    let timestamp = frames as f64 * FRAME_US;
+                    frames += 1;
+                    let Some(ch) = sending else { continue };
+                    // silence, not a gap: the other side keeps its clock
+                    if muted {
+                        frame.fill(0);
+                    }
+                    let len = encoder.encode(&frame, &mut packet).map_err(err)?;
+                    // no credit: the other side is behind, and old audio is not wanted later
+                    client.send(ch, &pack_chunk(timestamp, &packet[..len]));
+                }
+            }
+            Some(ch) = opened.recv() => {
+                if let Some(old) = sending.replace(ch) {
+                    client.reset(old);
+                }
+            }
+            event = events.recv() => match event {
+                Some(SessionEvent::Incoming { ch, peer: from, protocol }) => {
+                    if protocol != AUDIO_PROTOCOL {
+                        client.reset(ch);
+                        continue;
+                    }
+                    match gate.offer(ch, &from) {
+                        Gate::Accept => accept_channels(&client, vec![ch], &mut receiving, &mut lost, emit),
+                        Gate::Hold => {}
+                        Gate::Reset => client.reset(ch),
+                    }
+                }
+                Some(SessionEvent::Data { ch, bytes }) => {
+                    if receiving != Some(ch) {
+                        continue;
+                    }
+                    if let Some(chunk) = parse_chunk(&bytes) {
+                        // an undecodable packet is the other side's problem: skip it
+                        if let Ok(n) = decoder.decode(chunk.data, &mut heard, false) {
+                            (io.speaker)(&heard[..n]);
+                        }
+                    }
+                }
+                Some(SessionEvent::Gap { ch, lost: n }) => {
+                    if receiving == Some(ch) {
+                        // conceal short losses (Opus PLC) instead of a click
+                        for _ in 0..concealed(n) {
+                            if let Ok(n) = decoder.decode(&[], &mut heard[..FRAME], false) {
+                                (io.speaker)(&heard[..n]);
+                            }
+                        }
+                    }
+                }
+                Some(SessionEvent::Resumed(ch)) => {
+                    if receiving == Some(ch) || sending == Some(ch) {
+                        connected(&mut lost, emit);
+                    }
+                }
+                Some(SessionEvent::Stalled(ch) | SessionEvent::Eof(ch)) => {
+                    if receiving == Some(ch) || sending == Some(ch) {
+                        disconnected(&mut lost, emit);
+                    }
+                }
+                Some(SessionEvent::Closed { ch, .. }) => {
+                    gate.drop_held(ch);
+                    if receiving == Some(ch) {
+                        receiving = None;
+                        disconnected(&mut lost, emit);
+                    }
+                    if sending == Some(ch) {
+                        sending = None;
+                        disconnected(&mut lost, emit);
+                        // the peer may come back (a restarted node): open again
+                        if let Some(p) = &peer {
+                            open_to(client.clone(), p.clone(), opened_tx.clone());
+                        }
+                    }
+                }
+                Some(SessionEvent::Hint(_) | SessionEvent::Node(_)) => {}
+                Some(SessionEvent::Gone(why)) => {
+                    eprintln!("Radica: rtc-node session ended: {why}");
+                    emit(Event::Failed);
+                    break;
+                }
+                None => break,
+            },
+            _ = tokio::time::sleep_until(lost.unwrap_or_else(tokio::time::Instant::now)), if lost.is_some() => {
+                emit(Event::Failed);
+                break;
+            }
+        }
+    }
+    client.close();
+    Ok(())
+}
+
+/// The peer's channels: the newest one plays, older ones are reset.
+fn accept_channels(
+    client: &Client,
+    channels: Vec<u32>,
+    receiving: &mut Option<u32>,
+    lost: &mut Option<tokio::time::Instant>,
+    emit: &impl Fn(Event),
+) {
+    for ch in channels {
+        if let Some(old) = receiving.replace(ch) {
+            client.reset(old);
+        }
+        connected(lost, emit);
+    }
+}
+
+fn connected(lost: &mut Option<tokio::time::Instant>, emit: &impl Fn(Event)) {
+    *lost = None;
+    emit(Event::Connected);
+}
+
+/// Lost for 15 s is a failed call; one timer, from the first loss.
+fn disconnected(lost: &mut Option<tokio::time::Instant>, emit: &impl Fn(Event)) {
+    if lost.is_none() {
+        *lost = Some(tokio::time::Instant::now() + LOST_TIMEOUT);
+        emit(Event::Disconnected);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rtc_client::fake::{FakeNode, Options, Plan};
+    use std::sync::mpsc::{Receiver, channel};
+
+    #[test]
+    fn chunks_match_pack_chunk_s_test_vector() {
+        let bytes = pack_chunk(20_000.0, &[1, 2, 3]);
+        assert_eq!(
+            bytes,
+            [
+                0x01, 0x40, 0xD3, 0x88, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03
+            ]
+        );
+        assert_eq!(
+            parse_chunk(&bytes),
+            Some(Chunk {
+                key: true,
+                timestamp: 20_000.0,
+                data: &[1, 2, 3]
+            })
+        );
+        let mut delta = bytes.clone();
+        delta[0] = 2;
+        assert!(parse_chunk(&delta).is_some_and(|c| !c.key));
+    }
+
+    #[test]
+    fn bad_chunks_are_refused() {
+        let ok = pack_chunk(40_000.0, &[9]);
+        for kind in [0u8, 3, 255] {
+            let mut b = ok.clone();
+            b[0] = kind;
+            assert_eq!(parse_chunk(&b), None, "type {kind}");
+        }
+        assert_eq!(parse_chunk(&ok[..9]), None, "no data");
+        assert_eq!(parse_chunk(&[1]), None);
+        assert_eq!(parse_chunk(&[]), None);
+        assert!(parse_chunk(&pack_chunk(0.0, &vec![0; MAX_CHUNK_BYTES - 9])).is_some());
+        assert_eq!(
+            parse_chunk(&pack_chunk(0.0, &vec![0; MAX_CHUNK_BYTES - 8])),
+            None,
+            "over 512 KiB"
+        );
+        for t in [f64::NAN, f64::INFINITY, 2f64.powi(60)] {
+            assert_eq!(parse_chunk(&pack_chunk(t, &[1])), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_gate_holds_up_to_eight_and_lets_only_the_signalled_peer_in() {
+        let mut gate = PeerGate::default();
+        for ch in 0..8 {
+            let from = if ch == 3 { "evil" } else { "peer" };
+            assert_eq!(gate.offer(ch, from), Gate::Hold);
+        }
+        assert_eq!(gate.offer(8, "peer"), Gate::Reset, "a ninth is not held");
+        gate.drop_held(7);
+        assert_eq!(gate.verify("peer"), (vec![0, 1, 2, 4, 5, 6], vec![3]));
+        assert_eq!(gate.offer(9, "peer"), Gate::Accept);
+        assert_eq!(gate.offer(10, "evil"), Gate::Reset);
+    }
+
+    #[test]
+    fn gaps_conceal_at_most_five_frames() {
+        assert_eq!(concealed(0), 0);
+        assert_eq!(concealed(3), 3);
+        assert_eq!(concealed(1000), 5);
+    }
+
+    /// An engine fed a tone (or silence) instead of a microphone.
+    fn engine(
+        access: NodeAccess,
+        offer: Option<P2p>,
+        tone: bool,
+    ) -> (Engine, Receiver<Event>, Receiver<Vec<i16>>) {
+        let (events, got) = channel();
+        let (played, heard) = channel();
+        let open = move || {
+            let (tx, mic) = mpsc::channel(16);
+            std::thread::spawn(move || {
+                let mut t = 0u32;
+                loop {
+                    // 10 ms of 440 Hz
+                    let chunk = (0..480)
+                        .map(|_| {
+                            t += 1;
+                            let v = (t as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin();
+                            if tone { (v * 12_000.0) as i16 } else { 0 }
+                        })
+                        .collect();
+                    if tx.blocking_send(chunk).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+            let speaker = Box::new(move |pcm: &[i16]| {
+                let _ = played.send(pcm.to_vec());
+            });
+            Ok((Io { mic, speaker }, ()))
+        };
+        let engine = Engine::spawn(access, offer, open, move |e| {
+            let _ = events.send(e);
+        });
+        (engine, got, heard)
+    }
+
+    fn next(events: &Receiver<Event>) -> Event {
+        events
+            .recv_timeout(Duration::from_secs(20))
+            .expect("no event from the engine")
+    }
+
+    fn fake(options: Options) -> (tokio::runtime::Runtime, FakeNode) {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let node = rt.block_on(FakeNode::start(options));
+        (rt, node)
+    }
+
+    fn builtin(node: &FakeNode) -> NodeAccess {
+        NodeAccess {
+            url: node.url.clone(),
+            token: Some("node-token".into()),
+            local: false,
+        }
+    }
+
+    #[test]
+    fn two_engines_hear_each_other_through_the_node_and_mute_silences() {
+        let (_rt, node) = fake(Options::default());
+        let (a, a_events, _a_heard) = engine(builtin(&node), None, true);
+        let Event::Offer(Desc::P2p { peer_id, hint }) = next(&a_events) else {
+            panic!("no offer");
+        };
+        assert!(!hint.is_empty());
+        let (_b, b_events, b_heard) = engine(builtin(&node), Some(P2p { peer_id, hint }), false);
+        let Event::Answer(Desc::P2p { peer_id, hint }) = next(&b_events) else {
+            panic!("no answer");
+        };
+        a.accept(P2p { peer_id, hint });
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+
+        // every client asked for live framing
+        for r in node.requests.lock().unwrap().iter() {
+            if r["op"] == "register" || r["op"] == "open" {
+                assert_eq!(r["framing"], "live", "{r}");
+                assert_eq!(r["protocol"], AUDIO_PROTOCOL);
+            }
+            if r["op"] == "hello" {
+                assert_eq!(r["auth"]["token"], "node-token");
+                assert_eq!(r["scopes"]["status"], true);
+            }
+        }
+
+        let loudness = |samples: usize| {
+            let mut got = Vec::new();
+            while got.len() < samples {
+                got.extend(
+                    b_heard
+                        .recv_timeout(Duration::from_secs(20))
+                        .expect("no audio"),
+                );
+            }
+            (got.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / got.len() as f64).sqrt()
+        };
+        loudness(FRAME * 10); // Opus' start-up
+        assert!(loudness(FRAME * 25) > 4000.0, "the tone arrives");
+
+        a.set_muted(true);
+        loudness(FRAME * 25); // what was on its way
+        assert!(loudness(FRAME * 25) < 100.0, "muted is silent");
+
+        drop(a); // hanging up ends the thread and its events
+        assert!(a_events.recv_timeout(Duration::from_secs(5)).is_err());
+        // b loses its peer's channels
+        assert_eq!(next(&b_events), Event::Disconnected);
+    }
+
+    #[test]
+    fn a_local_node_asks_for_approval_and_hands_back_its_grant() {
+        let (_rt, node) = fake(Options {
+            plan: Plan::Challenge(Some("granted".into())),
+            ..Options::default()
+        });
+        let access = NodeAccess {
+            url: node.url.clone(),
+            token: Some("revoked".into()),
+            local: true,
+        };
+        let (_a, events, _) = engine(access, None, false);
+        assert_eq!(
+            next(&events),
+            Event::Token(None),
+            "the refused token is dropped"
+        );
+        assert_eq!(
+            next(&events),
+            Event::Approval("http://127.0.0.1:1/approve/abc".into())
+        );
+        assert_eq!(next(&events), Event::Token(Some("granted".into())));
+        assert!(matches!(next(&events), Event::Offer(Desc::P2p { .. })));
+    }
+
+    #[test]
+    fn a_denied_approval_is_an_error() {
+        let (_rt, node) = fake(Options {
+            plan: Plan::Challenge(None),
+            ..Options::default()
+        });
+        let access = NodeAccess {
+            url: node.url.clone(),
+            token: None,
+            local: true,
+        };
+        let (_a, events, _) = engine(access, None, false);
+        assert!(matches!(next(&events), Event::Approval(_)));
+        assert_eq!(next(&events), Event::Error(rtc_client::NOT_ALLOWED.into()));
+    }
+
+    #[test]
+    fn a_device_that_cannot_open_is_an_error() {
+        let (events, got) = channel();
+        let access = NodeAccess {
+            url: "ws://127.0.0.1:1/v3".into(),
+            token: None,
+            local: false,
+        };
+        let _engine = Engine::spawn(
+            access,
+            None,
+            || Err::<(Io, ()), _>("No microphone was found".into()),
+            move |e| {
+                let _ = events.send(e);
+            },
+        );
+        assert_eq!(next(&got), Event::Error("No microphone was found".into()));
+    }
+}

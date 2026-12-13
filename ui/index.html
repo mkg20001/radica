@@ -1433,7 +1433,38 @@
             <label for="call-backend-select">Call backend:</label>
             <select id="call-backend-select"></select>
           </div>
-          <p><b>Rust WebRTC</b> is audio only. <b>libp2p</b> (Windows) downloads <code>rtc-node</code> (about 43 MB, from libp2p-rtc's nightly build) on first use; the other person needs the same setting, and relays see your IP address.</p>
+          <p><b>Rust WebRTC</b> is audio only. <b>libp2p</b> runs <code>rtc-node</code> (downloaded once, about 43 MB, from libp2p-rtc's nightly build): audio and video on Windows, voice only on Linux and macOS. The other person needs the same setting, and relays see your IP address.</p>
+          <!-- rtc-node: built-in sidecar or a node you run yourself (desktop apps with rtc-node only) -->
+          <div id="rtc-node-row" hidden>
+            <div class="identity-field">
+              <label for="rtc-node-mode-select">rtc-node:</label>
+              <select id="rtc-node-mode-select" aria-describedby="rtc-node-help">
+                <option value="builtin">Built-in</option>
+                <option value="local">Local</option>
+              </select>
+            </div>
+            <div class="identity-field" id="rtc-node-url-field" hidden>
+              <label for="rtc-node-url-input">Local rtc-node URL:</label>
+              <input type="text" id="rtc-node-url-input" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ws://127.0.0.1:7700/v3" aria-describedby="rtc-node-url-error rtc-node-help" />
+              <p id="rtc-node-url-error" class="settings-field-error" role="alert" hidden>Not saved: use <code>ws://127.0.0.1:&lt;port&gt;/v3</code> (or <code>localhost</code>, <code>[::1]</code>), with no query.</p>
+            </div>
+            <p id="rtc-node-help"><b>Built-in</b> runs rtc-node inside Radica while the libp2p backend is on. <b>Local</b> starts nothing and connects to the rtc-node you run on this computer: the first time, your browser opens the node's page to approve Radica, once.</p>
+          </div>
+        </div>
+
+        <!-- Section: Advanced (every platform) -->
+        <div class="identity-section" id="settings-advanced-section">
+          <h4>
+            <span class="btn-icon-text">
+              <svg viewBox="0 0 24 24" class="svg-icon icon-sm" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span>Advanced</span>
+            </span>
+          </h4>
+          <p>Debug mode adds a <b>Debug</b> page to the rail (behind <b>More</b>): app and platform, call backend, rtc-node state, peer id, multiaddrs and the libp2p-rtc connection graph. Useful when reporting a problem. On this device only.</p>
+          <label style="display: flex; gap: 6px; align-items: center; font-size: 0.85rem;">
+            <input type="checkbox" id="debug-mode-toggle" />
+            Debug mode
+          </label>
         </div>
 
         <!-- Section: App Version & Updates -->

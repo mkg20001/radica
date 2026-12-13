@@ -23,10 +23,12 @@ import {
   clientAppPath,
   cloverPinProblem,
   fedlinkDomain,
+  fedlinkEnvMode,
   fedlinkNodeUrl,
   fedlinkPorts,
   fedlinkStatus,
   fedlinkToml,
+  fedlinkToolsMissingText,
   gtsConfigYaml,
   gtsWebDir,
   mirroredHandles,
@@ -75,25 +77,109 @@ test("fedlinkPorts: refuses 7509/7510/7520, the testnet's own port, ports past 6
   for (const bad of ["0", "-1", "abc", "7730.5", "077", "123456", " 7730"]) assert.throws(() => fedlinkPorts(7530, bad), /RADICA_TESTNET_FEDLINK_PORT must be a port number/, bad);
 });
 
-test("parseOptions: --fedlink / RADICA_TESTNET_FEDLINK=1 (exactly) give the port plan; absent by default", () => {
+// TASK-102 test-2: fedlink is on by default for the runner that starts the testnet; `--no-fedlink` / `=0` turn it off.
+test("parseOptions: fedlink on by default (the port plan), --fedlink / RADICA_TESTNET_FEDLINK=1 the same", () => {
   const env = { RADICA_TESTNET_PORT: "7530" };
-  const off = parseOptions([], env);
-  assert.ok(!("fedlink" in off), "default options unchanged");
+  const def = parseOptions([], env);
+  assert.deepEqual(def.fedlink, PLAN_7530, "default on");
+  assert.ok(!("fedlinkSkip" in def));
+  assert.deepEqual(parseOptions([], {}).fedlink, fedlinkPorts(DEFAULT_PORT), "default port 7510 → 7710..7713");
+  assert.deepEqual(parseOptions([], {}).fedlink, { base: 7710, bridge: 7711, admin: 7712, gts: 7713 });
   assert.deepEqual(parseOptions(["--fedlink"], env).fedlink, PLAN_7530);
   assert.deepEqual(parseOptions([], { ...env, RADICA_TESTNET_FEDLINK: "1" }).fedlink, PLAN_7530);
-  for (const v of ["0", "", "true", "yes", "1 "]) assert.ok(!("fedlink" in parseOptions([], { ...env, RADICA_TESTNET_FEDLINK: v })), JSON.stringify(v));
+  assert.deepEqual(parseOptions([], { ...env, RADICA_TESTNET_FEDLINK: "" }).fedlink, PLAN_7530, "empty = unset = default on");
   assert.deepEqual(parseOptions(["--fedlink"], { ...env, RADICA_TESTNET_FEDLINK_PORT: "9100" }).fedlink, { base: 9100, bridge: 9101, admin: 9102, gts: 9103 });
+  assert.deepEqual(parseOptions([], { ...env, RADICA_TESTNET_FEDLINK_PORT: "9100" }).fedlink, { base: 9100, bridge: 9101, admin: 9102, gts: 9103 }, "the base applies by default too");
   assert.deepEqual(parseOptions(["--fedlink", "--fresh", "--no-app"], {}).fedlink, fedlinkPorts(DEFAULT_PORT));
-  // --attach: the env is ignored (a shell may keep it exported), the flag refused
-  assert.ok(!("fedlink" in parseOptions(["--attach"], { ...env, RADICA_TESTNET_FEDLINK: "1" })));
-  assert.throws(() => parseOptions(["--attach", "--fedlink"], env), /--attach cannot be combined with --fedlink/);
-  // a refused plan fails the options
+  // other flags keep their meaning next to the default
+  const o = parseOptions(["--fresh", "--no-app", "--messenger"], env);
+  assert.deepEqual([o.fresh, o.noApp, o.messenger, o.port, o.fedlink], [true, true, true, 7530, PLAN_7530]);
+});
+
+test("parseOptions: --no-fedlink / RADICA_TESTNET_FEDLINK=0 turn fedlink off (neither fedlink nor fedlinkSkip)", () => {
+  const env = { RADICA_TESTNET_PORT: "7530" };
+  for (const [argv, e] of [
+    [["--no-fedlink"], env],
+    [[], { ...env, RADICA_TESTNET_FEDLINK: "0" }],
+    [["--no-fedlink", "--fresh", "--no-app"], env],
+    [["--fresh", "--no-fedlink"], { ...env, RADICA_TESTNET_FEDLINK: "" }],
+  ] as const) {
+    const o = parseOptions([...argv], { ...e });
+    assert.ok(!("fedlink" in o), JSON.stringify([argv, e]));
+    assert.ok(!("fedlinkSkip" in o), JSON.stringify([argv, e]));
+  }
+  // off: the fedlink port plan is not even computed, so a bad base or a clashing port does not matter
+  assert.doesNotThrow(() => parseOptions(["--no-fedlink"], { ...env, RADICA_TESTNET_FEDLINK_PORT: "x" }));
+  assert.ok(!("fedlinkSkip" in parseOptions(["--no-fedlink"], { RADICA_TESTNET_PORT: "7309" })));
+  assert.ok(!("fedlinkSkip" in parseOptions([], { RADICA_TESTNET_PORT: "7309", RADICA_TESTNET_FEDLINK: "0" })));
+  // the rest of the options is unchanged
+  assert.deepEqual(parseOptions(["--no-fedlink"], {}), { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: DEFAULT_PORT });
+});
+
+test("parseOptions: a flag beats RADICA_TESTNET_FEDLINK, which is read (and validated) only without a flag", () => {
+  const env = { RADICA_TESTNET_PORT: "7530" };
+  assert.ok(!("fedlink" in parseOptions(["--no-fedlink"], { ...env, RADICA_TESTNET_FEDLINK: "1" })), "--no-fedlink beats =1");
+  assert.deepEqual(parseOptions(["--fedlink"], { ...env, RADICA_TESTNET_FEDLINK: "0" }).fedlink, PLAN_7530, "--fedlink beats =0");
+  // an invalid value throws only when it decides
+  for (const v of ["true", "yes", "on", "off", "2", "1 ", " 1", "00", "false"]) {
+    assert.throws(() => parseOptions([], { ...env, RADICA_TESTNET_FEDLINK: v }), /RADICA_TESTNET_FEDLINK must be 0 or 1/, JSON.stringify(v));
+    assert.doesNotThrow(() => parseOptions(["--fedlink"], { ...env, RADICA_TESTNET_FEDLINK: v }), JSON.stringify(v));
+    assert.doesNotThrow(() => parseOptions(["--no-fedlink"], { ...env, RADICA_TESTNET_FEDLINK: v }), JSON.stringify(v));
+  }
+  assert.throws(() => parseOptions([], { RADICA_TESTNET_FEDLINK: "yes" }), /\(got yes\)/, "the message names the value");
+});
+
+test("fedlinkEnvMode: 1 → on, 0 → off, unset/empty → default, anything else throws", () => {
+  assert.equal(fedlinkEnvMode(undefined), "default");
+  assert.equal(fedlinkEnvMode(""), "default");
+  assert.equal(fedlinkEnvMode("1"), "on");
+  assert.equal(fedlinkEnvMode("0"), "off");
+  for (const v of ["true", "TRUE", "no", " ", "1\n", "01", "-1"]) assert.throws(() => fedlinkEnvMode(v), /must be 0 or 1/, JSON.stringify(v));
+});
+
+test("parseOptions: --fedlink with --no-fedlink, and --attach with either, are refused; --attach ignores the env", () => {
+  const env = { RADICA_TESTNET_PORT: "7530" };
+  assert.throws(() => parseOptions(["--fedlink", "--no-fedlink"], env), /--fedlink cannot be combined with --no-fedlink[\s\S]*Usage:/);
+  assert.throws(() => parseOptions(["--no-fedlink", "--fedlink"], env), /--fedlink cannot be combined with --no-fedlink/);
+  assert.throws(() => parseOptions(["--attach", "--fedlink"], env), /--attach cannot be combined with --fedlink[\s\S]*Usage:/);
+  assert.throws(() => parseOptions(["--attach", "--no-fedlink"], env), /--attach cannot be combined with --no-fedlink/);
+  assert.throws(() => parseOptions(["--no-fedlink", "--attach"], env), /--attach cannot be combined with --no-fedlink/);
+  // attach starts no fedlink: no plan, no skip, whatever the env says (even an invalid value or a clashing port)
+  for (const e of [env, { ...env, RADICA_TESTNET_FEDLINK: "1" }, { ...env, RADICA_TESTNET_FEDLINK: "0" }, { ...env, RADICA_TESTNET_FEDLINK: "bogus" }, { RADICA_TESTNET_PORT: "7309" }, { ...env, RADICA_TESTNET_FEDLINK_PORT: "x" }]) {
+    const o = parseOptions(["--attach"], e);
+    assert.equal(o.attach, true);
+    assert.ok(!("fedlink" in o) && !("fedlinkSkip" in o), JSON.stringify(e));
+  }
+});
+
+test("parseOptions: a bad port plan skips fedlink by default (fedlinkSkip, no throw), throws when fedlink is explicit", () => {
+  // testnet 7309 → bridge 7509+…: the default turns fedlink off with the reason, the testnet still runs
+  const clash = parseOptions([], { RADICA_TESTNET_PORT: "7309" });
+  assert.ok(!("fedlink" in clash));
+  assert.match(clash.fedlinkSkip!, /would be 7510, which fedlink never uses/);
+  assert.equal(clash.port, 7309);
+  const badBase = parseOptions([], { RADICA_TESTNET_PORT: "7530", RADICA_TESTNET_FEDLINK_PORT: "x" });
+  assert.ok(!("fedlink" in badBase));
+  assert.equal(badBase.fedlinkSkip, "RADICA_TESTNET_FEDLINK_PORT must be a port number (got x)");
+  assert.match(parseOptions([], { RADICA_TESTNET_PORT: "65400" }).fedlinkSkip!, /past|would be 656/);
+  assert.match(parseOptions([], { RADICA_TESTNET_PORT: "7530", RADICA_TESTNET_FEDLINK_PORT: "7528" }).fedlinkSkip!, /testnet's own port 7530/);
+  assert.match(parseOptions([], { RADICA_TESTNET_PORT: "7530", RADICA_TESTNET_FEDLINK: "" , RADICA_TESTNET_FEDLINK_PORT: "7518" }).fedlinkSkip!, /7520/);
+  // explicit on: the same problems fail the options
   assert.throws(() => parseOptions(["--fedlink"], { RADICA_TESTNET_PORT: "7309" }), /fedlink never uses/);
-  assert.throws(() => parseOptions(["--fedlink"], { ...env, RADICA_TESTNET_FEDLINK_PORT: "x" }), /RADICA_TESTNET_FEDLINK_PORT/);
-  // a bad base is not checked when fedlink is off
-  assert.doesNotThrow(() => parseOptions([], { ...env, RADICA_TESTNET_FEDLINK_PORT: "x" }));
-  assert.match(USAGE, /--fedlink/);
+  assert.throws(() => parseOptions([], { RADICA_TESTNET_PORT: "7309", RADICA_TESTNET_FEDLINK: "1" }), /fedlink never uses/);
+  assert.throws(() => parseOptions(["--fedlink"], { RADICA_TESTNET_PORT: "7530", RADICA_TESTNET_FEDLINK_PORT: "x" }), /RADICA_TESTNET_FEDLINK_PORT/);
+  // the testnet's own refusals still throw in default mode (only the fedlink plan is best-effort)
+  assert.throws(() => parseOptions([], { RADICA_TESTNET_PORT: "7509" }), /real Freenet node's port/);
+  assert.throws(() => parseOptions([], { RADICA_TESTNET_PORT: "x" }), /RADICA_TESTNET_PORT must be a port number/);
+});
+
+test("USAGE: documents the default, --fedlink, --no-fedlink, RADICA_TESTNET_FEDLINK=0|1 and attach refusing both", () => {
+  assert.match(USAGE, /\[--fedlink \| --no-fedlink\]/);
+  assert.match(USAGE, /--no-fedlink {2}no fedlink bridge/);
+  assert.match(USAGE, /RADICA_TESTNET_FEDLINK \(0 or 1/);
   assert.match(USAGE, /RADICA_TESTNET_FEDLINK_PORT/);
+  assert.match(USAGE, /nix develop \.#testnet/);
+  assert.match(USAGE, /takes neither --fedlink nor --no-fedlink/);
 });
 
 test("testnetPaths: fedlink state under <state>/fedlink, logs next to the node's", () => {
@@ -259,7 +345,73 @@ test("fedlinkStatus and the GoToSocial test user", () => {
   assert.ok(!Number.isNaN(Date.parse(ok.at)));
   const off = fedlinkStatus(false, "gotosocial not found");
   assert.deepEqual([off.ok, off.reason], [false, "gotosocial not found"]);
+  assert.deepEqual(Object.keys(off), ["ok", "at", "reason"], "a plain off verdict has no bridge");
   assert.equal(GERDA.username, "gerda");
   assert.match(GERDA.email, /@gts\.test$/, "a reserved test domain");
   assert.ok(Object.isFrozen(GERDA));
+});
+
+// TASK-102 test-2: partly off (the bridge keeps running after the build), and the missing-tools line
+test("fedlinkStatus: an off verdict may carry the bridge that keeps running; an ok verdict ignores extra", () => {
+  const bridge = { domain: "localhost:7731", key: LOCAL_KEY, url: "http://127.0.0.1:7731", admin: "http://127.0.0.1:7732" };
+  const partly = fedlinkStatus(false, "GoToSocial did not start", { bridge });
+  assert.deepEqual({ ...partly, at: "x" }, { ok: false, at: "x", reason: "GoToSocial did not start", bridge });
+  assert.ok(!Number.isNaN(Date.parse(partly.at)));
+  // readers checking `ok` still skip it
+  assert.equal(partly.ok, false);
+  // a non-object extra is ignored; extra never overrides on an ok verdict
+  assert.deepEqual(Object.keys(fedlinkStatus(false, "x", "junk" as never)), ["ok", "at", "reason"]);
+  assert.deepEqual(Object.keys(fedlinkStatus(false, "x", null as never)), ["ok", "at", "reason"]);
+  const ok = fedlinkStatus(true, { bridge }, { reason: "nope", ok: false } as never);
+  assert.equal(ok.ok, true);
+  assert.ok(!("reason" in ok));
+  // the reason is a string even for an Error
+  assert.equal(fedlinkStatus(false, new Error("boom") as never).reason, "Error: boom");
+});
+
+test("fedlinkToolsMissingText: one line naming the missing tools, what happens and where they come from", () => {
+  const one = fedlinkToolsMissingText(["gotosocial (GOTOSOCIAL_BIN)"]);
+  assert.equal(
+    one,
+    "fedlink off: gotosocial (GOTOSOCIAL_BIN) not found: this testnet runs without a fediverse bridge (Identity → Fediverse says so). " +
+      "They come with `nix run .#desktop-testnet` or `nix develop .#testnet`; --no-fedlink skips fedlink.",
+  );
+  const both = fedlinkToolsMissingText(["fedlink-bridge (FEDLINK_BRIDGE_BIN)", "gotosocial (GOTOSOCIAL_BIN)"]);
+  assert.ok(both.startsWith("fedlink off: fedlink-bridge (FEDLINK_BRIDGE_BIN), gotosocial (GOTOSOCIAL_BIN) not found: "));
+  assert.ok(!both.includes("\n"), "one line");
+  assert.ok(!/e2e-fedlink|freenet-fedlink\.com/.test(both), "no CI shell hint, no production bridge");
+  assert.match(both, /--no-fedlink/);
+});
+
+// TASK-102 core-5: the shells and apps that make fedlink the default (static check, nothing evaluated)
+test("flake.nix: devShells.testnet = devPackages ++ fedlinkTools; desktop-testnet(-headless) on RADICA_TESTNET_SHELL:-testnet, -b not", () => {
+  const flake = readFileSync(path.join(ROOT, "flake.nix"), "utf8");
+  // fedlinkTools: the bridge and GoToSocial, both or nothing
+  const tools = /fedlinkTools = lib\.optionals\s*\(([^)]*)\)\s*\[([^\]]*)\];/.exec(flake);
+  assert.ok(tools, "fedlinkTools defined");
+  assert.match(tools![1], /fedlinkBridge != null/);
+  assert.match(tools![1], /lib\.meta\.availableOn stdenv\.hostPlatform pkgs\.gotosocial/);
+  assert.deepEqual(tools![2].trim().split(/\s+/), ["fedlinkBridge", "pkgs.gotosocial"]);
+  assert.match(flake, /fedlinkBridge = fedlink\.packages\.\$\{system\}\.fedlink-bridge or null;/);
+  // the testnet shell: the default packages plus the tools, the plain dev hook (no pinned tools, no software GL)
+  const shell = /\n {10}testnet = pkgs\.mkShell \{([\s\S]*?)\n {10}\};/.exec(flake);
+  assert.ok(shell, "devShells.testnet defined");
+  assert.match(shell![1], /packages = devPackages \+\+ fedlinkTools;/);
+  assert.match(shell![1], /shellHook = devShellHook;/);
+  assert.ok(!/freenetBin|fdevBin|e2eGlHook/.test(shell![1]), "no pinned freenet/fdev, no software GL");
+  // e2e-fedlink reuses fedlinkTools
+  assert.match(/e2e-fedlink = pkgs\.mkShell \{([\s\S]*?)\n {10}\};/.exec(flake)![1], /\+\+ fedlinkTools/);
+  // the default shell has no fedlink
+  assert.ok(!/fedlinkTools/.test(/\n {10}default = pkgs\.mkShell \{([\s\S]*?)\n {10}\};/.exec(flake)![1]));
+  const app = (name: string) => {
+    const m = new RegExp(`apps\\.${name} = \\{([\\s\\S]*?)\\n {8}\\};`).exec(flake);
+    assert.ok(m, `apps.${name}`);
+    return m![1];
+  };
+  const SHELL = `nix develop "''\${RADICA_FLAKE:-.}#''\${RADICA_TESTNET_SHELL:-testnet}"`;
+  for (const name of ["desktop-testnet", "desktop-testnet-headless"]) assert.ok(app(name).includes(SHELL), name);
+  const b = app("desktop-testnet-b");
+  assert.ok(!b.includes("RADICA_TESTNET_SHELL") && !b.includes("#testnet"), "B attaches in the default shell");
+  assert.ok(b.includes(`nix develop "''\${RADICA_FLAKE:-.}" --command`));
+  assert.ok(!app("desktop").includes("RADICA_TESTNET_SHELL"), "nix run .#desktop never builds fedlink");
 });

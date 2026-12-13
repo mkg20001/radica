@@ -36,10 +36,13 @@ const KEY = "Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw";
 const MOCK_KEY = "7cYd5CwW8RyY5t9GfMk1Q3pTq9oQh2dE4uJpX1sKz8Np";
 
 test("parseOptions: defaults, flags, help", () => {
-  assert.deepEqual(parseOptions([], {}), { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: 7510 });
+  // TASK-102: fedlink is on by default, so the default options carry the port plan of the default port (7510 + 200)
+  const fedlink = { base: 7710, bridge: 7711, admin: 7712, gts: 7713 };
+  assert.deepEqual(parseOptions([], {}), { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: 7510, fedlink });
   assert.equal(DEFAULT_PORT, 7510);
   assert.equal(REAL_NODE_PORT, 7509);
-  assert.deepEqual(parseOptions(["--fresh", "--no-app", "--messenger"], {}), { fresh: true, noApp: true, messenger: true, attach: false, help: false, port: 7510 });
+  assert.deepEqual(parseOptions(["--fresh", "--no-app", "--messenger"], {}), { fresh: true, noApp: true, messenger: true, attach: false, help: false, port: 7510, fedlink });
+  assert.deepEqual(parseOptions(["--no-fedlink"], {}), { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: 7510 });
   assert.equal(parseOptions(["--help"], {}).help, true);
   assert.equal(parseOptions(["-h"], {}).help, true);
 });

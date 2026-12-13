@@ -222,7 +222,12 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > `CallWindowEvent` `{ev: "devices", devices}`, `CallWindowHostEvent` `{ev: "list"}` / `{ev: "done"}`.
   > `CallControllerDeps.devices?(): CallDevices | undefined`: `open` carries `devices` (parsed) only when it returns an
   > object (`{}` included, so the window shows its menu).
-- [~] builder-ts [core] core-3: `callGlue.ts`: `deps.devices` only with `hasCallDevices()`; `ev:"devices"` (any call, setup included) → parse + `setCallDevices` + notify `onCallDevicesChange` listeners; `call:"setup"` events (`error` busy → toast, `closed`) never reach the controller; export `openDeviceSetup()` (toast and no message while a call is current). after: core-2.
+- [x] [core] core-3: `callGlue.ts`: `deps.devices` only with `hasCallDevices()`; `ev:"devices"` (any call, setup included) → parse + `setCallDevices` + notify `onCallDevicesChange` listeners; `call:"setup"` events (`error` busy → toast, `closed`) never reach the controller; export `openDeviceSetup()` (toast and no message while a call is current). after: core-2.
+  > core: `callGlue.ts`: controller `devices` dep returns `getCallDevices()` only with `hasCallDevices()`; window
+  > `ev: "devices"` (any call id, setup included) -> `setCallDevices(m.devices)` (parsed there; listeners told) and stops;
+  > every other `call: "setup"` event stops before the controller (`error` `busy` -> info toast). Exports
+  > `openDeviceSetup(): boolean` (false and nothing sent without the capability, or with a toast while a call is current;
+  > else sends `{v: 1, op: "setup", devices}`) and re-exports `onCallDevicesChange` from `calls.ts`.
 - [~] builder-ts [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
 - [~] builder-ts [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
 - [~] builder-ts [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.

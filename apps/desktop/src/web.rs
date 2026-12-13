@@ -1053,19 +1053,19 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         call_ended = true;
                     }
                     call::Action::NeedNode(call) => need_node = Some(call),
-                    call::Action::StartEngine(call, offer, deferred) => {
+                    call::Action::StartEngine(call, offer, deferred, choice) => {
                         let events = proxy.clone();
-                        engines.rtc = Some(crate::call_rtc::Engine::start(offer, deferred, Default::default(), move |e| {
+                        engines.rtc = Some(crate::call_rtc::Engine::start(offer, deferred, choice, move |e| {
                             let _ = events.send_event(Ui::Engine(call.clone(), call::Transport::Webrtc, e));
                         }));
                     }
-                    call::Action::StartLibp2p(call, access, offer, deferred) => {
+                    call::Action::StartLibp2p(call, access, offer, deferred, choice) => {
                         let events = proxy.clone();
                         engines.libp2p = Some(crate::call_libp2p::Engine::start(
                             access,
                             offer,
                             deferred,
-                            Default::default(),
+                            choice,
                             move |e| {
                                 let _ = events.send_event(Ui::Engine(call.clone(), call::Transport::Libp2p, e));
                             },
@@ -1082,6 +1082,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         }
                     }
                     call::Action::EngineMute(on) => engines.set_muted(on),
+                    call::Action::EngineDevices(_) | call::Action::ListAudio => {}
                     call::Action::StopEngine(transport) => {
                         engines.stop(transport);
                         // a dual caller's dropped libp2p leg

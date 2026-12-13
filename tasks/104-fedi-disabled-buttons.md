@@ -66,9 +66,14 @@ No product decision is needed.
   no new capability). `README.md` unchanged (its gerda mention has no hint text).
 
 ## Tasks
-- [ ] [ui] ui-1: `ui/src/styles/19-fediverse.css`: disabled look for `#identity-panel-fediverse :is(button, input):disabled`
+- [x] [ui] ui-1: `ui/src/styles/19-fediverse.css`: disabled look for `#identity-panel-fediverse :is(button, input):disabled`
   (opacity 0.5, `not-allowed`), hover and active neutralised for `.btn-primary` / `.btn-secondary` while disabled,
   `.fedi-card .fedi-action:hover:not(:disabled)`, forced-colors `GrayText` + `opacity: 1`, all as in the Plan.
+  > ui: done in `ui/src/styles/19-fediverse.css` as planned: the old `cursor`-only rule and `.fedi-follow-row input:disabled` (0.6)
+  > are replaced by `#identity-panel-fediverse :is(button, input):disabled { opacity: 0.5; cursor: not-allowed }`; disabled
+  > `.btn-primary`/`.btn-secondary` `:hover` reset to `var(--primary)`/`var(--btn-secondary-bg)`, `:active` `transform: none`;
+  > `.fedi-card .fedi-action:hover:not(:disabled)` (existing `:disabled` 0.6/`progress` kept); forced-colors block adds
+  > `GrayText` + `opacity: 1` for both. No markup/TS change. `npm run build` passes.
 - [x] [core] core-1: `ui/scripts/gerda.mjs`: new `START_HINT`, `START_HINT_HARNESS` and 401 message text as in the Plan.
   > core: both hints and the 401 message now use the Plan's wording verbatim. No bare `--fedlink` is left in gerda.mjs, and
   > `--no-fedlink` appears only as the reason fedlink may be off. `notRunningText` and its callers are unchanged. The existing

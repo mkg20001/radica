@@ -1,12 +1,13 @@
 // Fails when a build directory holds testnet settings (TASK-093): the marker string, or the mock Viso key / test PoH issuer
-// key of this checkout's `.testnet/build/config.json` when that file exists. Run on the normal `ui/dist` after `npm run build`.
+// key of every testnet config of this checkout that exists: `.testnet/build/config.json` (interactive testnet) and
+// `.testnet-harness/testnet/build/config.json` (the headless harness's testnet, TASK-094). Run on the normal `ui/dist` after `npm run build`.
 // Usage: node ui/scripts/check-no-testnet.mjs [dir]   (default: ui/dist)
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { TESTNET_MARKER } from "./testnet-define.mjs";
 
 const UI = resolve(import.meta.dirname, "..");
-const CONFIG = join(UI, "..", ".testnet", "build", "config.json");
+const CONFIGS = [join(UI, "..", ".testnet", "build", "config.json"), join(UI, "..", ".testnet-harness", "testnet", "build", "config.json")];
 
 /** The strings that must not appear in a normal build. */
 export function forbiddenNeedles(configText) {
@@ -48,11 +49,13 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     console.error(`check-no-testnet: ${dir} does not exist (run npm run build first)`);
     process.exit(2);
   }
-  const needles = forbiddenNeedles(existsSync(CONFIG) ? readFileSync(CONFIG, "utf8") : "");
+  const configs = CONFIGS.filter((f) => existsSync(f));
+  // the marker once, then each config's keys
+  const needles = [...new Set((configs.length ? configs : [null]).flatMap((f) => forbiddenNeedles(f ? readFileSync(f, "utf8") : "")))];
   const hits = findTestnetTraces(dir, needles);
   if (hits.length) {
     for (const h of hits) console.error(`check-no-testnet: ${relative(process.cwd(), h.file)} contains ${h.needle.length > 24 ? h.needle.slice(0, 24) + "…" : h.needle}`);
     process.exit(1);
   }
-  console.log(`check-no-testnet: ${dir} has no testnet settings (${needles.length} string${needles.length === 1 ? "" : "s"} checked)`);
+  console.log(`check-no-testnet: ${dir} has no testnet settings (${needles.length} string${needles.length === 1 ? "" : "s"} checked, ${configs.length} testnet config${configs.length === 1 ? "" : "s"} read)`);
 }

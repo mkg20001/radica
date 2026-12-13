@@ -16,15 +16,33 @@ const KEY_RE = "[1-9A-HJ-NP-Za-km-z]{32,64}";
 
 export const USAGE = `Usage: node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger]
        node ui/scripts/testnet.mjs --attach [--messenger]
-  --fresh      wipe .testnet/ first (also RADICA_TESTNET_FRESH=1)
+  --fresh      wipe the state dir (.testnet/ or RADICA_TESTNET_DIR) first (also RADICA_TESTNET_FRESH=1)
   --no-app     node + publish + seed, then wait for Ctrl-C (npm run testnet)
   --messenger  open the messenger window (radica-messenger) instead of Radica
   --attach     open a second app (instance B, profile .testnet/desktop-b) on the testnet another runner already started
                on the same port (npm run app:testnet-b); starts no node, never publishes or seeds, leaves the node running
-Environment: RADICA_TESTNET_PORT (default ${DEFAULT_PORT}; ${REAL_NODE_PORT} is refused), FREENET_BIN, FDEV_BIN`;
+Environment: RADICA_TESTNET_PORT (default ${DEFAULT_PORT}; ${REAL_NODE_PORT} is refused), FREENET_BIN, FDEV_BIN,
+             RADICA_TESTNET_DIR (state dir, absolute or relative to the checkout; default .testnet; the headless harness
+             uses .testnet-harness/testnet so it never touches an interactive testnet's files)`;
 
-/** Runner options from `argv` (after the script) and `env`; throws on unknown flags and on a bad or real-node port. */
-export function parseOptions(argv, env) {
+/** The checkout this script belongs to (ui/scripts/../..): what a relative RADICA_TESTNET_DIR is resolved against. */
+export const CHECKOUT_ROOT = path.resolve(import.meta.dirname, "..", "..");
+
+/** `RADICA_TESTNET_DIR` → an absolute state dir, or undefined (unset or empty: the default `<root>/.testnet`). Relative
+ *  values are resolved against the checkout `root`. Refuses the checkout itself and any directory containing it
+ *  (`--fresh` wipes the state dir). */
+export function testnetDirOption(raw, root = CHECKOUT_ROOT) {
+  if (raw === undefined || raw === "") return undefined;
+  const dir = path.resolve(root, raw);
+  const rel = path.relative(dir, path.resolve(root));
+  if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)))
+    throw new Error(`RADICA_TESTNET_DIR must not be the checkout or a directory containing it (got ${raw})`);
+  return dir;
+}
+
+/** Runner options from `argv` (after the script) and `env`; throws on unknown flags, on a bad or real-node port and on a
+ *  bad RADICA_TESTNET_DIR. `o.dir`: the state dir (absolute), or undefined for the default `<root>/.testnet`. */
+export function parseOptions(argv, env, root = CHECKOUT_ROOT) {
   const o = { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: DEFAULT_PORT };
   let freshFlag = false;
   for (const a of argv) {
@@ -45,12 +63,15 @@ export function parseOptions(argv, env) {
     o.port = Number(rawPort);
   }
   if (o.port === REAL_NODE_PORT) throw new Error(`RADICA_TESTNET_PORT ${REAL_NODE_PORT} is the real Freenet node's port: the testnet never uses it`);
+  const dir = testnetDirOption(env.RADICA_TESTNET_DIR, root);
+  if (dir !== undefined) o.dir = dir; // absent by default: the default options are unchanged
   return o;
 }
 
-/** Every path of the `.testnet/` layout under checkout `root`. */
-export function testnetPaths(root) {
-  const T = path.join(root, ".testnet");
+/** Every path of the testnet layout of checkout `root`, in state dir `dir` (default `<root>/.testnet`; the runner passes
+ *  `parseOptions(...).dir`, i.e. RADICA_TESTNET_DIR). */
+export function testnetPaths(root, dir = path.join(root, ".testnet")) {
+  const T = dir;
   const node = path.join(T, "node");
   const keys = path.join(T, "keys");
   const build = path.join(T, "build");
@@ -134,11 +155,13 @@ export function fdevEnv(platform, T, _env = {}) {
 
 /** Where fdev looks for the two key files and under which names. `outside`: the directory is not in `.testnet/` (Windows:
  *  the user's own %APPDATA%\freenet\website-keys, names unique to this checkout, so nothing of another checkout or the
- *  user's own sites is ever overwritten). */
+ *  user's own sites is ever overwritten; a state dir other than `<root>/.testnet` gets names of its own too). */
 export function fdevKeyTargets(platform, T, env, root) {
   if (platform === "win32") {
     if (!env.APPDATA) throw new Error("APPDATA is not set: cannot find fdev's key directory");
-    const h = createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 8);
+    // the default state dir keeps the checkout's hash; another one (RADICA_TESTNET_DIR) gets its own names
+    const id = path.resolve(T) === path.resolve(root, ".testnet") ? path.resolve(root) : `${path.resolve(root)}\0${path.resolve(T)}`;
+    const h = createHash("sha256").update(id).digest("hex").slice(0, 8);
     return {
       dir: path.join(env.APPDATA, "freenet", "website-keys"),
       names: { radica: `${KEY_NAMES.radica}-${h}`, mock: `${KEY_NAMES.mock}-${h}` },

@@ -1,18 +1,23 @@
 // The call window (call.html, TASK-084): ringing, controls and webview media. The page signals and moderates; this
 // window only talks to the native host (`window.radicaCall` in, `window.ipc` out). TASK-095 adds a dual caller's legs
 // (`open.also`: WebRTC and libp2p offered at once, `callLegs.ts`) and the callee's "Enable … and answer" (`open.enable`);
-// a single-transport call (and Android, which shares this file) takes exactly the pre-095 path.
+// a single-transport call (and Android, which shares this file) takes exactly the pre-095 path. TASK-096 adds **window
+// video** (Linux/macOS): a host-media libp2p leg with `windowVideo` keeps its audio in the host's native engine and
+// carries its video here (`callWindowVideo.ts`); calls without it take the pre-096 path.
 import { createCallLegs, createEnableCallee, type CallLegs, type CallLegsDeps, type EnableCallee } from "./callLegs.ts";
-import { createCallLibp2p, type CallLibp2pHooks } from "./callLibp2p.ts";
-import { createCallMedia, sampleFrame, type CallMedia, type CallMediaDeps } from "./callMedia.ts";
+import { createCallLibp2p, detectCallVideo, type CallLibp2pHooks, type CallNodeAccess, type CallVideoError } from "./callLibp2p.ts";
+import { createCallMedia, sampleFrame, type CallMedia, type CallMediaDeps, type CallVideoStats } from "./callMedia.ts";
 import { CALL_PRIVACY, ENABLE_AND_ANSWER, TRANSPORT_NAME, callingWithText, peerSetupText, startingText } from "./callPrivacy.ts";
 import type { CallDebug, CallDescription, CallMediaKind, CallTransport, WindowMessage, WindowOpen } from "./calls.ts";
+import { createWindowVideo, windowVideoLeg, type WindowVideo, type WindowVideoUnavailable } from "./callWindowVideo.ts";
 import { promptDialog } from "./dialogs.ts";
 
 declare global {
   interface Window {
     radicaCall?: (msg: WindowMessage) => void;
     ipc?: { postMessage(message: string): void };
+    /** The e2e's inspector (TASK-096): the call's video counts (chunks sent, frames decoded, key requests), no content. */
+    radicaCallStats?: () => CallVideoStats | null;
   }
 }
 
@@ -22,6 +27,10 @@ const VERDICT_MAX_AGE_MS = 15_000;
 const UNCHECKED = "Blurred until checked on this device";
 /** A local rtc-node asks the user to admit Radica on its own page, opened in the system browser. */
 const APPROVAL = "Approve Radica in your browser…";
+/** Window video (TASK-096): our camera failed, theirs still shows. */
+const CAMERA_UNAVAILABLE = "Camera unavailable: you still see them";
+/** Window video stopped mid-call (its rtc-node session went away); the call goes on. */
+const VIDEO_UNAVAILABLE = "Video unavailable";
 
 const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(`call-${id}`) as T;
 const statusEl = $<HTMLElement>("status");
@@ -58,6 +67,11 @@ let legs: CallLegs | null = null;
 /** The callee's "Enable … and answer" (`open.enable`), null otherwise; `enabling` once clicked. */
 let enabler: EnableCallee | null = null;
 let enabling = false;
+/** Window video (TASK-096): made on `open` when its libp2p leg has `windowVideo`, null otherwise (Windows, Android,
+ *  voice calls, WebRTC-only calls). */
+let wv: WindowVideo | null = null;
+/** A dual caller whose two legs are both the host's: without window video, voice only either way. */
+let dualHostOnly = false;
 
 const mediaDeps: CallMediaDeps = {
   onState(state) {
@@ -86,6 +100,27 @@ const nodeHooks: CallLibp2pHooks = {
   onToken: (token) => post({ ev: "node_token", token }),
 };
 
+/** Window video's verdict was no (voice only, `voice`), our camera failed (`camera`) or its session went (`video`). */
+function videoUnavailable(reason: WindowVideoUnavailable): void {
+  if (ended) return;
+  if (reason === "voice") {
+    // a dual caller's own WebRTC leg may still carry video: the answer decides (`chosen`)
+    if (!legs || dualHostOnly) voiceOnly();
+    return;
+  }
+  camera.hidden = true;
+  if (reason === "video") remote.srcObject = null; // window video has no sound: nothing left to play
+  showVideoNote(reason === "camera" ? CAMERA_UNAVAILABLE : VIDEO_UNAVAILABLE);
+}
+
+/** Text only. */
+function showVideoNote(text: string): void {
+  const note = document.getElementById("call-video-note");
+  if (!note) return;
+  note.textContent = text;
+  note.hidden = false;
+}
+
 /** The window's media factories for dual and enable calls (`callLegs.ts`). */
 const legDeps: CallLegsDeps = {
   webrtc: (deps) => createCallMedia(deps),
@@ -94,9 +129,24 @@ const legDeps: CallLegsDeps = {
   media: mediaDeps,
 };
 
+/** Window video (TASK-096): a video-only libp2p media on the window's own rtc-node session, our camera in `#call-local`. */
+const windowVideoDeps = {
+  media: (access: CallNodeAccess, d: CallMediaDeps & { onVideoError(reason: CallVideoError): void }) =>
+    createCallLibp2p(access, d, { ...nodeHooks, onVideoError: d.onVideoError }, { audio: false, preview: local }),
+  detect: () => detectCallVideo(),
+  post,
+  onRemoteStream: mediaDeps.onRemoteStream,
+  // element capture (WebKit) already plays it there: the same stream, so no reassignment
+  onLocalStream(stream: MediaStream) {
+    if (local.srcObject !== stream) local.srcObject = stream;
+  },
+  onUnavailable: videoUnavailable,
+};
+
 /** Release the microphone and camera at once; the host closes the window when the page says so. */
 function finish(text: string): void {
   ended = true;
+  wv?.close();
   if (legs) legs.closeAll();
   else if (enabler) enabler.close();
   else rtc?.close();
@@ -133,14 +183,19 @@ function voiceOnly(): void {
 }
 
 function showLocal(): void {
-  local.srcObject = rtc!.localStream;
+  // element capture (WebKit) put the camera in `#call-local` itself: never reassign it
+  if (local.srcObject !== rtc!.localStream) local.srcObject = rtc!.localStream;
   if (rtc!.audioOnly) voiceOnly();
 }
 
-/** The dual caller's or enabling callee's leg is answered: its media shows here, or the host carries it (voice only). */
-function chosen(leg: CallMedia | "host"): void {
+/** The dual caller's or enabling callee's leg is answered: its media shows here, or the host carries it (voice only,
+ *  but a libp2p leg with window video keeps the stage unless its verdict was no). */
+function chosen(leg: CallMedia | "host", t: CallTransport): void {
   if (ended) return;
-  if (leg === "host") return voiceOnly();
+  if (leg === "host") {
+    if (t === "libp2p" && wv && wv.verdict !== false) return;
+    return voiceOnly();
+  }
   rtc = leg;
   showLocal();
 }
@@ -149,7 +204,8 @@ function chosen(leg: CallMedia | "host"): void {
 function openDual(m: WindowOpen): void {
   legs = createCallLegs(m, legDeps);
   // every leg carried by the host (Linux: rust + native libp2p): voice only either way
-  if ((m.hostMedia || m.backend === "rust") && m.also?.hostMedia) voiceOnly();
+  dualHostOnly = !!((m.hostMedia || m.backend === "rust") && m.also?.hostMedia);
+  if (dualHostOnly && !wv) voiceOnly();
   statusEl.textContent = "Calling…";
   showControls();
   legs.start();
@@ -159,7 +215,7 @@ function openDual(m: WindowOpen): void {
 function openEnable(m: WindowOpen): void {
   enabler = createEnableCallee(m, legDeps);
   const t = enabler.transport;
-  if (m.hostMedia || m.backend === "rust") voiceOnly();
+  if ((m.hostMedia || m.backend === "rust") && !wv) voiceOnly();
   statusEl.textContent = callingWithText(peerName || "Someone", t);
   enableNote.textContent = `${CALL_PRIVACY[t]} ${TRANSPORT_NAME[t]} calls then stay on; you can turn them off in Settings.`;
   enableBtn.textContent = ENABLE_AND_ANSWER[t];
@@ -199,13 +255,15 @@ window.radicaCall = (m) => {
     peerName = m.peer?.name || "";
     $<HTMLElement>("name").textContent = m.peer?.name || "Radica call";
     $<HTMLElement>("stage").dataset.media = media;
+    if (windowVideoLeg(m)) wv = createWindowVideo(m, windowVideoDeps);
     if ((m.role === "caller" && m.also) || (m.role === "callee" && m.enable)) {
       report.hidden = hide.hidden = false;
       return m.also ? openDual(m) : openEnable(m);
     }
     // `hostMedia` decides; `backend === "rust"` stays the fallback for a host that does not send it
-    if (m.hostMedia || m.backend === "rust") voiceOnly();
-    else if (m.backend === "libp2p") rtc = createCallLibp2p({ url: m.node!, token: m.nodeToken, local: m.nodeLocal }, mediaDeps, nodeHooks);
+    if (m.hostMedia || m.backend === "rust") {
+      if (!wv) voiceOnly();
+    } else if (m.backend === "libp2p") rtc = createCallLibp2p({ url: m.node!, token: m.nodeToken, local: m.nodeLocal }, mediaDeps, nodeHooks);
     else rtc = createCallMedia(mediaDeps);
     report.hidden = hide.hidden = false;
     if (m.role === "callee") {
@@ -224,20 +282,25 @@ window.radicaCall = (m) => {
     statusEl.textContent = "Connecting…";
     // the callee's side carries voice only: no camera on ours either
     if (m.media === "audio") voiceOnly();
+    // a single call with window video is a libp2p one; a dual caller's answer names its leg (or its description does)
+    const t: CallTransport = m.transport ?? (!legs && wv ? "libp2p" : m.p2p && !m.sdp ? "libp2p" : "webrtc");
+    // window video: libp2p taken as video opens our camera now; WebRTC chosen or voice only closes it
+    wv?.answer(t, m);
     if (legs) {
       // the chosen leg opens its devices now; the other closes (the host stops its own)
-      const t: CallTransport = m.transport ?? (m.p2p && !m.sdp ? "libp2p" : "webrtc");
-      legs.answer(t, m).then(chosen, fail);
+      legs.answer(t, m).then((leg) => chosen(leg, t), fail);
       return;
     }
     rtc?.accept(m).then(() => rtc!.audioOnly && voiceOnly(), fail);
   } else if (m.op === "drop") {
     // a dual caller's leg is out (too late, or failed); may come right after `open`
     legs?.drop(m.transport);
+    wv?.drop(m.transport);
   } else if (m.op === "node") {
     // rtc-node is ready for a libp2p leg in this window (dual caller, or after "Enable libp2p and answer")
     legs?.node(m);
     enabler?.node(m);
+    wv?.node(m);
   } else if (m.op === "peer_setup") {
     // the callee pressed "Enable libp2p and answer": its first start may download rtc-node
     if (role === "caller" && !answered) statusEl.textContent = peerSetupText(peerName || "the other person");
@@ -268,7 +331,11 @@ accept.addEventListener("click", () => {
   accept.hidden = decline.hidden = true;
   statusEl.textContent = "Connecting…";
   showControls();
-  if (!rtc) return post({ ev: "accept" });
+  if (!rtc) {
+    post({ ev: "accept" });
+    wv?.accept(); // window video: its verdict first, then our camera
+    return;
+  }
   rtc.answer(media, { sdp: offer, p2p }).then((d) => {
     showLocal();
     post({ ev: "answer", ...d });
@@ -284,7 +351,8 @@ enableBtn.addEventListener("click", () => {
   showControls();
   enabler.enable().then((leg) => {
     if (!ended && leg !== "host" && statusEl.textContent !== "Connected") statusEl.textContent = "Connecting…";
-    chosen(leg);
+    if (leg === "host") wv?.enable(); // window video: its node access follows in `op: "node"`
+    chosen(leg, enabler!.transport);
   }, fail);
 });
 
@@ -306,7 +374,12 @@ const toggle = (button: HTMLButtonElement, apply: (on: boolean) => void) =>
   });
 // dual and enable calls keep the toggles until a leg is chosen, then apply them to it (or tell the host)
 toggle(mute, (on) => (legs ? legs.setMuted(on) : enabler ? enabler.setMuted(on) : rtc ? rtc.setMuted(on) : post({ ev: "mute", on })));
-toggle(camera, (on) => (legs ? legs.setCameraOff(on) : enabler ? enabler.setCameraOff(on) : rtc?.setCameraOff(on)));
+toggle(camera, (on) => {
+  wv?.setCameraOff(on); // window video's camera (kept until it opens)
+  if (legs) legs.setCameraOff(on);
+  else if (enabler) enabler.setCameraOff(on);
+  else rtc?.setCameraOff(on);
+});
 
 report.addEventListener("click", async () => {
   const reason = await promptDialog(
@@ -328,6 +401,8 @@ setInterval(async () => {
   const jpeg = await sampleFrame(remote);
   if (jpeg) post({ ev: "frame", jpeg });
 }, FRAME_EVERY_MS);
+
+window.radicaCallStats = () => rtc?.videoStats() ?? wv?.stats() ?? null;
 
 // last: the host answers with `open`
 post({ ev: "ready" });

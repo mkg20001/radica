@@ -18,7 +18,7 @@ Goal (maintainer, 2026-12-13): the bridge accepts v12 room ids (and keeps accept
 - `bridge-matrix/README.md` (room id format), `CHANGELOG.md`; no `updates.ts` entry unless user-visible in Radica.
 
 ## Status
-🟡 IN_PROGRESS (planned 2026-12-13)
+🟢 DONE (2026-12-13)
 
 ## Reality check (2026-12-13)
 **Reproduced, still true.** Nothing of it has shipped (`git log -- bridge-matrix/src/config.js`: last change TASK-071;
@@ -153,18 +153,46 @@ weigh if the maintainer wants one: TASK-073 (bridge fix) had an entry, TASK-070 
   > 'MATRIX_ROOM_VERSION'`, line 18 import + line 69 assert). With those two lines removed (scratch copy) the rest pass;
   > "room version pin: loadConfig still rejects v12 room ids…" (line 332) still passes (its 19-char id stays rejected)
   > but its name/comment pin the old behaviour and need the flip the task describes. Not edited (tester's file).
-- [ ] [test] test-2 (after: core-1): `bridge-matrix/src/matrix.test.js` one case: `join`, `isEncrypted`, `sendText` on a
+- [x] [test] test-2 (after: core-1): `bridge-matrix/src/matrix.test.js` one case: `join`, `isEncrypted`, `sendText` on a
   v12 id hit `/join/%21<id>` and `/rooms/%21<id>/…` (no other escaping); `bridge-matrix/src/main.test.js` one dry run
   with a v12 id in `config.rooms` and `matrix.join` returning it: joined, announcement sent to that id, an inbound
   event in that room reaches Radica.
-- [ ] [test] test-3 (after: core-2): `ui/tests/matrixE2e.test.ts`: remove the `MATRIX_ROOM_VERSION` import and assert;
+  > test: 2026-12-13, `bridge-matrix/src/matrix.test.js` suite "room version 12 ids (TASK-101)": `join`, `isEncrypted`,
+  > `sendText` on `!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE`. Correction to the task text: the path is
+  > `/join/!<id>` and `/rooms/!<id>/…`, **not** `%21`: `encodeURIComponent` keeps `!` (as the existing `/rooms/!r%3Ahs/`
+  > cases show), so a v12 id goes into the URL verbatim. `bridge-matrix/src/main.test.js` suite "room version 12 ids
+  > (TASK-101)" (the dry-run `world` got an `mx` option and records `join` args and sync filters): the v12 id is passed
+  > to `matrix.join` unchanged, `joined Matrix room <v12> for privroom_t1` logged, announcement appended in Radica,
+  > outbound chat sent to the v12 room, an inbound `m.room.message` in the v12 room relayed as `[Matrix] alice: from v12`
+  > (`mx2rad` set), the sync filter names the v12 room. `npm --prefix bridge-matrix test` 66/66,
+  > `npm --prefix bridge-telegram test` 8/8.
+- [x] [test] test-3 (after: core-2): `ui/tests/matrixE2e.test.ts`: remove the `MATRIX_ROOM_VERSION` import and assert;
   flip "room version pin…" into "loadConfig accepts v12 room ids": `bridgeEnv` with a 43-char v12 id → in
   `config.rooms`, no warning; plus a 19-char `!s4BrOpaqueRoomIdV12` still ignored. `npm test` in `ui/`.
-- [ ] [test] test-4 (after: core-2): run the e2e on default room versions: `nix develop .#e2e` then
+  > test: 2026-12-13, `ui/tests/matrixE2e.test.ts`: `MATRIX_ROOM_VERSION` import and assert gone (constants test renamed),
+  > "room version pin…" replaced by "loadConfig accepts v12 room ids (TASK-101)…": the 43-char v12 id (matches the
+  > imported `MATRIX_ROOM_ID_V12`) next to an `!id:server` → both in `config.rooms`, `warnings` empty; the 19-char
+  > `!s4BrOpaqueRoomIdV12` → `rooms` empty, `pair ignored`. File 34/34; `npm test` in `ui/` 1317/1317 (34 suites).
+- [x] [test] test-4 (after: core-2): run the e2e on default room versions: `nix develop .#e2e` then
   `npm run e2e:matrix` (or `npm run ci:e2e`): all checks incl. `matrix-room-v12` and `bridge-config` pass; note the
   run dir. `npm run build` in `ui/` zero errors.
-- [ ] [test] test-5 (after: core-1): docs: `bridge-matrix/README.md` step 2 + step 6 + CapRover step 7 show both id
+  > test: 2026-12-13, from the repo root (`e2e:matrix` is a root `package.json` script) `RADICA_HARNESS_PORT=7690
+  > RADICA_MATRIX_PORT=7695 nix develop .#e2e --command npm run e2e:matrix`: exit 0, 17 checks ok in 43.4 s, run dir
+  > `.testnet-harness/matrix/runs/20261213-172804`; `matrix-room-v12: 4 rooms, all !<43 chars>`, `bridge-config: 0
+  > config warnings, no pair ignored`. 7690/7695 free afterwards, no homeserver/bridge/driver process left.
+  > `npm run build` in `ui/`: built, zero errors (only the usual chunk-size notice).
+  > Recorded gap (accepted): the e2e now only creates v12 rooms, so the `!id:server` form is exercised by unit tests
+  > only (`config.test.js`, `matrixE2e.test.ts` bridgeEnv cases, `matrix.test.js`/`main.test.js` with `!r:hs`/`!m:hs`).
+- [x] [test] test-5 (after: core-1): docs: `bridge-matrix/README.md` step 2 + step 6 + CapRover step 7 show both id
   forms (`!id:server`, or `!<43 chars>` for room version 12+), step 2 notes a v12 room on another server needs the bot
   invited (or the alias); Testing section drops the "room version 11" bullet; `bridge-matrix/.env.example` comment;
   `CHANGELOG.md` **FIX** under 5.8.0 (TASK-101, files, what changed); check `CONTEXT.md` **Matrix room id** matches the
   code; close the spec (status, `ISSUES.md` row).
+  > test: 2026-12-13, `bridge-matrix/README.md`: step 2 names both id forms with a real v12 example, where Element shows
+  > it, and that a v12 room on another homeserver needs the bot invited (or the alias); step 6 and CapRover step 7 show
+  > `!<43 chars>` and the alias next to `!id:server`; the Testing "room version 11" bullet now says the rooms use the
+  > default version, proven by `matrix-room-v12` / `bridge-config`, `!id:server` unit-tested only.
+  > `bridge-matrix/.env.example` comment lists the three forms. `CHANGELOG.md` **FIX** at the top of 5.8.0. `CONTEXT.md`
+  > **Matrix room id** matches `config.js` (`MATRIX_ROOM_SERVER` `!`/`#` with `:server`, `MATRIX_ROOM_ID_V12`).
+  > Root `README.md`: no change (not a new capability, no stale mention). Rules check: no `updates.ts` / `#guide-modal`
+  > entry (operator-side, per spec); moderation not applicable (no new content surface). Spec closed, `ISSUES.md` row 🟢.

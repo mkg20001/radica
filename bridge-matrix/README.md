@@ -23,7 +23,11 @@ announcement in the group when the bridge joins, so members know. Only bridge gr
    messages would silently not reach Radica; the log warns about this:
    `[bridge] warning: messages sent from <mxid> itself are never relayed (loop guard): use a dedicated Matrix account for the bot`.
 2. **Matrix room.** Create an **unencrypted** room (v1 refuses encrypted rooms) and invite the bot, or note an
-   existing room's id (`!id:server`) or alias (`#alias:server`). The bot joins it itself.
+   existing room's id or alias. The bot joins it itself. A room id is `!id:server` (room version 1-11) or, for room
+   version 12+ (the default on current homeservers), `!` followed by 43 characters with no `:server`
+   (e.g. `!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE`; Element: Room settings -> Advanced). An alias is
+   `#alias:server`. A version 12 id names no server, so for a room on another homeserver invite the bot (or use the
+   alias): its homeserver cannot join such a room by id alone.
 3. **Configure.** From the repository root:
    ```bash
    cp bridge-matrix/.env.example bridge-matrix/.env
@@ -49,6 +53,7 @@ announcement in the group when the bridge joins, so members know. Only bridge gr
    ```
    BRIDGE_ROOMS=privroom_xxxx=!roomid:matrix.example.org
    ```
+   (or `privroom_xxxx=!<43 chars>` for a room version 12+ room, or `privroom_xxxx=#alias:matrix.example.org`)
    ```bash
    docker compose -f bridge-matrix/docker-compose.yml up -d
    ```
@@ -98,7 +103,8 @@ account and Matrix room), then pick one way.
 5. App -> Deployment -> View app logs shows `services: freenet bridge`, then
    `[bridge] … Radica bridge key (…): <64 hex>`. The secret half is `/data/bridge/bridge.key`.
 6. In Radica: group -> **Info** -> **Add bridge**, paste the key, copy the **Group ID**.
-7. Add `BRIDGE_ROOMS=privroom_x=!room:server` to the variables and save (the app restarts).
+7. Add `BRIDGE_ROOMS=privroom_x=!room:server` (or `privroom_x=!<43 chars>` for room version 12+, or
+   `privroom_x=#alias:server`) to the variables and save (the app restarts).
 
 **Plain Docker (one container: Freenet node + bridge, no attester).** From the repository root (on Windows, clone with
 `git clone -c core.autocrlf=false` so the start script keeps Unix line endings):
@@ -195,8 +201,9 @@ RADICA_HARNESS_PORT=7690 RADICA_MATRIX_PORT=7695 nix develop .#e2e -c npm run e2
   `matrix-rooms.json`, `radica-groups.json`, `result.json`), tokens redacted; the homeserver DB, `bridge.key` and the
   persona's store are wiped. Exit 0 all checks passed, 1 a check failed (the last line names it), 2 refused.
 - The same test is the `e2e-matrix` step of `npm run ci:e2e` / `nix run .#ci-e2e` and of the E2E GitHub workflow.
-- The test creates room version 11 rooms: the bridge does not accept room version 12 ids (no `:server` part) in
-  `BRIDGE_ROOMS` yet (a TASK-100 finding, to be fixed in its own spec).
+- The rooms use the homeserver's default room version (12 on continuwuity, ids without `:server`); the checks
+  `matrix-room-v12` (every created id is a version 12 id) and `bridge-config` (no `pair ignored` warning) prove the
+  bridge takes them. The older `!id:server` form is covered by the unit tests only.
 
 **Still manual** (checklist in
 [`tasks/026-matrix-bridge.md`](../tasks/026-matrix-bridge.md#manual-integration-checklist-real-homeserver--node)): the

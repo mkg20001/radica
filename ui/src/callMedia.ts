@@ -35,16 +35,9 @@ export function createCallMedia({ onState, onRemoteStream }: CallMediaDeps) {
     if (closed) throw new Error("The call has ended");
   };
 
-  /** Microphone (and camera) on, in a new connection. */
-  async function capture(media: CallMediaKind): Promise<RTCPeerConnection> {
-    alive();
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: media === "video" });
-    if (closed) stream.getTracks().forEach((t) => t.stop()); // hung up while the devices were opening
-    alive();
-    local = stream;
-    applyToggles();
+  /** A new connection, its events wired. */
+  function connection(): RTCPeerConnection {
     const p = (pc = new RTCPeerConnection({ iceServers: ICE_SERVERS }));
-    for (const t of stream.getTracks()) p.addTrack(t, stream);
     p.ontrack = (e) => onRemoteStream(e.streams[0] ?? new MediaStream([e.track]));
     p.onconnectionstatechange = () => {
       clearTimeout(lost);
@@ -53,6 +46,29 @@ export function createCallMedia({ onState, onRemoteStream }: CallMediaDeps) {
     };
     return p;
   }
+
+  /** The microphone (and camera) on. */
+  async function open(media: CallMediaKind): Promise<MediaStream> {
+    alive();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: media === "video" });
+    if (closed) stream.getTracks().forEach((t) => t.stop()); // hung up while the devices were opening
+    alive();
+    local = stream;
+    applyToggles();
+    return stream;
+  }
+
+  /** Microphone (and camera) on, in a new connection. */
+  async function capture(media: CallMediaKind): Promise<RTCPeerConnection> {
+    const stream = await open(media);
+    const p = connection();
+    for (const t of stream.getTracks()) p.addTrack(t, stream);
+    return p;
+  }
+
+  /** `prepare`'s senders, filled at `accept`; null when the call was not prepared. */
+  let senders: Partial<Record<CallMediaKind, RTCRtpSender>> | null = null;
+  let prepared: CallMediaKind = "audio";
 
   async function describe(p: RTCPeerConnection, desc: RTCSessionDescriptionInit): Promise<CallDescription> {
     await p.setLocalDescription(desc);
@@ -82,10 +98,30 @@ export function createCallMedia({ onState, onRemoteStream }: CallMediaDeps) {
       await p.setRemoteDescription({ type: "offer", sdp: offer.sdp });
       return describe(p, await p.createAnswer());
     },
+    /** A dual call's leg (TASK-095): the offer without opening any device. One sendrecv transceiver per kind on one empty
+     *  stream (the other side gets a single stream); `accept` opens the devices, if this leg is the chosen one. */
+    async prepare(media: CallMediaKind): Promise<CallDescription> {
+      alive();
+      const p = connection();
+      const stream = new MediaStream();
+      prepared = media;
+      senders = {};
+      for (const kind of media === "video" ? (["audio", "video"] as const) : (["audio"] as const))
+        senders[kind] = p.addTransceiver(kind, { direction: "sendrecv", streams: [stream] }).sender;
+      return describe(p, await p.createOffer());
+    },
     /** `media` is the callee's (libp2p's audio downgrade); this backend reads the answer's SDP instead. */
     async accept(answer: CallDescription & { media?: CallMediaKind }): Promise<void> {
       if (!pc || !answer.sdp) throw new Error("The call has no answer");
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+      if (senders) {
+        // prepared: the devices open only now, and only what the answer takes
+        const video = prepared === "video" && answer.media !== "audio" && sdpHasVideo(answer.sdp);
+        audioOnly = prepared === "video" && !video;
+        const stream = await open(video ? "video" : "audio");
+        for (const t of stream.getTracks()) await senders[t.kind as CallMediaKind]?.replaceTrack(t);
+        return;
+      }
       // my video was refused: no reason to keep the camera on
       if (!sdpHasVideo(answer.sdp))
         for (const t of local?.getVideoTracks() ?? []) {

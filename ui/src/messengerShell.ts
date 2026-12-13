@@ -274,10 +274,10 @@ export function messengerShellHtml(): string {
     </div>
 
     <!-- REAL SHA-256 SAFETY NUMBER MODAL -->
-    <div class="rm-modal-backdrop rm-page" id="rm-safety-modal">
+    <div class="rm-modal-backdrop rm-page" id="rm-safety-modal" role="dialog" aria-modal="true" aria-labelledby="rm-safety-modal-title">
       <div class="rm-modal">
         <div class="rm-page-head" style="display: flex; justify-content: space-between; align-items: center;">
-          <h3>E2EE Safety Number</h3>
+          <h3 id="rm-safety-modal-title">E2EE Safety Number</h3>
           <button type="button" class="rm-icon-btn" id="rm-safety-modal-close" aria-label="Close">${renderIcon("x", { className: "icon-sm rm-wide-only" })}<svg viewBox="0 0 24 24" class="svg-icon icon-md rm-narrow-back" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
         </div>
         <p style="margin: 0; font-size: 0.82rem; color: var(--rm-text-secondary); line-height: 1.45;">
@@ -292,10 +292,10 @@ export function messengerShellHtml(): string {
     </div>
 
     <!-- NEW CONVERSATION / START REAL DM MODAL (a page on phones) -->
-    <div class="rm-modal-backdrop rm-page" id="rm-new-chat-modal">
+    <div class="rm-modal-backdrop rm-page" id="rm-new-chat-modal" role="dialog" aria-modal="true" aria-labelledby="rm-new-chat-modal-title">
       <div class="rm-modal">
         <div class="rm-new-chat-head rm-page-head" style="display: flex; justify-content: space-between; align-items: center;">
-          <h3>New Conversation</h3>
+          <h3 id="rm-new-chat-modal-title">New Conversation</h3>
           <input type="search" id="rm-new-chat-input" class="rm-field-input rm-new-chat-search" placeholder="Search name, @handle, key or contact card" aria-label="Search contacts, or enter an @handle, key or contact card" autocomplete="off" hidden />
           <button type="button" class="rm-icon-btn rm-new-chat-search-btn" id="rm-new-chat-search-btn" aria-label="Search contacts" title="Search">${renderIcon("search", { className: "icon-sm" })}</button>
           <button type="button" class="rm-icon-btn" id="rm-new-chat-close" aria-label="Close">${renderIcon("x", { className: "icon-sm rm-wide-only" })}<svg viewBox="0 0 24 24" class="svg-icon icon-md rm-narrow-back" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -337,10 +337,10 @@ export function messengerShellHtml(): string {
     </div>
 
     <!-- REAL FREEPOLLS IN-CHAT CREATOR MODAL -->
-    <div class="rm-modal-backdrop rm-page" id="rm-poll-modal">
+    <div class="rm-modal-backdrop rm-page" id="rm-poll-modal" role="dialog" aria-modal="true" aria-labelledby="rm-poll-modal-title">
       <div class="rm-modal">
         <div class="rm-page-head" style="display: flex; justify-content: space-between; align-items: center;">
-          <h3>New FreePolls Poll</h3>
+          <h3 id="rm-poll-modal-title">New FreePolls Poll</h3>
           <button type="button" class="rm-icon-btn" id="rm-poll-close" aria-label="Close">${renderIcon("x", { className: "icon-sm rm-wide-only" })}<svg viewBox="0 0 24 24" class="svg-icon icon-md rm-narrow-back" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
         </div>
         <p style="margin: 0; font-size: 0.8rem; color: var(--rm-text-secondary);">

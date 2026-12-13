@@ -17,7 +17,7 @@ import {
   type AppFilter,
   type CustomAppRecord,
 } from "./ecosystem";
-import { closeModal, installModalDismiss } from "./modals";
+import { closeModal, installFocusGuard, installModalDismiss } from "./modals";
 import { anchorElementInViewport } from "./scrollAnchor.ts";
 import { initShortcuts } from "./shortcuts";
 import { parseArticleCaption, renderArticleFeedCardHtml } from "./articles.ts";
@@ -165,7 +165,7 @@ import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
 import { getDebugMode } from "./debugInfo.ts";
-import { isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
+import { documentTitle, isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
 import { anteTierOf, parseStoredPoh, serializeStoredPoh, verifiedPohBadgesByAuthor, verifyVisoDelegation, verifyVisoPoh } from "./viso.ts";
@@ -1725,6 +1725,9 @@ document.addEventListener("click", (e) => {
   const caption = post?.caption || "";
   const box = document.createElement("div");
   box.className = "lightbox";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", "Photo");
   // a post with several photos opens as a carousel here too (Moments shows only its first one), at the photo clicked
   const uris = post?.media_uri && !videoRef(post.media_uri) ? mediaUris(post.media_uri) : [];
   const media = uris.length > 1 && post?.media_uri ? postImagesHtml(post.media_uri) : `<img src="${safeUrl(img.src)}" alt="Post media" />`;
@@ -3336,9 +3339,6 @@ singlePostCloseBtn?.addEventListener("click", closeSinglePostModal);
 singlePostModal?.addEventListener("click", (e) => {
   if (e.target === singlePostModal) closeSinglePostModal();
 });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && singlePostModal && isOpen(singlePostModal)) closeSinglePostModal();
-});
 
 // ---- Upcoming events panel (Events category): list grouped by day, or a month grid that filters the list ----
 
@@ -3718,6 +3718,9 @@ function playVideoFullscreen(uri: string) {
   stopActiveVideos();
   const box = document.createElement("div");
   box.className = "lightbox video-lightbox";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", "Video");
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "video-lightbox-close";
@@ -7062,7 +7065,7 @@ window.addEventListener("message", (e) => {
   }
   if (e.data && e.data.type === "radica_set_app_mode" && e.data.mode === "messenger") {
     document.documentElement.setAttribute("data-app-mode", "messenger");
-    document.title = "Radica Messenger";
+    paintTitle();
     setChatFullscreen(true);
     if (isOpen(identityModal)) renderIdentityModal();
     paintModButton();
@@ -7181,8 +7184,19 @@ function visibleRoute(): Route {
   return isOpen(chatModal) ? "page:chat" : "feed";
 }
 
+const BASE_TITLE = document.title;
+let unreadInTitle = 0;
+
+/** Tab title (the shell mirrors document.title): unread count, then the open page, named by its `aria-label`. */
+function paintTitle() {
+  const messenger = isMessengerMode();
+  const page = railPages.find(([el]) => isOpen(el) && !(messenger && el === chatModal))?.[0]; // there the chat is home
+  document.title = documentTitle(page?.getAttribute("aria-label") ?? null, unreadInTitle, messenger ? "Radica Messenger" : BASE_TITLE, messenger);
+}
+
 /** Write the visible page into the iframe hash (no history entry) and tell the shell, so its address bar names it too. */
 function syncPageHash() {
+  paintTitle();
   if (!routedBoot) return;
   const cur = window.location.hash;
   const next = withRoute(cur, visibleRoute());
@@ -7374,6 +7388,7 @@ initMobileNav({
   isOpen, isBaseLayer, railPages, isMessengerApp, isPickingFile, isMobileTextEntry, exitReelsToMoments, closeRailPages, pushBackStep, messengerChat,
 });
 
+installFocusGuard(); // after the rail observers above (it reads the page state they leave), before any version dialog
 startVersionCheck();
 
 commBannerDesc.addEventListener("click", (e) => {
@@ -7749,7 +7764,6 @@ if (notifsSoundBtn) {
   });
 }
 
-const BASE_TITLE = document.title;
 const startedAt = Date.now(); // only what arrives after the page opened is worth an alert
 const alerted = new Set<string>();
 
@@ -7764,10 +7778,11 @@ function toShell(msg: Record<string, unknown>): boolean {
 const ownIcon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.getAttribute("href");
 if (ownIcon) toShell({ type: "favicon", href: ownIcon });
 
-/** Unread count in the tab title (the shell mirrors document.title) and, while the tab is hidden, a system
+/** Unread count in the tab title and, while the tab is hidden, a system
  *  notification per new item. The shell gates it on the browser permission and the user's consent for this app. */
 function alertUnread(notifs: NotificationItem[], unreadCount: number) {
-  document.title = unreadCount ? `(${unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
+  unreadInTitle = unreadCount;
+  paintTitle();
   let hasNew = false;
   for (const n of notifs) {
     if (n.read || n.timestamp < startedAt || alerted.has(n.id)) continue;

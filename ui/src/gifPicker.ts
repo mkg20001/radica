@@ -237,7 +237,9 @@ export function openGifPicker(options: { onSelect: (url: string) => void }): voi
 
   const modal = document.createElement("div");
   modal.className = "modal-overlay gif-picker-overlay";
+  modal.style.zIndex = "10000"; // .modal-overlay (1000) comes later in the CSS and wins: the picker opened under the post detail
   modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
   modal.setAttribute("aria-label", "Choose a GIF");
 
   let activeCategory: "all" | "reactions" | "emotions" | "memes" = "all";

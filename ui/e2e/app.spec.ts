@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./offline.ts";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
@@ -426,6 +426,14 @@ test("Notes: a conversation with myself, listed from the start, that wipes in on
   await page.locator("[data-wipe-notes]").click();
   await page.locator("[data-dialog-ok]").click(); // the in-app danger confirm
   await expect(page.locator(".rm-msg-row", { hasText: "remember the milk" })).toHaveCount(0, { timeout: 15_000 });
+});
+
+test("Notes is listed when chat opens after startup has settled", async ({ page }) => {
+  test.slow();
+  await signIn(page);
+  await page.waitForTimeout(20_000); // while startup still notifies, the list is redrawn anyway
+  await page.click("#open-chat-btn");
+  await expect(page.locator(".rm-conv-item", { hasText: "Notes" })).toBeVisible({ timeout: 10_000 });
 });
 
 test("my comment can be edited in place, and keeps its place", async ({ page }) => {

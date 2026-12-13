@@ -142,7 +142,10 @@ export function openChatWithPeer(peerPubkey?: string, focusThread = true, isSecr
     if (S.activeChatPrivateRoom) await selectPrivateRoom(S.activeChatPrivateRoom);
     else if (S.activeChatPeer) await selectChatPeer(S.activeChatPeer, S.activeChatSecret);
     else if (S.allPrivateRooms.length > 0) await selectPrivateRoom(S.allPrivateRooms[0]);
-    else messengerChat.renderThread();
+    else {
+      messengerChat.renderThread();
+      await renderChatSidebar(); // no select* ran, so nothing else draws the conversation list
+    }
     if (focusThread && peerPubkey) {
       messengerChat.openThreadOnMobile();
       const open = openRoomId(); // the select above ran behind the inbox on phones

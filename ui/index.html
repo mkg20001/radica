@@ -493,7 +493,7 @@
 
         </section>
         <!-- Chat: a page of the main column, like the profile page (main.ts shows it with style.display) -->
-        <div id="chat-modal" class="chat-page" style="display: none;">
+        <div id="chat-modal" class="chat-page" style="display: none;" role="region" aria-label="Chat">
           <!-- Hidden open hooks: roomModals.ts binds the room modals and main.ts the fullscreen toggle to these; Messenger .click()s them -->
           <div hidden>
             <button type="button" id="new-private-room-btn" aria-label="Create private group"></button>
@@ -506,7 +506,7 @@
           <div class="rm-messenger-card" id="rm-messenger-card"></div>
         </div>
         <!-- Someone's profile: a page of the main column too -->
-        <div id="user-profile-modal" class="rail-page" style="display: none;">
+        <div id="user-profile-modal" class="rail-page" style="display: none;" role="region" aria-label="Profile">
       <div class="modal-card uview-modal-card">
         <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px;">
           <div style="display: flex; gap: 14px; align-items: center;">
@@ -578,7 +578,7 @@
     </div>
         <!-- Activity, Identity, Updates and Blocklists: pages of the main column like the chat (main.ts shows one at a time) -->
     <!-- Radica Mail Modal -->
-    <div id="mail-modal" class="rail-page mail-page" style="display: none;">
+    <div id="mail-modal" class="rail-page mail-page" style="display: none;" role="region" aria-label="Mail">
       <div class="modal-card mail-modal-card">
         <!-- Header -->
         <div class="mail-header">
@@ -797,7 +797,7 @@
     </div>
 
     <!-- Activity & Notifications Modal -->
-    <div id="notifs-modal" class="rail-page" style="display: none;">
+    <div id="notifs-modal" class="rail-page" style="display: none;" role="region" aria-label="Activity">
       <div class="modal-card" style="max-width: 500px;">
         <div class="notifs-head" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -821,7 +821,7 @@
       </div>
     </div>
     <!-- Identity & Key Management Modal -->
-    <div id="identity-modal" class="rail-page" style="display: none;">
+    <div id="identity-modal" class="rail-page" style="display: none;" role="region" aria-label="Identity">
       <div class="modal-card identity-modal-card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -1233,7 +1233,7 @@
     </div>
 
     <!-- Settings & Customization Modal -->
-    <div id="settings-modal" class="rail-page" style="display: none;">
+    <div id="settings-modal" class="rail-page" style="display: none;" role="region" aria-label="Settings">
       <div class="modal-card identity-modal-card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -1498,7 +1498,7 @@
     </div>
 
     <!-- Welcome Modal -->
-    <div id="welcome-modal" class="rail-page" style="display: none;">
+    <div id="welcome-modal" class="rail-page" style="display: none;" role="region" aria-label="Welcome">
       <div class="modal-card welcome" style="max-width: 560px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -1530,7 +1530,7 @@
       </div>
     </div>
 
-    <div id="guide-modal" class="rail-page" style="display: none;">
+    <div id="guide-modal" class="rail-page" style="display: none;" role="region" aria-label="Guide">
       <div class="modal-card guide" style="max-width: 640px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -1902,7 +1902,7 @@
       </div>
     </div>
 
-    <div id="updates-modal" class="rail-page" style="display: none;">
+    <div id="updates-modal" class="rail-page" style="display: none;" role="region" aria-label="Updates">
       <div class="modal-card" style="max-width: 600px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -1939,7 +1939,7 @@
       </div>
     </div>
     <!-- Debug view (Settings → Advanced → Debug mode): node data only, every string set with textContent (debugPage.ts) -->
-    <div id="debug-modal" class="rail-page" style="display: none;">
+    <div id="debug-modal" class="rail-page" style="display: none;" role="region" aria-label="Debug">
       <div class="modal-card debug-card">
         <div class="debug-head">
           <h3 id="debug-title">
@@ -1995,7 +1995,7 @@
         </section>
       </div>
     </div>
-    <div id="support-page" class="rail-page" style="display: none;">
+    <div id="support-page" class="rail-page" style="display: none;" role="region" aria-label="Support">
       <div class="modal-card" style="max-width: 600px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
           <h3 style="margin: 0;">🌱 Support Radica</h3>
@@ -2005,7 +2005,7 @@
       </div>
     </div>
     <!-- Apps Launcher: Freenet ecosystem catalog, pinned & custom Freenet sites -->
-    <div id="apps-modal" class="rail-page" style="display: none;">
+    <div id="apps-modal" class="rail-page" style="display: none;" role="region" aria-label="Apps">
       <div class="modal-card" style="max-width: 920px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -2041,7 +2041,7 @@
       </div>
     </div>
     <!-- Greenhouse: supporters' ideas and bugs, with votes -->
-    <div id="greenhouse-modal" class="rail-page" style="display: none;">
+    <div id="greenhouse-modal" class="rail-page" style="display: none;" role="region" aria-label="Greenhouse">
       <div class="modal-card gh-modal-card">
         <div class="gh-header">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -2104,7 +2104,7 @@
     </div>
 
     <!-- Foglia: Moments gallery + quick post -->
-    <div id="media-modal" class="rail-page" style="display: none;">
+    <div id="media-modal" class="rail-page" style="display: none;" role="region" aria-label="Moments">
       <div class="modal-card moments-page-card" style="max-width: 860px;">
         <div class="moments-header">
           <div class="moments-header-title-wrap">
@@ -2168,7 +2168,7 @@
     </div>
 
     <!-- Living Tree: Interactive Botanical Network Graph & Visual Navigator -->
-    <div id="tree-modal" class="rail-page" style="display: none;">
+    <div id="tree-modal" class="rail-page" style="display: none;" role="region" aria-label="Tree">
       <div class="modal-card tree-page-card">
         <div class="tree-page-header">
           <div class="tree-header-title-wrap">
@@ -2225,7 +2225,7 @@
     </div>
 
     <!-- Dedicated Communities (Reddit-style r/slug) Rail Page -->
-    <div id="communities-modal" class="rail-page" style="display: none;">
+    <div id="communities-modal" class="rail-page" style="display: none;" role="region" aria-label="Communities">
       <div class="modal-card communities-page-card">
         <div class="communities-page-header">
           <div class="communities-header-title-wrap">
@@ -2317,7 +2317,7 @@
     </div>
 
     <!-- Long-Form Articles & Newsletters Rail Page (TASK-004) -->
-    <div id="articles-modal" class="rail-page" style="display: none;">
+    <div id="articles-modal" class="rail-page" style="display: none;" role="region" aria-label="Articles">
       <div class="modal-card articles-page-card">
         <div class="communities-page-header">
           <div class="communities-header-title-wrap">
@@ -2404,9 +2404,9 @@
           </div>
         </div>
 
-        <div id="article-newsletter-panel" class="article-nl-panel" style="display: none;">
+        <div id="article-newsletter-panel" class="article-nl-panel" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="article-newsletter-title">
           <div class="article-nl-card">
-            <h4 style="margin: 0 0 8px;">✉ Dispatch Newsletter via Radica Mail</h4>
+            <h4 id="article-newsletter-title" style="margin: 0 0 8px;">✉ Dispatch Newsletter via Radica Mail</h4>
             <div class="article-nl-subject"><strong>Subject:</strong> <span id="article-newsletter-subject"></span></div>
             <pre id="article-newsletter-preview" class="article-nl-preview"></pre>
             <div class="article-nl-rec-head">
@@ -2425,7 +2425,7 @@
     </div>
 
     <!-- SoundCloud-style FreeTunes Stream Rail Page (TASK-008) -->
-    <div id="music-modal" class="rail-page" style="display: none;">
+    <div id="music-modal" class="rail-page" style="display: none;" role="region" aria-label="Music">
       <div class="modal-card music-page-card">
         <div class="communities-page-header">
           <div class="communities-header-title-wrap">
@@ -2454,7 +2454,7 @@
     </div>
 
     <!-- Blocklists & Moderation Modal -->
-    <div id="blocklists-modal" class="rail-page" style="display: none;">
+    <div id="blocklists-modal" class="rail-page" style="display: none;" role="region" aria-label="Blocklists">
       <div class="modal-card" style="max-width: 560px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
           <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;" id="blocklists-modal-title">
@@ -2571,10 +2571,10 @@
     </div>
 
     <!-- Edit Profile Modal -->
-    <div id="profile-modal" class="modal-overlay rm-page" style="display: none;">
+    <div id="profile-modal" class="modal-overlay rm-page" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
       <div class="modal-card">
         <div class="rm-page-head" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-          <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
+          <h3 id="profile-modal-title" style="margin: 0; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             <span>Edit Decentralized Profile</span>
           </h3>
@@ -2647,10 +2647,10 @@
 
 
     <!-- Create Private Room Modal -->
-    <div id="create-private-room-modal" class="modal-overlay rm-page" style="display: none;">
+    <div id="create-private-room-modal" class="modal-overlay rm-page" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="create-private-room-modal-title">
       <div class="modal-card" style="max-width: 480px;">
         <div class="rm-page-head" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <h3 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
+          <h3 id="create-private-room-modal-title" style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             <span>New Encrypted Private Room</span>
           </h3>
@@ -2719,10 +2719,10 @@
     </div>
 
     <!-- Invite to Private Room Modal -->
-    <div id="invite-privroom-modal" class="modal-overlay rm-page" style="display: none;">
+    <div id="invite-privroom-modal" class="modal-overlay rm-page" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="invite-privroom-modal-title">
       <div class="modal-card" style="max-width: 500px;">
         <div class="rm-page-head" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-          <h3 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
+          <h3 id="invite-privroom-modal-title" style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
             <span>Invite to Private Room</span>
           </h3>
@@ -2777,10 +2777,10 @@
     </div>
 
     <!-- Join Private Room from Link Modal -->
-    <div id="join-privroom-modal" class="modal-overlay rm-page" style="display: none;">
+    <div id="join-privroom-modal" class="modal-overlay rm-page" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="join-privroom-modal-title">
       <div class="modal-card" style="max-width: 480px;">
         <div class="rm-page-head" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <h3 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
+          <h3 id="join-privroom-modal-title" style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M21 2l-2 2m-1.5 1.5L14 9l-1.5-1.5-2 2 1.5 1.5L9 14l-3-3a5.5 5.5 0 1 0 7.78 7.78l8.22-8.22V2h-3z"/></svg>
             <span>Join Private Room via Invite Link</span>
           </h3>
@@ -2801,7 +2801,7 @@
     </div>
 
     <!-- Add / Import Freenet Mail Contact Modal -->
-    <div id="mail-contact-modal" class="modal-overlay" style="display: none;">
+    <div id="mail-contact-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="mail-contact-modal-title">
       <div class="modal-card" style="max-width: 480px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
           <h3 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
@@ -2829,10 +2829,10 @@
     </div>
 
     <!-- Freenet Mail Tokens & Interoperability Modal -->
-    <div id="mail-tokens-modal" class="modal-overlay" style="display: none;">
+    <div id="mail-tokens-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="mail-tokens-modal-title">
       <div class="modal-card" style="max-width: 580px; max-height: calc(90vh / var(--ui-zoom, 1)); overflow-y: auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <h3 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
+          <h3 id="mail-tokens-modal-title" style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             <span>Freenet Mail Tokens & Addresses</span>
           </h3>
@@ -2917,10 +2917,10 @@
     </div>
 
     <!-- Milestones: an easter egg, opened by five quick clicks on the "Radica" title (main.ts) -->
-    <div id="milestones-modal" class="modal-overlay" style="display: none;">
+    <div id="milestones-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="milestones-modal-title">
       <div class="modal-card" style="max-width: 500px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-          <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
+          <h3 id="milestones-modal-title" style="margin: 0; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 34 34" class="svg-icon icon-md" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 4v12"/><path d="M17 16c0-5 4-8 9-8-1 5-4 8-9 8z"/><path d="M17 16c-4 0-7-3-8-7 4 0 8 3 8 7z"/><path d="M17 16v4M17 20c-3 3-7 4-10 4M17 20c3 3 7 4 10 4M17 20v10"/></svg>
             <span>Roots grown</span>
           </h3>
@@ -2936,7 +2936,7 @@
 
 
     <!-- Create Community Modal -->
-    <div id="create-comm-modal" class="modal-overlay" style="display: none;">
+    <div id="create-comm-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="create-comm-title">
       <div class="modal-card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
           <h3 id="create-comm-title" style="margin: 0; display: flex; align-items: center; gap: 8px;">
@@ -2978,11 +2978,11 @@
     </div>
 
     <!-- Community Moderation Modal -->
-    <div id="comm-mod-modal" class="modal-overlay" style="display: none;">
+    <div id="comm-mod-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="comm-mod-modal-title">
       <div class="modal-card" style="max-width: 600px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
           <div>
-            <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
+            <h3 id="comm-mod-modal-title" style="margin: 0; display: flex; align-items: center; gap: 8px;">
               <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               <span>Community Moderation Panel</span>
             </h3>
@@ -3012,10 +3012,10 @@
 
 
     <!-- Share Post & Freenet Info Modal -->
-    <div id="share-post-modal" class="modal-overlay" style="display: none;">
+    <div id="share-post-modal" class="modal-overlay" style="display: none; z-index: 2700;" role="dialog" aria-modal="true" aria-labelledby="share-post-modal-title">
       <div class="modal-card" style="max-width: 520px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-          <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
+          <h3 id="share-post-modal-title" style="margin: 0; display: flex; align-items: center; gap: 8px;">
             <svg viewBox="0 0 24 24" class="svg-icon icon-sm" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span>Share Post &amp; Freenet Info</span>
           </h3>

@@ -234,6 +234,35 @@ fn call_permission(kind: PermissionKind) -> PermissionResponse {
     }
 }
 
+/// Harness mode (`WebTarget::mock_capture`, TASK-093): WebKitGTK's mock camera and microphone replace the real ones in
+/// this webview, so `getUserMedia`/`enumerateDevices` never reach a real device. Read back, so a WebKit that ignores
+/// the setting stops the harness run rather than falling back to the real devices.
+#[cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+fn use_mock_capture(webview: &WebView) -> Result<(), String> {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    use wry::WebViewExtUnix;
+    let settings = WebViewExt::settings(&webview.webview()).ok_or("the webview has no settings")?;
+    settings.set_enable_mock_capture_devices(true);
+    if settings.enables_mock_capture_devices() {
+        Ok(())
+    } else {
+        Err("WebKit did not turn on its mock capture devices".into())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+fn use_mock_capture(_webview: &WebView) -> Result<(), String> {
+    Err("mock capture devices exist on WebKitGTK only".into())
+}
+
+/// [`use_mock_capture`] when this run is the harness's; nothing otherwise.
+fn harness_media(webview: &WebView) -> Result<(), String> {
+    if web_target().mock_capture() {
+        use_mock_capture(webview).map_err(|e| format!("Radica (harness): {e}"))?;
+    }
+    Ok(())
+}
+
 /// A window on the bundled `call.html` and nowhere else, without `__radicaNative`: it only speaks `cw:` messages.
 fn open_call_window(
     target: &EventLoopWindowTarget<Ui>,
@@ -286,6 +315,7 @@ fn open_call_window(
             .build_gtk(window.default_vbox().ok_or("no window box")?)
             .map_err(|e| e.to_string())?
     };
+    harness_media(&webview)?;
     Ok(CallWindow { webview, window })
 }
 
@@ -831,6 +861,13 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
         use wry::WebViewBuilderExtUnix;
         builder.build_gtk(window.default_vbox().expect("tao makes a vbox on Linux"))?
     };
+    if let Err(e) = harness_media(&webview) {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
+    if web.mock_capture() {
+        eprintln!("Radica (harness): WebKit mock capture devices on (no real camera or microphone)");
+    }
 
     spawn_bring_up(event_loop.create_proxy(), web);
     let proxy = event_loop.create_proxy();

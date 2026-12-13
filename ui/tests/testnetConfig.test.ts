@@ -8,7 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TESTNET_MARKER, testnetDefine, validateTestnetConfig } from "../scripts/testnet-define.mjs";
 import { findTestnetTraces, forbiddenNeedles } from "../scripts/check-no-testnet.mjs";
-import { TESTNET } from "../src/testnetConfig.ts";
+import { TESTNET, testnetInstance, validTestnetInstance } from "../src/testnetConfig.ts";
+import { delegateKeyFor, identityParams } from "../src/delegateKey.ts";
+import { blake3 } from "@noble/hashes/blake3.js";
+import { readFileSync } from "node:fs";
 import { VISO_KEY, WHOIAM_KEY } from "../src/whoiam.ts";
 import { POH_ISSUERS, VISO_POH_ISSUERS } from "../src/viso.ts";
 
@@ -106,4 +109,44 @@ test("check-no-testnet: finds each needle in nested files, nothing in a clean tr
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// TASK-093 test-8: the second testnet app's own identity delegate (core-13)
+const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+
+test("testnetInstance: null under node --test (no TESTNET), whatever __radicaNative says", () => {
+  const g = globalThis as { __radicaNative?: unknown };
+  const before = g.__radicaNative;
+  try {
+    for (const v of [undefined, "b", "B", "toolonginst", "b-1", "", 7]) {
+      g.__radicaNative = { testnetInstance: v };
+      assert.equal(testnetInstance(), null, String(v));
+    }
+    delete g.__radicaNative;
+    assert.equal(testnetInstance(), null);
+  } finally {
+    g.__radicaNative = before;
+  }
+});
+
+test("validTestnetInstance: 1 to 8 of a-z 0-9 (target.rs is_instance_name)", () => {
+  for (const ok of ["b", "a1", "12345678", "z"]) assert.equal(validTestnetInstance(ok), ok);
+  for (const bad of ["", "B", "123456789", "b-1", "b ", " b", "ü", "b\n", null, undefined, 1, {}]) assert.equal(validTestnetInstance(bad), null, JSON.stringify(bad));
+});
+
+test("delegateKeyFor: empty params give today's blake3(hash), other params another key", () => {
+  const code = readFileSync(new URL("../src/wasm/identity.wasm", import.meta.url));
+  const hash = blake3(code);
+  assert.deepEqual(delegateKeyFor(hash, new Uint8Array(0)), blake3(hash));
+  // pinned: the key every published Radica's identity delegate has (core-13, checked against Rust b3sum)
+  assert.equal(hex(delegateKeyFor(hash, identityParams(null))), "8228aadd1310769797904c11960dca2f89a6dfb776d487465f979dfb8ac0d72b");
+  assert.equal(hex(identityParams()), "", "no instance outside a testnet build");
+  const b = identityParams("b");
+  assert.equal(new TextDecoder().decode(b), "radica-testnet-instance:b");
+  assert.equal(hex(delegateKeyFor(hash, b)), "a37622a991ed6cd81bccd029c53c41280cc05ad11f6284538d6767132bfb7469");
+  assert.notEqual(hex(delegateKeyFor(hash, identityParams("c"))), hex(delegateKeyFor(hash, b)));
+  const joined = new Uint8Array(hash.length + b.length);
+  joined.set(hash, 0);
+  joined.set(b, hash.length);
+  assert.deepEqual(delegateKeyFor(hash, b), blake3(joined), "blake3(hash || params)");
 });

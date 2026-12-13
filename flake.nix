@@ -68,11 +68,27 @@
           export LIBGL_ALWAYS_SOFTWARE=1
           export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
         '';
+
+        # TASK-098/102: the testnet fediverse tools (a fedlink bridge and GoToSocial), only where both exist; elsewhere
+        # empty, and `testnet.mjs` says the tools are missing and starts the testnet without the fediverse.
+        fedlinkBridge = fedlink.packages.${system}.fedlink-bridge or null;
+        fedlinkTools = lib.optionals
+          (fedlinkBridge != null && lib.meta.availableOn stdenv.hostPlatform pkgs.gotosocial)
+          [ fedlinkBridge pkgs.gotosocial ];
       in
       {
         devShells = {
           default = pkgs.mkShell {
             packages = devPackages;
+            shellHook = devShellHook;
+          };
+          # TASK-102: the shell of `nix run .#desktop-testnet` / `-headless` (`RADICA_TESTNET_SHELL` picks another): the
+          # default shell plus the testnet fediverse tools, so the runner starts the local bridge + GoToSocial by default.
+          # The user's own freenet/fdev from PATH (real-node mode as before), no pinned tools, no software GL: an
+          # interactive app on the user's display. Apart from `default` so `nix develop` / `nix run .#desktop` never
+          # build fedlink; the first entry builds fedlink-bridge from source (the same derivation as `e2e-fedlink`).
+          testnet = pkgs.mkShell {
+            packages = devPackages ++ fedlinkTools;
             shellHook = devShellHook;
           };
         } // lib.optionalAttrs (pinAssets != null) {
@@ -92,7 +108,7 @@
           # the best-effort `e2e-fedlink` step: RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e). Apart from `e2e` so the
           # plain e2e run never builds fedlink. Keeps the e2e shell's continuwuity, so a full run here also has `e2e-matrix`.
           e2e-fedlink = pkgs.mkShell {
-            packages = devPackages ++ [ freenetBin fdevBin fedlink.packages.${system}.fedlink-bridge pkgs.gotosocial ]
+            packages = devPackages ++ [ freenetBin fdevBin ] ++ fedlinkTools
               ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ]
               ++ lib.optionals (lib.meta.availableOn stdenv.hostPlatform pkgs.matrix-continuwuity)
                 [ pkgs.matrix-continuwuity ];
@@ -117,16 +133,19 @@
         };
         # TASK-093: a local Freenet node on 127.0.0.1:7510 (state in .testnet/), this checkout's Radica and a mock Viso
         # published to it, test data seeded, the desktop app opened on it. freenet/fdev come from the user's PATH.
+        # TASK-102: runs in devShells.testnet, so the testnet fediverse (local fedlink bridge + GoToSocial) is on by
+        # default; `-- --no-fedlink` turns it off, RADICA_TESTNET_SHELL=default skips building the tools.
         # Arguments go to the runner: nix run .#desktop-testnet -- --fresh
         apps.desktop-testnet = {
           type = "app";
           program = toString (pkgs.writeShellScript "radica-desktop-testnet" ''
-            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}#''${RADICA_TESTNET_SHELL:-testnet}" --command sh -c \
               '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet -- "$@"' sh "$@"
           '');
         };
         # TASK-093: a second app (instance B, profile .testnet/desktop-b) on the testnet desktop-testnet already runs, to
         # test messages and calls between two users. Starts no node and leaves it running; start desktop-testnet first.
+        # Stays in the default shell: attaching starts no bridge, B sees A's through the build.
         apps.desktop-testnet-b = {
           type = "app";
           program = toString (pkgs.writeShellScript "radica-desktop-testnet-b" ''
@@ -137,10 +156,11 @@
         # TASK-094: the testnet desktop app on its own virtual X display (Xvfb), never on yours; screenshots, clicks,
         # keys and the page's DOM for agents and scripts. Linux only. State in .testnet-harness/, port 7520.
         # nix run .#desktop-testnet-headless -- --fresh --script my-check.mjs   (or: run --hold, then ctl …, stop)
+        # TASK-102: in devShells.testnet like desktop-testnet (fediverse on by default; RADICA_TESTNET_SHELL picks another).
         apps.desktop-testnet-headless = {
           type = "app";
           program = toString (pkgs.writeShellScript "radica-desktop-testnet-headless" ''
-            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}#''${RADICA_TESTNET_SHELL:-testnet}" --command sh -c \
               '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet-headless -- "$@"' sh "$@"
           '');
         };

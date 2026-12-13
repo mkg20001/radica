@@ -10,7 +10,11 @@ import type { ContractKey } from "@freenetorg/freenet-stdlib";
 import * as ed from "@noble/ed25519";
 import { pointerKey } from "./pointer.ts";
 import { fedlinkCacheKey, fedlinkDomainMismatch, fedlinkKeyHex, type FedlinkBridge } from "./fedlinkConfig.ts";
+import { fromBase58 } from "./base58.ts";
 import {
+  FOLLOWS_PER_DAY,
+  LIKES_PER_DAY,
+  MAX_FOLLOWING,
   META_APP_ID,
   REQUESTS,
   bareCredential,
@@ -21,7 +25,10 @@ import {
   connectChallenge,
   connectMessage,
   encodeLog,
+  encodeOutbox,
   findRegistration,
+  followTarget,
+  inboxName,
   hex,
   isFinal,
   isUnreadableRequest,
@@ -30,11 +37,17 @@ import {
   nameDevice as nameDeviceRequest,
   newEntryId,
   openSealed,
+  outboxItem,
+  parseInbox,
   parseLogEntries,
+  parseOutbox,
   parseMetaState,
   parseRequest,
+  portalOutboxName,
   readResponses,
   registrationDelta,
+  remoteUrl,
+  replyContent,
   responsesName,
   seal,
   shardCodeOk,
@@ -46,9 +59,12 @@ import {
   verifyShard,
   verifySignedConfig,
   type BridgeConfig,
+  type Command,
   type FedlinkCert,
+  type InboxEntry,
   type MetaState,
   type Outcome,
+  type OutboxItem,
   type OwnedAccount,
   type PersonaState,
   type RawEntry,
@@ -59,6 +75,13 @@ import {
 export const RESEND_MS = 2 * 60 * 1000;
 /** What this client calls the device in the bridge's device list. */
 export const DEVICE_NAME = "Radica";
+/** Poll the bridge every minute while signed in and visible; faster while it has not answered something yet. */
+export const POLL_MS = 60 * 1000;
+export const POLL_WAITING_MS = 15 * 1000;
+/** Longest reply sent to the fediverse (Mastodon's default post length). */
+export const MAX_REPLY_CHARS = 500;
+/** The parsed inbox is cached in storage only up to this size (a full inbox shard may be 4 MiB). */
+export const INBOX_CACHE_BYTES = 512 * 1024;
 
 // ---------------------------------------------------------------- dependencies
 
@@ -103,11 +126,13 @@ export interface FedlinkDeps {
   now?: () => number;
   /** Random bytes (entry ids come from `newEntryId`, nonces from here). */
   random?: (n: number) => Uint8Array;
+  /** Accept `http://` follow targets, like objects and reply parents (a testnet build, whose bridge runs in `debug`). */
+  allowHttp?: boolean;
 }
 
 /** Errors the UI tells apart by `code`. */
 export class FedlinkError extends Error {
-  code: "signed-out" | "signin-needed" | "not-connected" | "write-failed" | "claim-not-allowed" | "bad-state";
+  code: "signed-out" | "signin-needed" | "not-connected" | "not-claimed" | "write-failed" | "claim-not-allowed" | "invalid" | "limit" | "bad-state";
   constructor(code: FedlinkError["code"], message: string) {
     super(message);
     this.code = code;
@@ -154,6 +179,73 @@ export type ClaimState =
   | { state: "claimed"; account: OwnedAccount; handle: string }
   /** The bridge could not read `claim_own_author` (an old bridge): the user types the handle (`claim_author`). */
   | { state: "needs-handle"; error: string };
+
+/** One device's outbox for the claimed account. */
+export interface DeviceOutbox {
+  /** The device's app key, hex. */
+  appKey: string;
+  /** This device's own outbox. */
+  mine: boolean;
+  version: number;
+  exists: boolean;
+  /** Every entry, readable or not (`command` null): unreadable ones are kept on a rewrite. */
+  items: OutboxItem[];
+}
+
+export interface InboxCache {
+  account: string;
+  version: number;
+  entries: InboxEntry[];
+}
+
+/** What one round (`refresh`) found, for the UI. */
+export interface FedlinkSnapshot {
+  connection: FedlinkConnection | null;
+  status: FedlinkStatus | null;
+  claim: ClaimState;
+  account: OwnedAccount | null;
+  outboxes: DeviceOutbox[];
+  /** Null until claimed. `changed`: a new inbox version this round (rebuild the cards). */
+  inbox: { version: number; entries: InboxEntry[]; changed: boolean } | null;
+  /** What went wrong this round, as text (the rest of the snapshot is what was read before it). */
+  error: string | null;
+  /** Its `FedlinkError` code, when it was one (`signed-out` stops polling; `signin-needed`: ask for a new sign-in). */
+  errorCode?: FedlinkError["code"];
+}
+
+/** How many limited commands my outboxes carried out in the last 24 h (by entry time), and how many accounts I follow. */
+export interface OutboxCounts {
+  follows: number;
+  likes: number;
+  following: number;
+}
+
+/** Count the follows+unfollows and likes+unlikes written in the 24 h before `nowSec` over all outboxes (pure). The
+ *  bridge counts what it carried out, so this is a precheck, not the bridge's verdict. */
+export function outboxCounts(outboxes: readonly DeviceOutbox[], nowSec: number, following: number): OutboxCounts {
+  let follows = 0;
+  let likes = 0;
+  for (const o of outboxes) {
+    for (const i of o.items) {
+      if (!i.command || i.at === null || nowSec - i.at >= 86_400) continue;
+      if (i.command.type === "follow" || i.command.type === "unfollow") follows++;
+      else if (i.command.type === "like" || i.command.type === "unlike") likes++;
+    }
+  }
+  return { follows, likes, following };
+}
+
+/** Why `command` would go over a bridge limit now (the text to show), or null (pure). */
+export function limitReason(command: Command, c: OutboxCounts): string | null {
+  if (command.type === "follow" || command.type === "unfollow") {
+    if (c.follows >= FOLLOWS_PER_DAY) return `${FOLLOWS_PER_DAY} follows and unfollows a day at most; try again tomorrow.`;
+    if (command.type === "follow" && c.following >= MAX_FOLLOWING) return `${MAX_FOLLOWING} followed accounts at most; unfollow some first.`;
+  }
+  if ((command.type === "like" || command.type === "unlike") && c.likes >= LIKES_PER_DAY) return `${LIKES_PER_DAY} likes a day at most; try again tomorrow.`;
+  return null;
+}
+
+const errorText = (e: unknown): string => String((e as Error)?.message ?? e);
 
 /** The account a persona claimed: its Radica mirror (`kind` "radica") first, else any claimed one. */
 export function radicaAccount(persona: PersonaState | null | undefined): OwnedAccount | null {
@@ -204,7 +296,13 @@ export class FedlinkClient {
   readonly bridgeHex: string;
   connection: FedlinkConnection | null = null;
   status: FedlinkStatus | null = null;
+  /** The persona's devices' outboxes for the claimed account, as last read (mine first). */
+  outboxes: DeviceOutbox[] | null = null;
+  /** The claimed account's inbox as last parsed. */
+  inbox: InboxCache | null = null;
   private code: Promise<Uint8Array> | null = null;
+  private round: Promise<FedlinkSnapshot> | null = null;
+  private stopper: (() => void) | null = null;
 
   constructor(deps: FedlinkDeps) {
     this.deps = deps;
@@ -500,6 +598,231 @@ export class FedlinkClient {
     if (!/^@?[^@\s]+@[^@\s]+$/.test(h)) throw new FedlinkError("claim-not-allowed", "A handle looks like @name@radica.bridge.example.");
     return this.send(claimAuthor(h.startsWith("@") ? h : `@${h}`));
   }
+
+  // ---- outbox (core-7): follow, unfollow, like, unlike, reply
+
+  /** The claimed account to write for, from the last status. */
+  protected account(): OwnedAccount {
+    const a = radicaAccount(this.status?.persona);
+    if (!a || !a.name) throw new FedlinkError("not-claimed", "Claim your fediverse handle first.");
+    return a;
+  }
+
+  /** One device's outbox for the claimed account, verified against that device's key. */
+  protected async readOutbox(appKeyHex: string, account: string, fetchCode = false): Promise<DeviceOutbox | null> {
+    const name = portalOutboxName(account);
+    const s = await this.readShard(appKeyHex, name, fetchCode);
+    if (!s) return null;
+    const items = parseOutbox(s.payload);
+    return items ? { appKey: appKeyHex, mine: false, version: s.version, exists: s.exists, items } : null;
+  }
+
+  /** Every outbox of the persona's devices for the claimed account (mine first): what the bridge reads. A device whose
+   *  outbox does not verify or read is left out. */
+  async readOutboxes(): Promise<DeviceOutbox[]> {
+    const id = await this.me();
+    const account = this.account();
+    const keys = new Set<string>([id.appKey]);
+    for (const d of this.status?.persona?.devices ?? []) {
+      try {
+        const k = hex(fromBase58(d.app_key));
+        if (k.length === 64) keys.add(k);
+      } catch {
+        /* not a key */
+      }
+    }
+    const read = await Promise.all([...keys].map((k) => this.readOutbox(k, account.name).catch(() => null)));
+    const out = read.filter((o): o is DeviceOutbox => !!o).map((o) => ({ ...o, mine: o.appKey === id.appKey }));
+    this.outboxes = out;
+    this.patchCache(id.persona, id.appKey, { outboxVersions: Object.fromEntries(out.map((o) => [o.appKey, o.version])) });
+    return out;
+  }
+
+  /** Append `command` to my outbox for the claimed account: checks first (no top-level post, a target the bridge
+   *  accepts, the daily limits over all my outboxes), then read-modify-write right before the write, read back, one
+   *  retry when the append was lost (two devices with the same Viso app key write the same shard). Entries this
+   *  version cannot read are written back unchanged. Returns the entry id. */
+  async write(command: Command): Promise<string> {
+    this.connected();
+    const id = await this.me();
+    const account = this.account();
+    const checked = this.check(command);
+    const outboxes = await this.readOutboxes();
+    const why = limitReason(checked, outboxCounts(outboxes, Math.floor(this.now() / 1000), account.following.length));
+    if (why) throw new FedlinkError("limit", why);
+    const entryId = newEntryId();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const mine = await this.readOutbox(id.appKey, account.name, true);
+      if (!mine) throw new FedlinkError("bad-state", "This device's outbox on the network is not signed by it (or is not a log).");
+      const items = [...mine.items, outboxItem(entryId, Math.floor(this.now() / 1000), checked)];
+      await this.writeShard(id.appSecret, id.appKey, portalOutboxName(account.name), mine.version + 1, encodeOutbox(items), mine.exists);
+      const back = await this.readOutbox(id.appKey, account.name).catch(() => null);
+      if (!back || back.items.some((i) => i.id === entryId)) {
+        const others = (this.outboxes ?? []).filter((o) => o.appKey !== id.appKey);
+        this.outboxes = [{ ...(back ?? { ...mine, version: mine.version + 1, items }), mine: true }, ...others];
+        return entryId;
+      }
+    }
+    throw new FedlinkError("write-failed", "The bridge command did not stick; try again.");
+  }
+
+  /** A command as written, or an `invalid` error. */
+  protected check(c: Command): Command {
+    const domain = this.deps.bridge.domain;
+    const http = !!this.deps.allowHttp;
+    switch (c.type) {
+      case "post": {
+        if (!c.in_reply_to) throw new FedlinkError("invalid", "A claimed account only sends replies.");
+        const parent = remoteUrl(c.in_reply_to, domain, http);
+        if (!parent) throw new FedlinkError("invalid", "That post cannot be answered through this bridge.");
+        return { type: "post", content: c.content, in_reply_to: parent };
+      }
+      case "follow":
+      case "unfollow": {
+        const t = followTarget(c.actor, domain, http);
+        if (!t) throw new FedlinkError("invalid", "Follow user@host, @user@host or an account's address (not an account of this bridge).");
+        return { type: c.type, actor: t };
+      }
+      case "like":
+      case "unlike": {
+        const o = remoteUrl(c.object, domain, http);
+        if (!o) throw new FedlinkError("invalid", "That post cannot be liked through this bridge.");
+        return { type: c.type, object: o };
+      }
+      case "delete":
+        return c;
+    }
+  }
+
+  follow(target: string): Promise<string> {
+    return this.write({ type: "follow", actor: target });
+  }
+
+  unfollow(target: string): Promise<string> {
+    return this.write({ type: "unfollow", actor: target });
+  }
+
+  like(object: string): Promise<string> {
+    return this.write({ type: "like", object });
+  }
+
+  unlike(object: string): Promise<string> {
+    return this.write({ type: "unlike", object });
+  }
+
+  /** Reply to a remote note (its ActivityPub id): one paragraph of escaped text, no mention (the bridge adds it). The
+   *  caller runs the text through moderation (`okToPublish`) first. */
+  reply(inReplyTo: string, text: string): Promise<string> {
+    const t = text.trim();
+    if (!t) return Promise.reject(new FedlinkError("invalid", "Write something first."));
+    if ([...t].length > MAX_REPLY_CHARS) return Promise.reject(new FedlinkError("invalid", `Replies are at most ${MAX_REPLY_CHARS} characters.`));
+    return this.write({ type: "post", content: replyContent(t), in_reply_to: inReplyTo });
+  }
+
+  // ---- inbox (core-7)
+
+  /** The claimed account's inbox (written by the bridge, verified with the bridge key). Parsed once per version: a
+   *  remote edit or delete changes the version, and the entries are then rebuilt from the whole log, never merged
+   *  into the old ones. `changed`: a new version since the last read. */
+  async readInbox(): Promise<{ version: number; entries: InboxEntry[]; changed: boolean }> {
+    const id = await this.me();
+    const account = this.account();
+    const name = inboxName(account.name);
+    const s = await this.readShard(this.bridgeHex, name);
+    if (!s) throw new FedlinkError("bad-state", "The account's inbox is not signed by the bridge key.");
+    const before = this.inbox ?? this.cachedInbox(id, account.name);
+    if (before && before.account === account.name && before.version === s.version) {
+      this.inbox = before;
+      return { version: s.version, entries: before.entries, changed: false };
+    }
+    const entries = parseInbox(s.payload) ?? [];
+    this.inbox = { account: account.name, version: s.version, entries };
+    const text = JSON.stringify(entries);
+    this.patchCache(id.persona, id.appKey, { inbox: text.length <= INBOX_CACHE_BYTES ? { account: account.name, version: s.version, entries } : undefined });
+    return { version: s.version, entries, changed: true };
+  }
+
+  protected cachedInbox(id: { persona: string; appKey: string }, account: string): InboxCache | null {
+    const c = this.readCache(id.persona, id.appKey).inbox as InboxCache | undefined;
+    return c && c.account === account && Number.isSafeInteger(c.version) && Array.isArray(c.entries) ? c : null;
+  }
+
+  // ---- one round, and polling hooks for the UI
+
+  /** One round: connect (when not connected), read the status, keep things moving (`maintain`), and once claimed read
+   *  the outboxes and the inbox. Rounds never overlap (a second call waits for the first and shares its result). */
+  refresh(): Promise<FedlinkSnapshot> {
+    return (this.round ??= this.doRefresh().finally(() => {
+      this.round = null;
+    }));
+  }
+
+  private async doRefresh(): Promise<FedlinkSnapshot> {
+    const snap: FedlinkSnapshot = { connection: null, status: null, claim: { state: "none" }, account: null, outboxes: [], inbox: null, error: null };
+    try {
+      if (this.connection?.state !== "connected") await this.connect();
+      snap.connection = this.connection;
+      if (this.connection?.state !== "connected") return snap;
+      const id = await this.me();
+      if (this.readCache(id.persona, id.appKey).registeredAt === undefined) await this.register();
+      snap.status = await this.readStatus();
+      await this.maintain(snap.status).catch((e) => {
+        snap.error = errorText(e);
+        snap.errorCode = (e as FedlinkError)?.code;
+      });
+      snap.claim = claimState(snap.status);
+      snap.account = radicaAccount(snap.status.persona);
+      if (snap.account?.name) {
+        snap.outboxes = await this.readOutboxes();
+        const inbox = await this.readInbox();
+        snap.inbox = { version: inbox.version, entries: inbox.entries, changed: inbox.changed };
+      }
+    } catch (e) {
+      snap.connection = this.connection;
+      snap.error = errorText(e);
+      snap.errorCode = e instanceof FedlinkError ? e.code : undefined;
+    }
+    return snap;
+  }
+
+  /** Poll: a round now, then every `POLL_MS` (`POLL_WAITING_MS` while a claim or request is waiting for the bridge),
+   *  skipping rounds while `visible()` says the page is hidden. `onUpdate` gets every round's snapshot. Returns the
+   *  stop function (also stops on sign-out: a `signed-out` error ends polling). */
+  startPolling(onUpdate: (s: FedlinkSnapshot) => void, opts: { visible?: () => boolean; intervalMs?: number; waitingMs?: number } = {}): () => void {
+    this.stopPolling();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+    const run = async () => {
+      timer = null;
+      if (stopped) return;
+      let waiting = false;
+      if (opts.visible?.() !== false) {
+        const snap = await this.refresh();
+        if (stopped) return;
+        onUpdate(snap);
+        if (snap.errorCode === "signed-out") return void this.stopPolling();
+        waiting = snap.claim.state === "pending" || !!snap.status?.requests.some((r) => r.mine && (!r.outcome || !isFinal(r.outcome)));
+      }
+      if (!stopped) timer = setTimeout(run, waiting ? (opts.waitingMs ?? POLL_WAITING_MS) : (opts.intervalMs ?? POLL_MS));
+    };
+    const stop = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (this.stopper === stop) this.stopper = null;
+    };
+    this.stopper = stop;
+    void run();
+    return stop;
+  }
+
+  stopPolling(): void {
+    this.stopper?.();
+  }
+
+  get polling(): boolean {
+    return !!this.stopper;
+  }
 }
 
 // ---------------------------------------------------------------- the app's wiring
@@ -507,14 +830,16 @@ export class FedlinkClient {
 /** Radica's dependencies: the node through `freenet`, the session from `whoiam.ts`, `safeStorage`, the bundled shard
  *  contract. Imported lazily, so this module loads without a browser (tests build their own deps). */
 export async function appFedlinkDeps(bridge: FedlinkBridge): Promise<FedlinkDeps> {
-  const [{ freenet }, whoiam, { safeStorage }, { toBase58 }] = await Promise.all([
+  const [{ freenet }, whoiam, { safeStorage }, { toBase58 }, { TESTNET }] = await Promise.all([
     import("./freenet.ts"),
     import("./whoiam.ts"),
     import("./storage.ts"),
     import("./base58.ts"),
+    import("./testnetConfig.ts"),
   ]);
   return {
     bridge,
+    allowHttp: !!TESTNET,
     appPath: whoiam.appPath(),
     store: safeStorage,
     net: {

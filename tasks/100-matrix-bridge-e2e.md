@@ -34,5 +34,278 @@ and in CI.
 
 Branch: `feat/matrix-e2e` (from `feat/testnet`), worked in `.claude/worktrees/matrix-e2e`, in parallel with TASK-095.
 
+## Reality check (2026-12-13)
+Nothing of this task has shipped (`git log`, `ui/src/updates.ts`: no Matrix e2e; `bridge-matrix/` has unit tests only,
+`tasks/026-matrix-bridge.md` keeps a manual checklist). Nothing it rests on was removed. Findings, with evidence:
+
+**continuwuity (tried, not just read).** Locked nixpkgs `f13cc226…`: `matrix-continuwuity` **26.11.0**, binary
+**`conduwuit`** (`meta.mainProgram`), substituted from cache.nixos.org (259 MB NAR, no build). Available on
+x86_64-linux, aarch64-linux, aarch64-darwin (`lib.meta.availableOn` true); x86_64-darwin does not evaluate at all in
+this nixpkgs (whole package set throws, already true for the existing shells). Keys checked in the source's
+`conduwuit-example.toml`, `docs/configuration.mdx` and `src/core/config/mod.rs`, then run on 127.0.0.1:7680/7681
+(7660 was taken on this machine) in a scratch dir and stopped:
+- CLI: `conduwuit -c <file.toml>` (also `-O key=value`); every key also as env `CONTINUWUITY_<KEY>` (older prefixes
+  `CONDUWUIT_*`, `CONDUIT_*` are read too, so the child env must drop all three from the caller's shell).
+- Keys, all under `[global]`: `server_name`, `address = ["127.0.0.1"]` (default would also bind `::1`), `port`,
+  `database_path`, `allow_federation = false`, `trusted_servers = []`, `allow_announcements_check = false` (else a
+  periodic GET to continuwuity.org), `allow_registration = true`, `registration_token` (or env
+  `CONTINUWUITY_REGISTRATION_TOKEN`: verified, keeps the token out of the config file), `new_user_displayname_suffix =
+  ""` (default appends a flag emoji to every new display name, which would end up in relay lines), `log_colors = false`
+  (default writes ANSI codes into the log file).
+- **Startup surprise: first-run mode.** On an empty database continuwuity is in first-run mode: it prints a one-time
+  token in a banner, **only that token is valid** (`registration_tokens::validate_token` returns `None` for the
+  configured token while first-run is on) and the first account becomes admin and gets the admin-room welcome. Fix:
+  the hidden key **`force_disable_first_run_mode = true`** (env `CONTINUWUITY_FORCE_DISABLE_FIRST_RUN_MODE=true`,
+  "intended for Complement testing"): no banner, the configured token works for every account, nobody is made admin.
+  The server still creates its own admin room and `@conduit` server user at DB creation (log line "Creating admin room
+  and server user"); harmless, no test user is in it.
+- Run: up in ~1.5 s (`GET /_matrix/client/versions` 200), listening only on `127.0.0.1:<port>`, no outbound connection
+  (`ss -tnp`), "startup netburst" finishes at once with federation off. Registration is UIAA: `POST /register
+  {username,password}` → 401 `{session, flows:[{stages:["m.login.registration_token"]}]}`, then the same body with
+  `auth:{type:"m.login.registration_token", token, session}` → `{user_id, access_token, device_id}`. A wrong token →
+  `M_FORBIDDEN "Invalid registration token"`; `m.login.dummy` → `M_INVALID_PARAM`. `createRoom` (preset `private_chat`,
+  `invite:[bot]`) and an encrypted room (`initial_state` `m.room.encryption` megolm) work; the bot joins both;
+  `GET /rooms/<id>/state/m.room.encryption` (no trailing slash, as `matrix.js` sends it) → 404 plain / 200 encrypted;
+  a repeated `PUT …/send/m.room.message/<txnId>` returns the same `event_id` (the bridge's retry dedup holds); filtered
+  `/sync` with an inline JSON filter honours `room.rooms` but **ignores `timeline.types`** (state events come back):
+  harmless, `roomEvents`/`planInbound` filter by type themselves. SIGTERM stops it in < 1 s. Default room version 12.
+  The token never appears in its log (checked). A 76 MB RocksDB per run: state, not artifact.
+
+**Radica group from Node: possible with today's client code, no new protocol helper.** The seed worker pattern
+(`ui/testnet/seedWorker.ts`: `cli/node-bridge.ts` first, `safeStorage.setItem("radica_ed25519_seed", …)`,
+`getIdentity()`, `freenet.setIdentity`, `freenet.connect()`, own `RADICA_HOME`, `RADICA_NO_MESH=1`, `RADICA_WEB_URL`)
+reaches everything needed on the `freenet` singleton: `createPrivateRoom(identity, name, [])`,
+`addBridgeToPrivateRoom(identity, roomId, bridgePk)` (seals the room key to the bridge, `private_room` + `room_bridge`
++ `room_invite` to `inbox/<bridge>`), `sendPrivateRoomChatMessage`, `getPrivateRooms`, `getPrivateRoomChatMessages`
+(decrypts), `refreshLog`/`hasLoadedLog`/`hasUnsentLog` (the seed's `flush`). None of it touches the DOM. What is
+missing is only a **long-lived process** the test can talk to (the seed worker exits after one step and builds its
+plan up front): a small persona driver bundled next to `seed.mjs` (Plan). Not executed here (no `node_modules` in
+this worktree, and the builder's core-3 smoke covers it).
+
+**Finding (bridge, not in scope, for the maintainer):** for a **local (non-Viso) persona** the bridge sends Radica →
+Matrix lines as `<first 8 hex of the key>: text`, never the display name. `nameOf` in `bridge-matrix/src/main.js`
+uses `verifyProfileEncPub(pk, profile, app) !== pk` as its signature check, and `verifyProfileEncPub` returns `pk`
+without verifying anything when `enc_pub === pubkey`, which is the case for every local identity (`crypto.ts`
+`getIdentity`: `encPub: pubkey`), so all four test personas. Viso personas (app key ≠ persona) get their name. The
+test asserts today's behaviour (`<alice 8 hex>: r2m …`) with a comment pointing here; a fix (verify the profile
+signature directly) is a separate bug spec if the maintainer wants it, and then flips that one assertion.
+
+**Bridge on the testnet.** `FREENET_WS = ws://127.0.0.1:<port>/v1/contract/command` (as `network.ts` builds it);
+`RADICA_APP = /v1/contract/web/<radica key>/` from `<testnet>/published.json` via `attachPlan(testnetPaths(…),
+published, port, fdevKeyTargets(…).names)` in `ui/scripts/testnet-lib.mjs` (on Linux the names are the plain
+`KEY_NAMES`). `LOG_WASM`/`FEED_WASM` stay unset: the defaults are this checkout's `ui/src/wasm/log.wasm` and
+`contract.wasm`, the very files the testnet build imports (`network.ts` `?url` imports), so contract keys match; both
+sides use `@freenetorg/freenet-stdlib` 0.4.0. Key: `DATA_DIR=<state>/bridge`, the test writes `bridge.key` (64 hex,
+mode 600) before starting the bridge; `loadKey` opens it with `wx` (never overwrites) and only warns/chmods if the
+mode is looser; the bridge prints `Radica bridge key (…): <hex>` first, which the test compares with
+`publicKeyOf(seed)` (exported by `main.js`, importable: its run block is behind the `argv[1]` guard). The bridge needs
+`attester/node_modules` (CI installs it: `.github/workflows/e2e.yml` "npm ci", `apps.ci-e2e`) and imports
+`donate-app/src/lib.js` (no bare imports). It never logs its token (non-enumerable config property, header only).
+
+**Where it plugs in.** `ci:e2e` steps are `STEPS` in `ui/scripts/ci-e2e-lib.mjs`; harness steps each start and stop
+the harness testnet (`.testnet-harness/testnet`, port `RADICA_HARNESS_PORT`/7520) through the testnet runner, the
+first with `--fresh`. The testnet runner alone (`node ui/scripts/testnet.mjs --no-app`, `RADICA_TESTNET_DIR`,
+`RADICA_TESTNET_PORT`) needs no display, builds, publishes, seeds (skipped when current), prints `node running; Ctrl-C
+stops it` and stops the node on SIGTERM. So the bridge test needs **no harness and no Xvfb**: it runs that runner on
+the harness testnet after the harness steps. `ci-e2e.mjs` only knows harness run dirs (`H.runs`), the node kill after
+the grace and the node log copy for `harness: true` steps; secrets it redacts come from its env (`SECRET_ENV`), so it
+cannot know tokens the test makes itself: the test must redact its own output. The workflow's `paths` filter does not
+include `bridge-matrix/**`, `shared/**`, `attester/**`, so a bridge-only PR would not run the job today.
+
+**Required, not best-effort:** nothing in it is networked at run time (continuwuity from the Nix store, federation off,
+local testnet, no download), unlike the call step's rolling rtc-node. Same flake risk as the other required testnet
+steps.
+
+## Plan
+
+### Layout
+- **Script** `ui/scripts/matrix-bridge-e2e.mjs` (IO, next to `testnet.mjs`/`ci-e2e.mjs`: it is a runner, not a
+  harness `--script`, so not in `ui/testnet/e2e/`). Root `package.json`: `"e2e:matrix": "node
+  ui/scripts/matrix-bridge-e2e.mjs"`. Usage: `npm run e2e:matrix [-- --fresh]` inside `nix develop .#e2e`; env
+  `RADICA_HARNESS_PORT` (testnet port, `harnessPort()` refuses 7509/7510), `CONDUWUIT_BIN` (default `conduwuit` on
+  PATH), `RADICA_MATRIX_PORT` (default: a free loopback port from `listen(0)`, never 7509/7510/the testnet port).
+- **Pure helpers** `ui/scripts/matrix-e2e-lib.mjs` (no IO, unit-tested): paths, configs, env builders, the expected
+  lines, bridge-log parsing, leak check, driver protocol encode/decode.
+- **Persona driver** `ui/testnet/personaDriver.ts`, bundled by `ui/testnet/build.mjs` as a second entry to
+  `<testnet>/build/persona.mjs` (same `wasmAsDataUrl` plugin and banner as `seed.mjs`; the runner already runs
+  build.mjs on every start, so it is always current). `seedWorker.ts` exports its `connect()` and `flush()` (no
+  behaviour change) for the driver.
+- **Shared scrub** `ui/scripts/scrub.mjs`: `scrubDir(dir, secrets, log)` moved out of `ci-e2e.mjs` unchanged, used by
+  both runners.
+
+### Directories (`matrixE2ePaths(root)`)
+`.testnet-harness/matrix/state/` (wiped at start and at the end: `db/`, `continuwuity.toml`, `bridge/` with
+`bridge.key`+`bridge.json`, `alice/` driver store) and `.testnet-harness/matrix/runs/<YYYYMMDD-HHMMSS>/` (kept, the
+artifact): `continuwuity.log`, `continuwuity.toml` (copy; holds no secret), `bridge.log`, `testnet-runner.log`,
+`persona.log` (driver stderr + its `chat.log`), `matrix-rooms.json` (tester's view of R1/R3/R4/R5: sender, type,
+body, `org.radica.bridge`), `radica-groups.json` (alice's decrypted view of G1–G4), `result.json` (`{ ok, checks:
+[{ id, ok, detail }], ids, ms }`), `e2e-skip.txt` never (required step; a missing tool is a failure with a hint).
+Never in the artifact: the DB, `bridge.key`, tokens, passwords.
+
+### Homeserver (`continuwuityConfig({ port, dbDir })`, `continuwuityEnv(baseEnv, token)`)
+TOML exactly as verified: `[global]` `server_name = "radica-e2e.localhost"`, `address = ["127.0.0.1"]`, `port`,
+`database_path`, `allow_federation = false`, `trusted_servers = []`, `allow_announcements_check = false`,
+`allow_registration = true`, `force_disable_first_run_mode = true`, `new_user_displayname_suffix = ""`,
+`allow_local_presence = false`, `log_colors = false`. Token: 24 random bytes base64url per run, only in env
+`CONTINUWUITY_REGISTRATION_TOKEN`. Child env: `PATH`, `HOME=<state>`, nothing else (drops every `CONTINUWUITY_*`,
+`CONDUWUIT_*`, `CONDUIT_*`, `*_TOKEN` of the caller). Spawned non-detached (in the step's process group), stdout+stderr
+to `continuwuity.log`, ready when `/_matrix/client/versions` answers 200 (30 s), stopped with SIGTERM, SIGKILL after
+10 s.
+
+### Matrix side
+Plain `fetch` for `/register` (UIAA, two calls; `registerBody`); everything authenticated through the bridge's own
+`createMatrixClient({ homeserver, accessToken }).request(...)` (`bridge-matrix/src/matrix.js`). Users: `tester`, then
+`radicabot` (passwords random per run). Negative: registering `intruder` with a wrong token is refused. Rooms, all
+created by tester with `preset: "private_chat"`, `invite: [bot]`: **R1** plain (↔ G1), **R3** plain (↔ G3), **R4**
+encrypted (`initial_state` `m.room.encryption`, ↔ G4), **R5** plain, not listed (the bot joins it with its own token,
+so the bridge's sync sees a joined, unmapped room). The bridge joins R1/R3/R4 itself (README: "The bot joins it
+itself").
+
+### Radica side (persona driver, Alice)
+`node <testnet>/build/persona.mjs --persona alice` with `RADICA_WEB_URL` (from `attachPlan`), `RADICA_HOME=<state>/alice`,
+`RADICA_NO_MESH=1`. JSON lines: request `{ id, op, ...args }` on stdin, reply `{ id, ok, result }` / `{ id, ok:false,
+error }` on stdout, logs on stderr. Ops: `whoami` → `{ pubkey, name }`; `createGroup { name }` → `{ roomId }`
+(`createPrivateRoom`, then `flush` of `room/<id>` and `inbox/<me>`); `addBridge { roomId, key }` → `{ members, bridges
+}` (`addBridgeToPrivateRoom`, flush `room/<id>`, `inbox/<bridge>`); `send { roomId, text }` → `{ id }` (flush);
+`messages { roomId }` → `[{ id, sender, text, timestamp, relay }]` after `await refreshLog(room/<id>, true)`
+(`getPrivateRoomChatMessages`; `relay` = `bridgedView(msg, room)` from `ui/src/bridge.ts`, i.e. what the UI shows as
+"via Matrix"); `room { roomId }` → `{ creator, members, bridges }` (`getPrivateRooms`); `quit` (`shutdown()`, exit 0).
+It never calls `saveFeed` (a fresh store must not re-push Alice's feed). Groups: **G1** (bridge added, listed ↔ R1),
+**G2** (added, **not listed**), **G3** (**listed ↔ R3, not added**), **G4** (added, listed ↔ R4 encrypted). Names
+`Matrix e2e <run id> G1…G4`.
+
+### Bridge
+`node bridge-matrix/src/main.js` (cwd checkout), env from `bridgeEnv(baseEnv, …)`: `MATRIX_HOMESERVER=http://127.0.0.1:<mport>`,
+`MATRIX_ACCESS_TOKEN=<bot token>`, `BRIDGE_ROOMS=<G1>=<R1>,<G3>=<R3>,<G4>=<R4>`, `FREENET_WS`, `RADICA_APP`,
+`DATA_DIR=<state>/bridge`, `POLL_MS=2000`; caller's `*_TOKEN` dropped; `LOG_WASM`/`FEED_WASM` unset. Output to
+`bridge.log` **raw first** (for the leak check), SIGTERM at the end.
+
+### Sequence and checks (each a `result.json` entry; the first failure fails the run, teardown always runs)
+1. Preflight: `conduwuit --version` (else "run inside `nix develop .#e2e`"), `attester/node_modules` exists, no active
+   harness run (`activeRun(root)` from `harness.mjs`: same testnet dir and port), ports.
+2. Testnet: `node ui/scripts/testnet.mjs --no-app [--fresh]` with `RADICA_TESTNET_DIR=.testnet-harness/testnet`,
+   `RADICA_TESTNET_PORT=<port>`, output to `testnet-runner.log`; ready on the `node running` line (10 min, the runner
+   may build and seed); `radicaUrl`/`appPath` via `attachPlan`.
+3. Homeserver up; `register-token` (tester, bot ok; wrong token refused); rooms R1, R3, R4, R5; bot joins R5.
+4. Driver: G1–G4; `addBridge` on G1, G2, G4 with the pre-computed bridge key; `room G1` lists the key in `bridges`.
+5. Bridge started. `bridge-key`: log key line = `publicKeyOf(seed)`, no "created a new bridge key"; `bridge-app`: app
+   path line = `appPath`; bot account line = `@radicabot:radica-e2e.localhost`.
+6. `announcement` (≤ 120 s): G1 holds a message from the bridge key whose text is `ANNOUNCEMENT`
+   (`bridge-matrix/src/relay.js`), and `room G1` has the key in `members` and `bridges` (the UI's 🌉 Bridged badge
+   source, `roomBridges`). Bridge log: `<G1>: bridging`, `joined Matrix room <R1> for <G1>`.
+   `consent-unadded`: `<G3>: the bridge is not a member (never added, or removed)`. `encrypted-refused`: `<G4>:
+   stopped, Matrix room <R4> is end-to-end encrypted (not supported in v1)`.
+7. Negatives sent **first**: Alice in G2 `neg-g2 <nonce>`; tester in R3 `neg-r3`, R4 `neg-r4`, R5 `neg-r5`; tester
+   `m.notice` in R1 `neg-notice`; the **bot account itself** sends plain `m.text` in R1 `neg-bot` (no
+   `org.radica.bridge`: exercises the own-mxid guard).
+8. Positives: tester `m.text` in R1 `m2r <nonce>`; Alice in G1 `r2m <nonce>`.
+9. `matrix-to-radica` (≤ 120 s): G1 has `[Matrix] tester: m2r <nonce>` (`relayText`) from the bridge key, `relay` =
+   `{ net: "matrix", name: "tester" }`. `radica-to-matrix` (≤ 120 s): R1 has an `m.room.message` from the bot with body
+   `expectedOutbound(alicePk, "r2m <nonce>")` = `<alice 8 hex>: r2m <nonce>` (see the Reality check finding) and
+   `org.radica.bridge.msg_id` = Alice's message id.
+10. Quiet window (max(3 × POLL_MS + 6 s, 12 s): the negatives went out before the positives, so the bridge has passed
+    them) then `loop-guard`: exactly one `m2r` relay line in G1; no relay of `neg-bot`/`neg-notice` anywhere; exactly
+    one bot message for `r2m` in R1; no bot message in R1 containing the announcement or a `[Matrix]` line (the bridge's
+    own Radica lines are not sent back); `consent-unlisted`: `neg-g2` in no Matrix room, no bridge-key message in G2,
+    `neg-r5` in no group; `consent-unadded`: nothing from the bridge key in G3, `neg-r3` absent; `encrypted-refused`:
+    nothing from the bridge key in G4, `neg-r4` absent.
+11. `no-token-in-logs`: the raw `bridge.log`, `continuwuity.log`, `persona.log`, `testnet-runner.log` contain none of:
+    registration token, both access tokens, both passwords (`findLeaks`); a hit fails the run (it is a real bridge
+    property). Then `scrubDir(run, secrets)` anyway, and the script prints only redacted text (lines through `redact`
+    from `ci-e2e-lib.mjs`).
+12. Teardown on every way out (finally + SIGINT/SIGTERM/SIGHUP handlers): driver `quit` (SIGKILL after 10 s), bridge,
+    continuwuity, testnet runner (SIGTERM: it stops the node; if `node.pid` is still alive after 20 s, SIGKILL it,
+    only when its cmdline names the harness state dir), wipe `state/`. Exit 0 all checks passed, 1 a check failed,
+    2 refused (preflight).
+
+### `ci:e2e` wiring
+- `STEPS` (after `e2e-call`, before `no-testnet-after`): `{ id: "e2e-matrix", title: "E2E: Matrix bridge with
+  continuwuity (no display)", cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"], script:
+  "ui/scripts/matrix-bridge-e2e.mjs", timeoutMin: 15, kind: "required", needs: ["build", "tools"], testnet: true, runs:
+  ".testnet-harness/matrix/runs" }`. New fields: `testnet: true` = uses the harness testnet (node kill after the grace,
+  node log copy to `ci/<id>/node/`); `runs` = where its run dirs appear (recorded in the summary, skip file read,
+  scrubbed). `harness: true` implies both with `H.runs`. No platform preset (no Xvfb). `CI_USAGE` lists the step.
+- `ci-e2e.mjs`: `listRuns(dir)`, the run dir/skip/scrub block for `step.harness || step.runs`, `killHarnessNode` and
+  `copyNodeLogs` for `step.harness || step.testnet`; `scrubDir` from `scrub.mjs`.
+- `flake.nix` `devShells.e2e`: `++ lib.optionals (lib.meta.availableOn stdenv.hostPlatform pkgs.matrix-continuwuity)
+  [ pkgs.matrix-continuwuity ]`, with a TASK-100 comment. Default shell unchanged.
+- `.github/workflows/e2e.yml`: `paths` += `bridge-matrix/**`, `shared/**`, `attester/src/**`,
+  `attester/package*.json`, `donate-app/src/**`; artifact `path` += `.testnet-harness/matrix/runs/`; header comment
+  names the step. Outer timeouts unchanged (step ~2–4 min expected).
+
+### Not covered (manual checklist in TASK-026 stays for these)
+Media placeholders, edits/redactions, rate limits and restart, removal (kick + key rotation), the desktop 🌉 badge
+rendering (optional per Requirement 4; the badge's data, `room.bridges`, is checked), profanity masking.
+
+### Contracts, wire format, legacy
+No change: no contract, no signed message, no stored shape. The driver writes the same entries the app writes.
+
+### Moderation (3 layers)
+Not applicable: test tooling only, no new surface that creates or displays user content. The relay line is checked to
+come from the bridge key (`bridgedView` needs the sender in `room.bridges`), the key that Report / Hide act on today.
+
+### `[ui]`
+None: no markup, CSS, page wiring, `updates.ts` or `#guide-modal` change (developer/CI tooling, as TASK-097).
+
+### CONTEXT.md
+New terms under "CI end-to-end tests": **Matrix bridge e2e**, **Throwaway homeserver**, **Persona driver** (added by
+the architect with this plan).
+
+## Tasks
+`[ui]`: none (see Plan).
+- [ ] [core] core-1: `flake.nix` `devShells.e2e` adds `pkgs.matrix-continuwuity` guarded by `lib.meta.availableOn`
+  (Plan). Check: `nix develop .#e2e -c conduwuit --version` prints 26.11.0 on x86_64-linux; `nix eval
+  .#devShells.{x86_64-linux,aarch64-linux,aarch64-darwin}.e2e.drvPath` evaluates; default shell drvPath unchanged.
+- [ ] [core] core-2: `ui/scripts/matrix-e2e-lib.mjs` (pure, no IO): `matrixE2ePaths(root)`, `matrixPort(raw, avoid)`
+  (refuses 7509, 7510 and `avoid`), `continuwuityConfig({ port, dbDir })` (exact keys of the Plan, no token),
+  `continuwuityEnv(baseEnv, { token, home })`, `registerBody(user, password, token?, session?)`,
+  `bridgeEnv(baseEnv, { homeserver, botToken, rooms, freenetWs, appPath, dataDir, pollMs })` (`BRIDGE_ROOMS` string
+  from a `{ privroom: !room }` map, `*_TOKEN` of the base dropped), `expectedInbound(name, text)` (= `relayText`),
+  `expectedOutbound(pubkey, text)` (= `radicaToMatrix` body with name ""), `bridgeLog(text)` → `{ key, app, bot,
+  createdKey, rooms: { [privroom]: [status lines] }, joined: { [privroom]: mxRoom } }`, `findLeaks(texts, secrets)`,
+  `encodeDriverRequest(id, op, args)` / `parseDriverReply(line)`, `MATRIX_E2E_USAGE`. Reuse `redact`/`REDACTED` from
+  `ci-e2e-lib.mjs`, `relayText`/`radicaToMatrix` from `shared/bridge.js`; no copies.
+- [ ] [core] core-3: persona driver. `ui/testnet/seedWorker.ts` exports `connect` and `flush` (no behaviour change);
+  new `ui/testnet/personaDriver.ts` (ops, protocol and rules of the Plan, `--persona <id>`, refuses without
+  `RADICA_HOME`/`RADICA_WEB_URL`); `ui/testnet/build.mjs` bundles it to `<dir>/build/persona.mjs` (same plugin and
+  banner). Smoke (note results here): on a harness testnet on a free port (`RADICA_HARNESS_PORT=75xx`, never
+  7509/7510/`.testnet/`), `createGroup`, `addBridge` with a random key, `send`, `messages`, `room` from a throwaway
+  script; then `npm run testnet` seed still passes (`SEED_VERSION` unchanged).
+- [ ] [core] core-4 (after: core-1, core-2, core-3): `ui/scripts/matrix-bridge-e2e.mjs` per Plan (preflight, testnet
+  runner, continuwuity, Matrix setup via `createMatrixClient`, driver, bridge, checks 1–12, artifacts, leak check +
+  scrub, teardown on every way out, exit codes) and root `package.json` `e2e:matrix`. Move `scrubDir` to
+  `ui/scripts/scrub.mjs` (ci-e2e.mjs imports it, behaviour unchanged). Run it green inside `nix develop .#e2e` with
+  your own `RADICA_HARNESS_PORT`; note duration and `result.json` here; afterwards no `conduwuit`, bridge, driver or
+  `freenet` process left (`pgrep`).
+- [ ] [core] core-5 (after: core-4): `ci:e2e` wiring per Plan (`ci-e2e-lib.mjs` step + `testnet`/`runs` fields +
+  `CI_USAGE`; `ci-e2e.mjs` generalized run dir, node kill and node log copy) and `.github/workflows/e2e.yml` (`paths`,
+  artifact path, comment). Check: `nix run .#ci-e2e -- --only tools,build,e2e-matrix` exit 0, summary row shows the
+  matrix run dir, node logs in `ci/e2e-matrix/node/`. Do not push.
+- [ ] [test] test-1 (after: core-2, core-3): `ui/tests/matrixE2e.test.ts`: every `matrix-e2e-lib.mjs` export
+  (config keys exact, no `::1`, no token in the TOML; env drops `CONTINUWUITY_*`/`CONDUWUIT_*`/`CONDUIT_*`/`*_TOKEN`;
+  `matrixPort` refusals; `bridgeEnv` output accepted by `bridge-matrix/src/config.js` `loadConfig` with no
+  `pair ignored` warning and the token non-enumerable; `expectedInbound`/`expectedOutbound` against `shared/bridge.js`;
+  `bridgeLog` on real lines copied from `main.js`'s log calls; `findLeaks`; driver request/reply round trip and
+  malformed replies). Persona driver: a test that `build.mjs` lists `personaDriver.ts` as an entry and that the driver
+  rejects unknown ops (pure part only). `npm test`, `npm run build`.
+- [ ] [test] test-2 (after: core-5): `ui/tests/ciE2e.test.ts`: `STEPS` order (e2e-matrix after e2e-call, before
+  no-testnet-after), kind required, needs, `testnet`/`runs` fields, script exists, no platform preset on darwin; root
+  `e2e:matrix` script; `scrub.mjs` keeps the redaction behaviour (moved test or new). `npm test`, `npm run build`.
+- [ ] [test] test-3 (after: core-4, core-5, test-1, test-2): local, inside `nix develop .#e2e`, own
+  `RADICA_HARNESS_PORT`, never 7509/7510/`.testnet/`: `npm run e2e:matrix` green twice in a row (second without
+  `--fresh`); a deliberate failure (expected text changed locally, restored, `cmp` identical) → exit 1 naming the
+  check, artifacts present, nothing left running; SIGTERM mid-run (after the bridge started) → exit 143, no
+  `conduwuit`/bridge/driver/`freenet` left, `state/` gone; no token, password or registration token in
+  `.testnet-harness/matrix/runs/` or `.testnet-harness/ci/` (grep the values you printed to a private file);
+  full `nix run .#ci-e2e` 12/12 (call may be best-effort), timings noted here.
+- [ ] [test] test-4 (after: test-3): docs. `bridge-matrix/README.md` "Testing" (automated e2e: what it checks, `npm run
+  e2e:matrix` in `nix develop .#e2e`, what stays manual); `tasks/026-matrix-bridge.md` checklist header notes which
+  items TASK-100 automates; README "9. CI end-to-end tests" (step list, artifacts incl. `.testnet-harness/matrix/runs/`);
+  `CHANGELOG.md` entry; check `CONTEXT.md` terms match what was built.
+- [ ] [test] test-5 (after: test-4): GitHub verification as TASK-097 test-3, on the fork `mkg20001/radica` only
+  (throwaway branch + draft PR, `gh run watch --exit-status`): job green with `e2e-matrix` passed, artifact holds
+  `.testnet-harness/matrix/runs/<run>/` without secrets, e2e shell fetch time with continuwuity noted; close the PR,
+  delete the branch; close the spec and its `ISSUES.md` row.
+
 ## Status
 🟡 IN_PROGRESS

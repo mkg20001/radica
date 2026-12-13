@@ -208,10 +208,20 @@ that clean up. `README.md` unchanged.
   > - `calls.ts`: `op:"end"` doc (forwarded to the window, `CLOSE_GRACE`) and `{ev:"released"}`.
   > Note for ui-1: `finish` can pass `[detach, wv?.close(), legs?.closeAll() ?? enabler?.close() ?? rtc?.close()]`
   > straight to `releaseWithin(..., RELEASE_MAX_MS)`; it ignores `void`/null/undefined entries.
-- [ ] [ui] ui-1: `callWindow.ts`: `finish` keeps `released = releaseWithin([...], RELEASE_MAX_MS)`. `window.radicaCall`
+- [x] [ui] ui-1: `callWindow.ts`: `finish` keeps `released = releaseWithin([...], RELEASE_MAX_MS)`. `window.radicaCall`
   handles `op:"end"` for the current call before the `ended` guard: `finish("Call ended")` if not ended, then post
   `ev:"released"` once (also after a local Hang up). Setup mode untouched. Check that Android is unaffected (it never
   sends `op:"end"` to the window). after: core-5.
+  > ui (2026-12-13): done. `callWindow.ts`: `finish` stores `released = releaseWithin([wv?.close(), legs ? closeAll()
+  > : enabler ? close() : rtc?.close()], RELEASE_MAX_MS)` (every close still starts synchronously, `detachLocal()` first
+  > as before). `window.radicaCall` checks `op:"end"` first, before the `ended` guard → `hostEnded(id)`: ignored in setup
+  > mode, without a call, for another call's id, or once answered; otherwise `finish("Call ended")` if not ended, then
+  > posts `{ev:"released", call}` once `released` settles (once per call). So a local Hang up/Decline posts `released`
+  > only when the host's `op:"end"` comes; a rust/controls-only window or a ringing callee (nothing open) answers at
+  > once; Windows' whole-libp2p window after its socket closed; a hung close at 600 ms. Android unaffected:
+  > `CallRelay.java` turns page `end` into `CLOSE` and forwards only `answer`/`verdict`, and drops a window `released`
+  > (`fromWindow` default). `npm test` 1418/1418, `npm run build` clean. No user-visible change, so no `updates.ts` or
+  > `#guide-modal` entry (per the Plan); Report and Hide unchanged.
 - [x] [test] test-1: failing TS tests first. `callBackends.test.ts`: `RtcNode.close()` returns a promise that settles
   only after the FakeSocket's `close`; `createCallLibp2p` `close()` waits for its node, including one still
   connecting; `createCallMedia` `close()` resolves. `callWindowVideo.test.ts`: `wv.close()` returns the media's close

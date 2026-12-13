@@ -5,7 +5,9 @@
 // video** (Linux/macOS): a host-media libp2p leg with `windowVideo` keeps its audio in the host's native engine and
 // carries its video here (`callWindowVideo.ts`); calls without it take the pre-096 path. TASK-099 adds the **Devices**
 // menu (camera, microphone, speaker; only when `open.devices` is an object, so Android and older hosts are unchanged)
-// and **device setup** (`op: "setup"`: the window opened from Settings with no call, `body.call-setup`).
+// and **device setup** (`op: "setup"`: the window opened from Settings with no call, `body.call-setup`). TASK-103: the
+// host tells a call window `op: "end"` before destroying it; the window releases its media and rtc-node sessions
+// (`finish`) and answers `ev: "released"` once (Android never sends it `op: "end"`).
 import {
   DEVICE_KINDS,
   chooseDevice,
@@ -20,7 +22,15 @@ import {
   type DeviceRef,
   type NativeDeviceList,
 } from "./callDevices.ts";
-import { createCallLegs, createEnableCallee, type CallLegs, type CallLegsDeps, type EnableCallee } from "./callLegs.ts";
+import {
+  RELEASE_MAX_MS,
+  createCallLegs,
+  createEnableCallee,
+  releaseWithin,
+  type CallLegs,
+  type CallLegsDeps,
+  type EnableCallee,
+} from "./callLegs.ts";
 import { createCallLibp2p, detectCallVideo, type CallLibp2pHooks, type CallNodeAccess, type CallVideoError } from "./callLibp2p.ts";
 import { createCallMedia, sampleFrame, type CallMedia, type CallMediaDeps, type CallVideoStats } from "./callMedia.ts";
 import { CALL_PRIVACY, ENABLE_AND_ANSWER, TRANSPORT_NAME, callingWithText, peerSetupText, startingText } from "./callPrivacy.ts";
@@ -102,6 +112,10 @@ let peerName = "";
 /** The caller got the host's `answer`: the ringing statuses are over. */
 let answered = false;
 let verdictTimer: ReturnType<typeof setTimeout> | undefined;
+/** TASK-103: set by `finish`, settles once the media and rtc-node sessions closed or `RELEASE_MAX_MS` passed. */
+let released: Promise<void> | null = null;
+/** `ev: "released"` went (or is on its way) for this call: the host's `op: "end"` gets it once. */
+let releaseAnswered = false;
 
 const post = (msg: Record<string, unknown>) => window.ipc?.postMessage("cw:" + JSON.stringify({ v: 1, ...(call ? { call } : {}), ...msg }));
 
@@ -218,14 +232,12 @@ const windowVideoDeps = {
   onDeviceFallback: deviceFallback,
 };
 
-/** Release the microphone and camera at once; the host closes the window when the page says so. */
+/** Release the microphone and camera at once; the host closes the window when the page says so (after the window's
+ *  `released`, TASK-103). Every close starts here, synchronously; `released` waits for them, bounded. */
 function finish(text: string): void {
   ended = true;
   detachLocal(); // before the tracks stop
-  wv?.close();
-  if (legs) legs.closeAll();
-  else if (enabler) enabler.close();
-  else rtc?.close();
+  released = releaseWithin([wv?.close(), legs ? legs.closeAll() : enabler ? enabler.close() : rtc?.close()], RELEASE_MAX_MS);
   statusEl.textContent = text;
   for (const b of [accept, decline, enableBtn, mute, camera, hangup, devicesBtn]) b.hidden = true;
   enableNote.hidden = true;
@@ -596,7 +608,18 @@ function blur(label: string): void {
   checkEl.textContent = label;
 }
 
+/** TASK-103: the host's `op: "end"` for this call (remote hang-up, decline, timeout, page reload, title-bar close, or
+ *  after our own Hang up): release if not done yet, then `ev: "released"` once. Setup windows never get it. */
+function hostEnded(id: string): void {
+  if (setupMode || !call || id !== call || releaseAnswered) return;
+  if (!ended) finish("Call ended");
+  releaseAnswered = true;
+  void (released ?? Promise.resolve()).then(() => post({ ev: "released", call: id }));
+}
+
 window.radicaCall = (m) => {
+  // before the `ended` guard: after a local Hang up the window has ended, and the host still waits for `released`
+  if (m.op === "end") return hostEnded(m.call);
   if (ended) return;
   if (m.op === "setup") {
     // device setup only in a fresh window (the host never sends it into a call)

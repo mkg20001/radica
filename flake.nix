@@ -16,6 +16,9 @@
         # WebRTC through GStreamer and does TLS through glib-networking: without them calls go silent.
         gst = with pkgs.gst_all_1; [ gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ];
         linuxLibs = with pkgs; [ webkitgtk_4_1 gtk3 libsoup_3 glib-networking alsa-lib ] ++ gst;
+        # TASK-094: the headless desktop harness (virtual X display, window driving, screenshots). Linux only: xvfb-run
+        # and friends do not exist for Darwin, and the harness refuses to run there.
+        harnessTools = with pkgs; [ xvfb xdotool imagemagick xwd xwininfo ];
       in
       {
         devShells.default = pkgs.mkShell {
@@ -24,7 +27,7 @@
             nodejs
             pkg-config
             cmake # the opus crate builds the bundled libopus
-          ] ++ lib.optionals stdenv.hostPlatform.isLinux linuxLibs;
+          ] ++ lib.optionals stdenv.hostPlatform.isLinux (linuxLibs ++ harnessTools);
 
           shellHook = lib.optionalString stdenv.hostPlatform.isLinux ''
             export GIO_EXTRA_MODULES=${pkgs.glib-networking}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}
@@ -60,6 +63,16 @@
           program = toString (pkgs.writeShellScript "radica-desktop-testnet-b" ''
             exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
               '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet-b -- "$@"' sh "$@"
+          '');
+        };
+        # TASK-094: the testnet desktop app on its own virtual X display (Xvfb), never on yours; screenshots, clicks,
+        # keys and the page's DOM for agents and scripts. Linux only. State in .testnet-harness/, port 7520.
+        # nix run .#desktop-testnet-headless -- --fresh --script my-check.mjs   (or: run --hold, then ctl …, stop)
+        apps.desktop-testnet-headless = {
+          type = "app";
+          program = toString (pkgs.writeShellScript "radica-desktop-testnet-headless" ''
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
+              '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet-headless -- "$@"' sh "$@"
           '');
         };
       });

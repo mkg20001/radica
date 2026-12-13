@@ -4,6 +4,7 @@ import { fromBase58, toBase58 } from "./base58.ts";
 import { resolveLocalSeedInput } from "./nostrImport.ts";
 import { connectMessage as sharedConnectMessage } from "../../shared/protocol.js";
 import { nodeOverride } from "./nodeAddress.ts";
+import { TESTNET } from "./testnetConfig.ts";
 
 // Ensure noble ed25519 uses sha512
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
@@ -83,8 +84,8 @@ export async function verifyProof(l: Proof): Promise<boolean> {
   }
 }
 
-/** Official Viso web contract on Freenet */
-export const VISO_KEY = "GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac";
+/** Official Viso web contract on Freenet (a testnet build: the local mock Viso) */
+export const VISO_KEY = TESTNET?.visoKey ?? "GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac";
 export const WHOIAM_KEY = VISO_KEY;
 
 export const officialViso = (): string => {

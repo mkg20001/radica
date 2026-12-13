@@ -75,9 +75,16 @@ export async function signInViaMock(h, w, persona) {
   }, 30_000);
   if (!visoUrl.includes(keyOf(mock))) throw new Error(`${w}: the Viso address is not the Mock Viso (${visoUrl})`);
   await p.clickElement("#viso-signin-btn");
-  const names = await until(`${w}: Mock Viso personas`, () =>
-    p.eval(`location.href.includes(${js(keyOf(mock))}) && [...document.querySelectorAll("#personas .persona-name")].map((e) => e.textContent.trim())`)
-  );
+  // DIAGNOSTIC (TASK-097 test-3, throwaway branch): wait for a non-empty list ([] is truthy), report the page on timeout
+  const t0 = Date.now();
+  const names = await until(`${w}: Mock Viso personas`, async () => {
+    const r = await p.eval(`location.href.includes(${js(keyOf(mock))}) ? [...document.querySelectorAll("#personas .persona-name")].map((e) => e.textContent.trim()) : null`);
+    return r && r.length ? r : null;
+  }).catch(async (e) => {
+    const st = await p.eval(`JSON.stringify({ href: location.href, ready: document.readyState, scripts: [...document.scripts].map((s) => s.src), li: document.querySelectorAll("#personas li").length, text: (document.body?.innerText || "").slice(0, 300), err: document.getElementById("error")?.textContent })`).catch((x) => String(x));
+    throw new Error(`${e.message} | page: ${st}`);
+  });
+  log(`${w}: Mock Viso personas after ${Date.now() - t0} ms: ${names.join(", ")}`);
   const i = names.indexOf(persona);
   if (i < 0) throw new Error(`${w}: no persona ${persona} in the Mock Viso (${names.join(", ")})`);
   await h.screenshot(w, `${w}-mock-viso`);

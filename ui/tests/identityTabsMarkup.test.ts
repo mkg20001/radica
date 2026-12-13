@@ -36,6 +36,12 @@ const TABS: Record<string, string> = {
     viso-url-input viso-signin-btn viso-use-official-btn viso-status-msg identity-create-section create-new-key-btn
     local-create-msg import-key-input import-key-btn local-import-msg identity-settings-link id-open-settings-btn`,
   devices: `identity-devices-section identity-devices-list`,
+  // TASK-098 ui-1 (ui-3 adds fedi-account-error here)
+  fediverse: `fedi-guest-note fedi-account-box fedi-bridge-section fedi-bridge-status fedi-bridge-domain fedi-refresh-btn
+    fedi-open-settings-btn fedi-claim-section fedi-handle-val fedi-copy-handle-btn fedi-claim-btn fedi-claim-status
+    fedi-manual-claim fedi-manual-handle-input fedi-manual-claim-btn fedi-follow-section fedi-follow-form fedi-follow-input
+    fedi-follow-btn fedi-follow-error fedi-follow-hint fedi-following-section fedi-following-count fedi-following-list
+    fedi-following-empty fedi-followers-section fedi-followers-count fedi-followers-list fedi-followers-empty`,
   extra: `identity-fmail-section fmail-alias-input fmail-save-alias-btn fmail-inbox-val fmail-key-words-badge
     fmail-contact-card-val fmail-address-val fmail-copy-inbox-btn fmail-copy-card-btn fmail-copy-recovery-btn
     fmail-download-backup-btn fmail-open-app-link fmail-status-msg supporter-section supporter-active-badge-card
@@ -73,6 +79,8 @@ test("identity tabs: ARIA wiring, initial state, Messenger hiding", () => {
   for (const id of ["identity-tab-extra", "identity-panel-extra", "identity-fmail-section", "supporter-section"]) {
     assert.match(openTag(id), /class="[^"]*messenger-hide/, id);
   }
+  // the Fediverse tab shows in Messenger too (TASK-098)
+  for (const id of ["identity-tab-fediverse", "identity-panel-fediverse"]) assert.doesNotMatch(openTag(id), /messenger-hide/, id);
 });
 
 test("identity tabs: handlers and deep links", () => {

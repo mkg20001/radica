@@ -238,7 +238,7 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > no camera switch when `audioOnly`; switches run one at a time (`serialQueue`). A live track's `ended` -> that kind's
   > default the same way, `onDeviceFallback(kind)` only when that kind had a choice. Also exported (pure helpers):
   > `withoutDevice(devices, kind)`, `serialQueue(tag)`. `callLibp2p.ts` had a no-op `setDevices` until core-5.
-- [ ] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
+- [x] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
   > core: `callLibp2p.ts`: `CallLibp2pOptions.devices?`; `capture` (`{audio: {channelCount: 1}, video: 640x360@20 | false}`)
   > and `captureVideo` (`{video: 640x360@20}`) through `openCapture` (constraints unchanged without a choice), `fallback`
   > -> `deps.onDeviceFallback`. `setDevices(d): Promise<void>` (never rejects; video-only ignores `audioIn`; stored before
@@ -261,6 +261,19 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > track 2 s before, and Hang up works (all 34 checks of `call-devices.mjs` pass on a fresh testnet with the detach). Likely fix
   > here: detach the preview in `release()` (and `goReceiveOnly`) before stopping tracks, or keep `local` itself in the preview
   > after a switch; then rerun `call-devices.mjs`.
+  > core: (fix, 2026-12-13) `callLibp2p.ts`: one stream in the preview: the element path's `switchKind` swaps the new camera
+  > into `local` (old out, new in), replays `local` in the preview (`showPreview(local)`), then stops the old track (now in
+  > no played stream); a failed play detaches the preview, stops the new camera, puts the old one back in `local` and
+  > replays it (or receive-only for a video-only unplug); hung up meanwhile -> the old camera stops too. `detachPreview()`
+  > (element capture only, preview with a stream: `pause()` + `srcObject = null`) runs before tracks stop in `release()`,
+  > `goReceiveOnly` and `downgrade`. MSTP path, audio switch and no-switch capture unchanged. `callWindow.ts`:
+  > `detachLocal()` (`#call-local` paused and emptied, its stream returned) first in `finish` (before the media close) and in
+  > setup's `stopPreview`/`startPreview` (before `stopStream`). `callMedia.ts` unchanged (one stream already: `replaceTrack`
+  > in `local`, the window detaches at `finish`). Checks: `tsc`, `npm test` 1399/1399 (`callBackends.test.ts` "calls 099
+  > libp2p element" x2 + "video-only ... falls back" cover the switch), `npm run build`; harness port 7718, `--b`,
+  > `RADICA_CALL_FAKE_AUDIO=1`: `call-devices.mjs` 6 in a row (first `--fresh`) 34/34 each, Hang up after the switch
+  > 0.2-1.1 s; scratch `bisect-hangup.mjs` `BISECT=camera` 5 in a row `ended=true` (A's window gone in 73-193 ms); 0 device
+  > hits.
 - [x] [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
   > core: `callLegs.ts`: `legDeps(t)` forwards `onDeviceFallback` for the chosen leg only (to `deps.media`);
   > `CallLegs.setDevices(d): Promise<void>` kept until the accept, then given to the chosen window leg before its `accept`

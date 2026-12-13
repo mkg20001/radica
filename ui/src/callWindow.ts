@@ -221,6 +221,7 @@ const windowVideoDeps = {
 /** Release the microphone and camera at once; the host closes the window when the page says so. */
 function finish(text: string): void {
   ended = true;
+  detachLocal(); // before the tracks stop
   wv?.close();
   if (legs) legs.closeAll();
   else if (enabler) enabler.close();
@@ -502,11 +503,24 @@ const stopStream = (x: unknown) => {
   if (typeof MediaStream !== "undefined" && x instanceof MediaStream) for (const t of x.getTracks()) t.stop();
 };
 
+/** `#call-local` lets go of its stream (paused, none) and returns it, so its tracks stop with no <video> playing them
+ *  (WebKitGTK could freeze the window when a playing camera stopped under it, TASK-099). */
+function detachLocal(): unknown {
+  const stream = local.srcObject;
+  if (!stream) return null;
+  try {
+    local.pause();
+  } catch {
+    /* still let go of the stream */
+  }
+  local.srcObject = null;
+  return stream;
+}
+
 /** Setup: stop the preview camera (Save, Cancel, the window going away). */
 function stopPreview(): void {
   previewSeq++;
-  stopStream(local.srcObject);
-  local.srcObject = null;
+  stopStream(detachLocal());
 }
 
 /** Setup: the chosen camera in `#call-local` (restarted on each camera change, the old one stopped first: some cameras
@@ -515,8 +529,7 @@ async function startPreview(): Promise<void> {
   const md = navigator.mediaDevices;
   if (!setupMode || setupDone || !setupWeb.video || !md) return;
   const seq = ++previewSeq;
-  stopStream(local.srcObject);
-  local.srcObject = null;
+  stopStream(detachLocal());
   try {
     const { stream, fallback } = await openCapture(md, { video: PREVIEW_VIDEO, devices });
     if (seq !== previewSeq || setupDone) return stopStream(stream);

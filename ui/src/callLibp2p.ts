@@ -309,9 +309,9 @@ export function createCallLibp2p(
 
   /** TASK-099: opens the device for `k` (the choice, or the default after an unplug) and moves its send loop onto it:
    *  audio gets a new loop (and its own encoder); video a new loop on the same encoder with a keyframe next (MSTP: sized
-   *  from its first frame, reconfigured when that differs; element capture: the preview shows the new camera first).
-   *  Then the old track stops. Receive-only and voice-only calls open no camera. Video-only: a camera unplugged with no
-   *  default to take over leaves the call receive-only. */
+   *  from its first frame, reconfigured when that differs; element capture: the new camera takes the old one's place in
+   *  `local`, which the preview plays again first). Then the old track stops. Receive-only and voice-only calls open no
+   *  camera. Video-only: a camera unplugged with no default to take over leaves the call receive-only. */
   async function switchKind(k: Kind, toDefault: boolean): Promise<void> {
     const old = live[k];
     const usable = () => !closed && !!local && live[k] === old && (k === "audio" ? !videoOnly : kind === "video" && !receiveOnly);
@@ -333,28 +333,47 @@ export function createCallLibp2p(
     if (!track || !usable()) return drop();
     const element = k === "video" && !hasTrackProcessor();
     if (element) {
+      // One stream in the preview, `local` itself: the new camera takes the old one's place in it and plays first; the
+      // old camera stops only once it is in no stream a <video> plays (WebKitGTK froze the window on Hang up when the
+      // preview played a second stream holding `local`'s track, TASK-099).
+      const shown = local!;
+      shown.removeTrack(old);
+      shown.addTrack(track);
+      applyToggles();
       try {
-        await showPreview(stream);
+        await showPreview(shown);
       } catch (e) {
+        detachPreview();
         drop();
-        if (toDefault && videoOnly && usable()) {
+        if (!usable()) {
+          old.stop(); // hung up (or video gone) meanwhile: the old camera, out of `local`, goes too
+          throw e;
+        }
+        shown.removeTrack(track);
+        shown.addTrack(old);
+        applyToggles();
+        if (toDefault && videoOnly) {
           console.warn("[Calls] camera:", e);
           return goReceiveOnly("camera");
         }
-        // back to the camera still on, if the call is
-        if (opts.preview && local && !closed) {
-          opts.preview.srcObject = local;
-          void opts.preview.play().catch(() => {});
-        }
+        // back to the camera still on
+        opts.preview!.srcObject = shown;
+        void opts.preview!.play().catch(() => {});
         throw e;
       }
-      if (!usable()) return drop();
+      if (!usable()) {
+        old.stop();
+        return drop();
+      }
+      needKey = true;
+      old.stop();
+    } else {
+      if (k === "video") needKey = true;
+      old.stop();
+      local!.removeTrack(old);
+      local!.addTrack(track);
+      applyToggles();
     }
-    if (k === "video") needKey = true;
-    old.stop();
-    local!.removeTrack(old);
-    local!.addTrack(track);
-    applyToggles();
     run(track, element);
     fellBack(toDefault ? (devices[dk] ? [dk] : []) : fallback);
   }
@@ -387,12 +406,26 @@ export function createCallLibp2p(
   function goReceiveOnly(reason: "camera" | "encoder"): void {
     receiveOnly = true;
     dropSending();
+    detachPreview();
     local?.getTracks().forEach((t) => t.stop());
     local = null;
     delete live.audio;
     delete live.video;
-    if (opts.preview && !hasTrackProcessor()) opts.preview.srcObject = null;
     hooks.onVideoError?.(reason);
+  }
+
+  /** Element capture: the preview lets go of the camera (paused, no stream) before its tracks stop, so no <video> plays
+   *  a stopped camera (WebKitGTK could freeze the call window on Hang up, TASK-099). With `MediaStreamTrackProcessor`
+   *  the window owns the preview: untouched. */
+  function detachPreview(): void {
+    const preview = opts.preview;
+    if (!preview || hasTrackProcessor() || !preview.srcObject) return;
+    try {
+      preview.pause?.();
+    } catch {
+      /* a preview that cannot pause still lets go of its stream */
+    }
+    preview.srcObject = null;
   }
 
   /** Our video encoder and sending channel, gone. */
@@ -665,6 +698,7 @@ export function createCallLibp2p(
     kind = "audio";
     audioOnly = true;
     dropSending();
+    detachPreview(); // element capture: no camera left to show
     for (const t of local?.getVideoTracks() ?? []) {
       t.stop();
       local!.removeTrack(t);
@@ -710,6 +744,7 @@ export function createCallLibp2p(
     closed = true;
     clearTimeout(lostTimer);
     clearTimeout(keyAsked);
+    detachPreview();
     local?.getTracks().forEach((t) => t.stop());
     local = null;
     delete live.audio;

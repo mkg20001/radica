@@ -87,6 +87,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-083` | Music waveform invisible (bars drawn as lines, painted with fill) | 🟢 DONE (2026-12-09) | High | [`tasks/083-wave-bars-invisible.md`](tasks/083-wave-bars-invisible.md) |
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
+| `TASK-100` | E2E test of the Matrix bridge against a real continuwuity | 🟡 IN_PROGRESS | Medium | [`tasks/100-matrix-bridge-e2e.md`](tasks/100-matrix-bridge-e2e.md) |
 | `TASK-097` | End-to-end tests in CI (testnet + headless harness) | 🟢 DONE (2026-12-13) | High | [`tasks/097-e2e-ci.md`](tasks/097-e2e-ci.md) |
 | `TASK-095` | WebRTC and libp2p calls side by side (invite offers both, enable-and-answer, debug PeerIds) | 🟡 IN_PROGRESS | High | [`tasks/095-multi-backend-calls.md`](tasks/095-multi-backend-calls.md) |
 | `TASK-094` | Headless desktop test harness (Xvfb) | 🟢 DONE (2026-12-13) | Medium | [`tasks/094-xvfb-harness.md`](tasks/094-xvfb-harness.md) |

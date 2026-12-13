@@ -289,29 +289,31 @@ the architect with this plan).
   matrix run dir, node logs in `ci/e2e-matrix/node/`. Do not push.
   > core: `e2e-matrix` step (required, needs build+tools, `testnet: true`, `runs: ".testnet-harness/matrix/runs"`, 15 min) between `e2e-call` and `no-testnet-after`; `CI_USAGE` text and output line name it; `ci-e2e.mjs` `listRuns(dir)` + `runsDirOf(step)` (harness → `H.runs`, else `step.runs`), run dir/skip file/scrub for either, `killHarnessNode`/`copyNodeLogs` for `harness || testnet`; workflow `paths` (+ `bridge-matrix/**`, `shared/**`, `attester/src/**`, `attester/package*.json`, `donate-app/src/**`, now a block list), artifact `.testnet-harness/matrix/runs/`, header comment; flake `apps.ci-e2e` comment. `RADICA_HARNESS_PORT=7690 RADICA_MATRIX_PORT=7695 nix run .#ci-e2e -- --only tools,build,e2e-matrix`: exit 0, summary row `e2e-matrix | passed | 32.2 s | .testnet-harness/matrix/runs/20261213-163059`, node logs in `ci/e2e-matrix/node/` (freenet.out, logs/). Not pushed.
   > core: full `RADICA_HARNESS_PORT=7690 RADICA_MATRIX_PORT=7695 nix run .#ci-e2e` (second run, after the outbound-body fix): 11 passed, 1 failed: `unit`, only the stale STEPS-order assertion of `ui/tests/ciE2e.test.ts` (see the test-2 note; 1223/1224). `e2e-matrix` passed in 35.7 s after the four harness steps (body `Alice (testnet): r2m …`, verified name), call passed (58.1 s), desktop-test 26.3 s (warm cache). No `conduwuit`, bridge, driver, `freenet` or Xvfb left; `.testnet-harness/matrix/state/` gone. Cosmetic: continuwuity still writes ANSI codes in tracing span fields despite `log_colors = false` (4 lines per run, artifact only).
-- [ ] [test] test-1 (after: core-2, core-3): `ui/tests/matrixE2e.test.ts`: every `matrix-e2e-lib.mjs` export
+- [x] [test] test-1 (after: core-2, core-3): `ui/tests/matrixE2e.test.ts`: every `matrix-e2e-lib.mjs` export
   (config keys exact, no `::1`, no token in the TOML; env drops `CONTINUWUITY_*`/`CONDUWUIT_*`/`CONDUIT_*`/`*_TOKEN`;
   `matrixPort` refusals; `bridgeEnv` output accepted by `bridge-matrix/src/config.js` `loadConfig` with no
   `pair ignored` warning and the token non-enumerable; `expectedInbound`/`expectedOutbound` against `shared/bridge.js`;
   `bridgeLog` on real lines copied from `main.js`'s log calls; `findLeaks`; driver request/reply round trip and
   malformed replies). Persona driver: a test that `build.mjs` lists `personaDriver.ts` as an entry and that the driver
   rejects unknown ops (pure part only). `npm test`, `npm run build`.
-- [ ] [test] test-2 (after: core-5): `ui/tests/ciE2e.test.ts`: `STEPS` order (e2e-matrix after e2e-call, before
+  > test: `ui/tests/matrixE2e.test.ts`, 34 tests, all pass: every lib export; TOML keys exact (no `::1`, no token); env drops `CONTINUWUITY_*`/`CONDUWUIT_*`/`CONDUIT_*`/`*_TOKEN`; `bridgeEnv` output through `loadConfig` (no warning, token non-enumerable, wasm defaults = this checkout's); `BRIDGE_ENV_KEYS` covers every `env.X` config.js reads; the v12 room-id finding pinned (loadConfig still ignores `!opaque`: flips when the bridge is fixed); `bridgeLog` on lines printed by main.js's own `log` with the call templates copied; `findLeaks` names only; driver round trip, malformed requests/replies; build entry; the driver source run under strip-types refuses (exit 2, nothing on stdout) without `--persona`, with an unknown persona, without `RADICA_HOME`/`RADICA_WEB_URL`. `npm test` 1266/1266, `npm run build` ok, bridge-matrix unit 55/55.
+- [x] [test] test-2 (after: core-5): `ui/tests/ciE2e.test.ts`: `STEPS` order (e2e-matrix after e2e-call, before
   no-testnet-after), kind required, needs, `testnet`/`runs` fields, script exists, no platform preset on darwin; root
   `e2e:matrix` script; `scrub.mjs` keeps the redaction behaviour (moved test or new). `npm test`, `npm run build`.
   > note (builder): `ui/tests/ciE2e.test.ts` "STEPS: the planned order…" still lists the 11 old ids, so `npm test` is 1223/1224 until `e2e-matrix` is added there (after `e2e-call`); the other STEPS tests pass (`e2e-matrix` is not `harness`, its timeout is 15). `scrubDir` now lives in `ui/scripts/scrub.mjs` as `scrubDir(dir, secrets, log = () => {}, root = CHECKOUT_ROOT)`: no-op without secrets or dir, names files relative to `root`.
-- [ ] [test] test-3 (after: core-4, core-5, test-1, test-2): local, inside `nix develop .#e2e`, own
+  > test: `ciE2e.test.ts` +8 tests (36 total): order list updated (`e2e-matrix` between `e2e-call` and `no-testnet-after`), the step's fields (required, needs build+tools, `testnet`, `runs` = `matrixE2ePaths().runs`, not harness, script exists, 15 min), no preset on linux/darwin/win32 local or CI, `blockedBy` (runs when harness/desktop steps failed, alone with `--only`), root `e2e:matrix`, ci-e2e.mjs wiring (imports `scrubDir`, `runsDirOf`, node kill/log copy for `testnet`), workflow paths/artifact; `scrubDir` (new tests: nested + binary files, longest first, clean files not rewritten, logs name files only, no-ops).
+- [~] tester [test] test-3 (after: core-4, core-5, test-1, test-2): local, inside `nix develop .#e2e`, own
   `RADICA_HARNESS_PORT`, never 7509/7510/`.testnet/`: `npm run e2e:matrix` green twice in a row (second without
   `--fresh`); a deliberate failure (expected text changed locally, restored, `cmp` identical) → exit 1 naming the
   check, artifacts present, nothing left running; SIGTERM mid-run (after the bridge started) → exit 143, no
   `conduwuit`/bridge/driver/`freenet` left, `state/` gone; no token, password or registration token in
   `.testnet-harness/matrix/runs/` or `.testnet-harness/ci/` (grep the values you printed to a private file);
   full `nix run .#ci-e2e` 12/12 (call may be best-effort), timings noted here.
-- [ ] [test] test-4 (after: test-3): docs. `bridge-matrix/README.md` "Testing" (automated e2e: what it checks, `npm run
+- [~] tester [test] test-4 (after: test-3): docs. `bridge-matrix/README.md` "Testing" (automated e2e: what it checks, `npm run
   e2e:matrix` in `nix develop .#e2e`, what stays manual); `tasks/026-matrix-bridge.md` checklist header notes which
   items TASK-100 automates; README "9. CI end-to-end tests" (step list, artifacts incl. `.testnet-harness/matrix/runs/`);
   `CHANGELOG.md` entry; check `CONTEXT.md` terms match what was built.
-- [ ] [test] test-5 (after: test-4): GitHub verification as TASK-097 test-3, on the fork `mkg20001/radica` only
+- [~] tester [test] test-5 (after: test-4): GitHub verification as TASK-097 test-3, on the fork `mkg20001/radica` only
   (throwaway branch + draft PR, `gh run watch --exit-status`): job green with `e2e-matrix` passed, artifact holds
   `.testnet-harness/matrix/runs/<run>/` without secrets, e2e shell fetch time with continuwuity noted; close the PR,
   delete the branch; close the spec and its `ISSUES.md` row.

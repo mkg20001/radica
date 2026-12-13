@@ -34,6 +34,8 @@ import {
   statusText,
 } from "../scripts/ci-e2e-lib.mjs";
 import { SKIP_FILE as LIB_SKIP_FILE, skip } from "../testnet/e2e/lib.mjs";
+import { matrixE2ePaths } from "../scripts/matrix-e2e-lib.mjs";
+import { scrubDir } from "../scripts/scrub.mjs";
 
 const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = path.resolve(UI, "..");
@@ -58,6 +60,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     "e2e-two-users",
     "e2e-close-b",
     "e2e-call",
+    "e2e-matrix",
     "no-testnet-after",
   ]);
   assert.equal(new Set(IDS).size, IDS.length);
@@ -100,6 +103,81 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
 test("root package.json runs ci:e2e with the runner", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.equal(pkg.scripts["ci:e2e"], "node ui/scripts/ci-e2e.mjs");
+});
+
+// TASK-100 test-2: the Matrix bridge e2e step
+test("STEPS: e2e-matrix runs the Matrix bridge e2e on the harness testnet, required, no harness, after the call", () => {
+  const s = STEPS.find((x) => x.id === "e2e-matrix");
+  assert.ok(s, "e2e-matrix is a step");
+  assert.equal(IDS.indexOf("e2e-matrix"), IDS.indexOf("e2e-call") + 1, "right after e2e-call");
+  assert.equal(IDS.indexOf("no-testnet-after"), IDS.indexOf("e2e-matrix") + 1, "right before no-testnet-after");
+  assert.equal(s.kind, "required");
+  assert.deepEqual([...s.needs].sort(), ["build", "tools"]);
+  assert.ok(!s.needs.includes("desktop-build"), "no desktop app, no display");
+  assert.deepEqual(s.cmd, ["node", "ui/scripts/matrix-bridge-e2e.mjs"]);
+  assert.equal(s.script, "ui/scripts/matrix-bridge-e2e.mjs");
+  assert.ok(fs.existsSync(path.join(ROOT, s.script)), `${s.script} exists`);
+  assert.ok(!s.cmd.includes("--fresh"), "reuses the harness testnet the harness steps left");
+  assert.equal(s.timeoutMin, 15);
+  assert.equal(s.testnet, true);
+  assert.equal(s.runs, ".testnet-harness/matrix/runs");
+  assert.ok(!s.harness, "not a harness step (no Xvfb, no Linux-only preset)");
+  assert.match(s.title, /Matrix/);
+  // the runs dir is the one the e2e script writes (matrix-e2e-lib.mjs)
+  assert.equal(path.relative(ROOT, matrixE2ePaths(ROOT).runs), s.runs);
+  // e2e-matrix is the only step with explicit testnet/runs fields (harness steps imply both)
+  assert.deepEqual(STEPS.filter((x) => x.testnet || x.runs).map((x) => x.id), ["e2e-matrix"]);
+  assert.ok(CI_USAGE.includes("e2e-matrix"));
+});
+
+test("planSteps: e2e-matrix has no platform preset (darwin/win32, local or CI), unlike the harness steps", () => {
+  for (const platform of ["linux", "darwin", "win32"]) {
+    for (const ci of [false, true]) {
+      const s = planSteps(STEPS, { platform, ci }).find((x) => x.id === "e2e-matrix");
+      assert.equal(s.preset, null, `${platform} ci=${ci}`);
+      assert.equal(s.kind, "required");
+    }
+  }
+  // the call's opt-in does not touch it
+  assert.equal(planSteps(STEPS, { env: { RADICA_E2E_CALL_REQUIRED: "1" } }).find((x) => x.id === "e2e-matrix").kind, "required");
+  // --only keeps it runnable alone with what it needs
+  assert.deepEqual(planSteps(STEPS, { only: ["e2e-matrix", "build", "tools"] }).map((s) => s.id), ["tools", "build", "e2e-matrix"]);
+});
+
+test("blockedBy: e2e-matrix waits for build and tools, not for the desktop or harness steps", () => {
+  const s = STEPS.find((x) => x.id === "e2e-matrix");
+  const done = (ids) => ids.map((id) => ({ id, status: "passed" }));
+  const plan = planSteps(STEPS).map((x) => x.id);
+  // the harness steps and the desktop ones failed: e2e-matrix still runs
+  const others = ["desktop-test", "desktop-build", "e2e-signin", "e2e-two-users", "e2e-close-b"].map((id) => ({ id, status: "failed" }));
+  assert.equal(blockedBy(s, [...done(["tools", "build"]), ...others, { id: "e2e-call", status: "failed (best-effort)" }], plan), null);
+  assert.deepEqual(blockedBy(s, done(["tools"]), plan), { status: "not run", reason: "build has not run" });
+  assert.deepEqual(blockedBy(s, [{ id: "tools", status: "passed" }, { id: "build", status: "failed" }], plan), { status: "not run", reason: "build failed" });
+  // run alone (--only e2e-matrix): its needs are outside the plan and count as done
+  assert.equal(blockedBy(s, [], ["e2e-matrix"]), null);
+});
+
+test("root package.json runs e2e:matrix with the Matrix bridge e2e", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.scripts["e2e:matrix"], "node ui/scripts/matrix-bridge-e2e.mjs");
+});
+
+test("ci-e2e.mjs: run dir, skip file and scrub for step.runs; node kill and log copy for step.testnet", () => {
+  const src = fs.readFileSync(path.join(UI, "scripts/ci-e2e.mjs"), "utf8");
+  assert.match(src, /import \{ scrubDir \} from "\.\/scrub\.mjs"/);
+  assert.ok(!/function scrubDir/.test(src), "scrubDir lives in scrub.mjs only");
+  assert.match(src, /step\.harness \? H\.runs : step\.runs \?/);
+  assert.match(src, /if \(step\.harness \|\| step\.testnet\) killHarnessNode\(\)/);
+  assert.match(src, /if \(step\.harness \|\| step\.testnet\) \{\s*copyNodeLogs\(step\.id\)/);
+});
+
+test("e2e workflow: runs on bridge changes and uploads the Matrix runs", () => {
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/e2e.yml"), "utf8");
+  for (const p of ["bridge-matrix/**", "shared/**", "attester/src/**", "attester/package*.json", "donate-app/src/**"]) {
+    assert.ok(wf.includes(`"${p}"`), `paths has ${p}`);
+  }
+  assert.ok(wf.includes(".testnet-harness/matrix/runs/"), "artifact path");
+  assert.ok(wf.includes("npm ci --prefix attester"), "the bridge needs attester/node_modules");
 });
 
 // ---------- arguments ----------
@@ -553,6 +631,59 @@ test("skip(h, reason): writes the reason to the run dir's skip file and throws",
     // the runner then classifies it as a skip
     const reason = fs.readFileSync(path.join(h.paths.run, SKIP_FILE), "utf8").trim();
     assert.deepEqual(classify({ kind: "best-effort", code: 1, skipReason: reason }), { status: "skipped", reason });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------- artifact scrub (scripts/scrub.mjs, moved out of ci-e2e.mjs by TASK-100) ----------
+
+test("scrubDir: every secret in every file under the dir replaced, other files untouched, each change logged", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-e2e-scrub-"));
+  try {
+    const run = path.join(dir, "run");
+    fs.mkdirSync(path.join(run, "node", "logs"), { recursive: true });
+    const files = {
+      "a.log": "Bearer ghs_SeCrEt123 then ghs_SeCrEt123\n",
+      "node/logs/b.txt": "reg_tok_9 and syt_bot ghs_SeCrEt123",
+      "clean.json": '{"ok":true}',
+      "bin.dat": Buffer.from([0, 1, 2, ...Buffer.from("syt_bot"), 255]),
+    };
+    for (const [f, c] of Object.entries(files)) fs.writeFileSync(path.join(run, f), c);
+    const before = fs.statSync(path.join(run, "clean.json")).mtimeMs;
+    const logs = [];
+    scrubDir(run, ["ghs_SeCrEt123", "reg_tok_9", "syt_bot", ""], (m) => logs.push(m), dir);
+    assert.equal(fs.readFileSync(path.join(run, "a.log"), "utf8"), `Bearer ${REDACTED} then ${REDACTED}\n`);
+    assert.equal(fs.readFileSync(path.join(run, "node/logs/b.txt"), "utf8"), `${REDACTED} and ${REDACTED} ${REDACTED}`);
+    assert.equal(fs.readFileSync(path.join(run, "clean.json"), "utf8"), '{"ok":true}');
+    assert.equal(fs.statSync(path.join(run, "clean.json")).mtimeMs, before, "a clean file is not rewritten");
+    assert.deepEqual([...fs.readFileSync(path.join(run, "bin.dat"))], [0, 1, 2, ...Buffer.from(REDACTED), 255], "bytes around a secret kept");
+    assert.deepEqual(logs.sort(), ["redacted a secret in run/a.log", "redacted a secret in run/bin.dat", "redacted a secret in run/node/logs/b.txt"]);
+    for (const m of logs) for (const sec of ["ghs_SeCrEt123", "reg_tok_9", "syt_bot"]) assert.ok(!m.includes(sec), "the log names files, never secrets");
+    // longest first matters: a secret that contains another is still replaced whole
+    fs.writeFileSync(path.join(run, "c.log"), "[ tok ]");
+    scrubDir(run, secretsFrom({ RADICA_GITHUB_TOKEN: " tok " }), () => {}, dir);
+    assert.equal(fs.readFileSync(path.join(run, "c.log"), "utf8"), `[${REDACTED}]`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scrubDir: no secrets, no dir or a missing dir → nothing happens", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-e2e-scrub-"));
+  try {
+    fs.writeFileSync(path.join(dir, "a.log"), "ghs_x");
+    const logs = [];
+    scrubDir(dir, [], (m) => logs.push(m));
+    scrubDir(dir, undefined, (m) => logs.push(m));
+    scrubDir(dir, ["", null], (m) => logs.push(m));
+    scrubDir(null, ["ghs_x"], (m) => logs.push(m));
+    scrubDir(path.join(dir, "missing"), ["ghs_x"], (m) => logs.push(m));
+    assert.deepEqual(logs, []);
+    assert.equal(fs.readFileSync(path.join(dir, "a.log"), "utf8"), "ghs_x");
+    // the default log is silent
+    scrubDir(dir, ["ghs_x"]);
+    assert.equal(fs.readFileSync(path.join(dir, "a.log"), "utf8"), REDACTED);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

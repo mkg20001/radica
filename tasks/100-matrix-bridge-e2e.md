@@ -253,9 +253,10 @@ the architect with this plan).
 
 ## Tasks
 `[ui]`: none (see Plan).
-- [ ] [core] core-1: `flake.nix` `devShells.e2e` adds `pkgs.matrix-continuwuity` guarded by `lib.meta.availableOn`
+- [x] [core] core-1: `flake.nix` `devShells.e2e` adds `pkgs.matrix-continuwuity` guarded by `lib.meta.availableOn`
   (Plan). Check: `nix develop .#e2e -c conduwuit --version` prints 26.11.0 on x86_64-linux; `nix eval
   .#devShells.{x86_64-linux,aarch64-linux,aarch64-darwin}.e2e.drvPath` evaluates; default shell drvPath unchanged.
+  > core: e2e shell gets `matrix-continuwuity` behind `lib.meta.availableOn`; `conduwuit --version` = continuwuity 26.11.0, e2e drvPath evaluates on x86_64-linux/aarch64-linux/aarch64-darwin, default shell drvPath unchanged (`0q15fvfd…`).
 - [ ] [core] core-2: `ui/scripts/matrix-e2e-lib.mjs` (pure, no IO): `matrixE2ePaths(root)`, `matrixPort(raw, avoid)`
   (refuses 7509, 7510 and `avoid`), `continuwuityConfig({ port, dbDir })` (exact keys of the Plan, no token),
   `continuwuityEnv(baseEnv, { token, home })`, `registerBody(user, password, token?, session?)`,

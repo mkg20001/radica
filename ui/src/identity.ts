@@ -22,6 +22,7 @@ import { renderSupporterStatus } from "./supporterPanel.ts";
 import { isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
 import { checkNativeAppUpdate, getAppVersion, GITHUB_RELEASES_PAGE } from "./versionCheck.ts";
 import { renderMailList, updateMailBadges } from "./mailGlue.ts";
+import { stopFediverse } from "./fediGlue.ts";
 import { isIdentityTab, nextIdentityTab, resolveIdentityTab, visibleIdentityTabs, type IdentityTab, type IdentityTabContext } from "./identityTabs.ts";
 
 /** main.ts state the block reads and writes: live getters/setters, the variables stay in main.ts. */
@@ -400,6 +401,7 @@ const handleSignOut = async () => {
   ) {
     return;
   }
+  stopFediverse(); // TASK-098: stop polling the fediverse bridge, drop this persona's bridge cache
   await signOut();
   restart();
 };

@@ -1111,6 +1111,8 @@
                 <p id="fedi-follow-error" class="settings-field-error" role="alert" hidden></p>
                 <p id="fedi-follow-hint" class="fedi-hint">Their public posts appear in your feed with a <b>Fediverse</b> badge. Who you follow is public on the fediverse.</p>
               </form>
+              <!-- The account's last problem as the bridge reports it (a follow it could not resolve, a limit): fediGlue.ts, textContent only -->
+              <p id="fedi-account-error" class="fedi-status-text fedi-account-error" data-tone="error" role="status" aria-live="polite" hidden></p>
             </div>
 
             <!-- Section: who I follow -->
@@ -1828,6 +1830,18 @@
             <li><b>FreeHole</b>: share and receive sovereign files over Freenet chunk contracts with mnemonic codes (<code>fh:&lt;code&gt;</code>) embedded directly in feed posts and chat.</li>
             <li><b>Freetree</b>: link your decentralized Linktree profile (<code>#&lt;handle&gt;</code>) on your Radica profile, and share interactive link hub cards for Delta link collections.</li>
           </ul>
+        </details>
+
+        <details><summary>🐘 Follow Mastodon accounts (fediverse)</summary>
+          <p>Radica talks to Mastodon and the rest of the fediverse through a <b>fedlink bridge</b> (by default <b>freenet-fedlink.com</b>; you can pick another in <b>Settings → Fediverse bridge</b>). The bridge already mirrors your persona as a fediverse account, <b>@yourname@radica.freenet-fedlink.com</b>.</p>
+          <ul>
+            <li><b>Claim your handle</b>: open <b>Identity → Fediverse</b> and press <b>Claim my handle</b>. The bridge checks that the persona is yours and shows the handle; it takes a minute or two. You need to be signed in.</li>
+            <li><b>Follow someone</b>: type <b>user@mastodon.social</b> (or their profile address) in the same tab and press <b>Follow</b>. <b>Following</b> lists them as pending until their server accepts; <b>Followers</b> shows who follows you. The bridge allows 100 follows and unfollows and 500 likes a day, and 2000 followed accounts.</li>
+            <li><b>Their posts in your feed</b>: posts from accounts you follow appear in <b>Explore</b> and <b>Following</b> with a <b>Fediverse</b> badge. <b>Like</b> and <b>Reply</b> on the card go back to Mastodon through the bridge; <b>Open original</b> opens the post on its own server. Replies, likes, boosts, mentions and new followers show in <b>Activity</b>.</li>
+            <li><b>Pictures stay off until you tap them</b>: loading a picture tells its server your IP address, so each one waits for <b>Load picture</b>. Every picture is checked on your device first: flagged ones are not shown, sensitive ones are blurred, and one that cannot be checked is not shown either. To load them without asking, turn on <b>Load fediverse pictures automatically</b> in <b>Settings → Fediverse bridge</b>.</li>
+            <li><b>Report</b> and <b>Hide author</b> are on every fediverse card and work as for Radica posts: reports reach Radica's moderators, hidden accounts disappear from your feed and Activity, and bad words are masked if you chose that.</li>
+          </ul>
+          <p><b>Privacy</b>: following through a public bridge publishes your handle, who you follow, your likes and your replies on the fediverse, under a name linked to your Radica persona. The bridge operator sees them too.</p>
         </details>
 
         <details><summary>🧩 Contracts Radica uses on Freenet</summary>

@@ -62,7 +62,7 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
   const accepted = deferred<void>();
   const answered = deferred<CallDescription>();
   const m = {
-    access, deps, closed: 0, toggles: [] as boolean[], accepts: [] as unknown[], answers: [] as unknown[],
+    access, deps, closed: 0, toggles: [] as boolean[], devices: [] as unknown[], accepts: [] as unknown[], answers: [] as unknown[],
     stream: { id: "camera" } as unknown as MediaStream,
     playing: false,
     prepared, accepted, answered,
@@ -91,6 +91,11 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
     setCameraOff(on: boolean) {
       m.toggles.push(on);
     },
+    setDevices(d: unknown) {
+      log.push("setDevices");
+      m.devices.push(d);
+      return Promise.resolve();
+    },
     get localStream() {
       return m.playing ? m.stream : null;
     },
@@ -114,6 +119,7 @@ function rig(t: TestContext, open: WindowOpen) {
   const unavailable: WindowVideoUnavailable[] = [];
   const remotes: unknown[] = [];
   const locals: unknown[] = [];
+  const fallbacks: string[] = [];
   const detects: ReturnType<typeof deferred<boolean>>[] = [];
   const deps: WindowVideoDeps = {
     media(access, d) {
@@ -131,6 +137,7 @@ function rig(t: TestContext, open: WindowOpen) {
     onRemoteStream: (s) => remotes.push(s),
     onLocalStream: (s) => locals.push(s),
     onUnavailable: (r) => unavailable.push(r),
+    onDeviceFallback: (k) => fallbacks.push(k),
   };
   const wv = createWindowVideo(open, deps);
   const m = () => made.at(-1)!;
@@ -141,7 +148,7 @@ function rig(t: TestContext, open: WindowOpen) {
     m().prepared.resolve(ME);
     await settle();
   };
-  return { wv, log, made, posted, unavailable, remotes, locals, detects, m, yes };
+  return { wv, log, made, posted, unavailable, remotes, locals, fallbacks, detects, m, yes };
 }
 
 test("window video: a single caller detects and prepares at once, posts yes, opens the camera only at the answer", async (t) => {
@@ -427,4 +434,52 @@ test("window video: an open without window video never starts", async (t) => {
     assert.deepEqual([r.log, r.posted, r.wv.verdict, r.wv.stats()], [[], [], null, null]);
     t.mock.timers.reset();
   }
+});
+
+// ---- TASK-099: the chosen camera ----
+
+const CAM2 = { label: "Mock video device 2", web: "cam2" };
+const CAM1 = { label: "Mock video device 1", web: "cam1" };
+
+test("window video 099: setDevices is kept until the media exists, applied before prepare, live after, nothing after close", async (t) => {
+  const r = rig(t, callee());
+  await r.wv.setDevices({ videoIn: CAM2 }); // resolves with no media
+  await r.wv.setDevices({ videoIn: CAM1, audioIn: { label: "host mic" } }); // the last one wins
+  assert.equal(r.made.length, 0);
+  r.wv.accept();
+  await r.yes();
+  assert.deepEqual(r.m().devices, [{ videoIn: CAM1, audioIn: { label: "host mic" } }], "applied once, when made");
+  assert.ok(r.log.indexOf("setDevices") < r.log.indexOf("prepare(video)"), "before prepare: the camera opens with it");
+  await r.wv.setDevices({ videoIn: CAM2 });
+  assert.deepEqual(r.m().devices.at(-1), { videoIn: CAM2 }, "live");
+  r.wv.close();
+  await r.wv.setDevices({ videoIn: CAM1 });
+  assert.equal(r.m().devices.length, 2, "after close: the media is gone");
+});
+
+test("window video 099: no choice made in the window: the media gets none (the factory's own applies)", async (t) => {
+  const r = rig(t, single());
+  await r.yes();
+  assert.deepEqual([r.m().devices, r.log.includes("setDevices")], [[], false]);
+  r.wv.close();
+});
+
+test("window video 099: an unplugged camera: fallback told, then with no camera left the call is receive-only, not voice", async (t) => {
+  const r = rig(t, single());
+  await r.wv.setDevices({ videoIn: CAM2 });
+  await r.yes();
+  r.wv.answer("libp2p", { p2p: P2P_B });
+  r.m().accepted.resolve();
+  await settle();
+  // the chosen camera is pulled: the media opened the default and says so
+  r.m().deps.onDeviceFallback?.("videoIn");
+  assert.deepEqual([r.fallbacks, r.unavailable], [["videoIn"], []]);
+  // and that one is pulled too: no camera left, the media goes receive-only
+  r.m().deps.onVideoError("camera");
+  assert.deepEqual(r.unavailable, ["camera"], "receive-only");
+  assert.notEqual(r.wv.stats(), null, "still receiving their video");
+  assert.deepEqual([r.m().closed, r.posted], [0, [{ ev: "video", ok: true }]], "the session stays, no second verdict");
+  r.wv.close();
+  r.m().deps.onDeviceFallback?.("videoIn");
+  assert.deepEqual(r.fallbacks, ["videoIn"], "nothing after close");
 });

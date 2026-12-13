@@ -29,6 +29,11 @@ import {
   chooseIncoming,
   getCallSettings,
   getCallsEnabled,
+  getCallDevices,
+  hasCallDevices,
+  onCallDevicesChange,
+  setCallDevices,
+  SETUP_CALL,
   inboxPollMs,
   offeredTransports,
   parseCallSignal,
@@ -44,6 +49,7 @@ import {
   type HostBackend,
   type HostMessage,
 } from "../src/calls.ts";
+import type { CallDevices } from "../src/callDevices.ts";
 import { compactLog, stateSlotFor, type LogEntry } from "../src/logfold.ts";
 import { RADICA_MAINTAINER } from "../src/types.ts";
 import { safeStorage } from "../src/storage.ts";
@@ -71,7 +77,7 @@ registerHooks({
 });
 delete (globalThis as any).BroadcastChannel; // the client singleton would keep the test process open
 const { FreenetClient, freenet } = await import("../src/freenet.ts");
-const { initCalls, startCall } = await import("../src/callGlue.ts");
+const { initCalls, openDeviceSetup, startCall } = await import("../src/callGlue.ts");
 
 const ME = "a".repeat(64);
 const PEER = "b".repeat(64);
@@ -95,7 +101,7 @@ const sig = (o: Partial<CallSignal> = {}): CallSignal => ({
   v: 1, call: CALL, kind: "invite", from: PEER, to: ME, media: "video", transport: "webrtc", sdp: "offer-sdp", ...o,
 });
 
-function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () => unknown; debug?: () => boolean } = {}) {
+function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () => unknown; debug?: () => boolean; devices?: () => CallDevices | undefined } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   setBridge(["webview"]);
   callsOn(true);
@@ -115,6 +121,7 @@ function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () =>
     notify: (x) => notes.push(x),
     now: () => clock.now,
     ...(o.debug ? { debug: o.debug } : {}),
+    ...(o.devices ? { devices: o.devices } : {}),
   });
   const callId = () => (host.find((m) => m.op === "open") as { call: string }).call;
   const ring = (s: Partial<CallSignal> = {}, age = 0) => calls.onSignal(sig(s), s.from ?? PEER, clock.now - age);
@@ -1794,4 +1801,183 @@ test("calls 096: a callee on a new Linux host opens video; a voice-tagged answer
   assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "the caller's libp2p is voice only (an older Linux/macOS caller)");
   x = run(L_CAPS, {}, {});
   assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "a pre-096 host: voice, as before");
+});
+
+// ---- TASK-099: the call device choice (storage, capability, open.devices, the glue) ----
+
+const CAM2 = { label: "Mock video device 2", web: "cam2" };
+const MIC2 = { label: "Fake microphone 2", native: "0123456789abcdef" };
+/** A desktop host whose caps have (or lack) TASK-099's `devices`. */
+const devicesHost = (devices: unknown, extra: object = {}) => {
+  (globalThis as any).__radicaNative = { callCapabilities: () => JSON.stringify({ v: 1, backends: ["webview"], ...(devices === undefined ? {} : { devices }) }), call: () => {}, ...extra };
+};
+
+test("calls 099: the device choice is stored parsed, read back, and an empty one removes the key", (t) => {
+  t.mock.method(console, "warn", () => {});
+  safeStorage.removeItem("radica_call_devices");
+  assert.deepEqual(getCallDevices(), {});
+  const saved = setCallDevices({ videoIn: { ...CAM2, extra: 1 }, audioIn: MIC2, screen: { label: "x" } });
+  assert.deepEqual(saved, { videoIn: CAM2, audioIn: MIC2 });
+  assert.deepEqual(JSON.parse(safeStorage.getItem("radica_call_devices")!), { videoIn: CAM2, audioIn: MIC2 }, "stored already clean");
+  assert.deepEqual(getCallDevices(), { videoIn: CAM2, audioIn: MIC2 });
+  for (const raw of ["not json", "[1,2]", "null", "5", '{"videoIn":{"label":""}}']) {
+    safeStorage.setItem("radica_call_devices", raw);
+    assert.deepEqual(getCallDevices(), {}, `corrupt ${raw}`);
+  }
+  safeStorage.setItem("radica_call_devices", JSON.stringify({ audioIn: { label: " Mic ", web: "a\nb", native: "BAD" } }));
+  assert.deepEqual(getCallDevices(), { audioIn: { label: "Mic" } }, "a hand-edited value is parsed on read");
+  setCallDevices({ videoIn: CAM2 });
+  assert.deepEqual(setCallDevices({}), {});
+  assert.equal(safeStorage.getItem("radica_call_devices"), null, "the defaults leave no key");
+  setCallDevices({ videoIn: CAM2 });
+  setCallDevices("junk");
+  assert.equal(safeStorage.getItem("radica_call_devices"), null, "junk is the defaults too");
+});
+
+test("calls 099: every setCallDevices tells the listeners the clean choice; a throwing one does not stop the rest", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const heard: CallDevices[] = [];
+  const offA = onCallDevicesChange(() => {
+    throw new Error("listener bug");
+  });
+  const offB = onCallDevicesChange((d) => heard.push(d));
+  setCallDevices({ audioIn: { ...MIC2, junk: true } });
+  setCallDevices({});
+  assert.deepEqual(heard, [{ audioIn: MIC2 }, {}]);
+  offB();
+  offA();
+  setCallDevices({ videoIn: CAM2 });
+  assert.equal(heard.length, 2, "unsubscribed");
+  setCallDevices({});
+});
+
+test("calls 099: hasCallDevices only with caps devices === true; SETUP_CALL is reserved", (t) => {
+  const old = (globalThis as any).__radicaNative;
+  t.after(() => ((globalThis as any).__radicaNative = old));
+  devicesHost(true);
+  assert.equal(hasCallDevices(), true);
+  for (const v of [undefined, false, "true", 1, {}]) {
+    devicesHost(v);
+    assert.equal(hasCallDevices(), false, JSON.stringify(v));
+  }
+  delete (globalThis as any).__radicaNative;
+  assert.equal(hasCallDevices(), false, "a browser");
+  assert.equal(SETUP_CALL, "setup");
+});
+
+test("calls 099: open carries devices only when the deps give an object, parsed, on both sides", (t) => {
+  // no dep (Android, older desktops through the glue): no field, byte for byte as before
+  let r = rig(t);
+  r.calls.start(PEER, "video");
+  assert.equal("devices" in r.host[0], false);
+  r.calls.end();
+  t.mock.timers.reset();
+
+  r = rig(t, { devices: () => undefined });
+  r.calls.start(PEER, "video");
+  assert.equal("devices" in r.host[0], false, "undefined: none");
+  r.calls.end();
+  t.mock.timers.reset();
+
+  r = rig(t, { devices: () => ({}) });
+  r.calls.start(PEER, "audio");
+  assert.deepEqual((r.host[0] as any).devices, {}, "{} is sent: the window shows its menu with the defaults");
+  r.calls.end();
+  t.mock.timers.reset();
+
+  let choice: unknown = { videoIn: { ...CAM2, node: "ws://evil" }, audioIn: MIC2, bogus: 1 };
+  r = rig(t, { devices: () => choice as CallDevices });
+  r.calls.start(PEER, "video");
+  assert.deepEqual((r.host[0] as any).devices, { videoIn: CAM2, audioIn: MIC2 }, "parsed before it leaves");
+  r.calls.end();
+  t.mock.timers.reset();
+
+  // the callee's open too, read at the time of the open
+  r = rig(t, { devices: () => choice as CallDevices });
+  choice = { audioOut: { label: "Speakers" } };
+  r.ring();
+  const open = r.host.find((m) => m.op === "open") as any;
+  assert.deepEqual([open.role, open.devices], ["callee", { audioOut: { label: "Speakers" } }]);
+  r.calls.end();
+});
+
+test("calls 099 glue: devices with the capability only; ev devices is saved; setup events never reach the controller", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "log", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const [me, peer] = [await person(), await person()];
+  const toHost: any[] = [];
+  const toasts: string[] = [];
+  devicesHost(true, { call: (json: string) => toHost.push(JSON.parse(json)) });
+  callsOn(true);
+  safeStorage.removeItem("radica_call_devices");
+
+  let listener: (e: unknown) => void = () => {};
+  const shell = {};
+  (globalThis as any).window = { parent: shell, addEventListener: (_: string, f: typeof listener) => (listener = f) };
+  const el = () => ({ appendChild() {}, setAttribute() {}, addEventListener() {}, remove() {}, classList: { add() {}, remove() {} }, style: {}, dataset: {}, textContent: "" });
+  const status = { appendChild: (e: { textContent: string }) => toasts.push(e.textContent) };
+  (globalThis as any).document = { hidden: true, baseURI: "https://radica.localhost/", getElementById: (id: string) => (id === "toast-status" ? status : id.startsWith("toast-") ? el() : null), createElement: el, body: el() };
+  const sent: CallSignal[] = [];
+  let onSignal: (s: CallSignal, author: string, ts: number) => void = () => {};
+  Object.assign(freenet, {
+    canRingMe: () => true,
+    isBlocked: () => false,
+    sendCallSignal: async (_: unknown, __: string, s: CallSignal) => void sent.push(s),
+    onCallSignal: (cb: typeof onSignal) => ((onSignal = cb), () => {}),
+    refreshLog: async () => {},
+  });
+  initCalls({ identity: () => me.identity, peerName: () => "Bob", isHidden: () => false, hideAuthor: () => {} });
+  toHost.length = 0;
+  const fromWindow = (msg: object, source: unknown = shell) => listener({ data: { type: "radica_call", msg: { v: 1, ...msg } }, source });
+  const heard: CallDevices[] = [];
+  const off = onCallDevicesChange((d) => heard.push(d));
+  t.after(off);
+
+  // Settings' Choose…: the setup window with the current choice
+  setCallDevices({ videoIn: CAM2 });
+  heard.length = 0;
+  assert.equal(openDeviceSetup(), true);
+  assert.deepEqual(toHost.splice(0), [{ v: 1, op: "setup", devices: { videoIn: CAM2 } }]);
+
+  // its Save: the page keeps the choice (parsed), listeners told; nothing goes to the host or the controller
+  fromWindow({ ev: "devices", call: SETUP_CALL, devices: { audioIn: MIC2, videoIn: { label: "" }, extra: 1 } });
+  assert.deepEqual([getCallDevices(), heard, toHost], [{ audioIn: MIC2 }, [{ audioIn: MIC2 }], []]);
+  fromWindow({ ev: "devices", call: SETUP_CALL, devices: { videoIn: CAM2 } }, {}); // not from the page or its shell
+  assert.deepEqual(getCallDevices(), { audioIn: MIC2 });
+  fromWindow({ ev: "closed", call: SETUP_CALL });
+  fromWindow({ ev: "hangup", call: SETUP_CALL });
+  fromWindow({ ev: "error", call: SETUP_CALL, code: "busy" });
+  assert.deepEqual([toHost, sent], [[], []], "setup events are not a call's");
+  assert.deepEqual(toasts.splice(0), ["Hang up first: during a call, choose devices in the call window's Devices menu."]);
+
+  // a call: its open carries the saved choice
+  await startCall(peer.pk, "video");
+  const open = toHost.splice(0).find((m) => m.op === "open");
+  assert.deepEqual(open.devices, { audioIn: MIC2 });
+  const call = open.call;
+
+  // during the call: Choose… is refused with a toast and nothing sent; setup events still do not touch the call
+  assert.equal(openDeviceSetup(), false);
+  assert.deepEqual([toHost, toasts.splice(0).length], [[], 1]);
+  fromWindow({ ev: "hangup", call: SETUP_CALL });
+  fromWindow({ ev: "error", call: SETUP_CALL, code: "failed" });
+  assert.deepEqual(toHost, [], "the current call goes on");
+
+  // the call window's Devices menu: saved, the call goes on
+  fromWindow({ ev: "devices", call, devices: { videoIn: CAM2 } });
+  assert.deepEqual([getCallDevices(), heard.at(-1), toHost], [{ videoIn: CAM2 }, { videoIn: CAM2 }, []]);
+  fromWindow({ ev: "hangup", call });
+  assert.equal(openDeviceSetup(), true, "after the call: allowed again");
+  toHost.length = 0;
+
+  // a host without the capability: no devices in open, no setup
+  devicesHost(undefined, { call: (json: string) => toHost.push(JSON.parse(json)) });
+  assert.equal(openDeviceSetup(), false);
+  assert.deepEqual([toHost, toasts], [[], []], "nothing sent, no toast");
+  await startCall(peer.pk, "audio");
+  const plain = toHost.find((m) => m.op === "open");
+  assert.equal("devices" in plain, false);
+  fromWindow({ ev: "hangup", call: plain.call });
+  setCallDevices({});
 });

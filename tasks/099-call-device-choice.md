@@ -340,8 +340,41 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > Choose… with preview and Save, the call window's Devices button switching mid-call and remembered, default + the
   > notice wording when a device is gone and the choice kept, speaker where the native engine plays or on Windows, this
   > device only, Windows/macOS untested, Android defaults). `ui/src/updates.ts`: new top entry dated 2026-12-13.
-- [ ] [test] test-1: `ui/tests/callDevices.test.ts` (new): `parseCallDevices` limits, `mergeDeviceLists` by label, `resolveDevice` id → label → null, `chooseDevice`, `deviceSummary`, `openCapture` exact and fallback (both errors) with a fake `mediaDevices`, `listWebDevices` asks only masked wanted kinds and stops the tracks, `audiooutput` gating. after: core-1.
-- [ ] [test] test-2: `calls.test.ts` (storage round trip, corrupt value, `hasCallDevices`, `open.devices` only with the capability); `callBackends.test.ts` (`callMedia` `replaceTrack` prepared and not, toggles kept, unplug fallback; `callLibp2p` switch on MSTP and element paths with `needKey`, receive-only untouched); `callLegs.test.ts` + `callWindowVideo.test.ts` (`setDevices` kept until chosen/made, fallback forwarded for the chosen leg only). after: core-2, core-5, core-6.
+- [x] [test] test-1: `ui/tests/callDevices.test.ts` (new): `parseCallDevices` limits, `mergeDeviceLists` by label, `resolveDevice` id → label → null, `chooseDevice`, `deviceSummary`, `openCapture` exact and fallback (both errors) with a fake `mediaDevices`, `listWebDevices` asks only masked wanted kinds and stops the tracks, `audiooutput` gating. after: core-1.
+  > test: `ui/tests/callDevices.test.ts` (21 tests, pass): parse limits (label 1-128 after trim, `web` 1-256 printable
+  > ASCII, `native` 16 lowercase hex, bad id dropped alone, junk/inherited/unknown kinds -> `{}`), `isDefaultDevices`,
+  > `sameDevice`, `resolveDevice` (id -> label under a new id, trimmed and case-insensitive -> null), `mergeDeviceLists`
+  > (web order, native joined by label one per option, native-only appended, cameras web only, bad/repeated skipped),
+  > `chooseDevice` (new sanitized object, input untouched, null/unusable -> default), `changedInputs` (speaker never),
+  > `deviceSummary`. `openCapture` on a fake WebKit `mediaDevices`: no choice -> constraints unchanged, no enumeration;
+  > exact `web` id on top of the caller's constraints; label-only choice found by enumeration (never "default");
+  > Overconstrained/NotFound -> same label under a new id (no fallback) or that kind's default with `fallback`, the other
+  > kind keeps its id; still-listed failure and a failing retry -> defaults; NotAllowed rejects without retry.
+  > `listWebDevices`: one `getUserMedia` of exactly the masked wanted kinds, tracks stopped, no prompt once granted,
+  > refusal -> empty lists (never rejects), `audioOut` only with `output` and in `kinds`, never a prompt for speakers,
+  > pseudo ids/bad ids/repeats skipped, labels trimmed and capped at 128.
+- [x] [test] test-2: `calls.test.ts` (storage round trip, corrupt value, `hasCallDevices`, `open.devices` only with the capability); `callBackends.test.ts` (`callMedia` `replaceTrack` prepared and not, toggles kept, unplug fallback; `callLibp2p` switch on MSTP and element paths with `needKey`, receive-only untouched); `callLegs.test.ts` + `callWindowVideo.test.ts` (`setDevices` kept until chosen/made, fallback forwarded for the chosen leg only). after: core-2, core-5, core-6.
+  > test (all pass, no production change): `calls.test.ts` +5: storage round trip parsed, corrupt/hand-edited values,
+  > empty/junk removes `radica_call_devices`, listeners told the clean choice (a throwing one does not stop the rest,
+  > unsubscribe), `hasCallDevices` only for `devices === true`, `SETUP_CALL`, controller `open.devices` only when the dep
+  > gives an object (`{}` sent, parsed, callee too); glue via `initCalls`: `openDeviceSetup` sends `op: "setup"` with the
+  > choice, refused with a toast during a call, false and silent without the capability; `ev: "devices"` (setup or call)
+  > saved and listeners told, foreign source ignored; `call: "setup"` events never reach the call (busy -> toast); open
+  > carries `devices` only with the capability. `callBackends.test.ts` +9: callMedia exact ids, live switch =
+  > `replaceTrack` then old `stop` (same stream, toggles kept, no new sender), prepared leg stored while ringing and opened
+  > exact at accept, voice-only opens no camera, `setDevices` never rejects (refusal keeps the old track), fallback only
+  > for a chosen kind (gone at switch, chosen mic unplugged; default camera unplugged -> silent), stale `ended` ignored,
+  > nothing after close; libp2p MSTP camera switch (same encoder, reconfigure on new size, delta dropped until key, old
+  > loop ended) and mic switch (old loop closes its `AudioEncoder`, new one made), voice-only no camera; element path new
+  > preview stream played first, key next, one loop left, timestamps strictly increasing across loops, failed play stops
+  > the new camera and restores the preview; video-only unplug -> default + fallback, none left -> receive-only
+  > (`onVideoError("camera")`), later `setDevices` opens nothing. Mutations checked: removing `needKey = true` in
+  > `switchKind` fails 2 tests, removing the `lastVideoTs + 1` floor fails 1. `callLegs.test.ts` +5: kept until the
+  > answer, chosen leg gets it before `accept`, live after, loser/host leg never; fallback from the chosen leg only;
+  > `EnableCallee` before `answer`, host media nothing; real `createCallMedia` leg opens exact ids at the answer only.
+  > `callWindowVideo.test.ts` +3: kept until made and applied before `prepare`, live, nothing after close; fallback
+  > forwarded until close; unplugged camera -> fallback, then no camera -> `onUnavailable("camera")` (receive-only, session
+  > and verdict unchanged). `npm test` 1399/1399 pass (1356 before), `npm run build` ok.
 - [ ] [test] test-3: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets`: core-7..11 tests plus relay cases (sanitizer drops junk and oversize, `devices` cannot carry host fields, setup busy/held/done/closed/replaced, `list` → `native_devices`, `device_state`), caps. after: core-10, core-11.
 - [ ] [test] test-4: `npm test`, `npm run build` (zero errors). after: test-1, test-2, ui-5.
 - [ ] [test] test-5: e2e `ui/testnet/e2e/call-devices.mjs` (+ `lib.mjs` helpers): harness on a port of its own (never 7509/7510/7520/7640/7645/7690/7695/7696/7714/7720–7730), `--b`, `RADICA_CALL_FAKE_AUDIO=1`, mock capture: A's Settings → Choose… lists 2 mock cameras and the fake microphones/speakers (native ids 16 hex only), choose "Mock video device 2" + "Fake microphone 2", Save → `radica_call_devices` saved; libp2p video call A → B: A's `radicaCallDevices()` camera "Mock video device 2", `device_state` input "Fake microphone 2"; mid-call camera → device 1: A `sent` and B `decoded` keep growing; a stored camera with an unknown id and label → fallback note, call goes on; Report/Hide shown; no `/dev/video*` opened (096 scan); best-effort `ci:e2e` step `e2e-call-devices` (`ci-e2e-lib.mjs`, `ciE2e.test.ts`). after: test-3, test-4.

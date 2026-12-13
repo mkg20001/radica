@@ -531,6 +531,9 @@ fn capabilities_json() -> String {
         "v": 1,
         "backends": call_backends(),
         "audioOnly": call::audio_only(),
+        // TASK-096: of those, the backends whose video the call window carries when its verdict says yes (new pages
+        // only; old ones read `audioOnly` alone and stay voice)
+        "videoInWindow": call::video_in_window(),
         "rtcNode": has_rtc_node(),
         // TASK-095: this host and its call window take `open.also`, `open.enable`, `drop`, `peer_setup` and
         // `answer.transport`
@@ -908,12 +911,6 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
         native_libp2p,
     );
     let mut monitor: Option<Monitor> = None;
-    // the libp2p call engine reaches the node as the host does; the call window (Windows) as itself
-    let node_client = if native_libp2p {
-        rtc_host::Client::Native
-    } else {
-        rtc_host::Client::Window
-    };
     // core-1 spike (TASK-084), until the camera check on hardware has passed: `RADICA_CALL_SPIKE=1 cargo run` opens
     // the call window at start
     #[cfg(debug_assertions)]
@@ -965,8 +962,11 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 if let Some(call) = relay.waiting_for_node().map(str::to_owned) {
                     match host.readiness() {
                         rtc_host::Readiness::Ready => {
-                            if let Some(access) = host.access(node_client) {
-                                calls.extend(relay.node_ready(&call, &access).unwrap_or_default());
+                            // the native engine reaches the node as the host does, the call window (its libp2p leg on
+                            // Windows, window video elsewhere) as itself, with its own grant
+                            if let Some(engine) = host.access(rtc_host::Client::Native) {
+                                let window = host.access(rtc_host::Client::Window);
+                                calls.extend(relay.node_ready(&call, &engine, window.as_ref()).unwrap_or_default());
                             }
                         }
                         rtc_host::Readiness::Failed(e) => {
@@ -1118,8 +1118,9 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
                 match ready {
                     rtc_host::Readiness::Ready => {
-                        if let Some(access) = host.access(node_client) {
-                            calls.extend(relay.node_ready(&call, &access).unwrap_or_default());
+                        if let Some(engine) = host.access(rtc_host::Client::Native) {
+                            let window = host.access(rtc_host::Client::Window);
+                            calls.extend(relay.node_ready(&call, &engine, window.as_ref()).unwrap_or_default());
                         }
                     }
                     rtc_host::Readiness::Failed(e) => {
@@ -1325,6 +1326,15 @@ mod tests {
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
         // TASK-095: two legs per caller, enable-and-answer
         assert_eq!(caps["dual"], true);
+        // TASK-096: libp2p video in the call window on Linux and macOS, `audioOnly` unchanged for old pages
+        assert_eq!(caps["videoInWindow"], serde_json::json!(call::video_in_window()));
+        if cfg!(windows) {
+            assert_eq!(caps["videoInWindow"], serde_json::json!([]));
+            assert_eq!(caps["audioOnly"], serde_json::json!(["rust"]));
+        } else {
+            assert_eq!(caps["videoInWindow"], serde_json::json!(["libp2p"]));
+            assert_eq!(caps["audioOnly"], serde_json::json!(["rust", "libp2p"]));
+        }
     }
 
     #[test]

@@ -53,5 +53,14 @@
               '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet -- "$@"' sh "$@"
           '');
         };
+        # TASK-093: a second app (instance B, profile .testnet/desktop-b) on the testnet desktop-testnet already runs, to
+        # test messages and calls between two users. Starts no node and leaves it running; start desktop-testnet first.
+        apps.desktop-testnet-b = {
+          type = "app";
+          program = toString (pkgs.writeShellScript "radica-desktop-testnet-b" ''
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
+              '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet-b -- "$@"' sh "$@"
+          '');
+        };
       });
 }

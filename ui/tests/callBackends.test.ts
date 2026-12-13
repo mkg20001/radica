@@ -161,8 +161,14 @@ class FakeSocket {
     bytes.set(body, 4);
     this.onmessage?.({ data: bytes.buffer });
   }
+  /** TASK-103: with `holdClose`, `close()` only starts the closing handshake; `finishClose()` is the socket's `close`
+   *  event (also: the node closing the socket on its own). */
+  static holdClose = false;
   close() {
     this.closed = true;
+    if (!FakeSocket.holdClose) this.onclose?.();
+  }
+  finishClose() {
     this.onclose?.();
   }
   resets = () => this.requests.filter((r) => r.op === "reset").map((r) => r.ch);
@@ -1894,4 +1900,287 @@ test("calls 099 libp2p video-only: an unplugged chosen camera falls back to the 
   await v.media.setDevices({ videoIn: CAM1 });
   assert.equal(m.asked.length, asked, "receive-only stays receive-only");
   v.media.close();
+});
+
+// ---- TASK-103: window release (close promises; the window releases on the host's op "end") ----
+
+const isPromise = (p: unknown): p is Promise<unknown> => !!p && typeof (p as Promise<unknown>).then === "function";
+/** The state of what `f` returns, read after a settle; a synchronous throw counts as a rejection. */
+function watch(f: () => unknown, what: string) {
+  let p: unknown;
+  try {
+    p = f();
+  } catch (e) {
+    p = Promise.reject(e);
+  }
+  assert.ok(isPromise(p), `${what} returns a promise`);
+  const s = { v: "pending" as "pending" | "resolved" | "rejected" };
+  p.then(() => (s.v = "resolved"), () => (s.v = "rejected"));
+  return s;
+}
+const settled = async () => {
+  for (let i = 0; i < 5; i++) await settle();
+};
+/** Sockets close only when the test says (`finishClose`). */
+function holdClose(t: TestContext) {
+  FakeSocket.holdClose = true;
+  t.after(() => {
+    FakeSocket.holdClose = false;
+    FakeSocket.refuse = false;
+  });
+}
+const noMedia = { onState: () => {}, onRemoteStream: () => {} };
+
+test("calls 103 rtcNode: close() resolves only after the socket's close event, at once when already gone, never rejects", async (t) => {
+  holdClose(t);
+  const node = await RtcNode.connect(V3, { token: "t" });
+  const ws = FakeSocket.last;
+  const first = watch(() => node.close(), "RtcNode.close()");
+  const second = watch(() => node.close(), "RtcNode.close() twice");
+  await settled();
+  assert.deepEqual([ws.closed, node.closed, first.v, second.v], [true, false, "pending", "pending"], "asked to close, the socket not closed yet");
+  ws.finishClose();
+  await settled();
+  assert.deepEqual([node.closed, first.v, second.v], [true, "resolved", "resolved"]);
+  const after = watch(() => node.close(), "RtcNode.close() after the close event");
+  await settled();
+  assert.equal(after.v, "resolved", "already closed: at once");
+
+  // the node closed the socket first
+  const dropped = await RtcNode.connect(V3, { token: "t" });
+  FakeSocket.last.finishClose();
+  const late = watch(() => dropped.close(), "RtcNode.close() of a dropped session");
+  await settled();
+  assert.equal(late.v, "resolved");
+
+  // a socket whose close throws: resolved, not rejected (and not thrown)
+  const odd = await RtcNode.connect(V3, { token: "t" });
+  FakeSocket.last.close = () => {
+    throw new Error("InvalidAccessError");
+  };
+  const thrown = watch(() => odd.close(), "RtcNode.close() on a throwing socket");
+  await settled();
+  assert.equal(thrown.v, "resolved");
+});
+
+test("calls 103 libp2p: close() resolves only after its rtc-node socket closed; without a session at once; never rejects", async (t) => {
+  holdClose(t);
+  t.mock.method(console, "warn", () => {});
+  const media = createCallLibp2p({ url: V3, token: "t" }, noMedia);
+  await media.prepare("audio");
+  const ws = FakeSocket.last;
+  const s = watch(() => media.close(), "createCallLibp2p close()");
+  await settled();
+  assert.deepEqual([ws.closed, s.v], [true, "pending"], "the socket is closing; close waits for it");
+  ws.finishClose();
+  await settled();
+  assert.equal(s.v, "resolved");
+  const again = watch(() => media.close(), "createCallLibp2p close() again");
+  await settled();
+  assert.equal(again.v, "resolved");
+
+  // video-only (window video) the same
+  const video = createCallLibp2p({ url: V3, token: "t" }, noMedia, {}, { audio: false });
+  await video.prepare("video");
+  const vws = FakeSocket.last;
+  const v = watch(() => video.close(), "video-only close()");
+  await settled();
+  assert.equal(v.v, "pending");
+  vws.finishClose();
+  await settled();
+  assert.equal(v.v, "resolved");
+
+  const idle = watch(() => createCallLibp2p({ url: V3, token: "t" }, noMedia).close(), "close() with no session");
+  await settled();
+  assert.equal(idle.v, "resolved", "no session, nothing to wait for");
+});
+
+test("calls 103 libp2p: close() while the session is still connecting waits for that session's close", async (t) => {
+  holdClose(t);
+  t.mock.method(console, "warn", () => {});
+  const media = createCallLibp2p({ url: V3, token: "t" }, noMedia, {}, { audio: false });
+  const preparing = media.prepare("video");
+  preparing.catch(() => {});
+  const ws = FakeSocket.last; // made synchronously by RtcNode.connect
+  const s = watch(() => media.close(), "close() during connect");
+  await settled();
+  assert.deepEqual([ws.closed, s.v], [true, "pending"], "the late session is closed, and close waits for its socket");
+  ws.finishClose();
+  await settled();
+  assert.equal(s.v, "resolved");
+  await assert.rejects(preparing, /ended/);
+
+  // a session that never comes (the node refuses): resolved, not rejected
+  FakeSocket.refuse = true;
+  const refused = createCallLibp2p({ url: V3, token: "t" }, noMedia);
+  refused.prepare("audio").catch(() => {});
+  const r = watch(() => refused.close(), "close() of a refused session");
+  await settled();
+  assert.equal(r.v, "resolved");
+});
+
+test("calls 103 callMedia: the WebRTC close() resolves at once, prepared or never used", async (t) => {
+  const saved = g.RTCPeerConnection;
+  t.after(() => (g.RTCPeerConnection = saved));
+  const pcs: { closed: boolean }[] = [];
+  g.RTCPeerConnection = class {
+    iceGatheringState = "complete";
+    localDescription: unknown;
+    closed = false;
+    constructor() { pcs.push(this); }
+    addTransceiver() { return { sender: { replaceTrack: async () => {} } }; }
+    async createOffer() { return { type: "offer", sdp: SDP_AUDIO }; }
+    async setLocalDescription(d: unknown) { this.localDescription = d; }
+    close() { this.closed = true; }
+  };
+  const m = createCallMedia(noMedia);
+  await m.prepare("audio");
+  const s = watch(() => m.close(), "createCallMedia close()");
+  await settled();
+  assert.deepEqual([pcs[0].closed, s.v], [true, "resolved"], "pc.close() is synchronous");
+  const idle = watch(() => createCallMedia(noMedia).close(), "createCallMedia close() unused");
+  await settled();
+  assert.equal(idle.v, "resolved");
+});
+
+/** WebCodecs, canvas capture and the camera API as `detectCallVideo` asks for them (window video's verdict yes). */
+function videoCapable(t: TestContext) {
+  const keys = ["VideoEncoder", "VideoDecoder", "VideoFrame", "HTMLCanvasElement"] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, g[k]]));
+  const supported = async () => ({ supported: true });
+  g.VideoEncoder = Object.assign(class extends FakeVideoEncoder {}, { isConfigSupported: supported });
+  g.VideoDecoder = Object.assign(class extends FakeVideoDecoder {}, { isConfigSupported: supported });
+  g.VideoFrame = FakeVideoFrame;
+  g.HTMLCanvasElement = class { captureStream() {} };
+  t.after(() => Object.assign(g, saved));
+}
+const PEER_BOB = { key: "k", name: "Bob" };
+/** A Linux/macOS window-video libp2p `open` (audio in the host, video in the window's own rtc-node session). */
+const wvOpen = (call: string, role: "caller" | "callee" = "caller") => ({
+  v: 1, op: "open", call, role, media: "video", backend: "libp2p", hostMedia: true, windowVideo: true, node: V3, nodeToken: "wt", peer: PEER_BOB,
+  ...(role === "callee" ? { p2p: { peerId: "caller", hint: "" } } : {}),
+});
+/** Posts until `ev` shows up (at most a few rounds). */
+async function until(take: () => any[], ev: string): Promise<any[]> {
+  const got: any[] = [];
+  for (let i = 0; i < 20 && !got.some((m) => m.ev === ev); i++) {
+    await settle();
+    got.push(...take());
+  }
+  return got;
+}
+
+test("calls 103 window: op end from the host closes the window-video session, then posts released once (remote hang-up)", async (t) => {
+  holdClose(t);
+  videoCapable(t);
+  t.mock.method(console, "warn", () => {});
+  const { $, take } = await callWindow(t, "release-remote");
+  const call = "a".repeat(32);
+  const before = FakeSocket.last;
+  g.window.radicaCall(wvOpen(call));
+  const verdict = await until(take, "video");
+  assert.deepEqual(verdict.filter((m) => m.ev === "video"), [{ v: 1, call, ev: "video", ok: true }], "window video registered its session");
+  const ws = FakeSocket.last;
+  assert.notEqual(ws, before);
+  assert.deepEqual([ws.url, ws.of("register").map((r) => r.protocol), ws.closed], [V3, [VIDEO_PROTOCOL], false]);
+
+  g.window.radicaCall({ v: 1, op: "end", call: "b".repeat(32) }); // another call's end: ignored
+  await settled();
+  assert.deepEqual([ws.closed, take()], [false, []]);
+
+  g.window.radicaCall({ v: 1, op: "end", call });
+  assert.equal(ws.closed, true, "the window closes its rtc-node session on the host's end");
+  assert.deepEqual([$("status").textContent, $("hangup").hidden, $("mute").hidden], ["Call ended", true, true], "finish ran");
+  await settled();
+  assert.deepEqual(take(), [], "released waits for the socket's close");
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(take(), [{ v: 1, call, ev: "released" }]);
+
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(take(), [], "released once per call");
+});
+
+test("calls 103 window: after a local Hang up the host's op end gets released once, only then", async (t) => {
+  holdClose(t);
+  videoCapable(t);
+  t.mock.method(console, "warn", () => {});
+  const { $, take } = await callWindow(t, "release-local");
+  const call = "c".repeat(32);
+  g.window.radicaCall(wvOpen(call));
+  await until(take, "video");
+  const ws = FakeSocket.last;
+  $("hangup").listeners.click();
+  assert.equal(ws.closed, true, "Hang up closes the session at once (finish)");
+  assert.deepEqual(take(), [{ v: 1, call, ev: "hangup" }]);
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(take(), [], "no released before the host's end");
+
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(take(), [{ v: 1, call, ev: "released" }], "the window already ended: released all the same");
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(take(), [], "once");
+});
+
+test("calls 103 window: a session whose close hangs is released at RELEASE_MAX_MS (600 ms), not before", async (t) => {
+  holdClose(t);
+  videoCapable(t);
+  t.mock.method(console, "warn", () => {});
+  const { take } = await callWindow(t, "release-hung");
+  const call = "d".repeat(32);
+  g.window.radicaCall(wvOpen(call));
+  await until(take, "video");
+  const ws = FakeSocket.last;
+  g.window.radicaCall({ v: 1, op: "end", call });
+  assert.equal(ws.closed, true);
+  await settled();
+  t.mock.timers.tick(599);
+  await settled();
+  assert.deepEqual(take(), [], "before the bound");
+  t.mock.timers.tick(1);
+  await settled();
+  assert.deepEqual(take(), [{ v: 1, call, ev: "released" }], "at the bound, the socket still closing");
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(take(), [], "the late close event posts nothing more");
+});
+
+test("calls 103 window: controls only (rust) or a ringing callee: op end posts released at once; Windows' whole-libp2p window too", async (t) => {
+  holdClose(t);
+  t.mock.method(console, "warn", () => {});
+  const rust = await callWindow(t, "release-rust");
+  const call = "e".repeat(32);
+  g.window.radicaCall({ v: 1, op: "open", call, role: "callee", media: "audio", backend: "rust", peer: PEER_BOB, offer: "o" });
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(rust.take(), [{ v: 1, call, ev: "released" }], "nothing to release");
+  assert.equal(rust.$("status").textContent, "Call ended");
+  assert.deepEqual([rust.$("accept").hidden, rust.$("decline").hidden], [true, true]);
+
+  // Windows: the window carries the whole libp2p call (audio + video) on its own session. Its microphone loop needs a
+  // MediaStreamTrackProcessor (an earlier test's double `windowVideo()` restore can leave it undefined).
+  const mstp = g.MediaStreamTrackProcessor;
+  t.after(() => (g.MediaStreamTrackProcessor = mstp));
+  g.MediaStreamTrackProcessor = class {
+    readable = { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) };
+  };
+  t.mock.timers.reset();
+  const win = await callWindow(t, "release-windows");
+  const wcall = "f".repeat(32);
+  g.window.radicaCall({ v: 1, op: "open", call: wcall, role: "callee", media: "audio", backend: "libp2p", peer: PEER_BOB, node: V3, nodeToken: "t", p2p: { peerId: "caller", hint: "" } });
+  win.$("accept").listeners.click();
+  const answered = await until(win.take, "answer");
+  assert.ok(answered.some((m) => m.ev === "answer"), "answered on the window's session");
+  const ws = FakeSocket.last;
+  g.window.radicaCall({ v: 1, op: "end", call: wcall });
+  assert.equal(ws.closed, true, "the window closes its session on the host's end");
+  await settled();
+  assert.deepEqual(win.take(), []);
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(win.take(), [{ v: 1, call: wcall, ev: "released" }]);
 });

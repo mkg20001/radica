@@ -61,11 +61,14 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
   const prepared = deferred<CallDescription>();
   const accepted = deferred<void>();
   const answered = deferred<CallDescription>();
+  // TASK-103: `close()` returns a promise that settles when the test says (the session's socket closed)
+  const closing = deferred<void>();
+  closing.promise.catch(() => {}); // a failed close nobody awaits is no unhandled rejection
   const m = {
     access, deps, closed: 0, toggles: [] as boolean[], devices: [] as unknown[], accepts: [] as unknown[], answers: [] as unknown[],
     stream: { id: "camera" } as unknown as MediaStream,
     playing: false,
-    prepared, accepted, answered,
+    prepared, accepted, answered, closing,
     prepare(media: CallMediaKind) {
       log.push(`prepare(${media})`);
       return prepared.promise;
@@ -104,6 +107,7 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
     close() {
       log.push("close");
       m.closed++;
+      return closing.promise;
     },
   };
   return m;
@@ -482,4 +486,72 @@ test("window video 099: an unplugged camera: fallback told, then with no camera 
   r.wv.close();
   r.m().deps.onDeviceFallback?.("videoIn");
   assert.deepEqual(r.fallbacks, ["videoIn"], "nothing after close");
+});
+
+// ---- TASK-103: window release ----
+
+const isPromise = (p: unknown): p is Promise<unknown> => !!p && typeof (p as Promise<unknown>).then === "function";
+/** The state of `p`, read after a settle. `p` must be a promise. */
+function watch(p: unknown, what: string) {
+  assert.ok(isPromise(p), `${what} returns a promise`);
+  const s = { v: "pending" as "pending" | "resolved" | "rejected" };
+  p.then(() => (s.v = "resolved"), () => (s.v = "rejected"));
+  return s;
+}
+
+test("window video 103: close() returns the media's close: pending until its session closed, then resolved", async (t) => {
+  const r = rig(t, single());
+  await r.yes();
+  r.wv.answer("libp2p", { p2p: P2P_B });
+  r.m().accepted.resolve();
+  await settle();
+  const s = watch(r.wv.close(), "wv.close()");
+  await settle();
+  assert.deepEqual([r.m().closed, s.v], [1, "pending"], "the media was asked to close; its socket is still closing");
+  r.m().closing.resolve();
+  await settle();
+  assert.equal(s.v, "resolved");
+  const again = watch(r.wv.close(), "wv.close() again");
+  await settle();
+  assert.deepEqual([again.v, r.m().closed], ["resolved", 1], "a second close: at once, the media not closed twice");
+});
+
+test("window video 103: close() during the verdict (session still preparing) waits for the media's close too", async (t) => {
+  const r = rig(t, single());
+  r.detects[0].resolve(true);
+  await settle();
+  assert.deepEqual(r.log, ["detect", "prepare(video)"]);
+  const s = watch(r.wv.close(), "wv.close()");
+  await settle();
+  assert.deepEqual([r.m().closed, s.v], [1, "pending"]);
+  r.m().closing.resolve();
+  await settle();
+  assert.deepEqual([s.v, r.posted], ["resolved", []], "resolved, and no verdict after close");
+});
+
+test("window video 103: close() never rejects; with no media (before detection, never started) it resolves at once", async (t) => {
+  const r = rig(t, single());
+  await r.yes();
+  const s = watch(r.wv.close(), "wv.close()");
+  r.m().closing.reject(new Error("socket error"));
+  await settle();
+  assert.equal(s.v, "resolved", "a failed media close does not reject");
+
+  t.mock.timers.reset();
+  const early = rig(t, single());
+  const e = watch(early.wv.close(), "wv.close() before detection");
+  await settle();
+  assert.deepEqual([e.v, early.made.length], ["resolved", 0]);
+
+  t.mock.timers.reset();
+  const none = rig(t, callee());
+  const n = watch(none.wv.close(), "wv.close() of a callee that never accepted");
+  await settle();
+  assert.equal(n.v, "resolved");
+
+  t.mock.timers.reset();
+  const off = rig(t, single({ windowVideo: undefined }));
+  const o = watch(off.wv.close(), "wv.close() without window video");
+  await settle();
+  assert.equal(o.v, "resolved");
 });

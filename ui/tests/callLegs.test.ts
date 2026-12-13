@@ -5,6 +5,7 @@
 // a fake `RTCPeerConnection` and a fake `getUserMedia`. No window, device or rtc-node.
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as callLegsModule from "../src/callLegs.ts";
 import { createCallLegs, createEnableCallee, nodeAccess, type CallLegsDeps } from "../src/callLegs.ts";
 import { createCallMedia, type CallMedia, type CallMediaDeps } from "../src/callMedia.ts";
 import type { CallDescription, CallMediaKind, WindowOpen } from "../src/calls.ts";
@@ -19,13 +20,19 @@ const NODE = "ws://127.0.0.1:41234/v3";
 const P2P_B = { peerId: "12D3KooWbob", hint: "hb" };
 
 /** A fake `CallMedia`: `prepare` resolves (or fails) when the test says; `accept`/`answer` count as a capture. */
-type Fake = CallMedia & { name: string; deps: CallMediaDeps; closed: boolean; captures: number; toggles: string[]; devices: unknown[]; resolve(d?: CallDescription): void; reject(e: Error): void; accepted: unknown[]; answered: unknown[] };
+type Fake = CallMedia & { name: string; deps: CallMediaDeps; closed: boolean; captures: number; toggles: string[]; devices: unknown[]; resolve(d?: CallDescription): void; reject(e: Error): void; accepted: unknown[]; answered: unknown[]; released(): void; failRelease(e: Error): void };
 function fakeMedia(name: string, deps: CallMediaDeps, log: string[]): Fake {
   let settle!: { resolve(d: CallDescription): void; reject(e: Error): void };
+  // TASK-103: `close()` returns a promise that settles when the test says (its session's socket closed)
+  let release!: { resolve(): void; reject(e: Error): void };
+  const closing = new Promise<void>((resolve, reject) => (release = { resolve, reject }));
+  closing.catch(() => {}); // a failed close nobody awaits is no unhandled rejection
   const desc: CallDescription = name.startsWith("webrtc") ? { sdp: `${name}-offer` } : { p2p: { peerId: "12D3KooWme", hint: "hm" } };
   const m = {
     name, deps, closed: false, captures: 0, toggles: [] as string[], devices: [] as unknown[], accepted: [] as unknown[], answered: [] as unknown[],
     resolve: (d: CallDescription = desc) => settle.resolve(d),
+    released: () => release.resolve(),
+    failRelease: (e: Error) => release.reject(e),
     reject: (e: Error) => settle.reject(e),
     prepare(media: CallMediaKind) {
       log.push(`${name}.prepare(${media})`);
@@ -55,6 +62,7 @@ function fakeMedia(name: string, deps: CallMediaDeps, log: string[]): Fake {
     close() {
       log.push(`${name}.close`);
       m.closed = true;
+      return closing;
     },
     localStream: null,
     audioOnly: false,
@@ -524,4 +532,165 @@ test("callLegs 099 with the real webview leg: no device while ringing, the chose
   assert.deepEqual(gum, [{ audio: { deviceId: { exact: "mic2" } }, video: { deviceId: { exact: "cam2" } } }]);
   assert.deepEqual(pcs[0].transceivers.map((t: any) => t.replaced), [["audio"], ["video"]]);
   legs.closeAll();
+});
+
+// ---- TASK-103: window release (close promises, releaseWithin) ----
+
+type ReleaseApi = {
+  releaseWithin?: (ps: ReadonlyArray<Promise<unknown> | void | null | undefined>, ms: number) => Promise<void>;
+  RELEASE_MAX_MS?: number;
+};
+/** Read off the module namespace, so a missing export fails only these tests, not the whole file. */
+const release = callLegsModule as unknown as ReleaseApi;
+const isPromise = (p: unknown): p is Promise<unknown> => !!p && typeof (p as Promise<unknown>).then === "function";
+/** The state of `p`, read after a settle. `p` must be a promise. */
+function watch(p: unknown, what: string) {
+  assert.ok(isPromise(p), `${what} returns a promise`);
+  const s = { v: "pending" as "pending" | "resolved" | "rejected" };
+  p.then(() => (s.v = "resolved"), () => (s.v = "rejected"));
+  return s;
+}
+
+test("callLegs 103: RELEASE_MAX_MS is 600 (below the host's 1 s CLOSE_GRACE) and releaseWithin is exported", () => {
+  assert.equal(release.RELEASE_MAX_MS, 600);
+  assert.equal(typeof release.releaseWithin, "function");
+});
+
+test("callLegs 103: releaseWithin settles once every promise settled (rejections and non-promises included), never rejects", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(typeof release.releaseWithin, "function", "releaseWithin is exported");
+  const within = release.releaseWithin!;
+  const empty = watch(within([], 600), "releaseWithin([])");
+  await settle();
+  assert.equal(empty.v, "resolved", "nothing to wait for: at once");
+
+  const nothing = watch(within([undefined, null, undefined], 600), "releaseWithin(no promises)");
+  await settle();
+  assert.equal(nothing.v, "resolved", "void, null and undefined are nothing to wait for");
+
+  let a!: () => void;
+  let b!: (e: Error) => void;
+  const pa = new Promise<void>((r) => (a = r));
+  const pb = new Promise<void>((_, r) => (b = r));
+  const s = watch(within([pa, undefined, pb, null], 600), "releaseWithin");
+  await settle();
+  assert.equal(s.v, "pending", "waits for every promise");
+  a();
+  await settle();
+  assert.equal(s.v, "pending", "one is still out");
+  b(new Error("close failed"));
+  await settle();
+  assert.equal(s.v, "resolved", "a rejected close counts as settled, and releaseWithin does not reject");
+});
+
+test("callLegs 103: releaseWithin resolves at ms when a close hangs, not before; a rejection never makes it reject", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(typeof release.releaseWithin, "function", "releaseWithin is exported");
+  const within = release.releaseWithin!;
+  const hung = new Promise<void>(() => {});
+  const s = watch(within([hung, Promise.resolve()], 600), "releaseWithin(hung)");
+  await settle();
+  t.mock.timers.tick(599);
+  await settle();
+  assert.equal(s.v, "pending", "before the bound");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(s.v, "resolved", "at the bound");
+
+  const failing = watch(within([Promise.reject(new Error("x")), hung], 600), "releaseWithin(rejected + hung)");
+  await settle();
+  assert.equal(failing.v, "pending");
+  t.mock.timers.tick(600);
+  await settle();
+  assert.equal(failing.v, "resolved");
+});
+
+test("callLegs 103: closeAll() resolves only after every leg's close resolved, even after one failed; never rejects", async () => {
+  const r = rig();
+  const legs = createCallLegs(dual(), r.deps);
+  legs.start();
+  const s = watch(legs.closeAll(), "closeAll()");
+  assert.deepEqual(r.made.map((m) => m.closed), [true, true], "every leg asked to close at once");
+  await settle();
+  assert.equal(s.v, "pending", "no leg released yet");
+  r.made[0].released();
+  await settle();
+  assert.equal(s.v, "pending", "the libp2p leg's socket is still closing");
+  r.made[1].failRelease(new Error("socket error"));
+  await settle();
+  assert.equal(s.v, "resolved", "a failed close counts as done, closeAll does not reject");
+
+  // a second closeAll: nothing left, at once
+  const again = watch(legs.closeAll(), "closeAll() again");
+  await settle();
+  assert.equal(again.v, "resolved");
+});
+
+test("callLegs 103: closeAll() waits for the chosen leg; a loser closed at the answer and host legs are not waited for", async () => {
+  const r = rig();
+  const legs = createCallLegs(dual(), r.deps);
+  legs.start();
+  r.made.forEach((m) => m.resolve());
+  await settle();
+  await legs.answer("libp2p", { p2p: P2P_B });
+  assert.deepEqual(r.made.map((m) => m.closed), [true, false], "the WebRTC loser closed at the answer");
+  const s = watch(legs.closeAll(), "closeAll()");
+  await settle();
+  assert.equal(s.v, "pending", "the chosen libp2p leg's session is still closing");
+  r.made[1].released();
+  await settle();
+  assert.equal(s.v, "resolved");
+
+  const h = rig();
+  const hosted = createCallLegs(dual({ backend: "libp2p", hostMedia: true }, { hostMedia: true }), h.deps);
+  hosted.start();
+  assert.equal(h.made.length, 0, "both legs are the host's");
+  const none = watch(hosted.closeAll(), "closeAll() with host legs only");
+  await settle();
+  assert.equal(none.v, "resolved", "nothing in the window to release");
+});
+
+test("enable callee 103: close() waits for its media's close; without media (host, not clicked, waiting) at once; never rejects", async () => {
+  const r = rig();
+  const e = createEnableCallee(enableOpen({ backend: "webview", enable: "webrtc", offer: "the-offer" }), r.deps);
+  await e.enable();
+  const s = watch(e.close(), "EnableCallee.close()");
+  await settle();
+  assert.deepEqual([r.made[0].closed, s.v], [true, "pending"]);
+  r.made[0].released();
+  await settle();
+  assert.equal(s.v, "resolved");
+
+  const f = rig();
+  const ef = createEnableCallee(enableOpen({ backend: "webview", enable: "webrtc", offer: "o" }), f.deps);
+  await ef.enable();
+  const failed = watch(ef.close(), "EnableCallee.close() (failing media)");
+  f.made[0].failRelease(new Error("socket error"));
+  await settle();
+  assert.equal(failed.v, "resolved", "a failed close does not reject");
+
+  for (const [label, o, click] of [
+    ["not clicked", { backend: "webview", enable: "webrtc", offer: "o" }, false],
+    ["host media", { backend: "libp2p", hostMedia: true, enable: "libp2p", p2p: P2P_B }, true],
+    ["waiting for the node", { backend: "libp2p", enable: "libp2p", p2p: P2P_B }, true],
+  ] as const) {
+    const x = rig();
+    const ex = createEnableCallee(enableOpen(o as Partial<WindowOpen>), x.deps);
+    if (click) ex.enable().catch(() => {});
+    const idle = watch(ex.close(), `EnableCallee.close() (${label})`);
+    await settle();
+    assert.equal(idle.v, "resolved", label);
+  }
+});
+
+test("callMedia 103: the WebRTC close() resolves at once, prepared or never used", async () => {
+  reset();
+  const m = createCallMedia(mediaDeps);
+  await m.prepare("video");
+  const s = watch(m.close(), "createCallMedia close()");
+  await settle();
+  assert.deepEqual([pcs[0].closed, s.v], [true, "resolved"], "pc.close() is synchronous");
+  const idle = watch(createCallMedia(mediaDeps).close(), "createCallMedia close() (unused)");
+  await settle();
+  assert.equal(idle.v, "resolved");
 });

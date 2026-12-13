@@ -10,9 +10,9 @@ import { renderIcon } from "./icons";
 import { confirmDialog, showToast } from "./dialogs.ts";
 import { imeComposing } from "./messengerLogic.ts";
 import { generateDefaultAvatar } from "./avatar";
-import { canEditCommunity } from "./logfold";
+import { canEditCommunity, COMMUNITY_DESC_MAX } from "./logfold";
 import { findCommunities, type CommunitySort } from "./communityFinder";
-import { extractLinkedRoomIds, upsertLinkedRoomInDescription } from "./nativeRooms.ts";
+import { buildPrivateRoomInviteLink, extractLinkedRoomIds, upsertLinkedRoomInDescription } from "./nativeRooms.ts";
 import type { Community, Post, PostCategory, PrivateRoom, UserIdentity } from "./types.ts";
 
 /** main.ts state the block reads and writes: live getters/setters, the variables stay in main.ts. */
@@ -85,6 +85,10 @@ let commModsCount: HTMLElement;
 let commJoinBtn: HTMLButtonElement;
 let commModBtn: HTMLButtonElement;
 let commEditBtn: HTMLButtonElement;
+let commChatBtn: HTMLButtonElement;
+// community ids, this session: a chat being made, and one already made (even if linking it failed)
+const chatPending = new Set<string>();
+const chatDone = new Set<string>();
 let commBannerName: HTMLElement;
 let createCommModal: HTMLElement;
 let commNameInput: HTMLInputElement;
@@ -140,6 +144,7 @@ function selectCommunity(comm: Community | null, preserveFilter = false) {
     }
 
     commEditBtn.style.display = canEdit ? "inline-flex" : "none";
+    syncChatButton(S.activeCommunity);
     commHideBtn.style.display = amGlobalMod() && S.activeCommunity.id !== "c_radica" ? "inline-block" : "none"; // Radica's own home cannot be hidden
     commJoinBtn.textContent = isMember ? "Joined" : "Join Community";
     commJoinBtn.className = isMember ? "btn-secondary btn-sm" : "btn-primary btn-sm";
@@ -173,6 +178,61 @@ function selectCommunity(comm: Community | null, preserveFilter = false) {
     });
 
     renderTimeline();
+  }
+}
+
+function syncChatButton(comm: Community) {
+  const busy = chatPending.has(comm.id);
+  const show = busy || (comm.creator === S.currentIdentity?.pubkey && !chatDone.has(comm.id) && !extractLinkedRoomIds(comm.description).length);
+  commChatBtn.style.display = show ? "inline-block" : "none";
+  commChatBtn.disabled = busy;
+  commChatBtn.setAttribute("aria-busy", String(busy));
+  commChatBtn.textContent = busy ? "Creating..." : "Create community chat";
+}
+
+async function createCommunityChat() {
+  const identity = S.currentIdentity;
+  const comm = S.activeCommunity;
+  if (!identity || !comm || chatPending.has(comm.id) || chatDone.has(comm.id)) return;
+  const placeholder = { id: `privroom_${Date.now()}_${"0".repeat(32)}`, creator: identity.pubkey } as PrivateRoom;
+  const probe = upsertLinkedRoomInDescription(comm.description, buildPrivateRoomInviteLink(placeholder, new Uint8Array(32), comm.name));
+  if (probe.length > COMMUNITY_DESC_MAX) {
+    showToast("No room for an invite link: shorten the description first.", "warning");
+    return;
+  }
+  chatPending.add(comm.id);
+  syncChatButton(comm);
+  let created = false;
+  try {
+    if (!(await confirmDialog(`Create a private group for r/${comm.slug}?\n\nIts invite link goes in the community's public description, so anyone who reads it can join.`, { okLabel: "Create chat" }))) return;
+    if (S.currentIdentity?.pubkey !== identity.pubkey) return;
+    const room = await freenet.createPrivateRoom(identity, comm.name, []);
+    created = true;
+    chatDone.add(comm.id);
+    // inviteLinkOf reads with the identity on screen
+    if (S.currentIdentity?.pubkey !== identity.pubkey) throw new Error("Identity changed");
+    const link = await inviteLinkOf(room);
+    const fresh = await freenet.getCommunity(comm.id);
+    if (!link || !fresh || S.currentIdentity?.pubkey !== identity.pubkey) throw new Error("Could not link the chat");
+    if (extractLinkedRoomIds(fresh.description).length) {
+      showToast("This community already has a linked chat. The new group is in your chats.", "warning");
+    } else {
+      await freenet.updateCommunity(identity, fresh.id, fresh.name, upsertLinkedRoomInDescription(fresh.description, link), fresh.require_trusted_to_post);
+      showToast("Community chat created and linked.", "info");
+    }
+    S.allCommunities = await loadCommunities();
+    const updated = S.allCommunities.find((c) => c.id === comm.id);
+    if (updated) {
+      if (S.selectedRedditCommunity?.id === comm.id) S.selectedRedditCommunity = updated;
+      if (S.activeCommunity?.id === comm.id) selectCommunity(updated, true);
+      renderCommunities();
+    }
+  } catch (err: any) {
+    console.error("Error creating community chat:", err);
+    showToast(created ? "The group was created but not linked: link it from Edit." : err?.message || "Could not create the community chat.", "error");
+  } finally {
+    chatPending.delete(comm.id);
+    if (S.activeCommunity) syncChatButton(S.activeCommunity);
   }
 }
 
@@ -470,6 +530,7 @@ export function initCommunities(deps: CommunitiesDeps) {
   commJoinBtn = document.getElementById("comm-join-btn") as HTMLButtonElement;
   commModBtn = document.getElementById("comm-mod-btn") as HTMLButtonElement;
   commEditBtn = document.getElementById("comm-edit-btn") as HTMLButtonElement;
+  commChatBtn = document.getElementById("comm-chat-btn") as HTMLButtonElement;
   commBannerName = document.getElementById("comm-banner-name") as HTMLElement;
   createCommModal = document.getElementById("create-comm-modal") as HTMLElement;
   commNameInput = document.getElementById("comm-name-input") as HTMLInputElement;
@@ -616,6 +677,7 @@ export function initCommunities(deps: CommunitiesDeps) {
       commInsertRoomBtn!.disabled = false;
     }
   });
+  commChatBtn.addEventListener("click", () => void createCommunityChat());
   commEditBtn.addEventListener("click", () => {
     if (S.activeCommunity) openCreateCommunityDialog("", "", S.activeCommunity);
   });

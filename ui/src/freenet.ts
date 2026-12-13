@@ -2827,11 +2827,12 @@ export class FreenetClient {
 
   private callSends: Promise<unknown> = Promise.resolve();
 
-  /** Send a call signal, sealed, to `peer`'s inbox; `accept` and `decline` also to mine, so my other devices stop ringing. */
+  /** Send a call signal, sealed, to `peer`'s inbox; `accept`, `decline` and `setup` (TASK-095) also to mine, so my other
+   *  devices stop ringing. */
   public sendCallSignal(identity: UserIdentity, peer: string, signal: CallSignal): Promise<void> {
     // one at a time: a quick hang up must not overtake its invite, which it replaces in the log
     const sent = this.callSends.then(async () => {
-      const answered = signal.kind === "accept" || signal.kind === "decline";
+      const answered = signal.kind === "accept" || signal.kind === "decline" || signal.kind === "setup";
       const body = { type: "call_signal", to: peer, ...(await this.sealDirect(identity, peer, JSON.stringify(signal), 4, answered)) };
       // a call's description is large: drop the copies that do not fit the log's entry limit (log-contract MAX_BODY)
       const keys = Object.keys(body.copies ?? {});

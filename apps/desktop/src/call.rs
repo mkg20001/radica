@@ -51,6 +51,39 @@ pub fn native_libp2p() -> bool {
     !cfg!(windows)
 }
 
+/// A call's transport, as the page's signals name it (TASK-095).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    Webrtc,
+    Libp2p,
+}
+
+impl Transport {
+    pub fn name(self) -> &'static str {
+        match self {
+            Transport::Webrtc => "webrtc",
+            Transport::Libp2p => "libp2p",
+        }
+    }
+
+    fn parse(v: &Value) -> Option<Transport> {
+        match v.as_str()? {
+            "webrtc" => Some(Transport::Webrtc),
+            "libp2p" => Some(Transport::Libp2p),
+            _ => None,
+        }
+    }
+
+    /// The transport a host backend carries.
+    fn of(backend: &str) -> Transport {
+        if backend == "libp2p" {
+            Transport::Libp2p
+        } else {
+            Transport::Webrtc
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Action {
     /// Create the call window; its `ready` brings the `open` message.
@@ -59,14 +92,17 @@ pub enum Action {
     Close,
     /// This libp2p call needs rtc-node: `node_ready` or `node_failed` follows, now or once the node is up.
     NeedNode(String),
-    /// The `rust` backend's engine (`call_rtc.rs`), which turns the microphone on. With an offer, it answers.
-    StartEngine(String, Option<String>),
+    /// The `rust` backend's engine (`call_rtc.rs`). With an offer, it answers. Deferred (a dual caller's WebRTC leg):
+    /// it offers without opening the microphone, which waits for `EngineAnswer`.
+    StartEngine(String, Option<String>, bool),
     EngineAnswer(String),
-    /// The native libp2p engine (`call_libp2p.rs`), which turns the microphone on. With an offer, it answers.
-    StartLibp2p(String, NodeAccess, Option<P2p>),
+    /// The native libp2p engine (`call_libp2p.rs`). With an offer, it answers. Deferred as `StartEngine`.
+    StartLibp2p(String, NodeAccess, Option<P2p>, bool),
     EngineAnswerP2p(P2p),
+    /// Every running engine: before a dual call's answer both legs remember it.
     EngineMute(bool),
-    StopEngine,
+    /// Stop the engine of that transport, or all (None). A stopped libp2p leg lets a deferred node stop run.
+    StopEngine(Option<Transport>),
     /// Open a local rtc-node's approval page in the system browser (checked against the node's address).
     OpenApproval(String),
     /// Keep (or drop, None) a local rtc-node's grant for `Client`.
@@ -88,31 +124,82 @@ impl Default for Relay {
     }
 }
 
+/// One transport's half of the call: a callee and a single-transport caller have one, a dual caller two until the
+/// answer names the chosen one.
+#[derive(Clone, Copy, Debug)]
+struct Leg {
+    transport: Transport,
+    /// The host does this leg's media (`rust`, native libp2p); the window is controls only for it.
+    host_media: bool,
+}
+
 struct Call {
     id: String,
     /// The `open` message, until the window is ready for it.
     open: Option<Value>,
     ready: bool,
-    /// A libp2p call whose `open` still waits for its node.
+    callee: bool,
+    legs: Vec<Leg>,
+    /// A caller offering both transports (`open.also`, TASK-095): events to the page name their transport, a leg
+    /// may fail or be dropped on its own until the answer chooses.
+    dual: bool,
+    /// The transport the answer chose (dual calls).
+    chosen: Option<Transport>,
+    /// The libp2p leg waits for its node (a single libp2p call's `open` too).
     needs_node: bool,
-    libp2p: bool,
-    /// The host does the media (`rust`, native libp2p); the window is controls only.
-    host_media: bool,
+    /// A callee asked to turn this transport on first (`open.enable`): nothing starts before the window's `enable`.
+    enable: Option<Transport>,
+    enabled: bool,
     /// A `rust` callee's offer, until Accept.
     offer: Option<String>,
     /// A native libp2p callee's offer, until Accept.
     p2p_offer: Option<P2p>,
-    /// How this libp2p call reaches its node, once known.
+    /// How the libp2p leg reaches its node, once known.
     access: Option<NodeAccess>,
+    /// Window messages that must follow the `open` (a `drop` or `node` before the window was ready).
+    after_open: Vec<Value>,
 }
 
 impl Call {
+    fn leg(&self, t: Transport) -> Option<Leg> {
+        self.legs.iter().copied().find(|l| l.transport == t)
+    }
+
     /// The local node's URL, when this libp2p call uses one.
     fn local_url(&self) -> Option<&str> {
         self.access
             .as_ref()
             .filter(|a| a.local)
             .map(|a| a.url.as_str())
+    }
+
+    /// A single libp2p call's `open` carries the node, so it waits for it; a dual or enable call's does not.
+    fn holds_open(&self) -> bool {
+        self.needs_node && !self.dual && self.enable.is_none()
+    }
+
+    /// Before a dual call's answer, a leg's failure is that leg's, not the call's.
+    fn legs_open(&self) -> bool {
+        self.dual && self.chosen.is_none()
+    }
+
+    /// `msg` to the window now, or right after the `open` it must follow.
+    fn tell_window(&mut self, msg: Value) -> Vec<Action> {
+        if self.open.is_some() {
+            self.after_open.push(msg);
+            Vec::new()
+        } else {
+            vec![Action::ToWindow(msg)]
+        }
+    }
+
+    /// Drop the leg of `t`: its engine, its node wait.
+    fn drop_leg(&mut self, t: Transport) -> Action {
+        self.legs.retain(|l| l.transport != t);
+        if t == Transport::Libp2p {
+            self.needs_node = false;
+        }
+        Action::StopEngine(Some(t))
     }
 }
 
@@ -140,6 +227,34 @@ fn p2p_of(v: &Value) -> Option<P2p> {
     })
 }
 
+/// Remove what only the host may set from a page's message, which may be forwarded to the window.
+fn strip_host_fields(msg: &mut Value) {
+    if let Some(o) = msg.as_object_mut() {
+        for field in HOST_FIELDS {
+            o.remove(field);
+        }
+    }
+}
+
+/// How a window reaches the node: the host-only fields of an `open` (or its `also`) and of `op: "node"`.
+fn node_fields(target: &mut Value, access: &NodeAccess) {
+    target["node"] = access.url.clone().into();
+    if let Some(token) = &access.token {
+        target["nodeToken"] = token.clone().into();
+    }
+    if access.local {
+        target["nodeLocal"] = true.into();
+    }
+}
+
+/// Name the transport on an event for the page (dual calls only, so single calls stay as they were).
+fn tagged(mut msg: Value, t: Option<Transport>) -> Value {
+    if let Some(t) = t {
+        msg["transport"] = t.name().into();
+    }
+    msg
+}
+
 impl Relay {
     pub fn new(native_libp2p: bool) -> Self {
         Relay {
@@ -154,80 +269,42 @@ impl Relay {
             .is_some_and(|c| msg["call"] == c.id.as_str())
     }
 
-    /// A libp2p call is current: its node must stay up.
+    /// A libp2p leg is current (not one still waiting for the user to enable libp2p): its node must stay up.
     pub fn busy(&self) -> bool {
-        self.current.as_ref().is_some_and(|c| c.libp2p)
+        self.current.as_ref().is_some_and(|c| {
+            c.leg(Transport::Libp2p).is_some()
+                && !(c.enable == Some(Transport::Libp2p) && !c.enabled)
+        })
     }
 
     pub fn from_page(&mut self, text: &str, backends: &[&str]) -> Vec<Action> {
         let Some(mut msg) = parse(text) else {
             return Vec::new();
         };
+        // the node's address and credentials, and who carries the media, are only ever the host's to set
+        strip_host_fields(&mut msg);
         match msg["op"].as_str() {
-            Some("open") => {
-                let Some(id) = msg["call"].as_str().map(str::to_owned) else {
+            Some("open") => self.open(msg, backends),
+            Some("answer") if self.is_current(&msg) => self.answer(msg),
+            Some("drop") if self.is_current(&msg) => {
+                let Some(t) = Transport::parse(&msg["transport"]) else {
                     return Vec::new();
                 };
-                if !msg["backend"]
-                    .as_str()
-                    .is_some_and(|b| backends.contains(&b))
-                {
-                    let e = error(&id, "unsupported", "This app cannot make this call");
-                    return vec![Action::ToPage(e)];
-                }
-                if self.current.is_some() {
-                    let e = error(&id, "busy", "A call window is already open");
-                    return vec![Action::ToPage(e)];
-                }
-                // the node's address and credentials, and who carries the media, are only ever the host's to set
-                if let Some(o) = msg.as_object_mut() {
-                    for field in HOST_FIELDS {
-                        o.remove(field);
-                    }
-                }
-                let libp2p = msg["backend"] == "libp2p";
-                let rust = msg["backend"] == "rust";
-                let native = libp2p && self.native_libp2p;
-                let callee = msg["role"] == "callee";
-                if rust || native {
-                    msg["hostMedia"] = true.into();
-                }
-                let offer = msg["offer"].as_str().map(str::to_owned);
-                let p2p_offer = p2p_of(&msg["p2p"]).filter(|_| native && callee);
-                let start = if libp2p {
-                    Some(Action::NeedNode(id.clone()))
-                } else {
-                    // a callee's microphone waits for Accept
-                    (rust && !callee).then(|| Action::StartEngine(id.clone(), None))
+                let Some(c) = self.current.as_mut() else {
+                    return Vec::new();
                 };
-                self.current = Some(Call {
-                    id,
-                    open: Some(msg),
-                    ready: false,
-                    needs_node: libp2p,
-                    libp2p,
-                    host_media: rust || native,
-                    offer: offer.filter(|_| rust && callee),
-                    p2p_offer,
-                    access: None,
-                });
-                [Action::Open].into_iter().chain(start).collect()
+                if !c.dual || c.chosen.is_some() || c.leg(t).is_none() {
+                    return Vec::new();
+                }
+                let stop = c.drop_leg(t);
+                let told = json!({ "v": 1, "op": "drop", "call": c.id, "transport": t.name() });
+                [stop].into_iter().chain(c.tell_window(told)).collect()
             }
-            Some("answer") if self.is_current(&msg) => {
-                let engine = self
-                    .current
-                    .as_ref()
-                    .filter(|c| c.host_media)
-                    .and_then(|c| {
-                        if c.libp2p {
-                            p2p_of(&msg["p2p"]).map(Action::EngineAnswerP2p)
-                        } else {
-                            msg["sdp"]
-                                .as_str()
-                                .map(|sdp| Action::EngineAnswer(sdp.to_owned()))
-                        }
-                    });
-                engine.into_iter().chain([Action::ToWindow(msg)]).collect()
+            Some("peer_setup") if self.is_current(&msg) => {
+                let call = msg["call"].clone();
+                vec![Action::ToWindow(
+                    json!({ "v": 1, "op": "peer_setup", "call": call }),
+                )]
             }
             Some("verdict") if self.is_current(&msg) => vec![Action::ToWindow(msg)],
             Some("end") if self.is_current(&msg) => {
@@ -246,6 +323,165 @@ impl Relay {
         }
     }
 
+    /// The page's `open`: one leg (as before TASK-095), a caller's two (`also: "libp2p"`), or a callee's that waits
+    /// for the user to enable its transport (`enable`).
+    fn open(&mut self, mut msg: Value, backends: &[&str]) -> Vec<Action> {
+        let Some(id) = msg["call"].as_str().map(str::to_owned) else {
+            return Vec::new();
+        };
+        let unsupported = || {
+            vec![Action::ToPage(error(
+                &id,
+                "unsupported",
+                "This app cannot make this call",
+            ))]
+        };
+        let Some(backend) = msg["backend"]
+            .as_str()
+            .filter(|b| backends.contains(b))
+            .map(str::to_owned)
+        else {
+            return unsupported();
+        };
+        if self.current.is_some() {
+            let e = error(&id, "busy", "A call window is already open");
+            return vec![Action::ToPage(e)];
+        }
+        let callee = msg["role"] == "callee";
+        let primary = Transport::of(&backend);
+        // a second leg: libp2p beside a WebRTC backend, for a caller, where libp2p runs
+        let dual = match msg.get("also") {
+            None | Some(Value::Null) => false,
+            Some(also) => {
+                let named = also.as_str().or_else(|| also["backend"].as_str());
+                if named != Some("libp2p")
+                    || !backends.contains(&"libp2p")
+                    || msg["role"] != "caller"
+                    || primary != Transport::Webrtc
+                {
+                    return unsupported();
+                }
+                true
+            }
+        };
+        let enable = match msg.get("enable") {
+            None | Some(Value::Null) => None,
+            Some(t) => match Transport::parse(t) {
+                Some(t) if callee && !dual && t == primary => Some(t),
+                _ => return unsupported(),
+            },
+        };
+        let rust = backend == "rust";
+        let native = self.native_libp2p;
+        let primary_host = rust || (primary == Transport::Libp2p && native);
+        if primary_host {
+            msg["hostMedia"] = true.into();
+        }
+        let mut legs = vec![Leg {
+            transport: primary,
+            host_media: primary_host,
+        }];
+        if dual {
+            // built afresh: nothing the page put in `also` reaches the window
+            let mut also = json!({ "backend": "libp2p" });
+            if native {
+                also["hostMedia"] = true.into();
+            }
+            msg["also"] = also;
+            legs.push(Leg {
+                transport: Transport::Libp2p,
+                host_media: native,
+            });
+        }
+        let libp2p = legs.iter().any(|l| l.transport == Transport::Libp2p);
+        let offer = msg["offer"]
+            .as_str()
+            .filter(|_| rust && callee)
+            .map(str::to_owned);
+        let p2p_offer =
+            p2p_of(&msg["p2p"]).filter(|_| primary == Transport::Libp2p && native && callee);
+        let mut actions = vec![Action::Open];
+        if dual {
+            // both offers without a device: the microphone opens on the leg the answer chooses
+            if rust {
+                actions.push(Action::StartEngine(id.clone(), None, true));
+            }
+            actions.push(Action::NeedNode(id.clone()));
+        } else if enable.is_some() {
+            // nothing, not even rtc-node, before the user agrees
+        } else if libp2p {
+            actions.push(Action::NeedNode(id.clone()));
+        } else if rust && !callee {
+            // a callee's microphone waits for Accept
+            actions.push(Action::StartEngine(id.clone(), None, false));
+        }
+        self.current = Some(Call {
+            id,
+            open: Some(msg),
+            ready: false,
+            callee,
+            legs,
+            dual,
+            chosen: None,
+            needs_node: libp2p && enable.is_none(),
+            enable,
+            enabled: false,
+            offer,
+            p2p_offer,
+            access: None,
+            after_open: Vec::new(),
+        });
+        actions
+    }
+
+    /// The callee's answer reached the page. In a dual call it names the chosen transport: the other leg stops.
+    fn answer(&mut self, msg: Value) -> Vec<Action> {
+        let Some(c) = self.current.as_mut() else {
+            return Vec::new();
+        };
+        let mut actions = Vec::new();
+        let leg = if c.dual {
+            if c.chosen.is_some() {
+                return Vec::new(); // chosen once
+            }
+            let named = match msg.get("transport") {
+                // a page that left it out: the description says which
+                None => match (msg["sdp"].is_string(), msg["p2p"].is_object()) {
+                    (true, false) => Some(Transport::Webrtc),
+                    (false, true) => Some(Transport::Libp2p),
+                    _ => None,
+                },
+                Some(t) => Transport::parse(t),
+            };
+            let Some(leg) = named.and_then(|t| c.leg(t)) else {
+                return Vec::new();
+            };
+            c.chosen = Some(leg.transport);
+            let others: Vec<Transport> = c
+                .legs
+                .iter()
+                .map(|l| l.transport)
+                .filter(|&t| t != leg.transport)
+                .collect();
+            // the window closes its own losing leg on this answer
+            actions.extend(others.into_iter().map(|t| c.drop_leg(t)));
+            Some(leg)
+        } else {
+            c.legs.first().copied()
+        };
+        let engine = leg
+            .filter(|l| l.host_media)
+            .and_then(|l| match l.transport {
+                Transport::Libp2p => p2p_of(&msg["p2p"]).map(Action::EngineAnswerP2p),
+                Transport::Webrtc => msg["sdp"]
+                    .as_str()
+                    .map(|sdp| Action::EngineAnswer(sdp.to_owned())),
+            });
+        actions.extend(engine);
+        actions.push(Action::ToWindow(msg));
+        actions
+    }
+
     pub fn from_window(&mut self, text: &str) -> Vec<Action> {
         let Some(msg) = parse(text) else {
             return Vec::new();
@@ -262,19 +498,46 @@ impl Relay {
                 let Some(c) = self.current.as_mut() else {
                     return Vec::new();
                 };
-                if let Some(offer) = c.offer.take() {
-                    return vec![Action::StartEngine(c.id.clone(), Some(offer))];
+                // an enable call starts on `enable`, which is its Accept
+                if c.enable.is_some() {
+                    return Vec::new();
                 }
-                match (&c.access, c.p2p_offer.take()) {
-                    (Some(access), Some(offer)) => {
-                        vec![Action::StartLibp2p(
-                            c.id.clone(),
-                            access.clone(),
-                            Some(offer),
-                        )]
-                    }
+                if let Some(offer) = c.offer.take() {
+                    return vec![Action::StartEngine(c.id.clone(), Some(offer), false)];
+                }
+                match (&c.access, &c.p2p_offer) {
+                    (Some(access), Some(_)) => vec![Action::StartLibp2p(
+                        c.id.clone(),
+                        access.clone(),
+                        c.p2p_offer.take(),
+                        false,
+                    )],
                     _ => Vec::new(),
                 }
+            }
+            // the user pressed "Enable … and answer": the page turns the setting on, the transport starts
+            Some("enable") if self.is_current(&msg) => {
+                let Some(c) = self.current.as_mut() else {
+                    return Vec::new();
+                };
+                let Some(t) = c.enable.filter(|_| !c.enabled) else {
+                    return Vec::new();
+                };
+                c.enabled = true;
+                let mut actions = vec![Action::ToPage(msg)];
+                match t {
+                    // `rust` answers now; the webview window answers itself
+                    Transport::Webrtc => actions.extend(
+                        c.offer
+                            .take()
+                            .map(|o| Action::StartEngine(c.id.clone(), Some(o), false)),
+                    ),
+                    Transport::Libp2p => {
+                        c.needs_node = true;
+                        actions.push(Action::NeedNode(c.id.clone()));
+                    }
+                }
+                actions
             }
             Some("mute") if self.is_current(&msg) => match msg["on"].as_bool() {
                 Some(on) => vec![Action::EngineMute(on)],
@@ -282,7 +545,7 @@ impl Relay {
             },
             // the microphone goes off at once, not when the page's `end` comes back
             Some("decline" | "hangup") if self.is_current(&msg) => {
-                vec![Action::StopEngine, Action::ToPage(msg)]
+                vec![Action::StopEngine(None), Action::ToPage(msg)]
             }
             // a libp2p window on a local node asks the user, and keeps the grant it got
             Some("node_approve") if self.is_current(&msg) => {
@@ -312,47 +575,72 @@ impl Relay {
         }
     }
 
-    /// The local node's URL when the current call is a libp2p call in the window (Windows) on a local node.
+    /// The local node's URL when the current call has a libp2p leg in the window (Windows) on a local node.
     fn window_local_url(&self) -> Option<String> {
         self.current
             .as_ref()
-            .filter(|c| c.libp2p && !c.host_media)
+            .filter(|c| c.leg(Transport::Libp2p).is_some_and(|l| !l.host_media))
             .and_then(|c| c.local_url().map(str::to_owned))
     }
 
-    /// The `open` message, once the window can take it and it is complete.
+    /// The `open` message (and what must follow it), once the window can take it and it is complete.
     fn send_open(&mut self) -> Vec<Action> {
-        self.current
-            .as_mut()
-            .filter(|c| c.ready && !c.needs_node)
-            .and_then(|c| c.open.take())
-            .map(Action::ToWindow)
+        let Some(c) = self.current.as_mut().filter(|c| c.ready && !c.holds_open()) else {
+            return Vec::new();
+        };
+        let Some(open) = c.open.take() else {
+            return Vec::new();
+        };
+        [Action::ToWindow(open)]
             .into_iter()
+            .chain(c.after_open.drain(..).map(Action::ToWindow))
             .collect()
     }
 
-    /// The node for `call` is there, reached with `access`. `None` when that call is over.
+    /// The node for `call` is there, reached with `access`. `None` when that call is over or has no libp2p leg.
     pub fn node_ready(&mut self, call: &str, access: &NodeAccess) -> Option<Vec<Action>> {
-        let c = self.current.as_mut().filter(|c| c.id == call && c.libp2p)?;
+        let c = self.current.as_mut().filter(|c| c.id == call)?;
+        let leg = c.leg(Transport::Libp2p)?;
         if !c.needs_node {
             return Some(Vec::new()); // told once
         }
         c.needs_node = false;
         c.access = Some(access.clone());
         let mut actions = Vec::new();
-        if c.host_media {
-            // a caller's microphone starts now, a callee's at Accept
-            if c.open.as_ref().is_some_and(|o| o["role"] != "callee") {
-                actions.push(Action::StartLibp2p(c.id.clone(), access.clone(), None));
+        if leg.host_media {
+            if c.dual {
+                // a dual caller's libp2p offer, its microphone at the answer
+                actions.push(Action::StartLibp2p(
+                    c.id.clone(),
+                    access.clone(),
+                    None,
+                    true,
+                ));
+            } else if c.enable.is_some() {
+                // the user enabled libp2p to answer: that was the Accept
+                let offer = c.p2p_offer.take();
+                actions.push(Action::StartLibp2p(
+                    c.id.clone(),
+                    access.clone(),
+                    offer,
+                    false,
+                ));
+            } else if !c.callee {
+                // a caller's microphone starts now, a callee's at Accept
+                actions.push(Action::StartLibp2p(
+                    c.id.clone(),
+                    access.clone(),
+                    None,
+                    false,
+                ));
             }
         } else if let Some(open) = &mut c.open {
-            open["node"] = access.url.clone().into();
-            if let Some(token) = &access.token {
-                open["nodeToken"] = token.clone().into();
-            }
-            if access.local {
-                open["nodeLocal"] = true.into();
-            }
+            // the window has not had its `open`: it carries the node (in `also` for a dual call's libp2p leg)
+            node_fields(if c.dual { &mut open["also"] } else { open }, access);
+        } else {
+            let mut node = json!({ "v": 1, "op": "node", "call": c.id });
+            node_fields(&mut node, access);
+            actions.push(Action::ToWindow(node));
         }
         actions.extend(self.send_open());
         Some(actions)
@@ -374,49 +662,80 @@ impl Relay {
             .map(|c| c.id.as_str())
     }
 
-    /// rtc-node could not be had: the page hears why and ends the call.
-    pub fn node_failed(&self, call: &str, why: &str) -> Option<Value> {
-        let c = self.current.as_ref().filter(|c| c.id == call)?;
-        Some(error(
-            &c.id,
-            "libp2p",
-            &format!("libp2p is not available: {why}"),
-        ))
+    /// rtc-node could not be had: the page hears why and ends the call, or, for a dual call's libp2p leg before the
+    /// answer, drops that leg (`drop`) and goes on with the other.
+    pub fn node_failed(&mut self, call: &str, why: &str) -> Option<Vec<Action>> {
+        let c = self.current.as_mut().filter(|c| c.id == call)?;
+        let msg = error(&c.id, "libp2p", &format!("libp2p is not available: {why}"));
+        if !c.legs_open() {
+            return Some(vec![Action::ToPage(msg)]);
+        }
+        if c.leg(Transport::Libp2p).is_none() {
+            return Some(Vec::new());
+        }
+        c.needs_node = false;
+        Some(vec![
+            Action::StopEngine(Some(Transport::Libp2p)),
+            Action::ToPage(tagged(msg, Some(Transport::Libp2p))),
+        ])
     }
 
-    /// What the host's engine (`rust` or native libp2p) of `call` reports, as the messages the page and the window
-    /// know.
-    pub fn engine_event(&self, call: &str, event: crate::call_audio::Event) -> Vec<Action> {
+    /// What the host's engine (`rust` or native libp2p) of `call` and `transport` reports, as the messages the page
+    /// and the window know. A dropped leg's late events are dropped too.
+    pub fn engine_event(
+        &self,
+        call: &str,
+        transport: Transport,
+        event: crate::call_audio::Event,
+    ) -> Vec<Action> {
         use crate::call_audio::{Desc, Event};
-        let Some(c) = self.current.as_ref().filter(|c| c.id == call) else {
+        let Some(c) = self
+            .current
+            .as_ref()
+            .filter(|c| c.id == call && c.leg(transport).is_some())
+        else {
             return Vec::new();
         };
+        let tag = c.dual.then_some(transport);
         let page = |ev: &str| Action::ToPage(json!({ "v": 1, "ev": ev, "call": call }));
         let desc = |ev: &str, desc: Desc| {
-            Action::ToPage(match desc {
+            let msg = match desc {
                 Desc::Sdp(sdp) => json!({ "v": 1, "ev": ev, "call": call, "sdp": sdp }),
                 Desc::P2p { peer_id, hint } => {
                     json!({ "v": 1, "ev": ev, "call": call, "p2p": { "peerId": peer_id, "hint": hint } })
                 }
-            })
+            };
+            Action::ToPage(tagged(msg, tag))
         };
         let state = |state: &str, message: Option<&str>| {
             Action::ToWindow(
                 json!({ "v": 1, "op": "state", "call": call, "state": state, "message": message }),
             )
         };
+        // before a dual call's answer a broken leg is dropped, the other one lives on: the window is not told
+        let leg_failed = |code: &str, why: &str| {
+            vec![
+                Action::StopEngine(Some(transport)),
+                Action::ToPage(tagged(error(call, code, why), tag)),
+            ]
+        };
         match event {
             Event::Offer(d) => vec![desc("offer", d)],
             Event::Answer(d) => vec![desc("answer", d)],
             Event::Connected => vec![state("connected", None), page("connected")],
             Event::Disconnected => vec![state("disconnected", None)],
+            Event::Failed if c.legs_open() => leg_failed("failed", "The connection failed"),
+            Event::Error(why) if c.legs_open() => leg_failed("devices", &why),
             Event::Failed => vec![
                 state("failed", None),
-                Action::ToPage(json!({ "v": 1, "ev": "hangup", "call": call, "reason": "failed" })),
+                Action::ToPage(tagged(
+                    json!({ "v": 1, "ev": "hangup", "call": call, "reason": "failed" }),
+                    tag,
+                )),
             ],
             Event::Error(why) => vec![
                 state("failed", Some(&why)),
-                Action::ToPage(error(call, "devices", &why)),
+                Action::ToPage(tagged(error(call, "devices", &why), tag)),
             ],
             // a local node asks the user: its own page only
             Event::Approval(ui) => {
@@ -607,7 +926,10 @@ mod tests {
             matches!(&sent[..], [Action::ToWindow(m)] if m["node"] == "ws://127.0.0.1:7700/v3" && m["nodeLocal"] == true)
         );
         assert_eq!(
-            relay.node_failed("aa", "no").map(|m| m["code"].clone()),
+            relay.node_failed("aa", "no").map(|a| match &a[..] {
+                [Action::ToPage(m)] => m["code"].clone(),
+                other => panic!("{other:?}"),
+            }),
             Some("libp2p".into())
         );
         // a local node without a window grant yet: no token
@@ -663,7 +985,11 @@ mod tests {
         );
         relay.from_window(r#"{"v":1,"ev":"ready"}"#);
         let sent = relay.node_ready("aa", &access(false)).unwrap();
-        let [Action::StartLibp2p(call, a, None), Action::ToWindow(open)] = &sent[..] else {
+        let [
+            Action::StartLibp2p(call, a, None, false),
+            Action::ToWindow(open),
+        ] = &sent[..]
+        else {
             panic!("{sent:?}");
         };
         assert_eq!((call.as_str(), a), ("aa", &access(false)));
@@ -705,13 +1031,18 @@ mod tests {
         };
         assert_eq!(
             relay.from_window(accept),
-            [Action::StartLibp2p("bb".into(), access(true), Some(offer))]
+            [Action::StartLibp2p(
+                "bb".into(),
+                access(true),
+                Some(offer),
+                false
+            )]
         );
         assert!(relay.from_window(accept).is_empty(), "once");
         let hangup = relay.from_window(r#"{"v":1,"ev":"hangup","call":"bb"}"#);
         assert!(matches!(
             &hangup[..],
-            [Action::StopEngine, Action::ToPage(_)]
+            [Action::StopEngine(None), Action::ToPage(_)]
         ));
     }
 
@@ -778,24 +1109,30 @@ mod tests {
         relay.node_ready("aa", &access(true));
         let asked = relay.engine_event(
             "aa",
+            Transport::Libp2p,
             Event::Approval("http://127.0.0.1:7700/approve/9".into()),
         );
         assert!(matches!(
             &asked[..],
             [Action::OpenApproval(ui), Action::ToWindow(m)] if ui.ends_with("/approve/9") && m["state"] == "approval"
         ));
-        let evil = relay.engine_event("aa", Event::Approval("http://evil.example/".into()));
+        let evil = relay.engine_event(
+            "aa",
+            Transport::Libp2p,
+            Event::Approval("http://evil.example/".into()),
+        );
         assert!(matches!(&evil[..], [Action::ToWindow(m)] if m["state"] == "approval"));
         assert_eq!(
-            relay.engine_event("aa", Event::Token(Some("t".into()))),
+            relay.engine_event("aa", Transport::Libp2p, Event::Token(Some("t".into()))),
             [Action::StoreToken(Client::Native, Some("t".into()))]
         );
         assert_eq!(
-            relay.engine_event("aa", Event::Token(None)),
+            relay.engine_event("aa", Transport::Libp2p, Event::Token(None)),
             [Action::StoreToken(Client::Native, None)]
         );
         let offer = relay.engine_event(
             "aa",
+            Transport::Libp2p,
             Event::Offer(Desc::P2p {
                 peer_id: "12D3A".into(),
                 hint: "rtc1.a".into(),
@@ -812,7 +1149,7 @@ mod tests {
         relay.node_ready("aa", &access(false));
         assert!(
             relay
-                .engine_event("aa", Event::Token(Some("t".into())))
+                .engine_event("aa", Transport::Libp2p, Event::Token(Some("t".into())))
                 .is_empty()
         );
     }
@@ -835,7 +1172,7 @@ mod tests {
         let mut relay = Relay::default();
         assert_eq!(
             relay.from_page(caller, &["rust"]),
-            [Action::Open, Action::StartEngine("aa".into(), None)]
+            [Action::Open, Action::StartEngine("aa".into(), None, false)]
         );
         let answer = relay.from_page(r#"{"v":1,"op":"answer","call":"aa","sdp":"x"}"#, &["rust"]);
         assert!(matches!(
@@ -854,13 +1191,13 @@ mod tests {
         let accept = r#"{"v":1,"ev":"accept","call":"bb"}"#;
         assert_eq!(
             relay.from_window(accept),
-            [Action::StartEngine("bb".into(), Some("o".into()))]
+            [Action::StartEngine("bb".into(), Some("o".into()), false)]
         );
         assert!(relay.from_window(accept).is_empty()); // once
         let hangup = relay.from_window(r#"{"v":1,"ev":"hangup","call":"bb"}"#);
         assert!(matches!(
             &hangup[..],
-            [Action::StopEngine, Action::ToPage(_)]
+            [Action::StopEngine(None), Action::ToPage(_)]
         ));
     }
 
@@ -878,10 +1215,21 @@ mod tests {
     fn engine_events_reach_only_their_own_call() {
         use crate::call_audio::{Desc, Event};
         let relay = opened();
-        assert!(relay.engine_event("bb", Event::Connected).is_empty());
-        let offer = relay.engine_event("aa", Event::Offer(Desc::Sdp("s".into())));
+        assert!(
+            relay
+                .engine_event("bb", Transport::Webrtc, Event::Connected)
+                .is_empty()
+        );
+        // a transport this call does not have
+        assert!(
+            relay
+                .engine_event("aa", Transport::Libp2p, Event::Connected)
+                .is_empty()
+        );
+        let offer =
+            relay.engine_event("aa", Transport::Webrtc, Event::Offer(Desc::Sdp("s".into())));
         assert!(matches!(&offer[..], [Action::ToPage(m)] if m["ev"] == "offer" && m["sdp"] == "s"));
-        let failed = relay.engine_event("aa", Event::Failed);
+        let failed = relay.engine_event("aa", Transport::Webrtc, Event::Failed);
         assert!(matches!(
             &failed[..],
             [Action::ToWindow(_), Action::ToPage(m)] if m["ev"] == "hangup" && m["reason"] == "failed"
@@ -907,6 +1255,496 @@ mod tests {
             // the call is over: the next one is not "busy"
             assert_eq!(relay.from_page(&open, &[backend])[0], Action::Open);
         }
+    }
+
+    // TASK-095: dual callers, enable-and-answer
+
+    const ALL: &[&str] = &["webview", "rust", "libp2p"];
+
+    fn dual(backend: &str) -> String {
+        format!(
+            r#"{{"v":1,"op":"open","call":"aa","backend":"{backend}","role":"caller","media":"audio","also":"libp2p"}}"#
+        )
+    }
+
+    fn ready(relay: &mut Relay) -> Vec<Action> {
+        relay.from_window(r#"{"v":1,"ev":"ready"}"#)
+    }
+
+    fn p2p(peer: &str) -> P2p {
+        P2p {
+            peer_id: peer.into(),
+            hint: "rtc1.x".into(),
+        }
+    }
+
+    #[test]
+    fn a_dual_open_needs_a_webrtc_caller_and_libp2p_here() {
+        let unsupported = |open: &str, backends: &[&str]| {
+            let reply = Relay::default().from_page(open, backends);
+            matches!(&reply[..], [Action::ToPage(m)] if m["code"] == "unsupported")
+        };
+        assert!(unsupported(&dual("libp2p"), ALL), "libp2p beside libp2p");
+        assert!(
+            unsupported(&dual("webview"), &["webview", "rust"]),
+            "no libp2p here"
+        );
+        assert!(unsupported(
+            &dual("webview").replace("caller", "callee"),
+            ALL
+        ));
+        assert!(
+            unsupported(&dual("webview").replace(r#""role":"caller","#, ""), ALL),
+            "role named"
+        );
+        for also in [
+            r#""webview""#,
+            r#""rust""#,
+            "true",
+            r#"{"backend":"rust"}"#,
+            "[]",
+        ] {
+            let open = dual("webview").replace(r#""libp2p"}"#, &format!("{also}}}"));
+            assert!(unsupported(&open, ALL), "{open}");
+        }
+        let both = dual("webview").replace(r#""also""#, r#""enable":"webrtc","also""#);
+        assert!(unsupported(&both, ALL), "also and enable");
+
+        // Windows: both legs in the window; the node is fetched at once, nothing captures
+        let mut relay = Relay::default();
+        assert_eq!(
+            relay.from_page(&dual("webview"), ALL),
+            [Action::Open, Action::NeedNode("aa".into())]
+        );
+        assert!(relay.busy());
+        // Linux: the rust leg offers deferred, the native libp2p leg once the node is there
+        let mut relay = Relay::new(true);
+        assert_eq!(
+            relay.from_page(&dual("rust"), &["rust", "libp2p"]),
+            [
+                Action::Open,
+                Action::StartEngine("aa".into(), None, true),
+                Action::NeedNode("aa".into())
+            ]
+        );
+        assert_eq!(
+            relay.node_ready("aa", &access(false)).unwrap(),
+            [Action::StartLibp2p("aa".into(), access(false), None, true)]
+        );
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(open)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(open["hostMedia"], true);
+        assert_eq!(open["also"], json!({"backend":"libp2p","hostMedia":true}));
+    }
+
+    #[test]
+    fn the_page_cannot_set_host_fields_inside_also_or_anywhere_else() {
+        let evil = r#""node":"ws://evil","nodeToken":"x","nodeLocal":true,"hostMedia":true"#;
+        let open = format!(
+            r#"{{"v":1,"op":"open","call":"aa","backend":"webview","role":"caller",{evil},"also":{{"backend":"libp2p",{evil}}}}}"#
+        );
+        let bare = NodeAccess {
+            token: None,
+            ..access(false)
+        };
+        // the window is ready first: the dual open is not held for the node, `node` follows
+        let mut relay = Relay::default();
+        relay.from_page(&open, ALL);
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(msg)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        for field in HOST_FIELDS {
+            assert!(msg.get(field).is_none(), "{field}: {msg}");
+        }
+        assert_eq!(
+            msg["also"],
+            json!({"backend":"libp2p"}),
+            "nothing of the page's also"
+        );
+        let sent = relay.node_ready("aa", &bare).unwrap();
+        assert_eq!(
+            sent,
+            [Action::ToWindow(
+                json!({"v":1,"op":"node","call":"aa","node":"ws://127.0.0.1:7700/v3"})
+            )]
+        );
+        // the node first: it goes into `also`, not the top level
+        let mut relay = Relay::default();
+        relay.from_page(&open, ALL);
+        assert_eq!(relay.node_ready("aa", &access(true)), Some(vec![]));
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(msg)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert!(msg.get("node").is_none() && msg.get("nodeToken").is_none());
+        assert_eq!(
+            msg["also"],
+            json!({"backend":"libp2p","node":"ws://127.0.0.1:7700/v3","nodeToken":"tok","nodeLocal":true})
+        );
+        // nothing else the page sends carries them to the window
+        let node = format!(r#"{{"v":1,"op":"node","call":"aa",{evil}}}"#);
+        assert!(
+            relay.from_page(&node, ALL).is_empty(),
+            "op node is the host's"
+        );
+        for op in ["verdict", "peer_setup", "drop"] {
+            let msg = format!(r#"{{"v":1,"op":"{op}","call":"aa","transport":"libp2p",{evil}}}"#);
+            for a in relay.from_page(&msg, ALL) {
+                if let Action::ToWindow(m) = a {
+                    for field in HOST_FIELDS {
+                        assert!(m.get(field).is_none(), "{op} {field}: {m}");
+                    }
+                }
+            }
+        }
+        let mut relay = Relay::default();
+        relay.from_page(&open, ALL);
+        let answer =
+            format!(r#"{{"v":1,"op":"answer","call":"aa","transport":"webrtc","sdp":"s",{evil}}}"#);
+        let sent = relay.from_page(&answer, ALL);
+        let Some(Action::ToWindow(m)) = sent.last() else {
+            panic!("{sent:?}");
+        };
+        for field in HOST_FIELDS {
+            assert!(m.get(field).is_none(), "answer {field}: {m}");
+        }
+    }
+
+    #[test]
+    fn a_dual_caller_s_answer_keeps_the_chosen_leg_and_stops_the_other() {
+        // Linux, libp2p chosen
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        relay.node_ready("aa", &access(false));
+        let answer = r#"{"v":1,"op":"answer","call":"aa","transport":"libp2p","p2p":{"peerId":"12D3B","hint":"rtc1.x"},"media":"audio"}"#;
+        let sent = relay.from_page(answer, &["rust", "libp2p"]);
+        assert!(
+            matches!(&sent[..], [
+                Action::StopEngine(Some(Transport::Webrtc)),
+                Action::EngineAnswerP2p(p),
+                Action::ToWindow(m),
+            ] if *p == p2p("12D3B") && m["transport"] == "libp2p"),
+            "{sent:?}"
+        );
+        assert!(relay.busy(), "the libp2p leg won");
+        assert!(
+            relay.from_page(answer, &["rust", "libp2p"]).is_empty(),
+            "chosen once"
+        );
+        assert!(
+            relay
+                .engine_event("aa", Transport::Webrtc, crate::call_audio::Event::Connected)
+                .is_empty(),
+            "the stopped leg's late events are dropped"
+        );
+
+        // WebRTC chosen: the libp2p leg goes, and with it the call's hold on the node
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        let answer = r#"{"v":1,"op":"answer","call":"aa","transport":"webrtc","sdp":"s"}"#;
+        let sent = relay.from_page(answer, &["rust", "libp2p"]);
+        assert!(
+            matches!(&sent[..], [
+                Action::StopEngine(Some(Transport::Libp2p)),
+                Action::EngineAnswer(s),
+                Action::ToWindow(_),
+            ] if s == "s"),
+            "{sent:?}"
+        );
+        assert!(!relay.busy());
+        assert_eq!(relay.waiting_for_node(), None);
+        assert_eq!(
+            relay.node_ready("aa", &access(false)),
+            None,
+            "no libp2p leg left"
+        );
+
+        // Windows, all in the window: only the losing leg's stop (for the node) and the answer
+        let mut relay = Relay::default();
+        relay.from_page(&dual("webview"), ALL);
+        // a page that left the transport out: the description says which
+        let sent = relay.from_page(r#"{"v":1,"op":"answer","call":"aa","sdp":"s"}"#, ALL);
+        assert!(
+            matches!(
+                &sent[..],
+                [
+                    Action::StopEngine(Some(Transport::Libp2p)),
+                    Action::ToWindow(_)
+                ]
+            ),
+            "{sent:?}"
+        );
+        // neither or both descriptions, or a transport the call does not offer: no choice
+        for bad in [
+            r#"{"v":1,"op":"answer","call":"aa"}"#,
+            r#"{"v":1,"op":"answer","call":"aa","sdp":"s","p2p":{"peerId":"p","hint":""}}"#,
+            r#"{"v":1,"op":"answer","call":"aa","transport":"carrier-pigeon","sdp":"s"}"#,
+        ] {
+            let mut relay = Relay::default();
+            relay.from_page(&dual("webview"), ALL);
+            assert!(relay.from_page(bad, ALL).is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_dropped_leg_stops_and_the_window_hears_after_its_open() {
+        let mut relay = Relay::default();
+        relay.from_page(&dual("webview"), ALL);
+        let drop = |t: &str| format!(r#"{{"v":1,"op":"drop","call":"aa","transport":"{t}"}}"#);
+        // before the window is ready: held until its open
+        assert_eq!(
+            relay.from_page(&drop("libp2p"), ALL),
+            [Action::StopEngine(Some(Transport::Libp2p))]
+        );
+        assert!(!relay.busy());
+        assert_eq!(relay.waiting_for_node(), None);
+        assert_eq!(relay.node_ready("aa", &access(false)), None);
+        assert!(relay.from_page(&drop("libp2p"), ALL).is_empty(), "once");
+        let sent = ready(&mut relay);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(o), Action::ToWindow(d)]
+                if o["op"] == "open" && d == &json!({"v":1,"op":"drop","call":"aa","transport":"libp2p"})),
+            "{sent:?}"
+        );
+        // after: at once
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        ready(&mut relay);
+        let sent = relay.from_page(&drop("webrtc"), &["rust", "libp2p"]);
+        assert!(
+            matches!(&sent[..], [Action::StopEngine(Some(Transport::Webrtc)), Action::ToWindow(d)] if d["op"] == "drop"),
+            "{sent:?}"
+        );
+        assert!(relay.busy(), "the libp2p leg is left");
+        // not in a single call, not after the choice, not an unknown transport
+        assert!(opened().from_page(&drop("webrtc"), ALL).is_empty());
+        let mut relay = Relay::default();
+        relay.from_page(&dual("webview"), ALL);
+        assert!(relay.from_page(&drop("tin-can"), ALL).is_empty());
+        relay.from_page(r#"{"v":1,"op":"answer","call":"aa","transport":"libp2p","p2p":{"peerId":"p","hint":""}}"#, ALL);
+        assert!(relay.from_page(&drop("libp2p"), ALL).is_empty());
+    }
+
+    #[test]
+    fn a_dual_leg_fails_alone_until_the_answer() {
+        use crate::call_audio::{Desc, Event};
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        let offer =
+            relay.engine_event("aa", Transport::Webrtc, Event::Offer(Desc::Sdp("s".into())));
+        assert!(
+            matches!(&offer[..], [Action::ToPage(m)] if m["ev"] == "offer" && m["transport"] == "webrtc" && m["sdp"] == "s"),
+            "{offer:?}"
+        );
+        // the node cannot be had: the libp2p leg's error, no window state, the WebRTC leg lives
+        let failed = relay.node_failed("aa", "offline").unwrap();
+        assert!(
+            matches!(&failed[..], [Action::StopEngine(Some(Transport::Libp2p)), Action::ToPage(m)]
+                if m["ev"] == "error" && m["code"] == "libp2p" && m["transport"] == "libp2p"),
+            "{failed:?}"
+        );
+        assert_eq!(relay.waiting_for_node(), None, "told once");
+        // a WebRTC engine that breaks while ringing: its own error
+        let failed = relay.engine_event("aa", Transport::Webrtc, Event::Error("no network".into()));
+        assert!(
+            matches!(&failed[..], [Action::StopEngine(Some(Transport::Webrtc)), Action::ToPage(m)]
+                if m["ev"] == "error" && m["transport"] == "webrtc" && m["message"] == "no network"),
+            "{failed:?}"
+        );
+        let failed = relay.engine_event("aa", Transport::Webrtc, Event::Failed);
+        assert!(
+            matches!(&failed[..], [Action::StopEngine(Some(Transport::Webrtc)), Action::ToPage(m)] if m["transport"] == "webrtc")
+        );
+
+        // after the answer the chosen leg is the call: as a single call, with its transport named
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        relay.node_ready("aa", &access(false));
+        relay.from_page(r#"{"v":1,"op":"answer","call":"aa","transport":"libp2p","p2p":{"peerId":"p","hint":""}}"#, ALL);
+        let failed = relay.engine_event("aa", Transport::Libp2p, Event::Failed);
+        assert!(
+            matches!(&failed[..], [Action::ToWindow(w), Action::ToPage(m)]
+                if w["state"] == "failed" && m["ev"] == "hangup" && m["transport"] == "libp2p"),
+            "{failed:?}"
+        );
+        // a single call's events stay as they were: no transport
+        let relay = opened();
+        let failed = relay.engine_event("aa", Transport::Webrtc, Event::Error("x".into()));
+        assert!(
+            matches!(&failed[..], [Action::ToWindow(_), Action::ToPage(m)] if m.get("transport").is_none())
+        );
+        let mut relay = Relay::default();
+        relay.from_page(
+            r#"{"v":1,"op":"open","call":"aa","backend":"libp2p","role":"caller"}"#,
+            ALL,
+        );
+        assert!(
+            matches!(&relay.node_failed("aa", "x").unwrap()[..], [Action::ToPage(m)] if m.get("transport").is_none())
+        );
+    }
+
+    #[test]
+    fn peer_setup_mute_and_hangup_in_a_dual_call() {
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        assert_eq!(
+            relay.from_page(r#"{"v":1,"op":"peer_setup","call":"aa","extra":1}"#, ALL),
+            [Action::ToWindow(
+                json!({"v":1,"op":"peer_setup","call":"aa"})
+            )]
+        );
+        assert!(
+            relay
+                .from_page(r#"{"v":1,"op":"peer_setup","call":"bb"}"#, ALL)
+                .is_empty()
+        );
+        assert_eq!(
+            relay.from_window(r#"{"v":1,"ev":"mute","call":"aa","on":true}"#),
+            [Action::EngineMute(true)]
+        );
+        let hangup = relay.from_window(r#"{"v":1,"ev":"hangup","call":"aa","transport":"webrtc"}"#);
+        assert!(
+            matches!(&hangup[..], [Action::StopEngine(None), Action::ToPage(m)] if m["transport"] == "webrtc")
+        );
+        let offer =
+            relay.from_window(r#"{"v":1,"ev":"offer","call":"aa","transport":"webrtc","sdp":"s"}"#);
+        assert!(matches!(&offer[..], [Action::ToPage(m)] if m["transport"] == "webrtc"));
+    }
+
+    fn enable_open(backend: &str, t: &str) -> String {
+        format!(
+            r#"{{"v":1,"op":"open","call":"bb","backend":"{backend}","role":"callee","enable":"{t}","offer":"o","p2p":{{"peerId":"12D3A","hint":"rtc1.x"}}}}"#
+        )
+    }
+
+    #[test]
+    fn an_enable_open_starts_nothing_until_the_user_enables() {
+        for (open, backends) in [
+            (enable_open("rust", "libp2p"), ALL),
+            (enable_open("libp2p", "webrtc"), ALL),
+            (enable_open("libp2p", "radio"), ALL),
+            (
+                enable_open("libp2p", "libp2p").replace("callee", "caller"),
+                ALL,
+            ),
+        ] {
+            let reply = Relay::default().from_page(&open, backends);
+            assert!(
+                matches!(&reply[..], [Action::ToPage(m)] if m["code"] == "unsupported"),
+                "{open}"
+            );
+        }
+
+        // native libp2p (Linux, macOS): no node until the click, then the engine answers at once
+        let mut relay = Relay::new(true);
+        assert_eq!(
+            relay.from_page(&enable_open("libp2p", "libp2p"), ALL),
+            [Action::Open]
+        );
+        assert!(!relay.busy());
+        assert_eq!(relay.waiting_for_node(), None);
+        let sent = ready(&mut relay);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["enable"] == "libp2p" && m["hostMedia"] == true),
+            "not held for the node: {sent:?}"
+        );
+        let accept = r#"{"v":1,"ev":"accept","call":"bb"}"#;
+        assert!(relay.from_window(accept).is_empty(), "enable is the accept");
+        let enable = r#"{"v":1,"ev":"enable","call":"bb"}"#;
+        let sent = relay.from_window(enable);
+        assert!(
+            matches!(&sent[..], [Action::ToPage(m), Action::NeedNode(c)] if m["ev"] == "enable" && c == "bb"),
+            "{sent:?}"
+        );
+        assert!(relay.from_window(enable).is_empty(), "once");
+        assert!(relay.busy());
+        assert_eq!(relay.waiting_for_node(), Some("bb"));
+        assert!(relay.node_progress("bb", 5, Some(10)).is_some());
+        assert_eq!(
+            relay.node_ready("bb", &access(false)).unwrap(),
+            [Action::StartLibp2p(
+                "bb".into(),
+                access(false),
+                Some(p2p("12D3A")),
+                false
+            )]
+        );
+        assert!(relay.from_window(accept).is_empty(), "started once");
+
+        // libp2p in the window (Windows): the window gets the node after its open
+        let mut relay = Relay::default();
+        relay.from_page(&enable_open("libp2p", "libp2p"), ALL);
+        ready(&mut relay);
+        relay.from_window(enable);
+        assert_eq!(
+            relay.node_ready("bb", &access(true)).unwrap(),
+            [Action::ToWindow(json!({
+                "v":1,"op":"node","call":"bb","node":"ws://127.0.0.1:7700/v3","nodeToken":"tok","nodeLocal":true
+            }))]
+        );
+        // a window on a local node may now ask the user
+        assert_eq!(
+            relay.from_window(
+                r#"{"v":1,"ev":"node_approve","call":"bb","ui":"http://127.0.0.1:7700/approve/1"}"#
+            ),
+            [Action::OpenApproval(
+                "http://127.0.0.1:7700/approve/1".into()
+            )]
+        );
+        // and a failed node ends the call as in a single one
+        assert!(
+            matches!(&relay.node_failed("bb", "x").unwrap()[..], [Action::ToPage(m)] if m["code"] == "libp2p")
+        );
+
+        // WebRTC: `rust` answers at the click, the webview window answers itself
+        let mut relay = Relay::default();
+        assert_eq!(
+            relay.from_page(&enable_open("rust", "webrtc"), ALL),
+            [Action::Open]
+        );
+        assert!(relay.from_window(accept).is_empty());
+        let sent = relay.from_window(enable);
+        assert!(
+            matches!(&sent[..], [Action::ToPage(_), Action::StartEngine(c, Some(o), false)] if c == "bb" && o == "o")
+        );
+        let mut relay = Relay::default();
+        relay.from_page(&enable_open("webview", "webrtc"), ALL);
+        assert!(matches!(
+            &relay.from_window(enable)[..],
+            [Action::ToPage(_)]
+        ));
+        // an ordinary call has no enable
+        let mut relay = Relay::default();
+        relay.from_page(
+            r#"{"v":1,"op":"open","call":"bb","backend":"rust","role":"callee","offer":"o"}"#,
+            ALL,
+        );
+        assert!(relay.from_window(enable).is_empty());
+    }
+
+    #[test]
+    fn a_native_callee_s_accept_before_the_node_keeps_its_offer() {
+        let callee = r#"{"v":1,"op":"open","call":"bb","backend":"libp2p","role":"callee","p2p":{"peerId":"12D3A","hint":"rtc1.x"}}"#;
+        let mut relay = Relay::new(true);
+        relay.from_page(callee, ALL);
+        assert!(
+            relay
+                .from_window(r#"{"v":1,"ev":"accept","call":"bb"}"#)
+                .is_empty()
+        );
+        relay.node_ready("bb", &access(false));
+        assert_eq!(
+            relay.from_window(r#"{"v":1,"ev":"accept","call":"bb"}"#),
+            [Action::StartLibp2p(
+                "bb".into(),
+                access(false),
+                Some(p2p("12D3A")),
+                false
+            )]
+        );
     }
 
     #[test]

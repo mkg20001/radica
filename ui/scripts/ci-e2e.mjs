@@ -14,6 +14,7 @@ import {
   GRACE_MS,
   PIN_FILE,
   SKIP_FILE,
+  REDACTED,
   STEPS,
   blockedBy,
   checkTools,
@@ -24,7 +25,9 @@ import {
   newRunDir,
   parseCiArgs,
   planSteps,
+  redact,
   renderSummary,
+  secretsFrom,
   statusText,
 } from "./ci-e2e-lib.mjs";
 import { harnessPaths } from "./harness-lib.mjs";
@@ -35,7 +38,10 @@ const ciDir = path.join(root, CI_DIR);
 const H = harnessPaths(root);
 const T = testnetPaths(root, H.state);
 const gha = process.env.GITHUB_ACTIONS === "true";
-const say = (m) => console.log(`[ci-e2e] ${m}`);
+// values that never reach a log, the summary or an artifact (RADICA_GITHUB_TOKEN); the steps still get them in their env
+const secrets = secretsFrom(process.env);
+const clean = (t) => redact(t, secrets);
+const say = (m) => console.log(`[ci-e2e] ${clean(m)}`);
 
 let opts;
 try {
@@ -101,9 +107,35 @@ function runStep(step, cmd, logFile) {
   return new Promise((resolve) => {
     const log = fs.createWriteStream(logFile, { flags: "a" });
     let tail = "";
-    const keep = (buf) => {
-      tail = (tail + buf.toString("utf8")).slice(-65536);
+    const keep = (text) => {
+      tail = (tail + text).slice(-65536);
     };
+    // with a secret set, output goes out line by line, redacted (a value split across chunks is still caught)
+    const tee = (out) => {
+      let pending = "";
+      const emit = (text) => {
+        out.write(text);
+        log.write(text);
+        keep(text);
+      };
+      return {
+        write(buf) {
+          if (!secrets.length) return emit(buf.toString("utf8"));
+          pending += buf.toString("utf8");
+          const cut = pending.lastIndexOf("\n") + 1;
+          if (cut > 0) {
+            emit(clean(pending.slice(0, cut)));
+            pending = pending.slice(cut);
+          }
+        },
+        flush() {
+          if (pending) emit(clean(pending));
+          pending = "";
+        },
+      };
+    };
+    const outTee = tee(process.stdout);
+    const errTee = tee(process.stderr);
     const exe = cmd[0] === "node" ? process.execPath : cmd[0];
     let child;
     try {
@@ -129,21 +161,11 @@ function runStep(step, cmd, logFile) {
       terminate(`timed out after ${step.timeoutMin} min`);
     }, step.timeoutMin * 60_000);
     current = { step, terminate };
-    child.stdout.on("data", (b) => {
-      process.stdout.write(b);
-      log.write(b);
-      keep(b);
-    });
-    child.stderr.on("data", (b) => {
-      process.stderr.write(b);
-      log.write(b);
-      keep(b);
-    });
+    child.stdout.on("data", (b) => outTee.write(b));
+    child.stderr.on("data", (b) => errTee.write(b));
     child.on("error", (e) => {
       const msg = `cannot start ${cmd[0]}: ${e.message}${e.code === "ENOENT" ? " (not on PATH: run inside `nix develop .#e2e`)" : ""}`;
-      console.error(`[ci-e2e] ${msg}`);
-      keep(Buffer.from(`${msg}\n`));
-      log.write(`[ci-e2e] ${msg}\n`);
+      errTee.write(Buffer.from(`[ci-e2e] ${msg}\n`));
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
@@ -151,6 +173,8 @@ function runStep(step, cmd, logFile) {
       // whatever the step left in its group (a harness that died hard) goes too
       killGroup(child.pid, "SIGKILL");
       current = null;
+      outTee.flush();
+      errTee.flush();
       log.end(() => resolve({ code: code ?? (signal ? null : 1), signal, timedOut, output: tail }));
     });
   });
@@ -189,6 +213,7 @@ async function toolsStep(step, logFile) {
   }
   const r = checkTools(outputs, pin);
   text += r.ok ? `ok: freenet ${r.versions.freenet}, fdev ${r.versions.fdev} (${PIN_FILE})\n` : `${r.problems.join("\n")}\n`;
+  text = clean(text);
   process.stdout.write(text);
   fs.writeFileSync(logFile, text);
   return r.ok ? { status: "passed", reason: "" } : { status: step.kind === "best-effort" ? "failed (best-effort)" : "failed", reason: r.problems.join("; ") };
@@ -217,6 +242,42 @@ function copyNodeLogs(id) {
   }
 }
 
+/** Replace any secret in the files under `dir` (the harness run dir, the node log copies): they become the artifact.
+ *  Files over 64 MiB are left alone (no secret is expected anywhere; this is the safety net). */
+function scrubDir(dir) {
+  if (!secrets.length || !dir || !fs.existsSync(dir)) return;
+  const needles = secrets.map((x) => Buffer.from(x, "utf8"));
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
+        try {
+          if (fs.statSync(p).size > 64 * 1024 * 1024) continue;
+          const b = fs.readFileSync(p);
+          if (!needles.some((n) => b.includes(n))) continue;
+          let out = b;
+          for (const n of needles) {
+            const parts = [];
+            let at = 0;
+            for (let i = out.indexOf(n); i !== -1; i = out.indexOf(n, at)) {
+              parts.push(out.subarray(at, i), Buffer.from(REDACTED));
+              at = i + n.length;
+            }
+            parts.push(out.subarray(at));
+            out = Buffer.concat(parts);
+          }
+          fs.writeFileSync(p, out);
+          say(`redacted a secret in ${path.relative(root, p)}`);
+        } catch (err) {
+          say(`cannot scrub ${path.relative(root, p)}: ${err.message}`);
+        }
+      }
+    }
+  };
+  walk(dir);
+}
+
 function writeSummary() {
   const md = renderSummary(results, { interrupted });
   try {
@@ -238,7 +299,7 @@ function writeSummary() {
 }
 
 function record(step, r, ms = null, run = null) {
-  const entry = { id: step.id, title: step.title, kind: step.kind, status: r.status, reason: r.reason ?? "", ms, run };
+  const entry = { id: step.id, title: step.title, kind: step.kind, status: r.status, reason: clean(r.reason ?? ""), ms, run };
   results.push(entry);
   const line = `${step.id}: ${statusText(entry)}${ms !== null ? ` (${formatMs(ms)})` : ""}`;
   say(line);
@@ -258,6 +319,7 @@ process.on("SIGINT", () => onSignal("SIGINT"));
 process.on("SIGTERM", () => onSignal("SIGTERM"));
 
 function finish() {
+  scrubDir(ciDir);
   for (const s of plan) if (!results.some((r) => r.id === s.id)) record(s, { status: "not run", reason: interrupted ? `interrupted (${interrupted})` : "" });
   writeSummary();
   process.exit(interrupted === "SIGINT" ? 130 : interrupted === "SIGTERM" ? 143 : exitCodeOf(results));
@@ -305,6 +367,8 @@ for (const step of plan) {
         } catch {}
       }
       copyNodeLogs(step.id);
+      if (name) scrubDir(path.join(H.runs, name));
+      scrubDir(path.join(ciDir, step.id));
     }
     r = interrupted && !res.timedOut
       ? { status: step.kind === "best-effort" ? "failed (best-effort)" : "failed", reason: `interrupted (${interrupted})` }

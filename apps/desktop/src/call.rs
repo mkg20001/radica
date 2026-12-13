@@ -193,6 +193,15 @@ impl Call {
         }
     }
 
+    /// Like `tell_window`, but a newer message of the same `op` replaces one still waiting (Debug mode's ids: only
+    /// the latest matters, and the page may never send it again).
+    fn tell_window_latest(&mut self, msg: Value) -> Vec<Action> {
+        if self.open.is_some() {
+            self.after_open.retain(|m| m["op"] != msg["op"]);
+        }
+        self.tell_window(msg)
+    }
+
     /// Drop the leg of `t`: its engine, its node wait.
     fn drop_leg(&mut self, t: Transport) -> Action {
         self.legs.retain(|l| l.transport != t);
@@ -345,12 +354,14 @@ impl Relay {
             }
             Some("verdict") if self.is_current(&msg) => vec![Action::ToWindow(msg)],
             // Debug mode's call ids (page-set): rebuilt from the known fields only
+            // (held until the window has its `open`: the first one comes right after the page's `open`)
             Some("debug") if self.is_current(&msg) => match msg.get("info").and_then(debug_info) {
                 Some(info) => {
-                    let call = msg["call"].clone();
-                    vec![Action::ToWindow(
-                        json!({ "v": 1, "op": "debug", "call": call, "info": info }),
-                    )]
+                    let Some(c) = self.current.as_mut() else {
+                        return Vec::new();
+                    };
+                    let told = json!({ "v": 1, "op": "debug", "call": c.id, "info": info });
+                    c.tell_window_latest(told)
                 }
                 None => Vec::new(),
             },
@@ -1798,6 +1809,7 @@ mod tests {
     fn debug_info_reaches_the_window_of_the_current_call_only_with_known_fields() {
         let mut relay = Relay::new(true);
         relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        ready(&mut relay);
         let me = "12D3KooWAbc";
         let debug = |call: &str, info: &str| {
             format!(r#"{{"v":1,"op":"debug","call":"{call}","info":{info}}}"#)
@@ -1855,6 +1867,77 @@ mod tests {
                 .from_page(&debug("aa", &full), ALL)
                 .is_empty(),
             "no call"
+        );
+    }
+
+    #[test]
+    fn a_debug_before_the_window_is_ready_arrives_after_the_open_and_only_the_newest() {
+        let debug = |call: &str, transport: &str| {
+            format!(
+                r#"{{"v":1,"op":"debug","call":"{call}","info":{{"transport":"{transport}"}}}}"#
+            )
+        };
+        let info = |transport: &str| json!({"transport":transport,"me":null,"peer":null,"confirmed":false,"path":null});
+        // a WebRTC callee: the page's first (and only) debug comes right after its `open`
+        let mut relay = Relay::default();
+        let callee = r#"{"v":1,"op":"open","call":"aa","backend":"webview","role":"callee"}"#;
+        assert_eq!(relay.from_page(callee, ALL), [Action::Open]);
+        assert!(
+            relay.from_page(&debug("aa", "libp2p"), ALL).is_empty(),
+            "held"
+        );
+        assert!(
+            relay.from_page(&debug("aa", "webrtc"), ALL).is_empty(),
+            "held"
+        );
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(open), Action::ToWindow(told)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(open["op"], "open");
+        assert_eq!(
+            told,
+            &json!({"v":1,"op":"debug","call":"aa","info":info("webrtc")}),
+            "the newest only"
+        );
+        // once the window has its `open`, at once
+        assert_eq!(
+            relay.from_page(&debug("aa", "libp2p"), ALL),
+            [Action::ToWindow(
+                json!({"v":1,"op":"debug","call":"aa","info":info("libp2p")})
+            )]
+        );
+
+        // a dual caller: a `drop` queued with it keeps its place, Debug mode off replaces the waiting ids
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        relay.from_page(&debug("aa", "webrtc"), ALL);
+        relay.from_page(
+            r#"{"v":1,"op":"drop","call":"aa","transport":"libp2p"}"#,
+            ALL,
+        );
+        relay.from_page(r#"{"v":1,"op":"debug","call":"aa","info":null}"#, ALL);
+        let sent = ready(&mut relay);
+        let ops: Vec<_> = sent
+            .iter()
+            .map(|a| match a {
+                Action::ToWindow(m) => m["op"].as_str().unwrap_or_default().to_owned(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(ops, ["open", "drop", "debug"]);
+        assert!(matches!(&sent[2], Action::ToWindow(m) if m["info"].is_null()));
+
+        // a single libp2p call: the window is ready but its `open` waits for the node, and so does the debug
+        let mut relay = Relay::default();
+        let libp2p = r#"{"v":1,"op":"open","call":"aa","backend":"libp2p","role":"callee"}"#;
+        relay.from_page(libp2p, ALL);
+        assert!(ready(&mut relay).is_empty());
+        assert!(relay.from_page(&debug("aa", "libp2p"), ALL).is_empty());
+        let sent = relay.node_ready("aa", &access(false)).unwrap();
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(o), Action::ToWindow(d)] if o["op"] == "open" && d["info"] == info("libp2p")),
+            "{sent:?}"
         );
     }
 

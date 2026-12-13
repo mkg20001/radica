@@ -13,7 +13,9 @@ import {
   syncHostConfig,
   type CallController,
   type CallMediaKind,
+  type CallTransport,
 } from "./calls.ts";
+import { ENABLE_SETTING, enableConfirmText } from "./callPrivacy.ts";
 import { confirmDialog, showToast } from "./dialogs.ts";
 import { freenet } from "./freenet";
 import { isFrameBlocked } from "./mediaStream.ts";
@@ -62,19 +64,18 @@ function calls(): CallController | null {
   return controller.calls;
 }
 
-/** The privacy warning; true when calls are now on. */
-export async function enableCalls(): Promise<boolean> {
-  const ok = await confirmDialog(
-    "Turn on voice and video calls?\n\nCalls connect your two devices directly: the other person sees your IP address, and Google's STUN server sees it too (with the libp2p backend, relays see it as well). They ring only while Radica is open, and only people you have written to can ring you.",
-    { okLabel: "Turn on calls" },
-  );
+/** The privacy warning for `t` (by default the one a call button turns on: WebRTC if this device has it, else libp2p);
+ *  true when that transport is now on. It sticks, like the Settings switch, which follows. */
+export async function enableCalls(t: CallTransport = defaultCallTransport(callCaps())): Promise<boolean> {
+  const ok = await confirmDialog(enableConfirmText(t), { okLabel: ENABLE_SETTING[t] });
   if (!ok) return false;
-  setCallTransportEnabled(defaultCallTransport(callCaps()), true);
-  const toggle = document.getElementById("calls-toggle") as HTMLInputElement | null;
+  setCallTransportEnabled(t, true);
+  const toggle = document.getElementById(`calls-${t}-toggle`) as HTMLInputElement | null;
   if (toggle) toggle.checked = true;
   return true;
 }
 
+/** Call `peer`; with calls off, asks to turn the default transport on first. */
 export async function startCall(peer: string, media: CallMediaKind): Promise<void> {
   if (!getCallsEnabled() && !(await enableCalls())) return;
   calls()?.start(peer, media);

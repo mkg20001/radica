@@ -16,6 +16,7 @@ import {
   DEFAULT_LOCAL_NODE_URL,
   callAudioOnly,
   callCaps,
+  callVideoInWindow,
   canUseRtcNode,
   createCallController,
   getLocalNodeUrl,
@@ -1644,4 +1645,153 @@ test("calls: the page re-reads my inbox while a call waits and while idle on scr
   assert.deepEqual(over(60_000), [], "no identity");
   identity = me.identity;
   assert.equal(over(10_000).length, 1, "back on");
+});
+
+// ---- TASK-096: window video on Linux/macOS (videoInWindow caps, the per-call verdict's voice tag) ----
+
+/** A Linux/macOS host with window video: `audioOnly` still lists libp2p (for older pages), `videoInWindow` takes it out. */
+const L_WV = { ...L_CAPS, videoInWindow: ["libp2p"] };
+const M_WV = { ...M_CAPS, videoInWindow: ["libp2p"] };
+
+test("calls 096: videoInWindow caps take libp2p out of audioOnly; an older host keeps libp2p voice only", () => {
+  desktop(L_WV);
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [["libp2p"], ["rust"]]);
+  desktop(M_WV);
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [["libp2p"], ["rust"]]);
+  desktop(L_CAPS); // a pre-096 host
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust", "libp2p"]]);
+  desktop({ ...W_CAPS, videoInWindow: [] }); // Windows: the window carries the whole libp2p call
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust"]]);
+  for (const videoInWindow of ["libp2p", null, 5, {}, ["bogus"], [7]]) {
+    desktop({ ...L_CAPS, videoInWindow });
+    assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust", "libp2p"]], JSON.stringify(videoInWindow));
+  }
+  desktop({ backends: ["libp2p"], videoInWindow: ["libp2p", "rust", "bogus"] });
+  assert.deepEqual(callVideoInWindow(), ["rust", "libp2p"], "known names, in backend order");
+  assert.deepEqual(callAudioOnly(), [], "the rust default minus what the window does");
+  (globalThis as any).__radicaNative = undefined;
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust"]], "a browser");
+});
+
+test("calls 096: a single libp2p caller on a new Linux host opens video; its offer's voice tag makes the invite voice", (t) => {
+  const run = (caps: object, tag: object) => {
+    const r = rig(t);
+    desktop(caps);
+    setCalls(false, true);
+    r.calls.start(PEER, "video");
+    const call = r.callId();
+    r.calls.onWindowEvent({ v: 1, ev: "offer", call, p2p: P2P_A, ...tag } as never);
+    const out = { open: r.host[0] as Extract<HostMessage, { op: "open" }>, invite: r.sent[0]?.s, r, call };
+    t.mock.timers.reset();
+    return out;
+  };
+  let x = run(L_WV, {});
+  assert.deepEqual([x.open.backend, x.open.media, "windowVideo" in x.open], ["libp2p", "video", false], "the page never sets windowVideo");
+  assert.deepEqual([x.invite.media, "audioOnly" in x.invite, x.invite.p2p], ["video", false, P2P_A], "verdict yes: a video invite");
+  x = run(L_WV, { media: "audio" });
+  assert.deepEqual([x.invite.media, "audioOnly" in x.invite], ["audio", false], "verdict no: a voice invite");
+  // its accept (voice, as asked) is passed on with media audio: the window drops what video it had
+  x.r.ring({ call: x.call, kind: "accept", transport: "libp2p", media: "audio", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(x.r.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call: x.call, media: "audio", p2p: P2P_B });
+  // a pre-096 host: voice from the start, as before
+  x = run(L_CAPS, {});
+  assert.deepEqual([x.open.media, x.invite.media], ["audio", "audio"]);
+});
+
+test("calls 096: accept downgrade on a voice-tagged leg, even when the accept says video", (t) => {
+  const r = rig(t);
+  desktop(L_WV);
+  setCalls(false, true);
+  r.calls.start(PEER, "video");
+  const call = r.callId();
+  r.calls.onWindowEvent({ v: 1, ev: "offer", call, p2p: P2P_A, media: "audio" });
+  r.ring({ call, kind: "accept", transport: "libp2p", media: "video", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(r.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call, media: "audio", p2p: P2P_B });
+  r.calls.end();
+  t.mock.timers.reset();
+
+  // untagged: video taken as video, no media in the answer
+  const v = rig(t);
+  desktop(L_WV);
+  setCalls(false, true);
+  v.calls.start(PEER, "video");
+  const call2 = v.callId();
+  v.calls.onWindowEvent({ v: 1, ev: "offer", call: call2, p2p: P2P_A });
+  v.ring({ call: call2, kind: "accept", transport: "libp2p", media: "video", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(v.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call: call2, p2p: P2P_B });
+});
+
+test("calls 096: a dual Linux caller: rust is voice, libp2p video by its verdict; invite media/audioOnly and the downgrade follow", (t) => {
+  const run = (tag: object, accept: Partial<CallSignal>) => {
+    const r = rig(t);
+    desktop(L_WV);
+    setCalls(true, true);
+    r.calls.start(PEER, "video");
+    const call = r.callId();
+    r.calls.onWindowEvent(offerEv(call, "webrtc"));
+    r.calls.onWindowEvent(offerEv(call, "libp2p", tag));
+    r.ring(clean({ call, kind: "accept", sdp: undefined, ...accept }));
+    const out = { open: r.host[0] as Extract<HostMessage, { op: "open" }>, invite: r.sent[0].s, answer: r.host.find((m) => m.op === "answer"), call };
+    t.mock.timers.reset();
+    return out;
+  };
+  let x = run({}, { transport: "libp2p", media: "video", p2p: P2P_B });
+  assert.deepEqual([x.open.backend, x.open.media, x.open.also], ["rust", "video", "libp2p"]);
+  assert.deepEqual([x.invite.media, x.invite.audioOnly], ["video", ["webrtc"]], "the rust leg is voice only, libp2p carries video");
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, transport: "libp2p", p2p: P2P_B }, "video kept");
+
+  x = run({ media: "audio" }, { transport: "libp2p", media: "audio", p2p: P2P_B });
+  assert.deepEqual([x.invite.media, "audioOnly" in x.invite], ["audio", false], "verdict no: every leg voice, a voice invite");
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "libp2p", p2p: P2P_B }, "the window was opened for video: told voice");
+
+  x = run({}, { transport: "webrtc", media: "video", sdp: "answer-sdp" });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "webrtc", sdp: "answer-sdp" }, "the rust leg chosen: voice");
+
+  // a tagged leg is voice whatever the accept says
+  x = run({ media: "audio" }, { transport: "libp2p", media: "video", p2p: P2P_B });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "libp2p", p2p: P2P_B });
+});
+
+test("calls 096: macOS dual caller (webview + window video): no audioOnly; a tagged libp2p offer names it", (t) => {
+  for (const [tag, want] of [[{}, { media: "video" }], [{ media: "audio" }, { media: "video", audioOnly: ["libp2p"] }]] as const) {
+    const r = rig(t);
+    desktop(M_WV);
+    setCalls(true, true);
+    r.calls.start(PEER, "video");
+    const call = r.callId();
+    r.calls.onWindowEvent(offerEv(call, "webrtc"));
+    r.calls.onWindowEvent(offerEv(call, "libp2p", tag));
+    const invite = r.sent[0].s;
+    assert.deepEqual(clean({ media: invite.media, audioOnly: invite.audioOnly }), want, JSON.stringify(tag));
+    r.ring(clean({ call, kind: "accept", transport: "libp2p", media: "video", sdp: undefined, p2p: P2P_B }));
+    const answer = r.host.find((m) => m.op === "answer") as { media?: string };
+    assert.equal(answer.media, "media" in tag ? "audio" : undefined, "a tagged leg downgrades the call at the accept");
+    r.calls.end();
+    t.mock.timers.reset();
+  }
+});
+
+test("calls 096: a callee on a new Linux host opens video; a voice-tagged answer makes the accept voice", (t) => {
+  const run = (caps: object, invite: Partial<CallSignal>, answer: object) => {
+    const r = rig(t);
+    desktop(caps);
+    setCalls(false, true);
+    r.ring({ ...P2P_ONLY, ...invite });
+    const open = r.host[0] as Extract<HostMessage, { op: "open" }>;
+    r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P_A, ...answer } as never);
+    const out = { open, accept: r.sent[0]?.s };
+    r.calls.end();
+    t.mock.timers.reset();
+    return out;
+  };
+  let x = run(L_WV, {}, {});
+  assert.deepEqual([x.open.backend, x.open.media, x.accept.kind, x.accept.media, x.accept.p2p], ["libp2p", "video", "accept", "video", P2P_A]);
+  x = run(L_WV, {}, { media: "audio" });
+  assert.deepEqual([x.open.media, x.accept.media], ["video", "audio"], "the verdict was no: the accept says voice");
+  x = run(L_WV, { media: "audio" }, {});
+  assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "a voice call stays voice");
+  x = run(L_WV, { audioOnly: ["libp2p"] }, {});
+  assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "the caller's libp2p is voice only (an older Linux/macOS caller)");
+  x = run(L_CAPS, {}, {});
+  assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "a pre-096 host: voice, as before");
 });

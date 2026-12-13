@@ -120,7 +120,8 @@ export function createDebugPage(page: HTMLElement): DebugPage {
 
     callsDl.replaceChildren();
     row(callsDl, "Calls", info.callsEnabled ? "on" : "off");
-    row(callsDl, "Backend", BACKEND_LABELS[info.backend] ?? info.backend);
+    row(callsDl, "WebRTC calls", info.webrtc ? `on (${BACKEND_LABELS[info.engine] ?? info.engine})` : "off");
+    row(callsDl, "libp2p calls", info.libp2p ? "on" : "off");
     row(callsDl, "Backends in this app", info.caps.length ? info.caps.map((b) => BACKEND_LABELS[b] ?? b).join(", ") : "none");
     row(callsDl, "rtc-node mode", info.nodeMode === "local" ? "Local" : "Built-in");
     if (rtc) row(callsDl, "libp2p media", rtc.media === "native" ? "in the app (voice only)" : "in the call window (audio and video)");
@@ -144,7 +145,7 @@ export function createDebugPage(page: HTMLElement): DebugPage {
         ? ` ${Math.floor((100 * rtc.download.received) / rtc.download.total)}% of ${megabytes(rtc.download.total)}`
         : ` ${megabytes(rtc.download.received)}`;
     row(rtcDl, "State", state);
-    row(rtcDl, "Wanted", rtc.wanted ? "yes" : "no (calls off, or another backend)");
+    row(rtcDl, "Wanted", rtc.wanted ? "yes" : "no (libp2p calls off)");
     row(rtcDl, "Build for this OS", rtc.available ? "yes" : "no");
     row(rtcDl, "Mode", rtc.mode === "local" ? "Local" : "Built-in");
     row(rtcDl, "URL", rtc.url ?? "none", true);

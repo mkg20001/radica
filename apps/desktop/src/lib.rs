@@ -8,5 +8,6 @@ pub mod install;
 pub mod mesh;
 pub mod release;
 pub mod rtc_client;
+pub mod rtc_host;
 pub mod rtc_node;
 pub mod web;

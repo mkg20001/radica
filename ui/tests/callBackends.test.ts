@@ -7,6 +7,21 @@ import assert from "node:assert/strict";
 import { AUDIO_PROTOCOL, VIDEO_PROTOCOL, createCallLibp2p, createPeerGate, packChunk, parseChunk } from "../src/callLibp2p.ts";
 import { createCallMedia, sdpHasVideo } from "../src/callMedia.ts";
 import { RtcNode, helloParams, type RtcChannel } from "../src/rtcNode.ts";
+import {
+  chooseIncoming,
+  getCallSettings,
+  hostConfig,
+  migrateCallSettings,
+  outgoingLegs,
+  setCallEngine,
+  setCallTransportEnabled,
+  type CallEngine,
+  type CallMediaKind,
+  type CallSettings,
+  type CallTransport,
+  type HostBackend,
+} from "../src/calls.ts";
+import { safeStorage } from "../src/storage.ts";
 
 const settle = () => new Promise<void>((done) => setImmediate(done));
 const g = globalThis as any;
@@ -613,3 +628,219 @@ function posted(take: () => any[], n: number): boolean {
   pending.push(...take());
   return pending.length < n;
 }
+
+// ---- TASK-095: two switches, the migration and the legacy mirror ----
+
+const KEYS = ["radica_calls_enabled", "radica_call_backend", "radica_call_webrtc", "radica_call_libp2p", "radica_call_engine"];
+const stored = (o: Record<string, string | null>) => (k: string) => o[k] ?? null;
+
+test("calls 095 settings: the migration table, every old radica_calls_enabled x radica_call_backend", () => {
+  const backends = [null, "auto", "webview", "rust", "libp2p", "carrier-pigeon"];
+  for (const enabled of [null, "0", "1", "true"])
+    for (const backend of backends) {
+      const on = enabled === "1";
+      const want: CallSettings = {
+        webrtc: on && backend !== "libp2p",
+        libp2p: on && backend === "libp2p",
+        engine: backend === "webview" || backend === "rust" ? backend : "auto",
+      };
+      const got = migrateCallSettings(stored({ radica_calls_enabled: enabled, radica_call_backend: backend }));
+      assert.deepEqual(got, want, `enabled=${enabled} backend=${backend}`);
+    }
+});
+
+test("calls 095 settings: once either new key is stored, the new keys win over the old ones", () => {
+  const old = { radica_calls_enabled: "1", radica_call_backend: "libp2p" };
+  assert.deepEqual(migrateCallSettings(stored({ ...old, radica_call_webrtc: "1" })), { webrtc: true, libp2p: false, engine: "auto" });
+  assert.deepEqual(migrateCallSettings(stored({ ...old, radica_call_libp2p: "0" })), { webrtc: false, libp2p: false, engine: "auto" });
+  assert.deepEqual(migrateCallSettings(stored({ ...old, radica_call_webrtc: "0", radica_call_libp2p: "1", radica_call_engine: "rust" })), { webrtc: false, libp2p: true, engine: "rust" });
+  assert.deepEqual(migrateCallSettings(stored({ radica_call_webrtc: "yes", radica_call_libp2p: "true", radica_call_engine: "webview" })), { webrtc: false, libp2p: false, engine: "webview" }, "only '1' is on");
+  assert.deepEqual(migrateCallSettings(stored({ radica_call_webrtc: "1", radica_call_engine: "carrier-pigeon" })).engine, "auto");
+  // an engine stored without either switch (never written alone, but read the same) beats the old backend
+  assert.deepEqual(migrateCallSettings(stored({ ...old, radica_call_backend: "rust", radica_call_engine: "webview" })), { webrtc: true, libp2p: false, engine: "webview" });
+});
+
+test("calls 095 settings: the first read stores the migrated keys; every write mirrors the old ones for an older binary", () => {
+  const prev = g.__radicaNative;
+  g.__radicaNative = undefined; // no host: syncHostConfig is a no-op
+  for (const k of KEYS) safeStorage.removeItem(k);
+  safeStorage.setItem("radica_calls_enabled", "1");
+  safeStorage.setItem("radica_call_backend", "libp2p");
+  assert.deepEqual(getCallSettings(), { webrtc: false, libp2p: true, engine: "auto" });
+  assert.deepEqual(KEYS.map((k) => safeStorage.getItem(k)), ["1", "libp2p", "0", "1", "auto"], "migrated keys written, old ones untouched");
+  safeStorage.setItem("radica_call_backend", "rust"); // an older binary writes later: the new keys still win
+  assert.deepEqual(getCallSettings(), { webrtc: false, libp2p: true, engine: "auto" });
+
+  const mirror = () => [safeStorage.getItem("radica_calls_enabled"), safeStorage.getItem("radica_call_backend")];
+  setCallTransportEnabled("webrtc", true);
+  assert.deepEqual(mirror(), ["1", "libp2p"], "libp2p on: an older binary uses libp2p (and keeps the node up)");
+  setCallEngine("rust");
+  assert.deepEqual(mirror(), ["1", "libp2p"]);
+  setCallTransportEnabled("libp2p", false);
+  assert.deepEqual(mirror(), ["1", "rust"], "libp2p off: the WebRTC engine");
+  setCallTransportEnabled("webrtc", false);
+  assert.deepEqual(mirror(), ["0", "rust"], "both off: calls off, the engine kept");
+  assert.deepEqual(getCallSettings(), { webrtc: false, libp2p: false, engine: "rust" });
+  setCallEngine("carrier-pigeon" as CallEngine);
+  assert.deepEqual([getCallSettings().engine, mirror()], ["auto", ["0", "auto"]]);
+  setCallTransportEnabled("libp2p", true);
+  assert.deepEqual([getCallSettings(), mirror()], [{ webrtc: false, libp2p: true, engine: "auto" }, ["1", "libp2p"]]);
+  // the mirror read back through the migration (a downgrade, then an upgrade with the new keys lost) means the same
+  assert.deepEqual(migrateCallSettings(stored({ radica_calls_enabled: "1", radica_call_backend: "libp2p" })), getCallSettings());
+  for (const k of KEYS) safeStorage.removeItem(k);
+  g.__radicaNative = prev;
+});
+
+test("calls 095 settings: hostConfig keeps the TASK-092 wire, backend libp2p exactly while the libp2p switch is on", () => {
+  const url = "ws://127.0.0.1:7700/v3";
+  for (const webrtc of [false, true])
+    for (const libp2p of [false, true])
+      for (const engine of ["auto", "webview", "rust"] as const)
+        assert.deepEqual(hostConfig({ webrtc, libp2p, engine }, "local", url), { v: 1, op: "config", calls: webrtc || libp2p, backend: libp2p ? "libp2p" : engine, node: "local", localUrl: url }, `${webrtc} ${libp2p} ${engine}`);
+});
+
+// ---- TASK-095: outgoing legs, the callee's choice, the interop matrix ----
+
+/** Platform capabilities (`call::backends_on`, `audioOnly`): Windows, macOS, Linux, Android (no `dual`, no audioOnly field). */
+const PLATFORM = {
+  W: { caps: ["webview", "rust", "libp2p"], audioOnly: ["rust"], dual: true },
+  M: { caps: ["webview", "rust", "libp2p"], audioOnly: ["rust", "libp2p"], dual: true },
+  L: { caps: ["rust", "libp2p"], audioOnly: ["rust", "libp2p"], dual: true },
+  A: { caps: ["webview"], audioOnly: ["rust"], dual: false },
+} satisfies Record<string, { caps: HostBackend[]; audioOnly: HostBackend[]; dual: boolean }>;
+type Platform = keyof typeof PLATFORM;
+const BOTH: CallSettings = { webrtc: true, libp2p: true, engine: "auto" };
+const WEBRTC: CallSettings = { webrtc: true, libp2p: false, engine: "auto" };
+const LIBP2P: CallSettings = { webrtc: false, libp2p: true, engine: "auto" };
+
+test("calls 095 legs: outgoingLegs per platform, with and without a dual host", () => {
+  const legs = (p: Platform, s: CallSettings, media: CallMediaKind = "video", dual: boolean = PLATFORM[p].dual) =>
+    outgoingLegs(s, PLATFORM[p].caps, PLATFORM[p].audioOnly, dual, media);
+  assert.deepEqual(legs("W", BOTH), { legs: [{ transport: "webrtc", backend: "webview" }, { transport: "libp2p", backend: "libp2p" }], media: "video" });
+  assert.deepEqual(legs("W", BOTH, "video", false), { legs: [{ transport: "webrtc", backend: "webview" }], media: "video" }, "no dual: one leg, WebRTC first");
+  assert.deepEqual(legs("W", LIBP2P, "video", false), { legs: [{ transport: "libp2p", backend: "libp2p" }], media: "video" });
+  assert.deepEqual(legs("W", { ...BOTH, engine: "rust" }), { legs: [{ transport: "webrtc", backend: "rust" }, { transport: "libp2p", backend: "libp2p" }], media: "video", audioOnly: ["webrtc"] });
+  assert.deepEqual(legs("W", { ...BOTH, engine: "rust" }, "audio"), { legs: [{ transport: "webrtc", backend: "rust" }, { transport: "libp2p", backend: "libp2p" }], media: "audio" }, "a voice call names no voice-only legs");
+  assert.deepEqual(legs("M", BOTH), { legs: [{ transport: "webrtc", backend: "webview" }, { transport: "libp2p", backend: "libp2p" }], media: "video", audioOnly: ["libp2p"] });
+  assert.deepEqual(legs("M", { ...BOTH, engine: "rust" }), { legs: [{ transport: "webrtc", backend: "rust" }, { transport: "libp2p", backend: "libp2p" }], media: "audio" });
+  assert.deepEqual(legs("L", BOTH), { legs: [{ transport: "webrtc", backend: "rust" }, { transport: "libp2p", backend: "libp2p" }], media: "audio" }, "every Linux leg is voice only");
+  assert.deepEqual(legs("L", { ...BOTH, engine: "webview" }), { legs: [{ transport: "libp2p", backend: "libp2p" }], media: "audio" }, "no webview on Linux: the WebRTC leg is gone");
+  assert.deepEqual(legs("A", BOTH), { legs: [{ transport: "webrtc", backend: "webview" }], media: "video" });
+  assert.equal(legs("A", LIBP2P), null, "Android has no libp2p");
+  assert.equal(legs("A", { ...WEBRTC, engine: "rust" }), null);
+  assert.equal(legs("W", { webrtc: false, libp2p: false, engine: "auto" }), null);
+  assert.equal(outgoingLegs(BOTH, [], [], true, "audio"), null, "a browser");
+});
+
+test("calls 095 legs: chooseIncoming prefers libp2p, offers to enable, and declines what cannot run here", () => {
+  const choose = (p: Platform, offers: CallTransport[], s: CallSettings, dual: boolean = PLATFORM[p].dual) => chooseIncoming(offers, s, PLATFORM[p].caps, dual);
+  const answer = (transport: CallTransport, backend: HostBackend) => ({ kind: "answer", transport, backend });
+  const enable = (transport: CallTransport, backend: HostBackend) => ({ kind: "enable", transport, backend });
+  const no = { kind: "unsupported" };
+  assert.deepEqual(choose("W", ["webrtc", "libp2p"], BOTH), answer("libp2p", "libp2p"));
+  assert.deepEqual(choose("W", ["webrtc"], BOTH), answer("webrtc", "webview"));
+  assert.deepEqual(choose("W", ["webrtc"], { ...BOTH, engine: "rust" }), answer("webrtc", "rust"));
+  assert.deepEqual(choose("L", ["webrtc"], BOTH), answer("webrtc", "rust"));
+  assert.deepEqual(choose("W", ["webrtc", "libp2p"], WEBRTC), answer("webrtc", "webview"), "on beats off: no prompt");
+  assert.deepEqual(choose("W", ["webrtc", "libp2p"], LIBP2P), answer("libp2p", "libp2p"));
+  assert.deepEqual(choose("W", ["libp2p"], WEBRTC), enable("libp2p", "libp2p"));
+  assert.deepEqual(choose("L", ["webrtc"], LIBP2P), enable("webrtc", "rust"));
+  assert.deepEqual(choose("W", ["webrtc"], LIBP2P), enable("webrtc", "webview"));
+  assert.deepEqual(choose("W", ["webrtc"], { ...LIBP2P, engine: "rust" }), enable("webrtc", "rust"), "the stored engine");
+  assert.deepEqual(choose("W", ["libp2p"], WEBRTC, false), no, "no dual host: nobody to ask");
+  assert.deepEqual(choose("A", ["libp2p"], WEBRTC), no, "Android has no libp2p");
+  assert.deepEqual(choose("A", ["libp2p"], WEBRTC, true), no, "nothing to enable that runs here");
+  assert.deepEqual(choose("A", ["webrtc", "libp2p"], WEBRTC), answer("webrtc", "webview"));
+  assert.deepEqual(choose("L", ["webrtc"], { ...WEBRTC, engine: "webview" }), no, "the engine asked for is not here");
+  assert.deepEqual(choose("W", [], BOTH), no);
+});
+
+/** One call through the plan's rules: the caller's legs and invite, the callee's choice and accept media, the caller's
+ *  downgrade (calls.ts `start`/`sendInvite`, `incoming`, `onSignal` accept). → `{ transport, media }`, or the decline. */
+function interop(caller: Platform, cs: CallSettings, callee: Platform, es: CallSettings, media: CallMediaKind = "video") {
+  const from = PLATFORM[caller];
+  const to = PLATFORM[callee];
+  const plan = outgoingLegs(cs, from.caps, from.audioOnly, from.dual, media);
+  if (!plan) return { result: "cannot call" };
+  const offers = plan.legs.map((l) => l.transport);
+  const choice = chooseIncoming(offers, es, to.caps, to.dual);
+  if (choice.kind === "unsupported") return { result: "unsupported" };
+  const t = choice.transport;
+  const calleeMedia: CallMediaKind = to.audioOnly.includes(choice.backend) || plan.audioOnly?.includes(t) ? "audio" : plan.media;
+  const leg = plan.legs.find((l) => l.transport === t)!;
+  const final: CallMediaKind = plan.media === "video" && calleeMedia === "video" && !from.audioOnly.includes(leg.backend) ? "video" : "audio";
+  return { result: choice.kind === "enable" ? `enable ${t}` : t, media: final };
+}
+
+test("calls 095 legs: the interop matrix, transport and media of a video call", () => {
+  const rows: [Platform, CallSettings, Platform, CallSettings, { result: string; media?: CallMediaKind }][] = [
+    ["W", BOTH, "W", BOTH, { result: "libp2p", media: "video" }],
+    ["W", BOTH, "M", BOTH, { result: "libp2p", media: "audio" }], // the flagged cost: libp2p preferred, callee voice only
+    ["W", BOTH, "L", BOTH, { result: "libp2p", media: "audio" }],
+    ["L", BOTH, "W", BOTH, { result: "libp2p", media: "audio" }],
+    ["L", BOTH, "M", BOTH, { result: "libp2p", media: "audio" }],
+    ["M", BOTH, "W", BOTH, { result: "libp2p", media: "audio" }], // invite audioOnly: ["libp2p"]
+    ["W", { ...BOTH, engine: "rust" }, "W", BOTH, { result: "libp2p", media: "video" }],
+    ["M", { ...BOTH, engine: "rust" }, "W", BOTH, { result: "libp2p", media: "audio" }],
+    ["W", BOTH, "W", WEBRTC, { result: "webrtc", media: "video" }], // webview <-> webview
+    ["L", BOTH, "W", WEBRTC, { result: "webrtc", media: "audio" }], // rust on the caller
+    ["W", BOTH, "L", WEBRTC, { result: "webrtc", media: "audio" }], // rust on the callee
+    ["W", BOTH, "W", LIBP2P, { result: "libp2p", media: "video" }],
+    ["W", WEBRTC, "W", BOTH, { result: "webrtc", media: "video" }],
+    ["W", WEBRTC, "L", BOTH, { result: "webrtc", media: "audio" }],
+    ["L", WEBRTC, "L", BOTH, { result: "webrtc", media: "audio" }], // the headless e2e's WebRTC-only A -> both B
+    ["L", BOTH, "L", WEBRTC, { result: "webrtc", media: "audio" }], // and both A -> WebRTC-only B
+    ["L", BOTH, "L", BOTH, { result: "libp2p", media: "audio" }], // and both <-> both
+    ["W", LIBP2P, "W", BOTH, { result: "libp2p", media: "video" }],
+    ["W", WEBRTC, "W", LIBP2P, { result: "enable webrtc", media: "video" }],
+    ["L", LIBP2P, "L", WEBRTC, { result: "enable libp2p", media: "audio" }], // the e2e's enable case
+    ["W", BOTH, "A", WEBRTC, { result: "webrtc", media: "video" }],
+    ["W", { ...BOTH, engine: "rust" }, "A", WEBRTC, { result: "webrtc", media: "audio" }],
+    ["W", WEBRTC, "A", WEBRTC, { result: "webrtc", media: "video" }],
+    ["W", LIBP2P, "A", WEBRTC, { result: "unsupported" }],
+    ["A", WEBRTC, "W", BOTH, { result: "webrtc", media: "video" }],
+  ];
+  for (const [caller, cs, callee, es, want] of rows) {
+    const name = (s: CallSettings) => (s.webrtc && s.libp2p ? "both" : s.webrtc ? "WebRTC" : "libp2p") + (s.engine === "auto" ? "" : `/${s.engine}`);
+    assert.deepEqual(interop(caller, cs, callee, es), want, `${caller} ${name(cs)} -> ${callee} ${name(es)}`);
+  }
+  // an older host (no `dual`): one leg, WebRTC when on, else libp2p
+  const old = { ...PLATFORM.W, dual: false };
+  assert.deepEqual(outgoingLegs(BOTH, old.caps, old.audioOnly, false, "audio")?.legs.map((l) => l.transport), ["webrtc"]);
+  assert.deepEqual(outgoingLegs(LIBP2P, old.caps, old.audioOnly, false, "audio")?.legs.map((l) => l.transport), ["libp2p"]);
+});
+
+// ---- TASK-095: a libp2p leg prepared without devices ----
+
+test("calls 095 libp2p: prepare connects and registers, opens no device; accept captures what the answer takes", async (t) => {
+  const m = libp2pMedia(t);
+  assert.deepEqual(await m.media.prepare("video"), { p2p: { peerId: "me", hint: "my-hint" } });
+  const ws = FakeSocket.last;
+  assert.deepEqual(ws.of("register").map((r) => r.protocol), [VIDEO_PROTOCOL, AUDIO_PROTOCOL]);
+  assert.deepEqual([captured.length, m.opens()], [0, []], "no microphone or camera while ringing, no channel opened");
+  m.incoming(80, "callee");
+  assert.deepEqual(ws.resets(), [], "held until the answer names the callee");
+  await m.media.accept({ p2p: { peerId: "callee", hint: "h" }, media: "audio" });
+  await settle();
+  assert.deepEqual(captured.map((c) => c.video), [false], "taken as voice: the microphone only, once");
+  assert.equal(m.media.audioOnly, true);
+  assert.deepEqual(m.opens(), [{ peer: "callee", protocol: AUDIO_PROTOCOL, hint: "h" }]);
+  m.media.close();
+
+  // the losing leg: closed before any answer, it never opened a device and its socket is gone
+  t.mock.timers.reset();
+  const loser = libp2pMedia(t);
+  await loser.media.prepare("audio");
+  loser.media.close();
+  assert.deepEqual([captured.length, FakeSocket.last.closed], [0, true]);
+
+  // accepted as video: microphone and camera, both channels
+  t.mock.timers.reset();
+  const video = libp2pMedia(t);
+  await video.media.prepare("video");
+  await video.media.accept({ p2p: { peerId: "callee", hint: "" } });
+  await settle();
+  assert.deepEqual(captured.map((c) => !!c.video), [true]);
+  assert.deepEqual(video.opens().map((o) => o.protocol).sort(), [AUDIO_PROTOCOL, VIDEO_PROTOCOL].sort());
+  video.media.close();
+});

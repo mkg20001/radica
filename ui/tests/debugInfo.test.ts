@@ -1,8 +1,10 @@
-// TASK-092: Debug mode, the Debug view's data and its line to the host (rtcHost.ts). No DOM, no host: the bridge and
-// the window's `message` events are plain fakes.
+// TASK-092: Debug mode, the Debug view's data and its line to the host (rtcHost.ts). TASK-095: the two call switches in
+// the data and the report, Debug mode's listeners, and the Current call (transport, libp2p PeerIds). No DOM, no host: the
+// bridge and the window's `message` events are plain fakes.
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { DEBUG_REFRESH_MS, collectDebugInfo, debugReportText, getDebugMode, graphImageSrc, setDebugMode } from "../src/debugInfo.ts";
+import { DEBUG_REFRESH_MS, collectDebugInfo, debugReportText, getDebugMode, graphImageSrc, onDebugModeChange, setDebugMode, type DebugCall } from "../src/debugInfo.ts";
+import { setCallEngine, setCallTransportEnabled } from "../src/calls.ts";
 import { MAX_GRAPH_SVG, RTC_REQUEST_TIMEOUT_MS, readRtcEvent, requestRtcGraph, requestRtcStatus, rtcHost, type RtcStatus } from "../src/rtcHost.ts";
 import { safeStorage } from "../src/storage.ts";
 
@@ -180,4 +182,74 @@ test("debug: the report text never carries a token, whatever the host passed thr
   // and what is useful is still there
   for (const kept of ["ws://127.0.0.1:7700/v3", "12D3KooWme", '"peers": 3', '"ok": 1', "Grant: approved (stored grant)", "Sessions: 2, channels: 1"])
     assert.ok(text.includes(kept), `${kept} missing:\n${text}`);
+});
+
+// ---- TASK-095: the two switches, Debug mode's listeners, the current call ----
+
+test("debug 095: Debug mode listeners hear real changes only, and can stop", () => {
+  safeStorage.removeItem("radica_debug_mode");
+  const heard: boolean[] = [];
+  const stop = onDebugModeChange((on) => heard.push(on));
+  setDebugMode(false); // already off
+  setDebugMode(true);
+  setDebugMode(true);
+  setDebugMode(false);
+  stop();
+  setDebugMode(true);
+  assert.deepEqual(heard, [true, false]);
+  setDebugMode(false);
+});
+
+test("debug 095: collectDebugInfo carries both switches and the engine; the report says them", () => {
+  g.__radicaNative = undefined;
+  for (const k of ["radica_call_webrtc", "radica_call_libp2p", "radica_call_engine", "radica_calls_enabled", "radica_call_backend"]) safeStorage.removeItem(k);
+  let info = collectDebugInfo(null);
+  assert.deepEqual([info.callsEnabled, info.webrtc, info.engine, info.libp2p, info.call], [false, false, "auto", false, null]);
+  assert.equal("backend" in info, false, "the single backend is gone");
+  assert.match(debugReportText(info), /^Calls: WebRTC off \(engine auto\), libp2p off, this app offers none$/m);
+  setCallTransportEnabled("libp2p", true);
+  setCallEngine("rust");
+  info = collectDebugInfo(null);
+  assert.deepEqual([info.callsEnabled, info.webrtc, info.engine, info.libp2p], [true, false, "rust", true]);
+  assert.match(debugReportText(info), /^Calls: WebRTC off \(engine rust\), libp2p on, this app offers none$/m);
+  setCallTransportEnabled("webrtc", true);
+  g.__radicaNative = { callCapabilities: () => '{"v":1,"backends":["rust","libp2p"]}', call: () => {} };
+  assert.match(debugReportText(collectDebugInfo(null)), /^Calls: WebRTC on \(engine rust\), libp2p on, this app offers rust, libp2p$/m);
+  g.__radicaNative = undefined;
+  for (const k of ["radica_call_webrtc", "radica_call_libp2p", "radica_call_engine", "radica_calls_enabled", "radica_call_backend"]) safeStorage.removeItem(k);
+});
+
+const call = (o: Partial<DebugCall> = {}): DebugCall => ({
+  transport: "libp2p", me: "12D3KooWme", peer: "12D3KooWpeer", confirmed: true, path: null,
+  call: "1".repeat(32), peerKey: "b".repeat(64), role: "caller", state: "connected", peerName: "Bob", ...o,
+});
+
+test("debug 095: the Current call section, only while a call is up", () => {
+  g.__radicaNative = undefined;
+  assert.equal(collectDebugInfo(status()).call, null, "default: no call");
+  assert.doesNotMatch(debugReportText(collectDebugInfo(status())), /Current call/);
+  const c = call();
+  const info = collectDebugInfo(status(), c);
+  assert.equal(info.call, c);
+  const text = debugReportText(info);
+  const section = text.slice(text.indexOf("Current call:"));
+  assert.equal(section, [
+    "Current call:",
+    "  Peer: Bob (outgoing, connected)",
+    "  Transport: libp2p",
+    "  My PeerId: 12D3KooWme",
+    "  Peer's PeerId: 12D3KooWpeer (confirmed)",
+  ].join("\n"));
+  assert.ok(text.includes("Peer id: 12D3KooWme"), "this instance's node id stays in the rtc-node part");
+
+  const ringing = debugReportText(collectDebugInfo(null, call({ transport: null, me: null, peer: null, confirmed: false, role: "callee", state: "ringing" })));
+  for (const line of ["  Peer: Bob (incoming, ringing)", "  Transport: not chosen yet", "  My PeerId: -", "  Peer's PeerId: -"]) assert.ok(ringing.includes(line), line);
+  const webrtc = debugReportText(collectDebugInfo(null, call({ transport: "webrtc", me: null, peer: null, confirmed: false })));
+  assert.ok(webrtc.includes("  Transport: WebRTC"));
+  const unconfirmed = debugReportText(collectDebugInfo(null, call({ confirmed: false, state: "connecting" })));
+  assert.ok(unconfirmed.includes("  Peer's PeerId: 12D3KooWpeer\n") || unconfirmed.endsWith("  Peer's PeerId: 12D3KooWpeer"), "no (confirmed) before it is");
+  assert.doesNotMatch(unconfirmed, /Path:/, "no path row while unknown");
+  assert.match(debugReportText(collectDebugInfo(null, call({ path: "relayed" }))), /^  Path: relayed$/m);
+  // the token filter still runs over the section
+  assert.doesNotMatch(debugReportText(collectDebugInfo(null, call({ peerName: "token=SECRET" }))), /SECRET/);
 });

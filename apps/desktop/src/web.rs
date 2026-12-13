@@ -1037,7 +1037,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                     call::Action::NeedNode(call) => need_node = Some(call),
                     call::Action::StartEngine(call, offer) => {
                         let events = proxy.clone();
-                        engine = Some(HostEngine::Rtc(crate::call_rtc::Engine::start(offer, move |e| {
+                        engine = Some(HostEngine::Rtc(crate::call_rtc::Engine::start(offer, false, move |e| {
                             let _ = events.send_event(Ui::Engine(call.clone(), e));
                         })));
                     }
@@ -1046,6 +1046,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         engine = Some(HostEngine::Libp2p(crate::call_libp2p::Engine::start(
                             access,
                             offer,
+                            false,
                             move |e| {
                                 let _ = events.send_event(Ui::Engine(call.clone(), e));
                             },

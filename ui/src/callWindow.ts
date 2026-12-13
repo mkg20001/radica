@@ -16,6 +16,8 @@ const FRAME_EVERY_MS = 3000;
 /** With no verdict from the page for this long, the remote video is blurred again. */
 const VERDICT_MAX_AGE_MS = 15_000;
 const UNCHECKED = "Blurred until checked on this device";
+/** A local rtc-node asks the user to admit Radica on its own page, opened in the system browser. */
+const APPROVAL = "Approve Radica in your browser…";
 
 const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(`call-${id}`) as T;
 const statusEl = $<HTMLElement>("status");
@@ -38,7 +40,7 @@ let verdictTimer: ReturnType<typeof setTimeout> | undefined;
 
 const post = (msg: Record<string, unknown>) => window.ipc?.postMessage("cw:" + JSON.stringify({ v: 1, ...(call ? { call } : {}), ...msg }));
 
-/** Made on `open`; stays null with the `rust` backend, whose media is in the host. */
+/** Made on `open`; stays null when the host carries the media (`rust`, and native libp2p on Linux/macOS). */
 let rtc: CallMedia | null = null;
 
 const mediaDeps: CallMediaDeps = {
@@ -86,7 +88,7 @@ function showControls(): void {
   camera.hidden = media !== "video";
 }
 
-/** The `rust` backend, on either side, has no video: say so, and drop the camera. */
+/** Host media (`rust`, native libp2p) on either side has no video: say so, and drop the camera. */
 function voiceOnly(): void {
   media = "audio";
   $<HTMLElement>("stage").dataset.media = media;
@@ -113,9 +115,17 @@ window.radicaCall = (m) => {
     p2p = m.p2p;
     $<HTMLElement>("name").textContent = m.peer?.name || "Radica call";
     $<HTMLElement>("stage").dataset.media = media;
-    if (m.backend === "libp2p") rtc = createCallLibp2p(m.node!, mediaDeps);
-    else if (m.backend === "webview") rtc = createCallMedia(mediaDeps);
-    else voiceOnly();
+    // `hostMedia` decides; `backend === "rust"` stays the fallback for a host that does not send it
+    if (m.hostMedia || m.backend === "rust") voiceOnly();
+    else if (m.backend === "libp2p")
+      rtc = createCallLibp2p({ url: m.node!, token: m.nodeToken, local: m.nodeLocal }, mediaDeps, {
+        onApproval: (ui) => {
+          if (!ended) statusEl.textContent = APPROVAL;
+          post({ ev: "node_approve", ui });
+        },
+        onToken: (token) => post({ ev: "node_token", token }),
+      });
+    else rtc = createCallMedia(mediaDeps);
     report.hidden = hide.hidden = false;
     if (m.role === "callee") {
       statusEl.textContent = `Incoming ${media === "video" ? "video" : "voice"} call`;
@@ -130,13 +140,16 @@ window.radicaCall = (m) => {
     }
   } else if (m.op === "answer") {
     statusEl.textContent = "Connecting…";
+    // the callee's side carries voice only: no camera on ours either
+    if (m.media === "audio") voiceOnly();
     rtc?.accept(m).then(() => rtc!.audioOnly && voiceOnly(), fail);
   } else if (m.op === "progress") {
     const done = m.total ? `${Math.floor((100 * m.received) / m.total)}%` : `${Math.round(m.received / 1e6)} MB`;
-    statusEl.textContent = `Downloading libp2p… ${done}`;
+    statusEl.textContent = `Downloading rtc-node… ${done}`;
   } else if (m.op === "state") {
     // the host tells the page itself: nothing to post back
     if (m.state === "failed") finish(m.message || "The call failed");
+    else if (m.state === "approval") statusEl.textContent = APPROVAL;
     else statusEl.textContent = m.state === "connected" ? "Connected" : "Reconnecting…";
   } else if (m.op === "verdict") {
     clearTimeout(verdictTimer);

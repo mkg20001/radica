@@ -110,6 +110,11 @@
               <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8L4 8.8h6.1z"/></svg>
               <span>Updates</span>
             </button>
+            <!-- only with Settings → Advanced → Debug mode on (preferences.ts) -->
+            <button class="rail-btn" id="open-debug-btn" title="Debug view" hidden>
+              <svg viewBox="0 0 24 24" class="svg-icon icon-md" aria-hidden="true"><rect x="8" y="6" width="8" height="14" rx="4"/><path d="M19 7l-3 2M5 7l3 2M19 19l-3-2M5 19l3-2M20 13h-4M4 13h4M10 4l1 2M14 4l-1 2"/></svg>
+              <span>Debug</span>
+            </button>
             <button class="rail-btn" id="open-support-btn" title="Support Radica">
               <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
               <span>Support</span>
@@ -1926,6 +1931,63 @@
         <div id="updates-eco-tab-content" style="display: none; max-height: 520px; overflow-y: auto;">
           <div id="updates-ecosystem-card" class="updates-eco-section"></div>
         </div>
+      </div>
+    </div>
+    <!-- Debug view (Settings → Advanced → Debug mode): node data only, every string set with textContent (debugPage.ts) -->
+    <div id="debug-modal" class="rail-page" style="display: none;">
+      <div class="modal-card debug-card">
+        <div class="debug-head">
+          <h3 id="debug-title">
+            <svg viewBox="0 0 24 24" class="svg-icon icon-md" aria-hidden="true"><rect x="8" y="6" width="8" height="14" rx="4"/><path d="M19 7l-3 2M5 7l3 2M19 19l-3-2M5 19l3-2M20 13h-4M4 13h4M10 4l1 2M14 4l-1 2"/></svg>
+            <span>Debug</span>
+          </h3>
+          <div class="debug-head-actions">
+            <button type="button" class="btn-secondary btn-sm" id="debug-copy-btn">Copy debug info</button>
+            <button type="button" class="btn-secondary btn-sm" id="debug-close-btn" aria-label="Close">✕</button>
+          </div>
+        </div>
+        <p class="debug-note" id="debug-updated">Refreshed every few seconds while this page is open.</p>
+
+        <section class="debug-section" aria-labelledby="debug-app-h">
+          <h4 id="debug-app-h">App</h4>
+          <dl class="debug-dl" id="debug-app-dl"></dl>
+        </section>
+
+        <section class="debug-section" aria-labelledby="debug-calls-h">
+          <h4 id="debug-calls-h">Calls</h4>
+          <dl class="debug-dl" id="debug-calls-dl"></dl>
+        </section>
+
+        <section class="debug-section" aria-labelledby="debug-rtc-h">
+          <h4 id="debug-rtc-h">rtc-node</h4>
+          <p class="debug-note" id="debug-rtc-note" hidden></p>
+          <dl class="debug-dl" id="debug-rtc-dl"></dl>
+          <button type="button" class="btn-primary btn-sm" id="debug-connect-btn" aria-describedby="debug-connect-help" hidden>Connect</button>
+          <p class="debug-note" id="debug-connect-help" hidden>Your browser opens the local rtc-node's page: approve Radica there, once.</p>
+        </section>
+
+        <section class="debug-section" aria-labelledby="debug-addrs-h">
+          <h4 id="debug-addrs-h">Multiaddrs</h4>
+          <ul class="debug-list" id="debug-addrs"></ul>
+        </section>
+
+        <section class="debug-section" aria-labelledby="debug-graph-h">
+          <h4 id="debug-graph-h">Connection graph</h4>
+          <p class="debug-note" id="debug-graph-note">The graph shows while rtc-node is running.</p>
+          <div class="debug-graph" id="debug-graph-box" hidden>
+            <img id="debug-graph-img" alt="libp2p-rtc connection graph" decoding="async" />
+          </div>
+        </section>
+
+        <section class="debug-section" aria-labelledby="debug-status-h">
+          <h4 id="debug-status-h">Node status</h4>
+          <pre class="debug-pre" id="debug-node-status" tabindex="0" aria-labelledby="debug-status-h"></pre>
+        </section>
+
+        <section class="debug-section" aria-labelledby="debug-events-h">
+          <h4 id="debug-events-h">Recent node events</h4>
+          <ol class="debug-list" id="debug-events"></ol>
+        </section>
       </div>
     </div>
     <div id="support-page" class="rail-page" style="display: none;">

@@ -4,3 +4,140 @@
   font-size: 0.8rem;
   color: var(--danger);
 }
+
+/* Rail: the Debug entry shows only with Debug mode on (`.rail-btn` sets display, which would beat [hidden]) */
+.rail-btn[hidden] {
+  display: none !important;
+}
+
+/* Debug view (TASK-092) */
+.debug-card {
+  max-width: 760px;
+}
+
+.debug-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.debug-head h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.debug-head-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.debug-note {
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.debug-section {
+  padding: 12px 0;
+  border-top: 1px solid var(--border-light);
+}
+
+.debug-section h4 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.debug-dl {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+}
+
+.debug-dl dt {
+  color: var(--text-muted);
+}
+
+.debug-dl dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.debug-mono,
+.debug-pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.debug-list {
+  margin: 0;
+  padding-left: 20px;
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 0.85rem;
+}
+
+.debug-list li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.debug-list .debug-empty {
+  list-style: none;
+  margin-left: -20px;
+  color: var(--text-muted);
+}
+
+/* the SVG comes from rtc-node: an <img> only, scrolled when it is wider than the card; a light backdrop keeps its
+   dark strokes readable in the dark theme */
+.debug-graph {
+  max-height: 480px;
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px;
+}
+
+.debug-graph img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.debug-pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.debug-pre:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* phones: label above value */
+@media (max-width: 520px) {
+  .debug-dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .debug-dl dd {
+    margin-bottom: 6px;
+  }
+}

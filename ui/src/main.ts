@@ -7096,6 +7096,22 @@ initChatGlue({
 // The rail's places are pages of the main column, one at a time: opening one closes the others, and with none open the
 // feed (or the profile page) shows again.
 const treeModal = document.getElementById("tree-modal") as HTMLElement;
+// Debug view (TASK-092): its rail button shows only with Settings → Advanced → Debug mode on (preferences.ts); the page's
+// code loads on first open
+const debugModal = document.getElementById("debug-modal") as HTMLElement;
+let debugPageP: Promise<import("./debugPage.ts").DebugPage> | null = null;
+document.getElementById("open-debug-btn")!.addEventListener("click", () => {
+  debugModal.style.display = "flex";
+  debugPageP ??= withPageLoading(import("./debugPage.ts")).then((m) => m.createDebugPage(debugModal));
+  debugPageP.then(
+    (p) => p.open(),
+    (e) => {
+      debugPageP = null;
+      showToast(`Could not open the Debug view: ${e?.message || e}`, "error");
+    },
+  );
+});
+document.getElementById("debug-close-btn")!.addEventListener("click", () => (debugModal.style.display = "none"));
 const railPages: [HTMLElement, string][] = [
   [chatModal, "open-chat-btn"],
   [mailModal, "open-mail-btn"],
@@ -7103,6 +7119,7 @@ const railPages: [HTMLElement, string][] = [
   [identityModal, "open-identity-btn"],
   [settingsModal, "settings-open-btn"],
   [updatesModal, "updates-open-btn"],
+  [debugModal, "open-debug-btn"],
   [supportPage, "open-support-btn"],
   [guideModal, "guide-open-btn"],
   [greenhouseModal, "greenhouse-open-btn"],

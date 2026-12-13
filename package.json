@@ -29,6 +29,7 @@
     "app:testnet": "node ui/scripts/testnet.mjs",
     "app:testnet-b": "node ui/scripts/testnet.mjs --attach",
     "app:testnet-headless": "node ui/scripts/testnet-headless.mjs",
+    "testnet:gerda": "node ui/scripts/gerda.mjs",
     "ci:e2e": "node ui/scripts/ci-e2e.mjs",
     "e2e:matrix": "node ui/scripts/matrix-bridge-e2e.mjs"
   },

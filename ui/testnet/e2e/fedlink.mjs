@@ -3,9 +3,12 @@
 // on the testnet GoToSocial; gerda posts (GTS API) and the post shows in Alice's feed as a fediverse card with Report
 // and Hide author; Alice likes it and replies, both seen on GoToSocial (notifications, status context); Hide author
 // removes the card. Skips (best-effort step) when the runner could not start the bridge or GoToSocial.
-//   npm run app:testnet-headless -- --fedlink --script ui/testnet/e2e/fedlink.mjs    (inside nix develop .#e2e-fedlink)
-// Never the production bridge: the build points at the local one (status.json `bridge.domain`, `localhost:<port>`).
-import { clickWhere, log, signInViaMock, signedInName, skip, sleep, until } from "./lib.mjs";
+// TASK-102: fedlink is on by default, so no flag is needed (the harness gives A's runner `--fedlink`):
+//   nix run .#desktop-testnet-headless -- run --script ui/testnet/e2e/fedlink.mjs
+//   npm run app:testnet-headless -- run --script ui/testnet/e2e/fedlink.mjs    (inside nix develop .#testnet or .#e2e-fedlink)
+// Never the production bridge: the build points at the local one (status.json `bridge.domain`, `localhost:<port>`), and
+// the Fediverse tab names exactly that domain and shows it as connected.
+import { clickWhere, log, openFediverseTab, signInViaMock, signedInName, skip, sleep, until } from "./lib.mjs";
 import { gtsApi, notifications, postStatus, readToken, statusContext, followers } from "../fedlink/gts.mjs";
 
 const js = (v) => JSON.stringify(v);
@@ -16,36 +19,6 @@ const BRIDGE_MS = Number(process.env.RADICA_E2E_FEDLINK_MS) || 5 * 60_000;
 
 /** Visible text of an element by id (Radica's frame), or null. */
 const textOf = (p, id) => p.eval(`document.getElementById(${js(id)})?.textContent?.trim() ?? null`);
-
-/** Open Identity → Fediverse in A with real clicks: the rail's Identity button (behind "More" on a short window), else
- *  Settings → "Open the Fediverse tab". */
-async function openFediverseTab(h, p) {
-  const shown = () => p.eval(`(() => { const e = document.getElementById("identity-panel-fediverse"); return !!e && !e.hidden && !!e.offsetParent; })()`);
-  if (await shown()) return;
-  const visible = (id) => p.eval(`!!document.getElementById(${js(id)})?.offsetParent && document.getElementById(${js(id)}).getBoundingClientRect().height > 0`);
-  await until("A: Identity → Fediverse", async () => {
-    if (await shown()) return true;
-    if (await visible("identity-tab-fediverse")) {
-      await p.clickElement("#identity-tab-fediverse");
-    } else if (await visible("open-identity-btn")) {
-      await p.clickElement("#open-identity-btn");
-    } else if (await visible("rail-more-btn")) {
-      await p.clickElement("#rail-more-btn");
-      await sleep(500);
-      if (!(await visible("open-identity-btn"))) {
-        await p.clickElement("#settings-open-btn").catch(() => {});
-        await sleep(800);
-        if (await visible("settings-to-fediverse-btn")) await p.clickElement("#settings-to-fediverse-btn");
-      }
-    } else {
-      await p.clickElement("#settings-open-btn").catch(() => {});
-      await sleep(800);
-      if (await visible("settings-to-fediverse-btn")) await p.clickElement("#settings-to-fediverse-btn");
-    }
-    await sleep(800);
-    return shown();
-  }, 45_000, 200);
-}
 
 /** Type `text` into the field `pick` (a JS expression returning it) with real key events, then wait until the field
  *  holds all of it: xdotool returns before WebKit has handled every key, so clicking a button right after `type` would
@@ -76,7 +49,7 @@ const cardWith = (text) => `[...document.querySelectorAll(".fedi-card")].find((c
 export default async (h) => {
   // ---- the testnet fediverse must be up (best-effort: tools, resolver, clover pins are the runner's business) ----
   const st = await until("fedlink status.json", () => h.fedlinkStatus(), 120_000).catch(() => null);
-  if (!st) skip(h, "the runner wrote no fedlink status.json (was the harness started with --fedlink?)");
+  if (!st) skip(h, "the runner wrote no fedlink status.json (was the harness started with --no-fedlink?)");
   if (!st.ok) skip(h, `testnet fediverse off: ${st.reason}`);
   const { bridge, gts, gerda } = st;
   if (!/^localhost:\d+$/.test(bridge.domain) || /freenet-fedlink\.com/.test(JSON.stringify(st))) throw new Error(`not a local bridge: ${js(bridge)}`);
@@ -92,13 +65,17 @@ export default async (h) => {
   await openFediverseTab(h, p);
   const domainShown = await textOf(p, "fedi-bridge-domain");
   log(`Fediverse tab: bridge shown as "${domainShown}"`);
-  if (!String(domainShown).includes(bridge.domain)) throw new Error(`the tab names bridge "${domainShown}", not ${bridge.domain}`);
+  // TASK-102: exactly the runner's local bridge (on by default), never the production one
+  if (domainShown !== bridge.domain) throw new Error(`the tab names bridge "${domainShown}", not ${bridge.domain}`);
+  if (/freenet-fedlink\.com/i.test(await p.eval(`document.getElementById("identity-panel-fediverse")?.innerText ?? ""`))) throw new Error("the Fediverse tab names the production bridge");
   const connState = await until("A: bridge connected", async () => {
     const s = await p.eval(`document.getElementById("fedi-bridge-status")?.dataset.state`);
     if (s === "unsupported" || s === "unreachable") throw new Error(`bridge ${s}: ${await textOf(p, "fedi-claim-status")}`);
     return s === "connected" && s;
   }, 120_000, 1000);
-  log(`bridge ${connState} after ${secs()}`);
+  const label = await textOf(p, "fedi-bridge-status");
+  if (label !== "Connected") throw new Error(`#fedi-bridge-status[data-state=connected] reads "${label}"`);
+  log(`bridge ${connState} ("${label}", ${domainShown}) after ${secs()}`);
   await h.screenshot("A", "fedi-1-tab-connected");
 
   // ---- 2. claim the mirrored account ----

@@ -469,3 +469,33 @@ export function deviceMonitor(h, everyMs = 100) {
     report: () => ({ scans, fdsChecked, processes: [...seen].map(([p, c]) => `${p} ${c}`), hits }),
   };
 }
+
+/** Open Identity → Fediverse in window `w` (default A) with real clicks (TASK-098; shared since TASK-102): the rail's
+ *  Identity button (behind "More" on a short window), else Settings → "Open the Fediverse tab". */
+export async function openFediverseTab(h, p, w = "A") {
+  const shown = () => p.eval(`(() => { const e = document.getElementById("identity-panel-fediverse"); return !!e && !e.hidden && !!e.offsetParent; })()`);
+  if (await shown()) return;
+  const visible = (id) => p.eval(`!!document.getElementById(${JSON.stringify(id)})?.offsetParent && document.getElementById(${JSON.stringify(id)}).getBoundingClientRect().height > 0`);
+  await until(`${w}: Identity → Fediverse`, async () => {
+    if (await shown()) return true;
+    if (await visible("identity-tab-fediverse")) {
+      await p.clickElement("#identity-tab-fediverse");
+    } else if (await visible("open-identity-btn")) {
+      await p.clickElement("#open-identity-btn");
+    } else if (await visible("rail-more-btn")) {
+      await p.clickElement("#rail-more-btn");
+      await sleep(500);
+      if (!(await visible("open-identity-btn"))) {
+        await p.clickElement("#settings-open-btn").catch(() => {});
+        await sleep(800);
+        if (await visible("settings-to-fediverse-btn")) await p.clickElement("#settings-to-fediverse-btn");
+      }
+    } else {
+      await p.clickElement("#settings-open-btn").catch(() => {});
+      await sleep(800);
+      if (await visible("settings-to-fediverse-btn")) await p.clickElement("#settings-to-fediverse-btn");
+    }
+    await sleep(800);
+    return shown();
+  }, 45_000, 200);
+}

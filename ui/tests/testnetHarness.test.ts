@@ -180,6 +180,41 @@ test("parseHarnessArgs: defaults, flags, commands", () => {
   assert.ok(!("fedlink" in parseHarnessArgs(["run", "--b"], {})));
 });
 
+// TASK-102 test-3: fedlink on by default (the key absent), --no-fedlink → false, both refused
+test("parseHarnessArgs: --no-fedlink → fedlink false, --fedlink → true, absent by default; both refused", () => {
+  assert.ok(!("fedlink" in parseHarnessArgs([], {})), "absent by default (on)");
+  assert.ok(!("fedlink" in parseHarnessArgs(["run", "--fresh", "--script", "x.mjs"], {})));
+  assert.equal(parseHarnessArgs(["run", "--no-fedlink"], {}).fedlink, false);
+  assert.equal(parseHarnessArgs(["--no-fedlink", "--fresh", "--script", "ui/testnet/e2e/fedi-nobridge.mjs"], {}).fedlink, false);
+  const o = parseHarnessArgs(["run", "--no-fedlink", "--hold", "--b", "--port", "7530"], {});
+  assert.deepEqual([o.fedlink, o.hold, o.b, o.port], [false, true, true, 7530]);
+  // repeating the same flag is fine, mixing them is not (either order)
+  assert.equal(parseHarnessArgs(["--no-fedlink", "--no-fedlink"], {}).fedlink, false);
+  assert.equal(parseHarnessArgs(["--fedlink", "--fedlink"], {}).fedlink, true);
+  assert.throws(() => parseHarnessArgs(["run", "--fedlink", "--no-fedlink"], {}), /--fedlink and --no-fedlink exclude each other[\s\S]*Usage:/);
+  assert.throws(() => parseHarnessArgs(["run", "--no-fedlink", "--b", "--fedlink"], {}), /exclude each other/);
+  assert.throws(() => parseHarnessArgs(["--no-fedlink=1"], {}), /unknown option --no-fedlink=/);
+  // ctl / stop take no fedlink flags
+  assert.throws(() => parseHarnessArgs(["stop", "--no-fedlink"], {}), /takes no arguments/);
+  // an exported RADICA_TESTNET_FEDLINK never decides for the harness (dropped from the children, not read here)
+  assert.ok(!("fedlink" in parseHarnessArgs([], { RADICA_TESTNET_FEDLINK: "0" })));
+  assert.ok(HARNESS_ENV_DROP.includes("RADICA_TESTNET_FEDLINK"));
+  assert.match(HARNESS_USAGE, /\[--no-fedlink\]/);
+  assert.match(HARNESS_USAGE, /--no-fedlink A's testnet runs no fedlink bridge/);
+  assert.match(HARNESS_USAGE, /never/);
+});
+
+test("startHarness / testnet-headless: A's runner always gets --fedlink or --no-fedlink (static check)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ROOT = path.resolve(import.meta.dirname, "..", "..");
+  const harness = readFileSync(path.join(ROOT, "ui/scripts/harness.mjs"), "utf8");
+  assert.match(harness, /\n {2}fedlink = true,\n/, "startHarness defaults fedlink to true");
+  assert.match(harness, /await startRunner\("A", \[.*, fedlink \? "--fedlink" : "--no-fedlink"\]/);
+  assert.match(harness, /\(or run with --no-fedlink\)/);
+  const headless = readFileSync(path.join(ROOT, "ui/scripts/testnet-headless.mjs"), "utf8");
+  assert.match(headless, /fedlink: o\.fedlink !== false/);
+});
+
 test("parseHarnessArgs: refused ports, bad values, unknown flags", () => {
   for (const p of ["7509", "7510"]) {
     assert.throws(() => parseHarnessArgs(["--port", p], {}), new RegExp(p));

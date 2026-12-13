@@ -87,7 +87,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-083` | Music waveform invisible (bars drawn as lines, painted with fill) | 🟢 DONE (2026-12-09) | High | [`tasks/083-wave-bars-invisible.md`](tasks/083-wave-bars-invisible.md) |
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
-| `TASK-098` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟡 IN_PROGRESS | High | [`tasks/098-fedlink-mastodon.md`](tasks/098-fedlink-mastodon.md) |
+| `TASK-098` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟡 IN_PROGRESS (planned 2026-12-13; needs fedlink feat/radica-follow) | High | [`tasks/098-fedlink-mastodon.md`](tasks/098-fedlink-mastodon.md) |
 | `TASK-097` | End-to-end tests in CI (testnet + headless harness) | 🟢 DONE (2026-12-13) | High | [`tasks/097-e2e-ci.md`](tasks/097-e2e-ci.md) |
 | `TASK-098` | Support page lists the libp2p-rtc relay; guide and updates check | 🟢 DONE (2026-12-13) | Low | [`tasks/098-support-libp2p-relay.md`](tasks/098-support-libp2p-relay.md) |
 | `TASK-099` | Founder creates and links a community chat from the banner | 🟢 DONE (2026-12-13) | Medium | [`tasks/099-community-chat-button.md`](tasks/099-community-chat-button.md) |

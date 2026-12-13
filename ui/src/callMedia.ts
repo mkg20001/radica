@@ -10,6 +10,9 @@ const FRAME_MAX_PX = 320;
 /** Whether `sdp` takes video. The `rust` backend's offers and answers do not: that call is audio only. */
 export const sdpHasVideo = (sdp: string): boolean => /^m=video [1-9]/m.test(sdp);
 
+/** A call's video counts (`videoStats()`): chunks sent, frames decoded, key requests sent. No content. */
+export type CallVideoStats = { sent: number; decoded: number; keyRequests: number };
+
 export interface CallMediaDeps {
   /** The connection's state; "failed" also after 15 s of "disconnected": end the call then. */
   onState(state: RTCPeerConnectionState): void;
@@ -144,6 +147,10 @@ export function createCallMedia({ onState, onRemoteStream }: CallMediaDeps) {
     /** A video call that turned out to be voice only: say so. Known after `answer` or `accept`. */
     get audioOnly(): boolean {
       return audioOnly;
+    },
+    /** WebRTC keeps its counts in `getStats()`; only the libp2p backend counts here. */
+    videoStats(): CallVideoStats | null {
+      return null;
     },
     /** Hang up and release the microphone and camera. */
     close(): void {

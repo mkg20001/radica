@@ -4,7 +4,20 @@
 // camera or window.
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { AUDIO_PROTOCOL, VIDEO_PROTOCOL, createCallLibp2p, createPeerGate, packChunk, parseChunk } from "../src/callLibp2p.ts";
+import {
+  AUDIO_PROTOCOL,
+  FRAME_MAX,
+  KEY_REQUEST,
+  VIDEO_PROTOCOL,
+  createCallLibp2p,
+  createPeerGate,
+  detectCallVideo,
+  fitFrame,
+  nextGrab,
+  packChunk,
+  parseChunk,
+  type CallVideoError,
+} from "../src/callLibp2p.ts";
 import { createCallMedia, sdpHasVideo } from "../src/callMedia.ts";
 import { RtcNode, helloParams, type RtcChannel } from "../src/rtcNode.ts";
 import {
@@ -107,6 +120,8 @@ class FakeSocket {
   static refuse = false;
   /** The `ok` of hello: v3 nests our identity under `regular`. A function sees the request. */
   static hello: object | ((m: any) => object) = { regular: { peerId: "me", hint: "my-hint" } };
+  /** Errors the next `register` requests get, in order (TASK-096: `protocol_taken`). */
+  static registerErrors: { code?: string; message?: string }[] = [];
   url: string;
   protocol: string;
   requests: any[] = [];
@@ -133,6 +148,7 @@ class FakeSocket {
     if (m.op === "hello") reply = { ok: typeof FakeSocket.hello === "function" ? FakeSocket.hello(m) : FakeSocket.hello };
     if (m.op === "graph") reply = { ok: { svg: "<svg/>" } };
     if (m.op === "open") reply = this.failOpens-- > 0 ? { err: { message: "no route" } } : { ok: { ch: ++this.channels } };
+    if (m.op === "register" && FakeSocket.registerErrors.length) reply = { err: FakeSocket.registerErrors.shift()! };
     queueMicrotask(() => this.say({ id: m.id, ...reply }));
   }
   say(msg: object) {
@@ -843,4 +859,569 @@ test("calls 095 libp2p: prepare connects and registers, opens no device; accept 
   assert.deepEqual(captured.map((c) => !!c.video), [true]);
   assert.deepEqual(video.opens().map((o) => o.protocol).sort(), [AUDIO_PROTOCOL, VIDEO_PROTOCOL].sort());
   video.media.close();
+});
+
+// ---- TASK-096: window video (element capture, video-only mode, key requests, detection) ----
+
+test("calls 096: fitFrame fits 640x360, keeps the aspect, never enlarges, even sides >= 2; null before a picture", () => {
+  assert.deepEqual(FRAME_MAX, { width: 640, height: 360 });
+  assert.deepEqual(fitFrame(1280, 720), { width: 640, height: 360 }, "the WebKit mock camera's 720p");
+  assert.deepEqual(fitFrame(640, 360), { width: 640, height: 360 });
+  assert.deepEqual(fitFrame(640, 480), { width: 480, height: 360 }, "4:3 limited by the height");
+  assert.deepEqual(fitFrame(1920, 800), { width: 640, height: 266 }, "wide limited by the width");
+  assert.deepEqual(fitFrame(720, 1280), { width: 202, height: 360 }, "portrait");
+  assert.deepEqual(fitFrame(320, 240), { width: 320, height: 240 }, "never enlarged");
+  assert.deepEqual(fitFrame(321, 241), { width: 320, height: 240 }, "odd sides made even");
+  assert.deepEqual(fitFrame(1, 1), { width: 2, height: 2 });
+  assert.deepEqual(fitFrame(4000, 2), { width: 640, height: 2 }, "never below 2");
+  for (const [w, h] of [[0, 0], [0, 360], [640, 0], [NaN, 360], [-640, 360], [640, -1]]) assert.equal(fitFrame(w, h), null, `${w}x${h}`);
+});
+
+test("calls 096: nextGrab paces 50 ms slots against the start and skips missed ones", () => {
+  assert.deepEqual(nextGrab(0, 0, 0), { n: 1, delay: 50 });
+  assert.deepEqual(nextGrab(0, 1, 50), { n: 2, delay: 50 });
+  assert.deepEqual(nextGrab(0, 1, 60), { n: 2, delay: 40 }, "a late timer does not drift");
+  assert.deepEqual(nextGrab(0, 1, 100), { n: 2, delay: 0 }, "exactly on the slot: now");
+  assert.deepEqual(nextGrab(0, 1, 230), { n: 5, delay: 20 }, "slots 2..4 missed (throttled): skipped, not caught up");
+  assert.deepEqual(nextGrab(1000, 3, 1149), { n: 4, delay: 51 });
+  for (let n = 0, now = 0; n < 40; n++) {
+    const next = nextGrab(0, n, now);
+    assert.equal(next.n, n + 1);
+    now += next.delay;
+  }
+});
+
+/** WebCodecs and canvas fakes for window video. Encoders and decoders are driven by hand (`emit`, `picture`). */
+const vid = { encoders: [] as FakeVideoEncoder[], decoders: [] as FakeVideoDecoder[], frames: [] as FakeVideoFrame[], draws: 0, audioContexts: 0 };
+class FakeVideoEncoder {
+  state = "unconfigured";
+  encodeQueueSize = 0;
+  configs: any[] = [];
+  keys: boolean[] = [];
+  output: (c: any) => void;
+  error: (e: unknown) => void;
+  constructor(init: { output: (c: any) => void; error: (e: unknown) => void }) {
+    this.output = init.output;
+    this.error = init.error;
+    vid.encoders.push(this);
+  }
+  configure(c: any) { this.configs.push(c); this.state = "configured"; }
+  encode(_frame: unknown, o?: { keyFrame?: boolean }) { this.keys.push(!!o?.keyFrame); }
+  close() { this.state = "closed"; }
+  emit(type: "key" | "delta") { this.output({ type, timestamp: 0, byteLength: 2, copyTo: (into: Uint8Array) => into.set([7, 7]) }); }
+}
+class FakeVideoDecoder {
+  state = "unconfigured";
+  decodeQueueSize = 0;
+  config: any;
+  chunks: string[] = [];
+  output: (f: any) => void;
+  constructor(init: { output: (f: any) => void }) {
+    this.output = init.output;
+    vid.decoders.push(this);
+  }
+  configure(c: any) { this.config = c; this.state = "configured"; }
+  decode(c: { type: string }) { this.chunks.push(c.type); }
+  close() { this.state = "closed"; }
+  picture(w = 640, h = 360) { this.output({ displayWidth: w, displayHeight: h, close() {} }); }
+}
+class FakeVideoFrame {
+  ts: number;
+  w: number;
+  h: number;
+  closed = false;
+  constructor(src: { width: number; height: number }, init: { timestamp: number }) {
+    this.ts = init.timestamp;
+    this.w = src.width;
+    this.h = src.height;
+    vid.frames.push(this);
+  }
+  close() { this.closed = true; }
+}
+const fakeCanvas = () => ({
+  width: 0, height: 0,
+  getContext: () => ({ drawImage: () => vid.draws++ }),
+  captureStream: () => ({ getVideoTracks: () => [{ kind: "video", canvas: true }] }),
+});
+type FakeTrack = { kind: string; enabled: boolean; readyState: string; stop(): void };
+
+/** A window-video (default: video-only) libp2p media on WebKit (no MediaStreamTrackProcessor), our `#call-local` a fake
+ *  `<video>`, `performance.now` and `setTimeout` on one mocked clock (`advance`). */
+function windowVideo(t: TestContext, o: { audio?: boolean; camera?: () => Promise<FakeStream>; play?: () => Promise<void>; preview?: boolean } = {}) {
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const saved = { mstp: g.MediaStreamTrackProcessor, doc: g.document, ctx: g.AudioContext, enc: g.VideoEncoder, dec: g.VideoDecoder, frame: g.VideoFrame, chunk: g.EncodedVideoChunk };
+  delete g.MediaStreamTrackProcessor;
+  const Ctx = saved.ctx;
+  g.AudioContext = class extends Ctx { constructor() { super(); vid.audioContexts++; } };
+  Object.assign(g, {
+    VideoEncoder: FakeVideoEncoder, VideoDecoder: FakeVideoDecoder, VideoFrame: FakeVideoFrame,
+    EncodedVideoChunk: class { constructor(init: object) { Object.assign(this, init); } },
+    document: { createElement: () => fakeCanvas() },
+  });
+  t.after(() => {
+    Object.assign(g, { MediaStreamTrackProcessor: saved.mstp, document: saved.doc, AudioContext: saved.ctx, VideoEncoder: saved.enc, VideoDecoder: saved.dec, VideoFrame: saved.frame, EncodedVideoChunk: saved.chunk });
+    FakeSocket.registerErrors = [];
+  });
+  Object.assign(vid, { encoders: [], decoders: [], frames: [], draws: 0, audioContexts: 0 });
+  const tracks: FakeTrack[] = [];
+  const asked: MediaStreamConstraints[] = [];
+  t.mock.method(g.navigator.mediaDevices, "getUserMedia", async (c: MediaStreamConstraints) => {
+    asked.push(c);
+    if (o.camera) return o.camera();
+    const s = new FakeStream();
+    for (const kind of [...(c.audio ? ["audio"] : []), ...(c.video ? ["video"] : [])]) {
+      const track: FakeTrack = { kind, enabled: true, readyState: "live", stop() { this.readyState = "ended"; } };
+      tracks.push(track);
+      s.addTrack(track);
+    }
+    return s;
+  });
+  const preview = { muted: false, srcObject: null as unknown, readyState: 0, videoWidth: 0, videoHeight: 0, plays: 0, play() { this.plays++; return o.play ? o.play() : Promise.resolve(); } };
+  const states: string[] = [];
+  const errors: CallVideoError[] = [];
+  const remotes: FakeStream[] = [];
+  const media = createCallLibp2p(
+    { url: V3, token: "t" },
+    { onState: (s) => states.push(s), onRemoteStream: (s) => remotes.push(s as unknown as FakeStream) },
+    { onVideoError: (r) => errors.push(r) },
+    { audio: o.audio ?? false, ...(o.preview === false ? {} : { preview: preview as unknown as HTMLVideoElement }) },
+  );
+  const advance = (ms: number) => {
+    for (let i = 0; i < ms; i++) {
+      now++;
+      t.mock.timers.tick(1);
+    }
+  };
+  const ws = () => FakeSocket.last;
+  const opens = () => ws().of("open").map((r) => r.protocol);
+  /** What we sent on channel `ch`, without its id. */
+  const sentOn = (ch: number) => ws().frames.filter((f) => new DataView(f.buffer, f.byteOffset).getUint32(0) === ch).map((f) => [...f.subarray(4)]);
+  const picture = () => {
+    preview.readyState = 4;
+    preview.videoWidth = 1280;
+    preview.videoHeight = 720;
+  };
+  return { media, preview, tracks, asked, states, errors, remotes, advance, ws, opens, sentOn, picture, enc: () => vid.encoders.at(-1)!, dec: () => vid.decoders.at(-1)! };
+}
+const CALLEE = { p2p: { peerId: "callee", hint: "h" } };
+
+test("calls 096 element capture: the camera plays in #call-local, grabs skip until it has a picture, then pace at 50 ms", async (t) => {
+  const v = windowVideo(t);
+  await v.media.prepare("video");
+  await v.media.accept(CALLEE);
+  await settle();
+  assert.deepEqual(v.asked, [{ video: { width: 640, height: 360, frameRate: 20 } }], "video only, no microphone asked");
+  assert.equal(v.preview.srcObject, v.media.localStream, "the module itself puts the camera in the preview");
+  assert.deepEqual([v.preview.muted, v.preview.plays], [true, 1]);
+  assert.deepEqual(v.opens(), [VIDEO_PROTOCOL]);
+
+  v.advance(200);
+  assert.deepEqual([vid.draws, vid.encoders.length, vid.frames.length], [0, 0, 0], "readyState < 2: nothing drawn or encoded");
+  v.preview.readyState = 2; // HAVE_CURRENT_DATA but no size yet
+  v.advance(50);
+  assert.deepEqual([vid.draws, vid.frames.length], [0, 0], "no picture size yet: skipped");
+
+  v.picture();
+  v.advance(50);
+  const enc = v.enc();
+  assert.equal(vid.frames.length, 1);
+  assert.deepEqual(enc.configs, [{ codec: "vp8", width: 640, height: 360, bitrate: 600_000, framerate: 20, latencyMode: "realtime" }], "1280x720 drawn at 640x360");
+  assert.deepEqual([vid.frames[0].w, vid.frames[0].h], [640, 360]);
+  v.advance(500);
+  assert.equal(vid.frames.length, 11, "one grab per 50 ms slot");
+  const ts = vid.frames.map((f) => f.ts);
+  assert.deepEqual(ts.slice(1).map((x, i) => x - ts[i]), Array(10).fill(50_000), "timestamps in µs since the loop started");
+  assert.equal(ts[0], 300_000);
+  assert.equal(vid.frames.every((f) => f.closed), true, "every VideoFrame closed after encode");
+
+  // a throttled timer (hidden window): the late slots are skipped, not caught up in a burst
+  const before = vid.frames.length;
+  const late = vid.frames.at(-1)!.ts;
+  const timers = t.mock.timers;
+  t.mock.method(performance, "now", () => 1000 + late / 1000 + 230 + 0); // the clock jumps 230 ms before the timer fires
+  timers.tick(50);
+  assert.equal(vid.frames.length, before + 1, "one grab for the missed slots");
+  v.media.close();
+});
+
+test("calls 096 element capture: keyframes on needKey and every 40, no-credit drops, queue limit, size change reconfigures", async (t) => {
+  const v = windowVideo(t);
+  await v.media.prepare("video");
+  v.picture(); // the camera has a picture as soon as it plays: the loop's first slot grabs
+  await v.media.accept(CALLEE);
+  await settle();
+  const enc = v.enc();
+  const ch = 1; // the only channel we opened: video
+  assert.deepEqual(enc.keys, [true], "the first frame is a key (needKey)");
+  enc.emit("key"); // no credit yet: dropped, still needs a key
+  assert.deepEqual([v.sentOn(ch).length, v.media.videoStats()!.sent], [0, 0]);
+  v.advance(50);
+  assert.deepEqual(enc.keys, [true, true]);
+  v.ws().say({ ev: "credit", ch, messages: 1 });
+  enc.emit("key");
+  assert.deepEqual([v.sentOn(ch).length, v.sentOn(ch)[0].slice(0, 1), v.media.videoStats()!.sent], [1, [1], 1], "a key, packChunk framing");
+  v.advance(50 * 41);
+  assert.equal(enc.keys.length, 43);
+  // after the credit: the every-40 slot is a key (the "two keys at start" of core-2's note), then 39 deltas, then a key
+  assert.deepEqual(enc.keys.slice(2).map((k, i) => (k ? i : -1)).filter((i) => i >= 0), [0, 40]);
+
+  enc.emit("delta"); // credit spent: the receiver is behind, so the next frame is a key
+  assert.equal(v.media.videoStats()!.sent, 1);
+  v.advance(50);
+  assert.equal(enc.keys.at(-1), true, "needKey after a send without credit");
+  v.ws().say({ ev: "credit", ch, messages: 5 });
+  enc.emit("delta"); // still waiting for a key: deltas are dropped
+  assert.equal(v.sentOn(ch).length, 1);
+  enc.emit("key");
+  enc.emit("delta");
+  assert.deepEqual([v.sentOn(ch).map((f) => f[0]), v.media.videoStats()!.sent], [[1, 1, 2], 3]);
+
+  // the encoder is behind: the grab is skipped (no frame made)
+  const frames = vid.frames.length;
+  enc.encodeQueueSize = 3;
+  v.advance(50);
+  assert.equal(vid.frames.length, frames);
+  enc.encodeQueueSize = 2;
+  v.advance(50);
+  assert.equal(vid.frames.length, frames + 1, "encodeQueueSize <= 2 encodes");
+
+  // the camera changes size: same encoder, reconfigured, and a key
+  v.preview.videoWidth = 640;
+  v.preview.videoHeight = 480;
+  v.advance(50);
+  assert.equal(vid.encoders.length, 1);
+  assert.deepEqual(enc.configs.map((c) => `${c.width}x${c.height}`), ["640x360", "480x360"]);
+  assert.deepEqual([vid.frames.at(-1)!.w, vid.frames.at(-1)!.h, enc.keys.at(-1)], [480, 360, true]);
+
+  // camera off: the track is disabled (black frames still go out)
+  v.media.setCameraOff(true);
+  assert.equal(v.tracks[0].enabled, false);
+  v.media.setCameraOff(false);
+  assert.equal(v.tracks[0].enabled, true);
+
+  // the track ends: the loop stops
+  v.tracks[0].readyState = "ended";
+  const n = vid.frames.length;
+  v.advance(300);
+  assert.equal(vid.frames.length, n);
+  v.media.close();
+  assert.equal(enc.state, "closed");
+});
+
+test("calls 096 video-only: no AudioContext, registers, takes and opens only video, never onState", async (t) => {
+  const v = windowVideo(t);
+  assert.deepEqual(await v.media.prepare("video"), { p2p: { peerId: "me", hint: "my-hint" } });
+  const ws = v.ws();
+  assert.deepEqual(ws.of("register").map((r) => [r.protocol, r.framing]), [[VIDEO_PROTOCOL, "live"]]);
+  assert.deepEqual([v.asked.length, v.opens()], [0, []], "prepare opens no camera and no channel");
+  ws.say({ ev: "incoming", ch: 90, peer: "callee", protocol: AUDIO_PROTOCOL }); // not registered: the node's client resets it
+  ws.say({ ev: "incoming", ch: 91, peer: "callee", protocol: VIDEO_PROTOCOL });
+  ws.say({ ev: "incoming", ch: 92, peer: "eve", protocol: VIDEO_PROTOCOL });
+  assert.deepEqual(ws.resets(), [90], "video held until the answer names the callee");
+  await v.media.accept(CALLEE);
+  await settle();
+  assert.deepEqual(ws.resets(), [90, 92]);
+  assert.deepEqual(v.opens(), [VIDEO_PROTOCOL], "no audio channel");
+  assert.equal(ws.of("register").length, 1, "accept reuses prepare's session");
+  assert.equal(vid.audioContexts, 0, "no AudioContext");
+
+  // the other side's video: the stream is told only at the first picture
+  ws.frame(91, chunk("delta", 1, [5, 5]));
+  assert.deepEqual(v.dec().chunks, [], "a delta before any key is skipped");
+  ws.frame(91, chunk("key", 2, [5, 5]));
+  ws.frame(91, chunk("delta", 3, [5, 5]));
+  assert.deepEqual(v.dec().chunks, ["key", "delta"]);
+  assert.deepEqual(v.dec().config, { codec: "vp8", optimizeForLatency: true });
+  assert.equal(v.remotes.length, 0, "no stream before a picture: a blank one would pass the filter");
+  v.dec().picture();
+  v.dec().picture();
+  assert.deepEqual([v.remotes.length, v.remotes[0].getVideoTracks().length, v.media.videoStats()!.decoded], [1, 1, 2]);
+
+  // stalls and closes are the host's business here
+  ws.say({ ev: "stalled", ch: 91 });
+  ws.say({ ev: "closed", ch: 91 });
+  ws.say({ ev: "stalled", ch: 1 });
+  v.advance(16_000);
+  assert.deepEqual([v.states, v.errors], [[], []]);
+  v.media.close();
+  assert.equal(ws.closed, true);
+});
+
+test("calls 096 video-only: a callee answers on prepare's session; accept media audio releases everything", async (t) => {
+  const v = windowVideo(t);
+  await v.media.prepare("video");
+  const ws = v.ws();
+  assert.deepEqual(await v.media.answer("video", { p2p: { peerId: "caller", hint: "hc" } }), { p2p: { peerId: "me", hint: "my-hint" } });
+  await settle();
+  assert.equal(FakeSocket.last, ws, "one session");
+  assert.deepEqual([v.asked.length, ws.of("open").map((r) => [r.peer, r.protocol, r.hint])], [1, [["caller", VIDEO_PROTOCOL, "hc"]]]);
+  v.media.close();
+
+  t.mock.timers.reset();
+  const voice = windowVideo(t);
+  await voice.media.prepare("video");
+  await voice.media.accept({ ...CALLEE, media: "audio" });
+  assert.deepEqual([voice.media.audioOnly, voice.asked.length, voice.ws().closed, voice.opens()], [true, 0, true, []], "voice: no camera, session closed");
+  await assert.rejects(voice.media.prepare("video"), /ended/);
+});
+
+for (const name of ["NotFoundError", "NotAllowedError", "NotReadableError"]) {
+  test(`calls 096 video-only: a camera failing with ${name} leaves the call receive-only`, async (t) => {
+    const v = windowVideo(t, { camera: () => Promise.reject(Object.assign(new Error(name), { name })) });
+    await v.media.prepare("video");
+    await v.media.accept(CALLEE); // does not throw
+    await settle();
+    assert.deepEqual([v.errors, v.opens(), v.media.localStream], [["camera"], [], null], "nothing opened: we send nothing");
+    v.ws().say({ ev: "incoming", ch: 91, peer: "callee", protocol: VIDEO_PROTOCOL });
+    v.ws().frame(91, chunk("key", 1, [5]));
+    v.dec().picture();
+    assert.deepEqual([v.remotes.length, v.media.videoStats()], [1, { sent: 0, decoded: 1, keyRequests: 0 }], "we still see them");
+    assert.deepEqual(v.states, []);
+    v.media.close();
+  });
+}
+
+test("calls 096 video-only: a preview that never plays (5 s) or is missing is a camera failure; the camera is released", async (t) => {
+  const v = windowVideo(t, { play: () => new Promise<void>(() => {}) });
+  await v.media.prepare("video");
+  const accepting = v.media.accept(CALLEE);
+  await settle();
+  assert.deepEqual(v.errors, []);
+  v.advance(4999);
+  await settle();
+  assert.deepEqual(v.errors, [], "still waiting");
+  v.advance(1);
+  await accepting;
+  assert.deepEqual([v.errors, v.tracks.map((x) => x.readyState), v.preview.srcObject, v.opens()], [["camera"], ["ended"], null, []]);
+  v.media.close();
+
+  t.mock.timers.reset();
+  const bare = windowVideo(t, { preview: false });
+  await bare.media.prepare("video");
+  await bare.media.accept(CALLEE);
+  assert.deepEqual([bare.errors, bare.tracks.map((x) => x.readyState)], [["camera"], ["ended"]]);
+  bare.media.close();
+});
+
+test("calls 096 video-only: an encoder error goes receive-only; the session closing stops video, the call goes on", async (t) => {
+  const v = windowVideo(t);
+  await v.media.prepare("video");
+  v.picture(); // the camera has a picture as soon as it plays: the loop's first slot grabs
+  await v.media.accept(CALLEE);
+  await settle();
+  v.ws().say({ ev: "incoming", ch: 91, peer: "callee", protocol: VIDEO_PROTOCOL });
+  v.enc().error(new Error("encoder broke"));
+  assert.deepEqual([v.errors, v.enc().state, v.tracks[0].readyState, v.preview.srcObject], [["encoder"], "closed", "ended", null]);
+  assert.deepEqual(v.ws().resets(), [1], "our sending channel reset");
+  const frames = vid.frames.length;
+  v.advance(200);
+  assert.equal(vid.frames.length, frames, "the grab loop stopped");
+  v.enc().error(new Error("again"));
+  assert.deepEqual(v.errors, ["encoder"], "told once");
+  v.ws().frame(91, chunk("key", 1, [5]));
+  assert.deepEqual(v.dec().chunks, ["key"], "still receiving");
+
+  v.ws().close(); // rtc-node went away
+  assert.deepEqual([v.errors, v.states], [["encoder", "node"], []]);
+  await assert.rejects(v.media.accept(CALLEE), /no answer/);
+});
+
+test("calls 096 video-only: protocol_taken is retried once after a second; a second refusal, or audio mode, fails", async (t) => {
+  let v = windowVideo(t);
+  FakeSocket.registerErrors = [{ code: "protocol_taken", message: "taken" }];
+  let done = false;
+  const prep = v.media.prepare("video").then(() => (done = true));
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(done, false);
+  v.advance(999);
+  await settle();
+  assert.equal(done, false, "waits a second");
+  v.advance(1);
+  await prep;
+  assert.deepEqual(v.ws().of("register").map((r) => r.protocol), [VIDEO_PROTOCOL, VIDEO_PROTOCOL]);
+  v.media.close();
+
+  t.mock.timers.reset();
+  v = windowVideo(t);
+  FakeSocket.registerErrors = [{ code: "protocol_taken" }, { code: "protocol_taken" }];
+  const twice = assert.rejects(v.media.prepare("video"), /protocol_taken/);
+  for (let i = 0; i < 5; i++) await settle();
+  v.advance(1000);
+  await twice;
+  v.media.close();
+
+  t.mock.timers.reset();
+  v = windowVideo(t);
+  FakeSocket.registerErrors = [{ code: "other", message: "boom" }];
+  await assert.rejects(v.media.prepare("video"), /boom/, "only protocol_taken is retried");
+  v.media.close();
+
+  t.mock.timers.reset();
+  v = windowVideo(t, { audio: true });
+  FakeSocket.registerErrors = [{ code: "protocol_taken", message: "taken" }];
+  await assert.rejects(v.media.prepare("video"), /taken/, "a whole call (Windows) does not retry");
+  v.media.close();
+});
+
+test("calls 096 key requests: a gap skips to the next key and asks for one (<= 1/s, counted only when sent)", async (t) => {
+  const v = windowVideo(t);
+  await v.media.prepare("video");
+  await v.media.accept(CALLEE);
+  await settle();
+  const ws = v.ws();
+  ws.say({ ev: "incoming", ch: 91, peer: "callee", protocol: VIDEO_PROTOCOL });
+  ws.frame(91, chunk("key", 1, [5]));
+  ws.frame(91, chunk("delta", 2, [5]));
+  ws.say({ ev: "gap", ch: 91, lost: 2 }); // no credit to answer on
+  assert.deepEqual([v.sentOn(91), v.media.videoStats()!.keyRequests], [[], 0], "no credit: not sent, not counted");
+  ws.frame(91, chunk("delta", 3, [5]));
+  assert.deepEqual(v.dec().chunks, ["key", "delta"], "deltas after a gap are useless");
+  ws.say({ ev: "credit", ch: 91, messages: 10 });
+  ws.say({ ev: "gap", ch: 91, lost: 1 }); // the next gap tries again
+  assert.deepEqual([v.sentOn(91), v.media.videoStats()!.keyRequests], [[[KEY_REQUEST]], 1]);
+  ws.say({ ev: "gap", ch: 91, lost: 1 });
+  v.advance(999);
+  ws.say({ ev: "gap", ch: 91, lost: 1 });
+  assert.equal(v.media.videoStats()!.keyRequests, 1, "at most once a second");
+  v.advance(1);
+  ws.say({ ev: "gap", ch: 91, lost: 1 });
+  assert.deepEqual([v.sentOn(91).length, v.media.videoStats()!.keyRequests], [2, 2]);
+  ws.frame(91, chunk("key", 4, [5]));
+  ws.frame(91, chunk("delta", 5, [5]));
+  assert.deepEqual(v.dec().chunks, ["key", "delta", "key", "delta"], "the key resumes the picture");
+
+  // a gap on a channel that is no longer the current one asks nothing
+  ws.say({ ev: "incoming", ch: 93, peer: "callee", protocol: VIDEO_PROTOCOL });
+  assert.ok(ws.resets().includes(91), "the newer channel replaces the old one");
+  v.advance(1000);
+  ws.say({ ev: "gap", ch: 91, lost: 1 });
+  assert.equal(v.media.videoStats()!.keyRequests, 2);
+
+  // a decoder that failed starts over at the next key and asks for one
+  ws.say({ ev: "credit", ch: 93, messages: 10 });
+  ws.frame(93, chunk("key", 6, [5]));
+  const broken = v.dec();
+  broken.state = "closed";
+  ws.frame(93, chunk("delta", 7, [5]));
+  assert.notEqual(v.dec(), broken, "a fresh decoder");
+  assert.deepEqual([v.dec().chunks, v.sentOn(93), v.media.videoStats()!.keyRequests], [[], [[KEY_REQUEST]], 3]);
+  ws.frame(93, chunk("key", 8, [5]));
+  assert.deepEqual(v.dec().chunks, ["key"]);
+  v.media.close();
+});
+
+test("calls 096 key requests: [3] on our sending channel makes the next frame a key; anything else does not", async (t) => {
+  const v = windowVideo(t);
+  await v.media.prepare("video");
+  v.picture(); // the camera has a picture as soon as it plays: the loop's first slot grabs
+  await v.media.accept(CALLEE);
+  await settle();
+  const enc = v.enc();
+  v.ws().say({ ev: "credit", ch: 1, messages: 100 });
+  enc.emit("key");
+  v.advance(100);
+  const keys = () => enc.keys.slice(3); // after the start's two keys and one delta
+  assert.deepEqual(enc.keys, [true, true, false]);
+  for (const bytes of [[KEY_REQUEST, 0], [2], []]) v.ws().frame(1, new Uint8Array(bytes));
+  v.ws().say({ ev: "incoming", ch: 91, peer: "callee", protocol: VIDEO_PROTOCOL });
+  v.ws().frame(91, new Uint8Array([KEY_REQUEST])); // on the channel we receive: not a request to us
+  v.advance(50);
+  assert.deepEqual(keys(), [false]);
+  v.ws().frame(1, new Uint8Array([KEY_REQUEST]));
+  v.advance(50);
+  assert.deepEqual(keys(), [false, true], "asked: a key");
+  enc.emit("key");
+  v.advance(50);
+  assert.deepEqual(keys(), [false, true, false]);
+  assert.equal(parseChunk(new Uint8Array([KEY_REQUEST])), null, "a key request is never a chunk");
+  v.media.close();
+});
+
+test("calls 096 key requests: a whole call (Windows) asks too", async (t) => {
+  const v = windowVideo(t, { audio: true });
+  g.MediaStreamTrackProcessor = class { readable = { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) }; };
+  await v.media.offer("video");
+  await v.media.accept(CALLEE);
+  await settle();
+  const ws = v.ws();
+  assert.deepEqual(ws.of("register").map((r) => r.protocol), [VIDEO_PROTOCOL, AUDIO_PROTOCOL]);
+  ws.say({ ev: "incoming", ch: 91, peer: "callee", protocol: VIDEO_PROTOCOL });
+  ws.say({ ev: "credit", ch: 91, messages: 1 });
+  ws.say({ ev: "gap", ch: 91, lost: 1 });
+  assert.deepEqual([v.sentOn(91), v.media.videoStats()!.keyRequests], [[[KEY_REQUEST]], 1]);
+  assert.deepEqual(v.states, ["connected"]);
+  v.media.close();
+});
+
+test("calls 096: the WebRTC media has no video counts", () => {
+  assert.equal(createCallMedia({ onState: () => {}, onRemoteStream: () => {} }).videoStats(), null);
+});
+
+/** A webview for `detectCallVideo`: everything there and supported, unless overridden. */
+function webview(o: { enc?: unknown; dec?: unknown; asked?: any[] } = {}) {
+  const asked = o.asked ?? [];
+  const check = (which: string, answer: unknown) => async (config: unknown) => {
+    asked.push([which, config]);
+    return typeof answer === "function" ? answer() : answer;
+  };
+  return {
+    VideoEncoder: { isConfigSupported: check("encoder", "enc" in o ? o.enc : { supported: true }) },
+    VideoDecoder: { isConfigSupported: check("decoder", "dec" in o ? o.dec : { supported: true }) },
+    VideoFrame: class {},
+    HTMLCanvasElement: { prototype: { captureStream() {} } },
+    navigator: { mediaDevices: { getUserMedia() {} } },
+  };
+}
+
+test("calls 096 detectCallVideo: true only with every class and both VP8 configs supported, asked exactly", async () => {
+  const asked: any[] = [];
+  assert.equal(await detectCallVideo(webview({ asked })), true);
+  assert.deepEqual(asked, [
+    ["encoder", { codec: "vp8", width: 640, height: 360, bitrate: 600_000, framerate: 20, latencyMode: "realtime" }],
+    ["decoder", { codec: "vp8", optimizeForLatency: true }],
+  ]);
+  const without = (path: string) => {
+    const env: any = webview();
+    const keys = path.split(".");
+    let o = env;
+    for (const k of keys.slice(0, -1)) o = o[k];
+    delete o[keys.at(-1)!];
+    return env;
+  };
+  for (const path of ["VideoEncoder", "VideoDecoder", "VideoFrame", "VideoEncoder.isConfigSupported", "VideoDecoder.isConfigSupported", "HTMLCanvasElement", "HTMLCanvasElement.prototype.captureStream", "navigator", "navigator.mediaDevices", "navigator.mediaDevices.getUserMedia"])
+    assert.equal(await detectCallVideo(without(path)), false, `without ${path}`);
+  assert.equal(await detectCallVideo({}), false, "a bare env");
+  assert.equal(await detectCallVideo(null), false, "no env at all");
+});
+
+test("calls 096 detectCallVideo: unsupported, rejected or thrown checks are false", async () => {
+  for (const [enc, dec] of [
+    [{ supported: false }, { supported: true }],
+    [{ supported: true }, { supported: false }],
+    [{ supported: "yes" }, { supported: true }],
+    [null, { supported: true }],
+    [{ supported: true }, () => Promise.reject(new Error("no"))],
+  ])
+    assert.equal(await detectCallVideo(webview({ enc, dec })), false, JSON.stringify([enc, dec]));
+  const env: any = webview();
+  env.VideoEncoder.isConfigSupported = () => {
+    throw new TypeError("bad config");
+  };
+  assert.equal(await detectCallVideo(env), false, "a synchronous throw");
+});
+
+test("calls 096 detectCallVideo: no answer within 2 s is false", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let result: boolean | undefined;
+  void detectCallVideo(webview({ enc: () => new Promise(() => {}) })).then((r) => (result = r));
+  await settle();
+  t.mock.timers.tick(1999);
+  await settle();
+  assert.equal(result, undefined);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(result, false);
 });

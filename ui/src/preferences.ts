@@ -9,7 +9,9 @@ import { CIRCLE_ONLY_KEY } from "./circleMode.ts";
 import { freenet } from "./freenet";
 import { durable } from "./durable.ts";
 import {
+  callAudioOnly,
   callCaps,
+  callVideoInWindow,
   canCall,
   canUseRtcNode,
   getCallSettings,
@@ -25,7 +27,7 @@ import {
   type CallTransport,
   type RtcNodeMode,
 } from "./calls.ts";
-import { CALL_PRIVACY, LIBP2P_VOICE_NOTE } from "./callPrivacy.ts";
+import { CALL_PRIVACY, LIBP2P_VIDEO_NOTE, LIBP2P_VOICE_NOTE } from "./callPrivacy.ts";
 import { enableCalls } from "./callGlue.ts";
 import { getDebugMode, setDebugMode } from "./debugInfo.ts";
 
@@ -232,8 +234,10 @@ function initCallSettings() {
   const caps = callCaps();
   const here = transportsHere(caps);
   const settings = getCallSettings();
-  // the notes say what the confirm dialog says: one wording, in callPrivacy.ts
-  const notes: Record<CallTransport, string> = { webrtc: CALL_PRIVACY.webrtc, libp2p: `${CALL_PRIVACY.libp2p} ${LIBP2P_VOICE_NOTE}` };
+  // the notes say what the confirm dialog says: one wording, in callPrivacy.ts. libp2p adds what its media carries here:
+  // video by the call window's VP8 (Linux/macOS, TASK-096), voice only (an older host there), or nothing (Windows)
+  const libp2pMedia = callVideoInWindow().includes("libp2p") ? LIBP2P_VIDEO_NOTE : callAudioOnly().includes("libp2p") ? LIBP2P_VOICE_NOTE : "";
+  const notes: Record<CallTransport, string> = { webrtc: CALL_PRIVACY.webrtc, libp2p: [CALL_PRIVACY.libp2p, libp2pMedia].filter(Boolean).join(" ") };
   for (const t of ["webrtc", "libp2p"] as const) {
     const block = document.getElementById(`calls-${t}-block`) as HTMLElement;
     block.hidden = !here.includes(t);

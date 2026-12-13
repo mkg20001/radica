@@ -35,6 +35,12 @@
   line-height: 1.4;
 }
 
+/* window video (TASK-096): "Camera unavailable…" / "Video unavailable", a state of the call, so in the main text colour */
+#call-video-note {
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
 .call-stage {
   position: relative;
   flex: 1;

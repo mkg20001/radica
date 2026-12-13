@@ -38,6 +38,9 @@ pub struct WebTarget {
     /// gives the page its own identity delegate instance (`ui/src/delegate.ts`), so two apps on one node sign in as
     /// two people. Only in testnet mode.
     pub instance: Option<String>,
+    /// Run by the headless harness (`RADICA_HARNESS=1`, TASK-093): the webviews get WebKitGTK's mock camera and
+    /// microphone instead of the real ones. Only in testnet mode; never set in a normal run.
+    pub harness: bool,
 }
 
 /// One step of waiting for a node the app does not manage.
@@ -108,6 +111,7 @@ impl WebTarget {
             viso_key: Some(VISO_KEY.to_string()),
             profile_dir: None,
             instance: None,
+            harness: false,
         }
     }
 
@@ -149,11 +153,25 @@ impl WebTarget {
             viso_key,
             profile_dir,
             instance,
+            harness: false,
         })
     }
 
+    /// This target with `RADICA_HARNESS`'s value (`None`: unset) applied: harness mode only for exactly `"1"`, and only
+    /// in testnet mode (the published target ignores it, like every other override variable).
+    pub fn with_harness(mut self, harness: Option<&str>) -> Self {
+        self.harness = self.testnet && harness == Some("1");
+        self
+    }
+
+    /// Whether the webviews use WebKitGTK's mock capture devices (`enable-mock-capture-devices`) instead of the real
+    /// camera and microphone: in harness mode, which exists only on a testnet.
+    pub fn mock_capture(&self) -> bool {
+        self.testnet && self.harness
+    }
+
     /// [`from_vars`](Self::from_vars) on `RADICA_WEB_URL`, `RADICA_TESTNET_VISO_URL`, `RADICA_PROFILE_DIR` and
-    /// `RADICA_TESTNET_INSTANCE`.
+    /// `RADICA_TESTNET_INSTANCE`, then [`with_harness`](Self::with_harness) on `RADICA_HARNESS`.
     pub fn from_env() -> Result<Self, String> {
         let var = |name: &str| match std::env::var(name) {
             Ok(v) => Some(v),
@@ -162,7 +180,9 @@ impl WebTarget {
         };
         let (web, viso, profile) = (var("RADICA_WEB_URL"), var("RADICA_TESTNET_VISO_URL"), var("RADICA_PROFILE_DIR"));
         let instance = var("RADICA_TESTNET_INSTANCE");
+        let harness = var("RADICA_HARNESS");
         Self::from_vars(web.as_deref(), viso.as_deref(), profile.as_deref(), instance.as_deref())
+            .map(|t| t.with_harness(harness.as_deref()))
     }
 
     /// The node's `/v1/version` endpoint.
@@ -512,5 +532,35 @@ mod tests {
         assert_eq!(c2.title("Radica"), "Radica (testnet C2)");
         assert_eq!(testnet(None).title("Radica"), "Radica (testnet)");
         assert_eq!(WebTarget::published().title("Radica"), "Radica");
+    }
+
+    #[test]
+    fn harness_mode_is_exactly_one_and_only_on_a_testnet() {
+        // (RADICA_HARNESS, on a testnet)
+        let table: &[(Option<&str>, bool)] = &[
+            (None, false),
+            (Some("1"), true),
+            (Some(""), false),
+            (Some("0"), false),
+            (Some("true"), false),
+            (Some("yes"), false),
+            (Some(" 1"), false),
+            (Some("1 "), false),
+            (Some("01"), false),
+            (Some("2"), false),
+        ];
+        for &(value, on) in table {
+            let t = testnet(None).with_harness(value);
+            assert_eq!(t.harness, on, "RADICA_HARNESS={value:?}");
+            assert_eq!(t.mock_capture(), on, "RADICA_HARNESS={value:?}");
+            // ignored without RADICA_WEB_URL: the real app never uses mock devices
+            let real = WebTarget::published().with_harness(value);
+            assert!(!real.harness && !real.mock_capture(), "published, RADICA_HARNESS={value:?}");
+            assert_eq!(real, WebTarget::published());
+        }
+        // from_vars alone never turns it on, and the struct cannot claim it outside a testnet
+        assert!(!testnet(None).harness);
+        let forged = WebTarget { harness: true, ..WebTarget::published() };
+        assert!(!forged.mock_capture());
     }
 }

@@ -3,7 +3,10 @@
 //   const h = await startHarness({ port: 7520 });  await h.startA();  await h.screenshot("A", "ready");  await h.stop(0);
 // Apps come from the existing testnet runner (scripts/testnet.mjs; `--attach` for B), started with the harness
 // environment (harness-lib.mjs `harnessEnv`): our DISPLAY only, no Wayland, no session bus, a private runtime dir, an
-// `xdg-open` shim, the inspector on loopback, the harness testnet's own state dir and port. Teardown (`stop`) runs once,
+// `xdg-open` shim, the inspector on loopback, the harness testnet's own state dir and port, and no real camera or
+// microphone (the run's `alsa.conf` with only ALSA's null device, no audio server, GStreamer without its camera and
+// audio plugins, WebKit's mock capture devices through
+// `RADICA_HARNESS=1`, `XDG_DATA_HOME` in .testnet-harness/xdg-data). Teardown (`stop`) runs once,
 // from every way out, in the order of the spec's Plan, and ends with a sweep of any process still carrying this run's
 // private runtime dir (only our children can have it).
 import { execFile, spawn } from "node:child_process";
@@ -16,7 +19,11 @@ import {
   HARNESS_DEFAULT_PORT,
   HARNESS_ENV_DROP,
   WINDOWS,
+  alsaNullConfig,
   displayNumber,
+  gstMissingMessage,
+  gstPluginLinks,
+  gstSearchDirs,
   harnessEnv,
   harnessPaths,
   harnessPort,
@@ -178,6 +185,8 @@ export async function startHarness({
   }
   const missing = missingTools((t) => onPath(t, env));
   if (missing.length) throw refuse(missingToolsMessage(missing));
+  const gstDirs = gstSearchDirs(env);
+  if (!gstDirs) throw refuse(gstMissingMessage);
   const other = activeRun(root);
   if (other)
     throw refuse(`another harness run is active (pid ${other.pid}, ${other.run}): stop it with \`npm run app:testnet-headless -- stop\` first`);
@@ -186,7 +195,18 @@ export async function startHarness({
   let id = makeRunId();
   for (let n = 2; fs.existsSync(harnessPaths(root, id).run); n++) id = `${makeRunId()}-${n}`;
   const P = harnessPaths(root, id);
-  for (const d of [P.base, P.runs, P.run, P.shots, P.shim]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [P.base, P.runs, P.run, P.shots, P.shim, P.xdgData]) fs.mkdirSync(d, { recursive: true });
+  // media isolation (TASK-093 core-17): ALSA's null device is the only one the apps can open
+  fs.writeFileSync(P.alsaConf, alsaNullConfig());
+  fs.mkdirSync(P.gstPlugins, { recursive: true });
+  const gstListing = gstDirs.map((dir) => {
+    try {
+      return { dir, files: fs.readdirSync(dir) };
+    } catch {
+      return { dir, files: [] };
+    }
+  });
+  for (const { name, target } of gstPluginLinks(gstListing)) fs.symlinkSync(target, path.join(P.gstPlugins, name));
   fs.mkdirSync(P.xdgRuntime, { recursive: true, mode: 0o700 });
   fs.chmodSync(P.xdgRuntime, 0o700);
   fs.writeFileSync(path.join(P.shim, "xdg-open"), xdgOpenShim(P.logs.external), { mode: 0o755 });
@@ -221,7 +241,7 @@ export async function startHarness({
   let ctlServer = null;
   const ctlSocket = ctlSocketPath(P.run, id);
 
-  const envFor = (inspectorPort = null) => harnessEnv(env, { display, runDir: P.run, inspectorPort, shimDir: P.shim, port, stateDir: P.state });
+  const envFor = (inspectorPort = null) => harnessEnv(env, { display, runDir: P.run, inspectorPort, shimDir: P.shim, port, stateDir: P.state, alsaConfig: P.alsaConf, dataHome: P.xdgData, gstPlugins: P.gstPlugins });
 
   // ---- teardown ----
   const stop = (code = 0) => {

@@ -13,10 +13,15 @@ export interface RadicaNativeBridge {
   stopVoiceRec?: () => void;
   cancelVoiceRec?: () => void;
   setCanStepBack?: (can: boolean) => void;
-  /** JSON `{"v":1,"backends":[...]}`; read through `callCaps()` (calls.ts). */
+  /** JSON `{"v":1,"backends":[...],"audioOnly"?:[...],"rtcNode"?:true}`; read through `callCaps()`, `callAudioOnly()`
+   *  and `canUseRtcNode()` (calls.ts). `audioOnly`: backends whose media is voice only here (absent: `["rust"]`);
+   *  `rtcNode`: the app has the `rtc` method below (absent: false). */
   callCapabilities?: () => string;
   /** A JSON `HostMessage` (calls.ts) for the native call window; send through `callHost()`. */
   call?: (json: string) => void;
+  /** A JSON `RtcHostMessage` (rtcHost.ts) about rtc-node; send through `rtcHost()`. Desktop only. The host answers with
+   *  `{type: "radica_rtc", msg}` messages (read with `readRtcEvent()`). */
+  rtc?: (json: string) => void;
 }
 
 export type NativeVoiceBridge = RadicaNativeBridge & {

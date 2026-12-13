@@ -1,10 +1,12 @@
 // The libp2p backend's media (TASK-084), behind the same interface as `callMedia.ts`: WebCodecs VP8 and Opus over two
-// rtc-node channels each way, framed as in libp2p-rtc's examples/call/media.js. Runs in the call window (Windows only).
-// Each side sends on the channels it opens and plays the ones the other opens. Codecs are fixed, so the example's
-// config message is neither sent nor read.
+// rtc-node channels each way, framed as in libp2p-rtc's examples/call/media.js. Runs in the call window on Windows (on
+// Linux and macOS the host's native engine, `call_libp2p.rs`, carries audio only with the same audio wire). Each side
+// sends on the channels it opens and plays the ones the other opens, all with `live` framing (rtc-node drops old frames
+// rather than queue them while the peer is behind). Codecs are fixed, so the example's config message is neither sent
+// nor read.
 import type { CallMedia, CallMediaDeps } from "./callMedia.ts";
 import type { CallDescription, CallMediaKind, P2pInfo } from "./calls.ts";
-import { RtcNode, type RtcChannel } from "./rtcNode.ts";
+import { RtcNode, type Framing, type RtcChannel } from "./rtcNode.ts";
 
 export const VIDEO_PROTOCOL = "/radica/call/video/1";
 export const AUDIO_PROTOCOL = "/radica/call/audio/1";
@@ -14,6 +16,8 @@ const MAX_CHUNK_BYTES = 512 * 1024;
 const MAX_HELD_CHANNELS = 8;
 const LOST_TIMEOUT_MS = 15_000;
 const RETRY_MS = 2000;
+/** Every call channel, both ways (contract 7 of TASK-092). */
+export const CALL_FRAMING: Framing = "live";
 
 declare class MediaStreamTrackProcessor<T> {
   constructor(init: { track: MediaStreamTrack });
@@ -60,8 +64,17 @@ export function createPeerGate<C extends { peer: string; reset(): void }>(accept
 
 type Kind = "audio" | "video";
 
-/** `nodeUrl` is the `node` field of the host's `open` message. */
-export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: CallMediaDeps): CallMedia {
+/** How to reach rtc-node: the host's `open` fields `node`, `nodeToken` and `nodeLocal`. */
+export type CallNodeAccess = { url: string; token?: string; local?: boolean };
+
+export interface CallLibp2pHooks {
+  /** A local node asks its user to approve Radica: open `ui` (the host does, in the system browser). */
+  onApproval?(ui: string): void;
+  /** The local node's grant for this window: a new token to keep, or null to forget the stored one (refused). */
+  onToken?(token: string | null): void;
+}
+
+export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStream }: CallMediaDeps, hooks: CallLibp2pHooks = {}): CallMedia {
   let node: RtcNode | null = null;
   let local: MediaStream | null = null;
   let audio: { ctx: AudioContext; out: MediaStreamAudioDestinationNode } | null = null;
@@ -69,6 +82,8 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
   let closed = false;
   let muted = false;
   let cameraOff = false;
+  let audioOnly = false; // a video call the callee took as voice only
+  let videoEncoder: VideoEncoder | null = null;
   let needKey = true; // our video: the next chunk sent must be a keyframe
   let lostTimer: ReturnType<typeof setTimeout> | undefined;
   const sending: Partial<Record<Kind, RtcChannel>> = {};
@@ -130,13 +145,12 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
   async function encode(track: MediaStreamTrack): Promise<void> {
     const reader = new MediaStreamTrackProcessor<any>({ track }).readable.getReader();
     let audioEncoder: AudioEncoder | null = null;
-    let videoEncoder: VideoEncoder | null = null;
     let frames = 0;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) return;
       try {
-        if (closed) return;
+        if (closed || (track.kind === "video" && kind !== "video")) return void reader.cancel().catch(() => {});
         if (track.kind === "audio") {
           if (!audioEncoder) {
             audioEncoder = keep(new AudioEncoder({ output: (c) => void sending.audio?.send(packChunk(c)), error: fail }));
@@ -258,14 +272,43 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
   });
 
   async function connect(): Promise<CallDescription> {
-    const n = await RtcNode.connect(nodeUrl);
+    const n = await RtcNode.connect(access.url, {
+      token: access.token || undefined,
+      statusScope: false,
+      // only a local node asks its user; the built-in one knows our token
+      onPermission: access.local
+        ? (ui) => {
+            if (access.token) hooks.onToken?.(null); // a challenge means the stored grant is no good
+            if (!closed) hooks.onApproval?.(ui);
+          }
+        : undefined,
+    });
+    if (access.local && n.token) hooks.onToken?.(n.token);
     if (closed) n.close();
     alive();
     node = n;
     n.addEventListener("close", () => fail("the connection to rtc-node closed"));
-    await n.register(VIDEO_PROTOCOL, gate.offer);
-    await n.register(AUDIO_PROTOCOL, gate.offer);
+    await n.register(VIDEO_PROTOCOL, gate.offer, { framing: CALL_FRAMING });
+    await n.register(AUDIO_PROTOCOL, gate.offer, { framing: CALL_FRAMING });
     return { p2p: { peerId: n.peerId, hint: n.hint } };
+  }
+
+  /** The callee took our video call as voice only: camera off and out, no video sent or played. */
+  function downgrade(): void {
+    if (kind !== "video") return;
+    kind = "audio";
+    audioOnly = true;
+    if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
+    if (videoEncoder) codecs.delete(videoEncoder);
+    videoEncoder = null;
+    for (const t of local?.getVideoTracks() ?? []) {
+      t.stop();
+      local!.removeTrack(t);
+    }
+    sending.video?.reset();
+    delete sending.video;
+    receiving.video?.reset();
+    delete receiving.video;
   }
 
   /** Opens our sending channels to `peer`, retrying until it works or the call ends. */
@@ -275,8 +318,8 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
         let h = hint;
         while (!closed) {
           try {
-            const channel = await node!.open(peerId, k === "video" ? VIDEO_PROTOCOL : AUDIO_PROTOCOL, h);
-            if (closed) return channel.reset();
+            const channel = await node!.open(peerId, k === "video" ? VIDEO_PROTOCOL : AUDIO_PROTOCOL, { hint: h, framing: CALL_FRAMING });
+            if (closed || (k === "video" && kind !== "video")) return channel.reset();
             sending[k] = channel;
             if (k === "video") needKey = true;
             return watch(channel, () => sending[k] === channel);
@@ -304,8 +347,10 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
       openTo(offer.p2p);
       return mine;
     },
-    async accept(answer: CallDescription): Promise<void> {
+    /** `media: "audio"`: the callee took our video call as voice only. */
+    async accept(answer: CallDescription & { media?: CallMediaKind }): Promise<void> {
       if (!node || !answer.p2p) throw new Error("The call has no answer");
+      if (answer.media === "audio") downgrade();
       gate.verify(answer.p2p.peerId);
       openTo(answer.p2p);
     },
@@ -320,7 +365,10 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
     get localStream(): MediaStream | null {
       return local;
     },
-    audioOnly: false,
+    /** A video call that turned out to be voice only. Known after `accept`. */
+    get audioOnly(): boolean {
+      return audioOnly;
+    },
     close(): void {
       closed = true;
       clearTimeout(lostTimer);
@@ -328,6 +376,7 @@ export function createCallLibp2p(nodeUrl: string, { onState, onRemoteStream }: C
       local = null;
       for (const c of codecs) if (c.state !== "closed") c.close();
       codecs.clear();
+      videoEncoder = null;
       for (const channel of [...Object.values(sending), ...Object.values(receiving)]) channel.reset();
       node?.close();
       node = null;

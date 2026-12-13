@@ -14,8 +14,10 @@ import {
   callVideoInWindow,
   canCall,
   canUseRtcNode,
+  getCallDevices,
   getCallSettings,
   getLocalNodeUrl,
+  hasCallDevices,
   getRtcNodeMode,
   isValidLocalNodeUrl,
   setCallEngine,
@@ -28,7 +30,8 @@ import {
   type RtcNodeMode,
 } from "./calls.ts";
 import { CALL_PRIVACY, LIBP2P_VIDEO_NOTE, LIBP2P_VOICE_NOTE } from "./callPrivacy.ts";
-import { enableCalls } from "./callGlue.ts";
+import { enableCalls, onCallDevicesChange, openDeviceSetup } from "./callGlue.ts";
+import { deviceSummary } from "./callDevices.ts";
 import { getDebugMode, setDebugMode } from "./debugInfo.ts";
 
 /** What the preferences need from main.ts: its state stays there. */
@@ -267,6 +270,22 @@ function initCallSettings() {
   select.addEventListener("change", () => setCallEngine(select.value as CallEngine));
 
   initRtcNodeSettings();
+  initCallDeviceSettings();
+}
+
+/** Camera and microphone (TASK-099): the summary of the choice and **Choose…** (the call window in device setup mode).
+ *  Only on a host with the `devices` capability: Android and older desktops use the default devices, as before. */
+function initCallDeviceSettings() {
+  const block = document.getElementById("calls-devices-block");
+  if (!block || !hasCallDevices()) return;
+  block.hidden = false;
+  const summary = document.getElementById("calls-devices-summary") as HTMLElement;
+  // device names are text only
+  const show = () => void (summary.textContent = deviceSummary(getCallDevices()));
+  show();
+  // saved in the setup window or from a call's Devices menu
+  onCallDevicesChange(show);
+  document.getElementById("calls-devices-btn")?.addEventListener("click", () => void openDeviceSetup());
 }
 
 /** Built-in or local rtc-node, and the local node's URL: desktop apps with rtc-node only. */

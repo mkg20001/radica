@@ -1470,6 +1470,14 @@
               <p id="rtc-node-help"><b>Built-in</b> runs rtc-node inside Radica while libp2p calls are on, so a call connects straight away. <b>Local</b> starts nothing and connects to the rtc-node you run on this computer: the first time, your browser opens the node's page to approve Radica, once.</p>
             </div>
           </div>
+          <!-- Camera and microphone (TASK-099): desktop apps whose host can choose devices (`devices` capability) only.
+               Choose… opens the call window in device setup mode; the summary follows a choice saved there or mid-call -->
+          <div id="calls-devices-block" class="settings-call-transport" role="group" aria-labelledby="calls-devices-label" hidden>
+            <p id="calls-devices-label" class="settings-calls-devices-label">Camera and microphone</p>
+            <p id="calls-devices-summary" aria-live="polite">Camera: Default · Microphone: Default · Speaker: Default</p>
+            <button type="button" class="btn-secondary btn-sm" id="calls-devices-btn" aria-label="Choose camera and microphone…" aria-describedby="calls-devices-summary calls-devices-help">Choose…</button>
+            <p id="calls-devices-help">Opens a small window to pick the camera, microphone and speaker for calls, with a camera preview. Your choice stays on this device. During a call, use the call window's <b>Devices</b> button. If a chosen device is gone, calls use the default and say so.</p>
+          </div>
         </div>
 
         <!-- Section: Advanced (every platform) -->

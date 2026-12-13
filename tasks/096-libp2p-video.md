@@ -41,3 +41,235 @@ Branch: `feat/libp2p-video` (from `feat/multi-backend-calls`).
 
 ## Status
 🟡 IN_PROGRESS
+
+## Reality check (2026-12-13)
+Checked against `feat/libp2p-video` at `4b36705b` (TASK-095 merged at `aaaae6bb`), libp2p-rtc's `PROTOCOL.md` and
+rtc-node source (`~/libp2p-rtc`), the spike's logs, and an architect probe (below). Nothing of this spec has shipped.
+
+**What is there.** Windows: `callLibp2p.ts` captures with `getUserMedia({audio, video})`, reads frames through
+`MediaStreamTrackProcessor`, encodes VP8 640x360 600 kbps 20 fps (key every 40, `encodeQueueSize <= 2`), sends
+`packChunk` on its own channel per kind (`live` framing, `needKey` after a send without credit), decodes into a canvas
+whose `captureStream()` feeds `#call-remote`. Linux/macOS: `call.rs` gives native libp2p legs `hostMedia: true` and no
+node fields; the window then calls `voiceOnly()`. The capability JSON's `audioOnly` is static
+(`audio_only_on`: `["rust","libp2p"]` on Linux/macOS, read by `callAudioOnly()`; `voiceHere()` drives the invite's
+`media`/`audioOnly`, the callee's `c.media` and the caller's accept downgrade). No detection exists anywhere.
+
+**Transport for video: the call window's own rtc-node session (option A), not an IPC relay (option B).** Evidence:
+- One node = one identity = one PeerId (`PROTOCOL.md` *Model*): a second v3 session of the call window on the same node
+  answers `hello` with the same `regular.peerId`/hint the native engine put in the signal, so the peer's channels for
+  `/radica/call/video/1` reach the window and its own reach the peer's PeerId as on Windows. No new signal field.
+- One session per protocol (`protocol_taken`, node-wide): the engine registers only `/radica/call/audio/1`
+  (`call_libp2p.rs`), the window would register only `/radica/call/video/1`: no clash. The host monitor registers
+  nothing. Only a previous call window's session still alive could hold it (retry once, see core-2).
+- v3 admission (`session.rs` `hello_v3`, `auth.rs` `check_token`): only `Origin: null` is refused; the built-in node's
+  `--token` (master) grants every scope from any other Origin; a local node's grant is bound to the Origin it was
+  approved for. The probe saw WebKitGTK send `Origin: radica://localhost` from `radica://localhost/call.html`, and the
+  WebSocket to `ws://127.0.0.1/v3` (subprotocol `libp2p-rtc.v3`) opened (no mixed-content block). So the built-in node
+  needs nothing new; a local node needs the window's own grant (`Client::Window`, already stored for Windows), i.e. one
+  more approval in the browser the first time, as on Windows (TASK-092 *Grants are per Origin*).
+- Peer gate: unchanged (`createPeerGate`, the PeerId of the sealed signal, which is the node's and so the window's too).
+- Option B would need video channels, credit/keyframe feedback and a base64 relay through `call.rs`/`web.rs`'s main
+  loop (40 messages/s, `MAX_MESSAGE_BYTES` 256 KiB per keyframe) plus native code that diverges from Windows; the
+  spike measured the IPC as cheap (~2.6 % CPU) but it buys only the saved second grant. Option A reuses `callLibp2p.ts`
+  almost whole.
+
+**Architect probe** (`/tmp/claude-1000/s/692425077054/scratchpad/ws-probe/`, `run.sh`): wry 0.57.4 / WebKitGTK 2.54.3,
+the call window's setup (custom scheme `radica`, page `radica://localhost/call.html`, `call_permission`), mock capture
+forced on and read back before the page loads, harness media isolation (ALSA null, no camera/sound GStreamer plugins,
+no session bus), private Xvfb, a logging WebSocket server on 127.0.0.1:7710. Results:
+- `location.origin` `radica://localhost`, `isSecureContext` true, `MediaStreamTrackProcessor` undefined.
+- `VideoEncoder.isConfigSupported({vp8, 640x360, 600 kbps, 20 fps, realtime})` and `VideoDecoder` (vp8) true.
+- `enumerateDevices()` before any permission: `audioinput`, `videoinput` (labels empty).
+- `getUserMedia({video: {width: 640, height: 360, frameRate: 20}})` (no audio): "Mock video device 1", delivered at
+  1280x720 (constraints are ideal values), no audio track. The spike's `{audio: {channelCount: 1}, video}` failed with
+  `OverconstrainedError` on a machine without a microphone: window video asks for video only.
+- A `<video autoplay muted playsinline>` that is in the markup (as `#call-local`) plays once `srcObject` is set. A
+  `<video>` created by script and appended later (1x1 opacity 0, or 2x2 visible) never resolved `play()` within 5 s:
+  capture must use the visible `#call-local` preview, not a hidden element of its own.
+- `drawImage(preview)` into a 640x360 canvas → `new VideoFrame(canvas)` → VP8 → `VideoDecoder` → canvas →
+  `captureStream()` → a second `<video>`: 67 frames encoded and decoded in 4 s with `setInterval(50)` (~17 fps; the
+  spike's loop paced against a start time held 19.9 fps), 303 kbps, first chunk a key; the remote `<video>` played at
+  640x360 and `sampleFrame`'s draw + JPEG gave a 10.9 kB picture (moderation sampling works on this path).
+Not run: the real app in the harness (no build in this worktree; the e2e of test-5 covers it).
+
+**Capability.** A static "video yes" is not enough (a WebKitGTK without GStreamer's VP8 says no) and the page must know
+before it writes the invite (caller) or the accept (callee). Both are written only after the call window exists
+(caller: after the leg's offer; callee: after the Accept click in the window), so the window can decide per call: a
+**video verdict** (codecs supported, node reached, video protocol registered) that the host waits for before passing
+the native engine's offer/answer to the page, marked voice when the verdict is no. The camera itself cannot be checked
+before the user agrees (devices open only at call start / Accept, CONTEXT *deferred capture*): a camera that fails later
+leaves the call **receive-only** (they still see the other person), not voice. This reads the requirement "getUserMedia
+video works" as "checked at capture, without failing the call"; no product decision needed.
+Old pages on a new host must not believe in video they cannot verify: `audioOnly` stays as it is and a new key
+`videoInWindow: ["libp2p"]` tells new pages which of those backends' video depends on the verdict.
+
+**macOS unknowns** (same code path, unverified until a Mac run): WKWebView's VP8 `VideoEncoder`/`VideoDecoder`
+(detection decides), the `Origin` WKWebView sends from `radica://localhost` (`null` would be refused by v3) and whether
+`ws://127.0.0.1` is reachable from that page (ATS / mixed content), `getUserMedia` from the custom scheme (the macOS
+`webview` WebRTC engine already relies on it; `NSCameraUsageDescription` is in the release `Info.plist`), muted
+autoplay of `#call-local` and `canvas.captureStream()` playback. Every one of them fails into the verdict (voice for
+both sides) except a camera failure (receive-only), so the fallback stays clean.
+
+**Assumptions about TASK-095** (its tester has not finished; plan against `aaaae6bb`): `hostMedia` legs, `callLegs.ts`
+"host" legs, `voiceHere()`, the `answer` op's `media: "audio"`, and `RADICA_CALL_FAKE_AUDIO=1` (debug builds: fake
+audio for the native engines in the harness). Not in this branch yet but needed: the tester's commits on
+`feat/multi-backend-calls` after `aaaae6bb` (`ui/testnet/e2e/call-matrix.mjs`, `lib.mjs` `setCallSwitches`/`callPage`/
+`hangUp`, `ci-e2e-lib.mjs` per-step `env`) and the reopened core-11 fix in `call.rs` (`debug` through `tell_window`).
+Merge `feat/multi-backend-calls` into `feat/libp2p-video` before core-7 and test-5.
+
+## Plan
+
+### Overview
+On Linux and macOS a libp2p **video** call keeps its audio in the native engine (`call_libp2p.rs`, unchanged) and gets
+**window video**: the call window opens its own rtc-node v3 session that registers and opens only
+`/radica/call/video/1`, with `callLibp2p.ts`'s VP8 code, wire-identical to Windows. Frames come from the `#call-local`
+preview on a timer (no `MediaStreamTrackProcessor` on WebKit's page). The window posts a per-call video verdict; the
+host holds the engine's offer/answer for it and marks it voice when it is no. Windows and Android paths are unchanged.
+
+### Reuse
+- `callLibp2p.ts`: encoder/decoder, `packChunk`/`parseChunk`, `createPeerGate`, `openTo` retry, `watch`, `downgrade`,
+  hooks for approval/token. Gains an element capture path and a video-only mode, not a second module.
+- `callLegs.ts` unchanged: host legs stay "host"; window video lives beside them in a new small controller.
+- `call.rs` relay: `tell_window`, `node_fields`, `send_open`, `HOST_FIELDS`, `window_local_url`, `StoreToken(Client::Window)`;
+  `rtc_host.rs` `access(Client::Window)` and the window grant store (no change there).
+- Harness: `h.page("A-call")`, 095's `lib.mjs` helpers and `RADICA_CALL_FAKE_AUDIO=1`, WebKit mock camera.
+- `sampleFrame` + the page's frame check (`callGlue.ts`), unchanged.
+
+### Window video in `callLibp2p.ts` (`[core]`)
+- `createCallLibp2p(access, deps, hooks, opts?: { audio?: boolean; preview?: HTMLVideoElement })`. Default
+  (`audio` true) is today's behaviour, Windows untouched.
+- **Element capture** (used whenever `typeof MediaStreamTrackProcessor !== "function"`, so by feature, not by OS): the
+  module sets `preview.srcObject = stream` (preview = `#call-local`, already in the DOM), `play()` with a 5 s timeout,
+  then grabs on a loop paced against a start time (`setTimeout` to `t0 + n * 50 ms`, as the spike's 19.9 fps loop):
+  skip while `preview.readyState < 2`; `drawImage` into a canvas of `fitFrame(videoWidth, videoHeight)` (fit in 640x360,
+  aspect kept, even sizes), `new VideoFrame(canvas, { timestamp: µs since t0 })`, encode with today's rule
+  (`encodeQueueSize <= 2`, key on `needKey` or every 40), close the frame. The encoder is configured from the canvas
+  size and reconfigured (with a key) when it changes. Camera off = the track disabled = black frames, as on Windows.
+- **Video-only mode** (`audio: false`): no `AudioContext`, `getUserMedia({ video: {width: 640, height: 360, frameRate:
+  20} })` only, registers and opens only `VIDEO_PROTOCOL`, the gate takes only video channels. It never calls
+  `deps.onState` (the host reports the call's connection); failures (node gone, encoder/decoder error) go to
+  `hooks.onVideoError(reason)` and stop video, the call goes on. A camera that fails (`NotFoundError`,
+  `NotAllowedError`, `NotReadableError`, play timeout) → receive-only + `onVideoError("camera")`. `register` that fails
+  with `protocol_taken` is retried once after 1 s. The controller checks the node before any camera: it always starts
+  with `prepare` (connect + register, no device), then `accept(answer)` (caller) or `answer(media, offer)` (callee);
+  `connect()` reuses the session `prepare` made.
+- **Detection** `detectCallVideo(env = globalThis): Promise<boolean>`: `VideoEncoder`, `VideoDecoder`, `VideoFrame`,
+  `HTMLCanvasElement.prototype.captureStream`, `navigator.mediaDevices.getUserMedia` present, and
+  `isConfigSupported` true for the encoder config above (`latencyMode: "realtime"`) and the decoder (`vp8`), within 2 s.
+- **Keyframes and backpressure** (`live` framing): sender as today (`send()` without credit → `needKey`, the next
+  encode asks a key, deltas dropped until it). Receiver: a `gap` event on the receiving video channel (the peer's node
+  dropped messages) sets `wantKey` and sends one **key request** (`Uint8Array [3]`) back on that channel, at most once a
+  second; a sender that reads `[3]` on its sending channel sets `needKey`. Additive: old peers never read their
+  sending channel and still send a key every 40 frames (2 s), so recovery degrades to that.
+- `videoStats(): { sent: number; decoded: number; keyRequests: number } | null` on both factories (`callMedia.ts`: null),
+  for the e2e and the debug panel.
+
+### Window video controller `ui/src/callWindowVideo.ts` (`[core]`, new; imports only types, factory through deps)
+- `windowVideoLeg(open)`: the window-video leg of a `WindowOpen`, or null: `media === "video"` and a libp2p leg with
+  `hostMedia` and `windowVideo` (the open itself for a single or enable call, `also` for a dual caller), with its node
+  access when present (`nodeAccess`).
+- `createWindowVideo(open, deps: { media(access): CallMedia /* video-only callLibp2p */; detect(): Promise<boolean>;
+  post(msg); onRemoteStream(s); onLocalStream(s); onUnavailable(reason) })`:
+  - Caller (single or dual): at creation (or the host's `node`), detect → `prepare` → verdict; the host's answer →
+    `answer(t, m)`: libp2p and not `media: "audio"` → `accept(m)` (camera now, verify, open), else close;
+    `drop("libp2p")` → close. The camera of window video opens at the answer, also for a single caller (deferred
+    capture as for dual legs; the native engine's microphone keeps its own timing): no camera preview while ringing.
+  - Callee: `accept()` (the Accept click) → detect → `prepare` → verdict → `answer(media, { p2p: open.p2p })`.
+  - Enable callee: `enable()` (the click), then the host's `node` → as the callee.
+  - **Verdict**: posts `{ ev: "video", ok }` exactly once per call: false at once when detection says no, false on a
+    connect/register failure or after 4 s without a session, true once registered. After a false verdict nothing more
+    starts (the window shows voice only).
+  - Toggles kept until the media exists, then applied; `close()` releases camera and session; `stats()`.
+
+### Page (`calls.ts`, `[core]`)
+- `callVideoInWindow(): HostBackend[]` from caps `videoInWindow` (empty when absent); `callAudioOnly()` returns
+  `audioOnly` minus those. Old hosts: no key, libp2p stays voice only on Linux/macOS. Old pages on a new host: they
+  read only `audioOnly`, still `["rust","libp2p"]`: voice, as today.
+- Types: `OpenFields.windowVideo?: true` (host only), `WindowLeg.windowVideo?: true`; `CallWindowEvent` `offer`/
+  `answer` gain `media?: "audio"`; `CallWindowHostEvent` gains `{ ev: "video"; ok: boolean }` (window → host only).
+- Controller: a caller's `offer` with `media: "audio"` marks that leg voice (new `Current.voice: CallTransport[]`):
+  `sendInvite` counts it with `voiceHere`, the accept downgrade too. A callee's `answer` with `media: "audio"` sets
+  `c.media = "audio"` before `signal(c, "accept", …)`, so the accept says voice.
+- Wire (`CallSignal`) unchanged: the invite's `media`/`audioOnly` and the accept's `media` already carry it.
+
+### Host (`call.rs`, `web.rs`, `[core]`)
+- `HOST_FIELDS` += `windowVideo`. `video_in_window_on(os)`: `["libp2p"]` on Linux/macOS, `[]` on Windows;
+  `audio_only_on` unchanged. `capabilities_json` adds `"videoInWindow"`.
+- Relay, native hosts: a call whose media is `video` with a host-media libp2p leg is a **window-video call**. Its libp2p
+  leg in the window's `open` (the open, or `also`) gets `windowVideo: true` and the window's node fields (the
+  `Client::Window` access) when known, else they follow in `op: "node"` (dual, enable) as for Windows window legs.
+- Window → host `{ev:"video", ok}` for the current call: the first one counts, never forwarded. The libp2p engine's
+  `Offer`/`Answer` of a window-video call is held until then and sent with `"media":"audio"` when `ok` is false (or
+  the verdict is missing because the leg was dropped: the held event goes with the leg). Calls without window video:
+  unchanged, nothing held.
+- `window_local_url()` also for window-video legs (`node_approve`/`node_token` → `OpenApproval`, `StoreToken(Client::
+  Window)`).
+- `node_ready(call, engine: &NodeAccess, window: Option<&NodeAccess>)`: the engine starts with the native access, the
+  window gets its own. `web.rs` passes `host.access(Client::Native)` and `host.access(Client::Window)` (replacing the
+  single `node_client`); on Windows only the window access matters, as today.
+- Rust tests in `call.rs`/`web.rs` with the code (open fields, page cannot set `windowVideo`, hold and release in
+  caller/callee/dual/enable order variants, voice tag, drop forgets, approvals, caps per OS).
+
+### Call window (`callWindow.ts`, markup, `[ui]`)
+- `windowVideoLeg(open)` present → `createWindowVideo(open, …)` with `media: (access) => createCallLibp2p(access,
+  deps, nodeHooks, { audio: false, preview: local })`; `voiceOnly()` then only when there is no window video (single,
+  dual: `also`, enable) or its verdict was false.
+- Wiring: Accept (`post accept` as today, then `video.accept()`), enable click (after "host", `video.enable()`),
+  `answer` (dual: a chosen "host" libp2p leg with window video keeps the stage; `video.answer(t, m)`; `media: "audio"`
+  → `voiceOnly()`), `node`, `drop`, camera toggle, `finish()`. `showLocal` must not reassign `#call-local` once the
+  controller set it. Remote stream → `#call-remote` (frame sampling unchanged: every 3 s while `media === "video"`).
+- `#call-video-note` (`role="status"`): "Camera unavailable: you still see them" / "Video unavailable". Debug panel
+  (Debug mode only) may add "Video: N sent, M received".
+- `window.radicaCallStats = () => (rtc ?? windowVideo)?.videoStats() ?? null` for the e2e (counts only, no content).
+
+### Windows ↔ Linux/macOS interop (reasoning; no Windows machine in the harness)
+- Same protocol names, `live` framing, `packChunk` bytes, VP8 (resolution travels in the bitstream, so Windows' camera
+  size and Linux's 640x360 canvas decode on both). Audio: unchanged (TASK-092: Windows window ↔ native engine).
+- Windows caller → new Linux callee: invite video, no `audioOnly` for libp2p → callee `c.media` video → verdict yes →
+  accept video → Windows opens `/radica/call/video/1` to the Linux PeerId, which the Linux node routes to the window
+  session; the Linux window opens to the Windows PeerId, whose window registered both protocols. Verdict no → accept
+  `media: "audio"` → Windows `downgrade()`, as today.
+- New Linux caller → Windows: invite video unless the verdict said no (then `media` audio or `audioOnly: ["libp2p"]`).
+- Old (pre-096) Linux/macOS peers: their invite lists libp2p in `audioOnly` / their accept says audio → voice, as today.
+- Key request `[3]`: old Windows never reads its sending channel (ignored), never sends one (key every 40 frames).
+
+### Data / signed messages
+None. `CallSignal` v1 unchanged; capability JSON +`videoInWindow` (additive); host ↔ window: `windowVideo`, window
+`video` event, `media` on engine `offer`/`answer` events to the page (additive; `call.html` ships with the host).
+No stored records, so no `legacy.ts` work.
+
+### Moderation (AGENTS.md, 3 layers)
+1. Local: remote video of window video plays in `#call-remote`, sampled every 3 s by `sampleFrame` and checked with
+   `analyzeImageFile` by the page (`callGlue.ts`), blurred until checked and again after 15 s without a verdict
+   (unchanged; the probe showed `sampleFrame` works on the canvas-stream path). No text content.
+2. WoT/curators: unchanged (`canRing` before anything rings; hidden/blocked authors never reach a call window; a peer
+   hidden mid-call ends it).
+3. Manual: **Report** and **Hide Author** stay in the call window for single, dual and enable calls with window video.
+
+### Known limits
+- A minimized or hidden call window may throttle the capture loop (WebKit timer throttling); Windows' processor path
+  does not have it. To be measured in test-5 (note only).
+- A local node asks once more (the window's own grant) on the first video call; until approved the verdict times out
+  at 4 s and that call is voice.
+
+### CONTEXT.md terms (added by the architect)
+**Window video**, **Video verdict**, **`videoInWindow`**, **Key request**; "Call window", "Call backend", "Node
+grant", "Native libp2p engine" updated; decision entry "libp2p video on Linux and macOS".
+
+## Tasks
+- [ ] [core] core-1: `callLibp2p.ts` element capture path when `MediaStreamTrackProcessor` is missing: `opts.preview` (`#call-local`) gets `srcObject`, `play()` with 5 s timeout, loop paced against a start time (50 ms), skip while `readyState < 2`, `drawImage` into a canvas of exported pure `fitFrame(w, h)` (fit 640x360, aspect kept, even), `VideoFrame(canvas, {timestamp µs})`, today's encode rule and `packChunk`; encoder reconfigured (key) on size change. MSTP path unchanged.
+- [ ] [core] core-2: `callLibp2p.ts` video-only mode `{ audio: false }`: video-only `getUserMedia`, no `AudioContext`, register/open/gate only `VIDEO_PROTOCOL`, never `deps.onState`, `hooks.onVideoError(reason)` on node/codec failure, camera failure → receive-only + `onVideoError("camera")`, `protocol_taken` retried once after 1 s, `prepare` (connect + register, no device) usable before `answer`/`accept`, `connect()` reusing its session; `videoStats()` on both factories (`callMedia.ts` returns null). after: core-1.
+- [ ] [core] core-3: `callLibp2p.ts` `detectCallVideo(env)` (classes present, VP8 encoder config incl. `latencyMode: "realtime"` and decoder `isConfigSupported`, 2 s timeout → false) and key requests: `gap` on the receiving video channel → `wantKey` + send `[3]` on it (≤ 1/s); `[3]` read on the sending video channel → `needKey`; `keyRequests` counted in `videoStats()`. after: core-2.
+- [ ] [core] core-4: new `ui/src/callWindowVideo.ts`: `windowVideoLeg(open)` and `createWindowVideo(open, deps)` (caller single/dual: `prepare` at open or `node`, camera at the answer; callee Accept; enable + `node`; `answer(t, m)`; `drop`; verdict `{ev:"video", ok}` exactly once with the 4 s timeout, toggles, `close`, `stats`), imports only types. after: core-3.
+- [ ] [core] core-5: `calls.ts`: `callVideoInWindow()`, `callAudioOnly()` minus it; `windowVideo` on `OpenFields`/`WindowLeg`; `media?: "audio"` on window `offer`/`answer` events and the `video` host event type; controller: `Current.voice` from a caller's tagged offer (invite `media`/`audioOnly`, accept downgrade), a callee's tagged answer → `c.media = "audio"` before the accept.
+- [ ] [core] core-6: `call.rs` relay: `windowVideo` host field (stripped from the page), set with the window's node fields on a native host-media libp2p leg of a video call (open, `also`, or `op:"node"`); window `video` verdict (first wins, not forwarded); hold the libp2p engine `Offer`/`Answer` of a window-video call until the verdict, then send it, with `"media":"audio"` when false; a dropped libp2p leg forgets the hold; `window_local_url` covers window-video legs; `video_in_window_on(os)`; `node_ready(call, engine, window)`; Rust tests for each. after: merge of `feat/multi-backend-calls` (095 core-11 also edits `call.rs`).
+- [ ] [core] core-7: `web.rs`: `capabilities_json` `videoInWindow`; pass `host.access(Client::Native)` and `host.access(Client::Window)` to `relay.node_ready` at its three call sites (drop `node_client`); caps test per OS. after: core-6.
+- [ ] [ui] ui-1: `callWindow.ts`: create the window video controller for a window-video leg (`createCallLibp2p(access, mediaDeps, nodeHooks, { audio: false, preview: local })`, `detectCallVideo`, `post`), `voiceOnly()` only without window video or after a false verdict, wire Accept / enable / `answer` (dual "host" libp2p keeps video) / `node` / `drop` / camera toggle / `finish`, no `#call-local` reassignment, `window.radicaCallStats`. after: core-4, core-5.
+- [ ] [ui] ui-2: `call.html` + `callWindow.css`: `#call-video-note` (`role="status"`, hidden by default) and its texts set from `callWindow.ts` (camera unavailable / video unavailable); optional "Video: N sent, M received" row in `#call-debug`. after: ui-1.
+- [ ] [ui] ui-3: copy: `callPrivacy.ts` voice note → "On Linux and macOS libp2p video needs the system webview's VP8 video codec; without it libp2p calls are voice only.", `preferences.ts`, `index.html` `#calls-libp2p-note`, `#guide-modal` calls section (the three "voice only on Linux/macOS" sentences, local node asks once more for video), `updates.ts` new top entry (2026-12-13 or the merge date). after: ui-1.
+- [ ] [test] test-1: `ui/tests/callBackends.test.ts`: `fitFrame`; element capture with fake preview/canvas/encoder (paced grabs, skip before `readyState` 2, key on `needKey`, reconfigure on size change); video-only mode (only video registered/opened, no `onState` on stall, camera failure → receive-only, `protocol_taken` retry); key request both ways and `gap` → skip to key; `detectCallVideo` (missing class, unsupported, timeout); existing `packChunk` vector still passes. after: core-3.
+- [ ] [test] test-2: `ui/tests/callWindowVideo.test.ts` (new): `windowVideoLeg` per open shape; caller single/dual, callee, enable order; verdict once (false on detect/connect failure and on timeout, true after register); camera only after the verdict, at the answer for a caller (single too) and never before Accept for a callee; `drop`/`answer` webrtc close; toggles; `close` releases. after: core-4.
+- [ ] [test] test-3: `ui/tests/calls.test.ts`: caps with/without `videoInWindow` (old host: libp2p voice; new host: video), tagged offer → invite `media`/`audioOnly` (single and dual), tagged answer → accept `media: "audio"`, accept downgrade on a voice leg. after: core-5.
+- [ ] [test] test-4: `cargo test -p radica-desktop` + `cargo clippy -p radica-desktop --all-targets` (core-6/7 tests), `npm test`, `npm run build`. after: core-7, ui-1, ui-2, ui-3, test-1, test-2, test-3.
+- [ ] [test] test-5: e2e `ui/testnet/e2e/call-video.mjs` (+ helpers in `lib.mjs`): Linux harness on a port of its own (never 7509/7510/7520), `--b`, `RADICA_CALL_FAKE_AUDIO=1`, WebKit mock camera, libp2p only on both, A presses Video call, B accepts: both windows "Connected", stage `data-media="video"`, no "Audio only"; `radicaCallStats()` on both: `sent` > 0 and `decoded` ≥ 40 within 10 s each way; `#call-remote` `videoWidth` > 0 and unblurred after a verdict; Report / Hide Author shown; camera off keeps the call; hang up closes both, rtc-node sessions/channels back to the pre-call values; no `/dev/video*` opened (095's `/proc/*/fd` scan); record fps with the A window minimized (known limit). Best-effort `ci:e2e` step `e2e-call-video` (`ci-e2e-lib.mjs`, `ciE2e.test.ts`). after: test-4, merge of `feat/multi-backend-calls`.
+- [ ] [test] test-6: rules check: moderation 3 layers on window video, `updates.ts`, guide, `CHANGELOG.md`, `README.md` (calls: libp2p video on Linux/macOS where the webview has VP8, macOS unverified, interop with Windows), `CONTEXT.md` terms; close the spec and its `ISSUES.md` row (macOS stays "unverified" in the README/guide until a Mac run). after: test-5, ui-3.

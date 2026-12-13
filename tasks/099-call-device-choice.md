@@ -238,7 +238,19 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > no camera switch when `audioOnly`; switches run one at a time (`serialQueue`). A live track's `ended` -> that kind's
   > default the same way, `onDeviceFallback(kind)` only when that kind had a choice. Also exported (pure helpers):
   > `withoutDevice(devices, kind)`, `serialQueue(tag)`. `callLibp2p.ts` had a no-op `setDevices` until core-5.
-- [~] builder-ts [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
+- [x] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
+  > core: `callLibp2p.ts`: `CallLibp2pOptions.devices?`; `capture` (`{audio: {channelCount: 1}, video: 640x360@20 | false}`)
+  > and `captureVideo` (`{video: 640x360@20}`) through `openCapture` (constraints unchanged without a choice), `fallback`
+  > -> `deps.onDeviceFallback`. `setDevices(d): Promise<void>` (never rejects; video-only ignores `audioIn`; stored before
+  > capture, a choice made during capture switched right after). Live switch (`switchKind`, one at a time): new track
+  > opened first; audio -> new `encode` loop with its own `AudioEncoder` (the old loop closes its encoder when its track
+  > ends); MSTP video -> new loop sized from its first frame (`videoEncoderFor`, reconfigure + key on a new size) and
+  > `needKey = true`; element video (WebKit) -> `preview.srcObject` = the new stream, `play`, new `grabFrames`,
+  > `needKey = true` (a failed play stops the new camera and puts `localStream` back in the preview); then the old track
+  > stops and is swapped in `localStream` (same object). A loop whose track is no longer the kind's live one ends. Element
+  > timestamps now count from the first loop and stay strictly increasing across loops (first loop unchanged). No camera
+  > when receive-only or voice-only. Unplug (`ended`) -> that kind's default + `onDeviceFallback` (only when chosen);
+  > video-only with no camera left -> receive-only (`onVideoError("camera")`).
 - [~] builder-ts [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
 - [ ] [core] core-7: `call_audio.rs`: `AudioChoice`, `NativeDevice`, `device_id(dir, name)`, `list_devices()`, `devices_for(&choice) -> (Io, Streams, Opened)` with fallback flags, debug fake list + fake open by id, `Event::Devices(Opened)`, `Audio` with `FnMut(&AudioChoice)` + `switch(&mut io, choice)` (drop old first, default on failure); unit tests (id stable and 16 hex, fake list, unknown id → fallback, switch reopens once, deferred stores).
 - [ ] [core] core-8: `call_rtc.rs` + `call_libp2p.rs`: `Engine::start(.., choice, emit)`, `set_devices` → `Cmd::Devices` → `audio.switch` → `Event::Devices`; `Event::Devices` after every open; test helpers moved to the new factory type; tests: switch mid-call reopens once with the new choice, deferred caller opens the stored choice at accept. after: core-7.

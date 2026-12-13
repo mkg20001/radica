@@ -97,6 +97,13 @@ async function run() {
         const file = await h.screenshot(name, `failure-${name}`).catch(() => null);
         if (file) say(`failure screenshot: ${file}`);
       }
+    // call windows still open (TASK-095 core-10): their state is often what failed
+    const open = await h.windows().catch(() => ({}));
+    for (const name of instances.map((i) => `${i}-call`))
+      if (open[name]) {
+        const file = await h.screenshot(name, `failure-${name}`).catch(() => null);
+        if (file) say(`failure screenshot: ${file}`);
+      }
   };
   const finish = async (code) => {
     await h.stop(code);

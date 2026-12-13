@@ -114,11 +114,20 @@ weigh if the maintainer wants one: TASK-073 (bridge fix) had an entry, TASK-070 
 `!<43 URL-safe base64>` (room v12+, no server) or `#alias:server`; opaque after parsing.
 
 ## Tasks
-- [ ] [test] test-1: failing tests first in `bridge-matrix/src/config.test.js`: `parseBridgeRooms` accepts a real v12 id
+- [x] [test] test-1: failing tests first in `bridge-matrix/src/config.test.js`: `parseBridgeRooms` accepts a real v12 id
   (`!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE`) alone and mixed with `!x:hs` / `#y:hs:8448`; still rejects `!x`, a
   42- and a 44-character `!…`, `!` + 43 chars containing `+` or `/` (standard base64), and `#alias` without server;
   duplicate detection works on v12 ids; `loadConfig` with a v12 pair → `rooms` has it, `warnings` empty; the error text
   names the v12 form. Run `npm --prefix bridge-matrix test`: the new cases fail, the old ones pass.
+  > test: 2026-12-13, 9 new cases in `bridge-matrix/src/config.test.js` (suites "parseBridgeRooms: room version 12
+  > ids (TASK-101)", "loadConfig: room version 12 ids (TASK-101)"). `npm --prefix bridge-matrix test`: 64 tests, 56 pass,
+  > 8 fail (before: 55/55). Failing as expected: "accepts a 43-character v12 id alone", "accepts v12 ids mixed with
+  > !id:server and #alias:server", "catches duplicates on v12 ids", "ids are case-sensitive: a v12 id differing only in
+  > case is a different room", "the error text names both id forms and the alias" (asserts `/room version 12/`),
+  > "takes a v12 pair with no warnings", "takes v12 next to older ids and aliases with no warnings", "a too-short opaque
+  > id is still a pair-ignored warning that names the v12 form". Passing now and must stay so: "still rejects ids that
+  > are neither !id:server nor a 43-character v12 id" (`!x`, 42/44 chars, `+`, `/`, `=`, `.`, `#<43>`, `#alias`, bare
+  > or `$`-prefixed 43 chars), plus all 55 old cases ("rejects bad ids" unchanged).
 - [ ] [core] core-1 (after: test-1): `bridge-matrix/src/config.js`: export `MATRIX_ROOM_ID_V12`, accept it in
   `MATRIX_ROOM`, new error text, spec-citing comment (Plan above). `npm --prefix bridge-matrix test` green (incl.
   test-1), `bridge-telegram` tests unchanged.

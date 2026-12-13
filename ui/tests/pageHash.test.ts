@@ -15,10 +15,10 @@ const PK = "ab".repeat(32);
 const PK2 = "0123456789abcdef".repeat(4);
 const PK_UPPER = PK.toUpperCase();
 
-test("PAGE_NAMES lists the 17 rail pages and ROUTE_KEYS the 9 route keys", () => {
-  assert.equal(PAGE_NAMES.length, 17);
-  assert.equal(new Set(PAGE_NAMES).size, 17);
-  for (const n of ["chat", "mail", "notifs", "identity", "settings", "updates", "support", "guide", "greenhouse", "apps", "media", "tree", "communities", "articles", "music", "blocklists", "welcome"]) {
+test("PAGE_NAMES lists the 18 rail pages and ROUTE_KEYS the 9 route keys", () => {
+  assert.equal(PAGE_NAMES.length, 18);
+  assert.equal(new Set(PAGE_NAMES).size, 18);
+  for (const n of ["chat", "mail", "notifs", "identity", "settings", "updates", "support", "guide", "greenhouse", "apps", "media", "tree", "communities", "articles", "music", "blocklists", "welcome", "debug"]) {
     assert.ok((PAGE_NAMES as readonly string[]).includes(n), n);
   }
   assert.deepEqual([...ROUTE_KEYS], ["page", "user", "wall", "post", "author", "article", "greenhouse", "seed", "board"]);
@@ -95,6 +95,21 @@ test("routeOfHash: board= first with an owner → owner's profile; not first or 
 test("routeOfHash: page= wins over other route keys", () => {
   assert.equal(routeOfHash(`#user=${PK}&page=settings`), "page:settings");
   assert.equal(routeOfHash("#post=p&page=mail"), "page:mail");
+});
+
+test("debug (TASK-092): round-trips through pageNameOfHash, routeOfHash and withRoute", () => {
+  assert.equal(pageNameOfHash("#page=debug"), "debug");
+  assert.equal(pageNameOfHash("#auth_state=s&page=debug&esk=k"), "debug");
+  assert.equal(routeOfHash("#page=debug"), "page:debug");
+  assert.equal(routeOfHash("page=debug"), "page:debug");
+  assert.equal(routeOfHash("#page=Debug"), "feed", "case-sensitive like every page name");
+  const h = withRoute("#auth_state=s&esk=k", "page:debug");
+  assert.equal(h, "#page=debug&auth_state=s&esk=k");
+  assert.equal(routeOfHash(h), "page:debug");
+  assert.equal(pageNameOfHash(h), "debug");
+  assert.equal(withRoute(h, "page:debug"), h, "unchanged when already there");
+  assert.equal(withRoute(h, "feed"), "#auth_state=s&esk=k", "leaving the Debug view drops the route");
+  assert.equal(isWaitingLink(h), false);
 });
 
 test("pageNameOfHash: valid names only", () => {

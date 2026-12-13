@@ -227,6 +227,43 @@ fn p2p_of(v: &Value) -> Option<P2p> {
     })
 }
 
+/// The longest PeerId a debug line shows (as `p2p_of`).
+const MAX_PEER_ID: usize = 128;
+
+/// A page's `CallDebug` for the window's debug panel, or `Value::Null` (Debug mode off): only `transport`, `me`,
+/// `peer`, `confirmed` and `path`, each a known value or null (`confirmed` false); anything else is dropped. A
+/// PeerId is 1 to 128 ASCII letters and digits (base58 / base32 multibase). None when `info` is neither an object
+/// nor null.
+fn debug_info(info: &Value) -> Option<Value> {
+    if info.is_null() {
+        return Some(Value::Null);
+    }
+    let o = info.as_object()?;
+    let one_of = |key: &str, allowed: &[&str]| {
+        o.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| allowed.contains(v))
+            .map_or(Value::Null, |v| v.into())
+    };
+    let peer_id = |key: &str| {
+        o.get(key)
+            .and_then(Value::as_str)
+            .filter(|p| {
+                !p.is_empty()
+                    && p.len() <= MAX_PEER_ID
+                    && p.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+            .map_or(Value::Null, |p| p.into())
+    };
+    Some(json!({
+        "transport": one_of("transport", &["webrtc", "libp2p"]),
+        "me": peer_id("me"),
+        "peer": peer_id("peer"),
+        "confirmed": o.get("confirmed").and_then(Value::as_bool).unwrap_or(false),
+        "path": one_of("path", &["direct", "relayed"]),
+    }))
+}
+
 /// Remove what only the host may set from a page's message, which may be forwarded to the window.
 fn strip_host_fields(msg: &mut Value) {
     if let Some(o) = msg.as_object_mut() {
@@ -307,6 +344,16 @@ impl Relay {
                 )]
             }
             Some("verdict") if self.is_current(&msg) => vec![Action::ToWindow(msg)],
+            // Debug mode's call ids (page-set): rebuilt from the known fields only
+            Some("debug") if self.is_current(&msg) => match msg.get("info").and_then(debug_info) {
+                Some(info) => {
+                    let call = msg["call"].clone();
+                    vec![Action::ToWindow(
+                        json!({ "v": 1, "op": "debug", "call": call, "info": info }),
+                    )]
+                }
+                None => Vec::new(),
+            },
             Some("end") if self.is_current(&msg) => {
                 self.current = None;
                 vec![Action::Close]
@@ -1744,6 +1791,104 @@ mod tests {
                 Some(p2p("12D3A")),
                 false
             )]
+        );
+    }
+
+    #[test]
+    fn debug_info_reaches_the_window_of_the_current_call_only_with_known_fields() {
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        let me = "12D3KooWAbc";
+        let debug = |call: &str, info: &str| {
+            format!(r#"{{"v":1,"op":"debug","call":"{call}","info":{info}}}"#)
+        };
+        let full = format!(
+            r#"{{"transport":"libp2p","me":"{me}","peer":"QmPeer9","confirmed":true,"path":"relayed","node":"ws://evil","html":"<b>x</b>"}}"#
+        );
+        assert_eq!(
+            relay.from_page(&debug("aa", &full), ALL),
+            [Action::ToWindow(json!({
+                "v":1,"op":"debug","call":"aa",
+                "info":{"transport":"libp2p","me":me,"peer":"QmPeer9","confirmed":true,"path":"relayed"}
+            }))]
+        );
+        // bad values become null (confirmed false), missing ones too
+        let long = "a".repeat(MAX_PEER_ID + 1);
+        let bad = format!(
+            r#"{{"transport":"carrier-pigeon","me":"{long}","peer":"<img src=x>","confirmed":"yes","path":7}}"#
+        );
+        let none = json!({"transport":null,"me":null,"peer":null,"confirmed":false,"path":null});
+        for info in [bad.as_str(), "{}", r#"{"me":"","peer":null}"#] {
+            let sent = relay.from_page(&debug("aa", info), ALL);
+            assert!(
+                matches!(&sent[..], [Action::ToWindow(m)] if m["info"] == none),
+                "{info}: {sent:?}"
+            );
+        }
+        let at_limit = "b".repeat(MAX_PEER_ID);
+        let sent = relay.from_page(&debug("aa", &format!(r#"{{"peer":"{at_limit}"}}"#)), ALL);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["info"]["peer"] == at_limit.as_str())
+        );
+        // Debug mode off mid-call: the panel hides
+        assert_eq!(
+            relay.from_page(&debug("aa", "null"), ALL),
+            [Action::ToWindow(
+                json!({"v":1,"op":"debug","call":"aa","info":null})
+            )]
+        );
+        // not for another call, not without an info object
+        assert!(relay.from_page(&debug("bb", &full), ALL).is_empty());
+        for info in [r#""12D3""#, "[]", "1"] {
+            assert!(
+                relay.from_page(&debug("aa", info), ALL).is_empty(),
+                "{info}"
+            );
+        }
+        assert!(
+            relay
+                .from_page(r#"{"v":1,"op":"debug","call":"aa"}"#, ALL)
+                .is_empty()
+        );
+        assert!(
+            Relay::default()
+                .from_page(&debug("aa", &full), ALL)
+                .is_empty(),
+            "no call"
+        );
+    }
+
+    #[test]
+    fn a_native_libp2p_engine_tells_the_page_its_peer_id() {
+        use crate::call_audio::{Desc, Event};
+        let mine = || Desc::P2p {
+            peer_id: "12D3Me".into(),
+            hint: "rtc1.me".into(),
+        };
+        // a dual caller: its libp2p leg's offer, named (the page's `me`)
+        let mut relay = Relay::new(true);
+        relay.from_page(&dual("rust"), &["rust", "libp2p"]);
+        relay.node_ready("aa", &access(false));
+        let offer = relay.engine_event("aa", Transport::Libp2p, Event::Offer(mine()));
+        assert!(
+            matches!(&offer[..], [Action::ToPage(m)]
+                if m["ev"] == "offer" && m["transport"] == "libp2p" && m["p2p"]["peerId"] == "12D3Me"),
+            "{offer:?}"
+        );
+        // a callee: its answer
+        let callee = r#"{"v":1,"op":"open","call":"bb","backend":"libp2p","role":"callee","p2p":{"peerId":"12D3A","hint":""}}"#;
+        let mut relay = Relay::new(true);
+        relay.from_page(callee, ALL);
+        relay.node_ready("bb", &access(false));
+        let answer = relay.engine_event("bb", Transport::Libp2p, Event::Answer(mine()));
+        assert!(
+            matches!(&answer[..], [Action::ToPage(m)] if m["ev"] == "answer" && m["p2p"]["peerId"] == "12D3Me"),
+            "{answer:?}"
+        );
+        // `connected` comes only through the signalled peer's channels (`PeerGate`): the page's `confirmed`
+        let connected = relay.engine_event("bb", Transport::Libp2p, Event::Connected);
+        assert!(
+            matches!(&connected[..], [Action::ToWindow(_), Action::ToPage(m)] if m["ev"] == "connected")
         );
     }
 

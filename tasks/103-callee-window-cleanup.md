@@ -205,10 +205,20 @@ that clean up. `README.md` unchanged.
   > `calls = relay.close_due(&id)`. `Close` unchanged (window dropped, engines dropped, `call_ended`), so a deferred
   > node stop runs at the `Close`, at most 1 s after the `end`. `released` comes through the existing `Ui::CallWindow`
   > route (the releasing window is still `call_window`, still shown). Main window CloseRequested unchanged.
-- [~] builder-rust [core] core-4: `call_libp2p.rs`: stopping the engine ends its session with a close frame (`stopped` inside
+- [x] [core] core-4: `call_libp2p.rs`: stopping the engine ends its session with a close frame (`stopped` inside
   `session`'s loop → `client.close()` → ≤ 200 ms flush), not by dropping the runtime under it. Test with `FakeNode`:
   a dropped engine's session is seen closed by a close frame within 1 s (add a close counter to the fake in
   `rtc_client.rs`'s test module if needed).
+  > core (2026-12-13): `call_libp2p.rs` the `stopped` receiver goes into `session`: it cancels `connect` (no session
+  > yet, nothing to close) and `register`, and is a branch of the call loop (`break`). The loop moved into `call(...)`;
+  > `session` then always runs `close_session` (`client.close()`, then waits for the session's `Gone` at most
+  > `CLOSE_FLUSH` = 200 ms), on a hang-up, a failure or an error alike. `block_on` no longer `select!`s the session
+  > away. `rtc_client.rs` fake: `FakeNode::ends() -> Ends { closed, ended }` (sessions ended with a client close
+  > frame / at all). Test `a_dropped_engine_ends_its_session_with_a_close_frame`: a ringing caller dropped → `{1,1}`
+  > within 1 s and its thread ends (events channel disconnected, no event after the hang-up); a connected callee
+  > dropped → `{2,2}`, the caller sees `Disconnected`; the caller dropped → `{3,3}`. Before the fix it failed 2 of 3
+  > runs (`left: Ends { closed: 2, ended: 3 }`: socket dropped with no close frame). After: 30/30, and
+  > `cargo test -p radica-desktop` 202 passed 3x; clippy: the 4 old warnings only.
 - [ ] [core] core-5: TS: `rtcNode.ts` `close(): Promise<void>`. `callMedia.ts` / `callLibp2p.ts` `close():
   Promise<void>` (libp2p waits for the node's close, a still-connecting session included). `callLegs.ts`
   `closeAll()` / `EnableCallee.close()` as promises, plus `releaseWithin` and `RELEASE_MAX_MS = 600`.

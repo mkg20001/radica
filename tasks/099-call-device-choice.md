@@ -279,14 +279,30 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > for the preview (`#call-local` then fills the stage). `#call-status` stays visible in setup for progress text.
   > Escape-to-close and focus return to the button are ui-2 wiring. Forced colors: panel/select borders `CanvasText`,
   > pressed/expanded buttons `Highlight`. Report/Hide stay in `.call-moderation`, outside the panel.
-- [ ] [ui] ui-2: `callWindow.ts` in-call: menu only when `open.devices` is an object; window-level `devices` into every factory (`createCallMedia`, `createCallLibp2p`, window video media, `legDeps`); options from `listWebDevices` (kinds already captured) + `ev:"list"`/`op:"native_devices"` when the host carries audio; choose → `chooseDevice` → `setDevices` on `rtc`/`legs`/`enabler`/`wv` + `remote.setSinkId` (feature-detected) → post `ev:"devices"`; `onDeviceFallback` + `op:"device_state"` → `#call-device-note`; `devicechange` refresh; `window.radicaCallDevices()`. after: core-1, core-2, core-4, core-5, core-6, ui-1.
+- [x] [ui] ui-2: `callWindow.ts` in-call: menu only when `open.devices` is an object; window-level `devices` into every factory (`createCallMedia`, `createCallLibp2p`, window video media, `legDeps`); options from `listWebDevices` (kinds already captured) + `ev:"list"`/`op:"native_devices"` when the host carries audio; choose → `chooseDevice` → `setDevices` on `rtc`/`legs`/`enabler`/`wv` + `remote.setSinkId` (feature-detected) → post `ev:"devices"`; `onDeviceFallback` + `op:"device_state"` → `#call-device-note`; `devicechange` refresh; `window.radicaCallDevices()`. after: core-1, core-2, core-4, core-5, core-6, ui-1.
   > note (builder-ts, core-1..6 done): factories take the window-level choice as `createCallMedia(deps, { devices })` and
   > `createCallLibp2p(access, deps, hooks, { ...opts, devices })` (window video: `{ audio: false, preview: local, devices }`);
   > put `onDeviceFallback(kind)` in `mediaDeps` / `legDeps.media` and in `windowVideoDeps`. Live changes go to
   > `rtc.setDevices`, `legs.setDevices`, `enabler.setDevices`, `wv.setDevices` (all `Promise<void>`, never reject, safe
   > before the media exists). Labels/state for `radicaCallDevices()`: `media.localStream` tracks' `label` and
   > `getSettings().deviceId`.
-- [ ] [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
+  > ui: `callWindow.ts`: `devices` = `parseCallDevices(open.devices)` only when it is an object, else null (no Devices
+  > button: Android, older hosts); `hostAudio` = `hostMedia || backend === "rust" || also.hostMedia`. Every factory gets
+  > the window-level choice (`createCallMedia`, `createCallLibp2p` single and window video, `legDeps.webrtc/libp2p`),
+  > `onDeviceFallback` in `mediaDeps` and `windowVideoDeps`. The button shows with the call controls (`showControls`),
+  > hides in `finish`; it toggles `#call-devices` (`aria-expanded`), Escape closes it and focuses the button. Opening
+  > refreshes the lists: `listWebDevices` for kinds with a live track (`rtc.localStream` + `#call-local`, so no prompt),
+  > `audioOut` with `rtc` and `setSinkId`; `{ev:"list"}` when `hostAudio` (also on `devicechange` while open);
+  > `op:"native_devices"` merged (`mergeDeviceLists`, native only when `hostAudio`). Rows: camera = video call with the
+  > Camera button shown, microphone always, speaker = `hostAudio` or `setSinkId` with webview media. The current choice
+  > stays in its select even when a list misses it; selects rebuilt only when their labels change. A change ->
+  > `chooseDevice` -> `wv.setDevices` + `legs`/`enabler`/`rtc` `.setDevices` -> `remote.setSinkId` (speaker, webview
+  > media only; unlisted or rejected -> fallback) -> `{ev:"devices", devices}`. Notice: union of webview fallbacks and
+  > `device_state.fallback`, "Your chosen camera is not available: using the default camera." (one sentence per kind),
+  > rewritten only on change, cleared to `""`; choosing that kind again clears it. Inspector `window.radicaCallDevices()`:
+  > `{ menu, setup, chosen, camera, cameraId, microphone, microphoneId, state: {input, output, fallback} | null,
+  > fallback: DeviceKind[], note }` (labels/ids from live tracks, `state` = last `device_state`).
+- [~] ui [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
 - [ ] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
 - [ ] [ui] ui-5: docs: `#guide-modal` calls section (Settings → Choose…, the call window's Devices menu, default + notice when a device is gone, speaker choice where supported) and a new top entry in `updates.ts` (2026-12-13 or the merge date). after: ui-2, ui-3, ui-4.
 - [ ] [test] test-1: `ui/tests/callDevices.test.ts` (new): `parseCallDevices` limits, `mergeDeviceLists` by label, `resolveDevice` id → label → null, `chooseDevice`, `deviceSummary`, `openCapture` exact and fallback (both errors) with a fake `mediaDevices`, `listWebDevices` asks only masked wanted kinds and stops the tracks, `audiooutput` gating. after: core-1.

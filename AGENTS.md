@@ -18,6 +18,7 @@ Any feature that creates, publishes, or displays user-generated content (posts, 
 1. New module/utility → unit tests in `ui/tests/<feature>.test.ts`. Run `npm test` (or `node --experimental-strip-types --test tests/<feature>.test.ts`).
 2. Always: `npm run build` — TypeScript + Vite production bundle, zero errors.
 3. Desktop app runs in tests and e2e go through the headless harness (`npm run app:testnet-headless`, `nix run .#desktop-testnet-headless`: own Xvfb display, own testnet in `.testnet-harness/` on port 7520), never the user's display; Linux only. Never start the app with the caller's `DISPLAY`/`WAYLAND_DISPLAY`, never use ports 7509/7510 or `.testnet/` (the maintainer's real node and interactive testnet).
+4. Desktop, testnet or harness changes: run the CI e2e sequence locally, `npm run ci:e2e` inside `nix develop .#e2e` or `nix run .#ci-e2e` (`--only`/`--skip` steps, set your own `RADICA_HARNESS_PORT`); the same as `.github/workflows/e2e.yml`, summary in `.testnet-harness/ci/`.
 
 ## Multi-agent workflow (`.claude/agents/`) — MUST for every change
 Every new feature, UI change and bug fix goes through this cycle, small ones included (maintainer decision, 2026-11-28).

@@ -139,7 +139,8 @@ export const missingToolsMessage = (names) =>
 
 /** Removed (any case) from every child's environment: the user's display and session (Wayland, X, D-Bus, runtime dir,
  *  audio servers, a11y, activation tokens), the user's browser, settings the harness sets itself, and runner settings a
- *  shell may keep exported. */
+ *  shell may keep exported. Deliberately kept: `RADICA_GITHUB_TOKEN` (TASK-097 core-6, CI's read-only token for the
+ *  app's rtc-node release lookup; `ci:e2e` redacts it from logs and artifacts). */
 export const HARNESS_ENV_DROP = [
   "WAYLAND_DISPLAY",
   "WAYLAND_SOCKET",

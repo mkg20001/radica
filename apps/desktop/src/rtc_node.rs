@@ -16,6 +16,12 @@ use sha2::{Digest, Sha256};
 const RELEASE_API: &str =
     "https://api.github.com/repos/free-network/libp2p-rtc/releases/tags/nightly";
 const DOWNLOAD_PREFIX: &str = "https://github.com/free-network/libp2p-rtc/releases/download/";
+/// Only requests to GitHub's API carry the token; the asset download (`browser_download_url`) redirects to other hosts.
+const GITHUB_API_PREFIX: &str = "https://api.github.com/";
+/// A GitHub token for the release lookup (TASK-097: CI passes the workflow's read-only `GITHUB_TOKEN` under this name, as
+/// anonymous lookups hit the API's rate limit). Plain `GITHUB_TOKEN` is never read, so a developer's shell token is never
+/// picked up implicitly.
+const GITHUB_TOKEN_ENV: &str = "RADICA_GITHUB_TOKEN";
 /// The build is about 43 MB; anything far larger is refused.
 const MAX_BINARY: u64 = 128 * 1024 * 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -188,12 +194,22 @@ pub fn parse_release(release: &Value, asset: &str) -> Result<(String, String), S
     Ok((url.to_owned(), sha256.to_ascii_lowercase()))
 }
 
+/// The `Authorization` header value for a request to `url`: `Bearer <token>` when `token` is set and non-empty and `url`
+/// is GitHub's API, else None (anonymous; never for downloads or any other host).
+pub fn github_auth(url: &str, token: Option<&str>) -> Option<String> {
+    let token = token.map(str::trim).filter(|t| !t.is_empty())?;
+    url.starts_with(GITHUB_API_PREFIX).then(|| format!("Bearer {token}"))
+}
+
 fn latest(asset: &str) -> Result<(String, String), String> {
-    let response = agent()
-        .get(RELEASE_API)
-        .timeout(Duration::from_secs(15))
-        .call()
-        .map_err(|e| e.to_string())?;
+    let token = std::env::var(GITHUB_TOKEN_ENV).ok();
+    let mut request = agent().get(RELEASE_API).timeout(Duration::from_secs(15));
+    if let Some(auth) = github_auth(RELEASE_API, token.as_deref()) {
+        // ureq 2 drops `authorization` on redirects by default (`RedirectAuthHeaders::Never`)
+        request = request.set("Authorization", &auth);
+    }
+    // the error text names the URL and status only (ureq never prints request headers)
+    let response = request.call().map_err(|e| e.to_string())?;
     let release = serde_json::from_reader(response.into_reader().take(1024 * 1024))
         .map_err(|e| e.to_string())?;
     parse_release(&release, asset)
@@ -439,6 +455,19 @@ mod tests {
               "browser_download_url": format!("{DOWNLOAD_PREFIX}nightly/rtc-node-other") },
             { "name": asset, "digest": digest, "browser_download_url": url },
         ] })
+    }
+
+    #[test]
+    fn the_github_token_goes_to_the_api_only() {
+        let download = format!("{DOWNLOAD_PREFIX}nightly/rtc-node-linux-x86_64");
+        assert_eq!(github_auth(RELEASE_API, Some("t0k")), Some("Bearer t0k".to_owned()));
+        assert_eq!(github_auth(&download, Some("t0k")), None);
+        assert_eq!(github_auth("https://objects.githubusercontent.com/x", Some("t0k")), None);
+        assert_eq!(github_auth("https://api.github.com.evil.example/x", Some("t0k")), None);
+        assert_eq!(github_auth("http://api.github.com/x", Some("t0k")), None);
+        assert_eq!(github_auth(RELEASE_API, Some("")), None);
+        assert_eq!(github_auth(RELEASE_API, Some("  ")), None);
+        assert_eq!(github_auth(RELEASE_API, None), None);
     }
 
     #[test]

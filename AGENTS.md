@@ -17,6 +17,7 @@ Any feature that creates, publishes, or displays user-generated content (posts, 
 ## Testing & verification
 1. New module/utility → unit tests in `ui/tests/<feature>.test.ts`. Run `npm test` (or `node --experimental-strip-types --test tests/<feature>.test.ts`).
 2. Always: `npm run build` — TypeScript + Vite production bundle, zero errors.
+3. Desktop app runs in tests and e2e go through the headless harness (`npm run app:testnet-headless`, `nix run .#desktop-testnet-headless`: own Xvfb display, own testnet in `.testnet-harness/` on port 7520), never the user's display; Linux only. Never start the app with the caller's `DISPLAY`/`WAYLAND_DISPLAY`, never use ports 7509/7510 or `.testnet/` (the maintainer's real node and interactive testnet).
 
 ## Multi-agent workflow (`.claude/agents/`) — MUST for every change
 Every new feature, UI change and bug fix goes through this cycle, small ones included (maintainer decision, 2026-11-28).

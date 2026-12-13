@@ -3,6 +3,7 @@
 // signals. No DOM and no node: `ui/tests` drives it with plain objects.
 import type { LogEntry } from "./logfold.ts";
 import { getNativeBridge } from "./platformBridge.ts";
+import { rtcHost } from "./rtcHost.ts";
 import { safeStorage } from "./storage.ts";
 
 export type CallMediaKind = "audio" | "video";
@@ -34,10 +35,17 @@ export type HostMessage = { v: 1 } & (
       backend: HostBackend;
       peer: { key: string; name: string };
       offer?: string;
-      /** libp2p: rtc-node's WebSocket, set by the host only. */
+      /** libp2p in the call window (Windows): rtc-node's WebSocket (`ws://…/v3`, no token). Set by the host only. */
       node?: string;
+      /** The built-in node's `--token`, or the stored grant of the local node for the call window. Host only. */
+      nodeToken?: string;
+      /** A local node: a challenge may come (approval in the browser). Host only. */
+      nodeLocal?: true;
+      /** The host carries the media (`rust`, native libp2p): the window is controls only. Host only. */
+      hostMedia?: true;
     } & Pick<CallDescription, "p2p">)
-  | ({ op: "answer"; call: string } & CallDescription)
+  /** `media: "audio"`: the callee took our video call as voice only. */
+  | ({ op: "answer"; call: string; media?: "audio" } & CallDescription)
   | { op: "verdict"; call: string; blocked: boolean; label?: string }
   | { op: "end"; call: string }
   | { op: "reset" }
@@ -48,8 +56,17 @@ export type WindowMessage =
   | HostMessage
   /** rtc-node is downloading (first libp2p call, and after it changes). */
   | { v: 1; op: "progress"; call: string; received: number; total: number | null }
-  /** The `rust` backend's connection, whose media is in the host: the window has no other way to know. */
-  | { v: 1; op: "state"; call: string; state: "connected" | "disconnected" | "failed"; message?: string | null };
+  /** The connection when the host carries the media (`hostMedia`): the window has no other way to know. `approval`:
+   *  waiting for the user to approve Radica on the local rtc-node's page in the browser. */
+  | { v: 1; op: "state"; call: string; state: "connected" | "disconnected" | "failed" | "approval"; message?: string | null };
+
+/** Call window -> host only (`cw:`), for the current libp2p call on a local rtc-node; never reaches the page.
+ *  `node_approve`: open the node's approval page `ui` in the system browser. `node_token`: keep (string) or forget
+ *  (null, refused) the window's grant for the local node. */
+export type CallWindowHostEvent = { v: 1; call: string } & (
+  | { ev: "node_approve"; ui: string }
+  | { ev: "node_token"; token: string | null }
+);
 
 /** Call window (or the host) -> page. `frame`, `report` and `hide` are not the controller's: `callGlue.ts` handles them. */
 export type CallWindowEvent = { v: 1; call: string } & (
@@ -121,25 +138,88 @@ export function pendingCallEntries(entries: LogEntry[], me: string, seen: Set<st
 // Settings, per device.
 const ENABLED_KEY = "radica_calls_enabled";
 const BACKEND_KEY = "radica_call_backend";
+const NODE_MODE_KEY = "radica_rtc_node_mode";
+const LOCAL_URL_KEY = "radica_rtc_local_url";
+
+/** Which rtc-node the libp2p backend uses (desktop): the app's own sidecar, or one the user runs. */
+export type RtcNodeMode = "builtin" | "local";
+export const DEFAULT_LOCAL_NODE_URL = "ws://127.0.0.1:7700/v3";
 
 export const getCallsEnabled = (): boolean => safeStorage.getItem(ENABLED_KEY) === "1";
-export const setCallsEnabled = (on: boolean): void => safeStorage.setItem(ENABLED_KEY, on ? "1" : "0");
+export function setCallsEnabled(on: boolean): void {
+  safeStorage.setItem(ENABLED_KEY, on ? "1" : "0");
+  syncHostConfig();
+}
 export function getCallBackend(): CallBackend {
   const v = safeStorage.getItem(BACKEND_KEY) as HostBackend | null;
   return v && HOST_BACKENDS.includes(v) ? v : "auto";
 }
-export const setCallBackend = (b: CallBackend): void => safeStorage.setItem(BACKEND_KEY, b);
+export function setCallBackend(b: CallBackend): void {
+  safeStorage.setItem(BACKEND_KEY, b);
+  syncHostConfig();
+}
+
+export const getRtcNodeMode = (): RtcNodeMode => (safeStorage.getItem(NODE_MODE_KEY) === "local" ? "local" : "builtin");
+export function setRtcNodeMode(m: RtcNodeMode): void {
+  safeStorage.setItem(NODE_MODE_KEY, m === "local" ? "local" : "builtin");
+  syncHostConfig();
+}
+
+/** A local rtc-node's v3 WebSocket: `ws://` on a loopback host with an explicit port, path `/v3`, nothing else (no
+ *  query, fragment or user info). The host checks the same. */
+export function isValidLocalNodeUrl(url: string): boolean {
+  const m = typeof url === "string" ? /^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})\/v3$/.exec(url) : null;
+  if (!m) return false;
+  const port = Number(m[1]);
+  return port >= 1 && port <= 65535;
+}
+export function getLocalNodeUrl(): string {
+  const v = safeStorage.getItem(LOCAL_URL_KEY);
+  return v && isValidLocalNodeUrl(v) ? v : DEFAULT_LOCAL_NODE_URL;
+}
+/** Saves the local node's URL (trimmed); false, and nothing saved, when it is not a valid one. */
+export function setLocalNodeUrl(url: string): boolean {
+  const v = typeof url === "string" ? url.trim() : "";
+  if (!isValidLocalNodeUrl(v)) return false;
+  safeStorage.setItem(LOCAL_URL_KEY, v);
+  syncHostConfig();
+  return true;
+}
+
+/** The native app's call capabilities JSON (contract 1 of TASK-092), or null in a browser or an app too old for calls. */
+function readCaps(): Record<string, any> | null {
+  try {
+    const bridge = getNativeBridge();
+    if (typeof bridge?.call !== "function") return null;
+    const caps = JSON.parse(bridge.callCapabilities?.() ?? "null");
+    return caps?.v === 1 && Array.isArray(caps.backends) ? caps : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The call backends this native app offers; empty in a browser and in an app too old for calls. */
 export function callCaps(): HostBackend[] {
-  try {
-    const bridge = getNativeBridge();
-    if (typeof bridge?.call !== "function") return [];
-    const caps = JSON.parse(bridge.callCapabilities?.() ?? "null");
-    return caps?.v === 1 ? HOST_BACKENDS.filter((b) => caps.backends.includes(b)) : [];
-  } catch {
-    return [];
-  }
+  const caps = readCaps();
+  return caps ? HOST_BACKENDS.filter((b) => caps.backends.includes(b)) : [];
+}
+
+/** The backends whose media is voice only on this device (`rust` everywhere, `libp2p` on Linux and macOS). */
+export function callAudioOnly(): HostBackend[] {
+  const list = readCaps()?.audioOnly;
+  return Array.isArray(list) ? HOST_BACKENDS.filter((b) => list.includes(b)) : ["rust"];
+}
+
+/** Whether this app can run or reach an rtc-node itself (desktop): the node settings and the Debug view's node data. */
+export function canUseRtcNode(): boolean {
+  return readCaps()?.rtcNode === true && callCaps().includes("libp2p") && typeof getNativeBridge()?.rtc === "function";
+}
+
+/** Tells the host the node settings (contract 2): it runs the built-in node only while calls are on with the libp2p
+ *  backend. Call at page init and after each change; the setters here do. No-op without the bridge's `rtc`. */
+export function syncHostConfig(): void {
+  if (typeof getNativeBridge()?.rtc !== "function") return;
+  rtcHost({ v: 1, op: "config", calls: getCallsEnabled(), backend: getCallBackend(), node: getRtcNodeMode(), localUrl: getLocalNodeUrl() });
 }
 /** Whether to show call buttons at all. Calls may still be off (`getCallsEnabled`): then ask before `start`. */
 export const canCall = (): boolean => callCaps().length > 0;
@@ -288,7 +368,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
     if (cur) return signal(c, "decline", { reason: "busy" });
     const backend = localBackend(getCallBackend(), s.transport, caps);
     if (!backend) return signal(c, "decline", { reason: "unsupported" });
-    if (backend === "rust") c.media = "audio"; // it has no video
+    if (callAudioOnly().includes(backend)) c.media = "audio"; // it has no video here
     open(c, backend, s);
   }
 
@@ -307,7 +387,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
         return false;
       }
       const call = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
-      open({ call, peer, media: backend === "rust" ? "audio" : media, transport, role: "caller", state: "ringing", invited: false }, backend);
+      open({ call, peer, media: callAudioOnly().includes(backend) ? "audio" : media, transport, role: "caller", state: "ringing", invited: false }, backend);
       return true;
     },
 
@@ -329,7 +409,10 @@ export function createCallController(deps: CallControllerDeps): CallController {
         if (c.role !== "caller" || c.state !== "ringing" || !c.invited || s.transport !== c.transport) return;
         c.state = "connecting";
         arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
-        deps.host({ v: 1, op: "answer", call: c.call, ...(s.sdp ? { sdp: s.sdp } : {}), ...(s.p2p ? { p2p: s.p2p } : {}) });
+        // the callee can only take our video call as voice: the window drops the camera
+        const downgrade = s.media === "audio" && c.media === "video";
+        if (downgrade) c.media = "audio";
+        deps.host({ v: 1, op: "answer", call: c.call, ...(downgrade ? { media: "audio" as const } : {}), ...(s.sdp ? { sdp: s.sdp } : {}), ...(s.p2p ? { p2p: s.p2p } : {}) });
         return;
       }
       if (s.kind === "decline" && (c.role !== "caller" || c.state !== "ringing")) return;

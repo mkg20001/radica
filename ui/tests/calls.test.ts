@@ -13,8 +13,17 @@ import {
   INVITE_MAX_AGE_MS,
   RING_TIMEOUT_MS,
   SETUP_TIMEOUT_MS,
+  DEFAULT_LOCAL_NODE_URL,
+  callAudioOnly,
   callCaps,
+  canUseRtcNode,
   createCallController,
+  getLocalNodeUrl,
+  getRtcNodeMode,
+  isValidLocalNodeUrl,
+  setLocalNodeUrl,
+  setRtcNodeMode,
+  syncHostConfig,
   getCallBackend,
   getCallsEnabled,
   inboxPollMs,
@@ -601,6 +610,151 @@ test("calls: a rust device makes and takes voice calls only", (t) => {
   r.calls.start(PEER, "video");
   const open = r.host.at(-1) as Extract<HostMessage, { op: "open" }>;
   assert.deepEqual([open.backend, open.media], ["rust", "audio"]);
+});
+
+// ---- TASK-092: audio-only backends, the downgrade, rtc-node settings ----
+
+/** A desktop bridge with full capabilities JSON; `rtc` collects what `rtcHost` sends (omit it with `rtc: false`). */
+function desktop(caps: object, o: { rtc?: boolean } = {}) {
+  const sent: any[] = [];
+  (globalThis as any).__radicaNative = {
+    callCapabilities: () => JSON.stringify({ v: 1, ...caps }),
+    call: () => {},
+    ...(o.rtc === false ? {} : { rtc: (json: string) => sent.push(JSON.parse(json)) }),
+  };
+  return sent;
+}
+
+test("calls: audioOnly caps make libp2p voice only here, both ways; absent means rust only", (t) => {
+  const r = rig(t);
+  desktop({ backends: ["libp2p"], audioOnly: ["rust", "libp2p"] });
+  setCallBackend("libp2p");
+  assert.deepEqual(callAudioOnly(), ["rust", "libp2p"]);
+  r.ring({ ...libp2pInvite, media: "video" });
+  assert.deepEqual([r.host[0].op, (r.host[0] as any).media, (r.host[0] as any).backend], ["open", "audio", "libp2p"]);
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P });
+  assert.equal(r.sent[0].s.media, "audio", "the accept tells the caller it is voice");
+  r.calls.end();
+  r.calls.start(PEER, "video");
+  assert.equal((r.host.at(-1) as any).media, "audio");
+  r.calls.end();
+
+  desktop({ backends: ["libp2p"] }); // Windows, or an app from before TASK-092
+  assert.deepEqual(callAudioOnly(), ["rust"]);
+  r.calls.start(PEER, "video");
+  assert.equal((r.host.at(-1) as any).media, "video");
+  r.calls.end();
+  for (const audioOnly of ["libp2p", null, 5, {}]) {
+    desktop({ backends: ["libp2p"], audioOnly });
+    assert.deepEqual(callAudioOnly(), ["rust"], JSON.stringify(audioOnly));
+  }
+  desktop({ backends: ["libp2p"], audioOnly: ["libp2p", "bogus"] });
+  assert.deepEqual(callAudioOnly(), ["libp2p"], "unknown names dropped");
+  (globalThis as any).__radicaNative = undefined;
+  assert.deepEqual(callAudioOnly(), ["rust"], "a browser");
+});
+
+test("calls: a voice accept of my video call sends the window answer with media audio, once", (t) => {
+  const r = rig(t);
+  desktop({ backends: ["libp2p"] });
+  setCallBackend("libp2p");
+  const accept = (media: "audio" | "video", mine: "audio" | "video") => {
+    r.host.length = 0;
+    r.calls.start(PEER, mine);
+    const call = r.callId();
+    r.calls.onWindowEvent({ v: 1, ev: "offer", call, p2p: P2P });
+    r.ring({ call, kind: "accept", transport: "libp2p", media, sdp: undefined, p2p: { peerId: "callee", hint: "" } });
+    const answer = r.host.find((m) => m.op === "answer");
+    r.calls.end();
+    return answer;
+  };
+  assert.deepEqual(accept("audio", "video"), { v: 1, op: "answer", call: (r.host[0] as any).call, media: "audio", p2p: { peerId: "callee", hint: "" } });
+  assert.equal("media" in accept("video", "video")!, false, "video taken as video");
+  assert.equal("media" in accept("audio", "audio")!, false, "a voice call stays a voice call: nothing to downgrade");
+});
+
+test("calls: isValidLocalNodeUrl accepts only a loopback ws:// /v3 with an explicit port, as the host does", () => {
+  const good = ["ws://127.0.0.1:7700/v3", "ws://localhost:1/v3", "ws://[::1]:65535/v3", DEFAULT_LOCAL_NODE_URL];
+  const bad = [
+    "", "ws://127.0.0.1/v3", "ws://127.0.0.1:0/v3", "ws://127.0.0.1:65536/v3", "ws://127.0.0.1:123456/v3",
+    "wss://127.0.0.1:7700/v3", "http://127.0.0.1:7700/v3", "ws://127.0.0.2:7700/v3", "ws://192.168.1.2:7700/v3",
+    "ws://example.com:7700/v3", "ws://LOCALHOST:7700/v3", "ws://127.0.0.1:7700/v1", "ws://127.0.0.1:7700/v3/",
+    "ws://127.0.0.1:7700/", "ws://127.0.0.1:7700/v3?token=x", "ws://127.0.0.1:7700/v3#f", "ws://u:p@127.0.0.1:7700/v3",
+    "ws://localhost.evil.com:7700/v3", "ws://127.0.0.1:7700/v3\n", " ws://127.0.0.1:7700/v3", "ws://[::1]/v3",
+  ];
+  for (const u of good) assert.equal(isValidLocalNodeUrl(u), true, u);
+  for (const u of bad) assert.equal(isValidLocalNodeUrl(u), false, JSON.stringify(u));
+  for (const x of [null, undefined, 7700, {}]) assert.equal(isValidLocalNodeUrl(x as any), false, String(x));
+});
+
+test("calls: rtc-node mode and local URL default, persist, and never keep an invalid URL", () => {
+  for (const k of ["radica_rtc_node_mode", "radica_rtc_local_url"]) safeStorage.removeItem(k);
+  (globalThis as any).__radicaNative = undefined;
+  assert.deepEqual([getRtcNodeMode(), getLocalNodeUrl()], ["builtin", "ws://127.0.0.1:7700/v3"]);
+  setRtcNodeMode("local");
+  assert.equal(getRtcNodeMode(), "local");
+  assert.equal(safeStorage.getItem("radica_rtc_node_mode"), "local");
+  setRtcNodeMode("bogus" as any);
+  assert.equal(getRtcNodeMode(), "builtin");
+  safeStorage.setItem("radica_rtc_node_mode", "LOCAL");
+  assert.equal(getRtcNodeMode(), "builtin");
+
+  assert.equal(setLocalNodeUrl("  ws://localhost:9000/v3 "), true);
+  assert.equal(getLocalNodeUrl(), "ws://localhost:9000/v3", "trimmed");
+  assert.equal(setLocalNodeUrl("ws://10.0.0.1:9000/v3"), false);
+  assert.equal(getLocalNodeUrl(), "ws://localhost:9000/v3", "an invalid URL leaves the saved one");
+  safeStorage.setItem("radica_rtc_local_url", "ws://evil.example:1/v3");
+  assert.equal(getLocalNodeUrl(), DEFAULT_LOCAL_NODE_URL, "a bad stored value reads as the default");
+  for (const k of ["radica_rtc_node_mode", "radica_rtc_local_url"]) safeStorage.removeItem(k);
+});
+
+test("calls: every settings setter sends exactly one config to the host, none without bridge.rtc", () => {
+  for (const k of ["radica_rtc_node_mode", "radica_rtc_local_url"]) safeStorage.removeItem(k);
+  setCallsEnabled(false);
+  setCallBackend("auto");
+  const sent = desktop({ backends: ["webview", "libp2p"], rtcNode: true });
+  const config = (calls: boolean, backend: string, node: string, localUrl: string) => ({ v: 1, op: "config", calls, backend, node, localUrl });
+  setCallsEnabled(true);
+  assert.deepEqual(sent.splice(0), [config(true, "auto", "builtin", DEFAULT_LOCAL_NODE_URL)]);
+  setCallBackend("libp2p");
+  assert.deepEqual(sent.splice(0), [config(true, "libp2p", "builtin", DEFAULT_LOCAL_NODE_URL)]);
+  setRtcNodeMode("local");
+  assert.deepEqual(sent.splice(0), [config(true, "libp2p", "local", DEFAULT_LOCAL_NODE_URL)]);
+  assert.equal(setLocalNodeUrl("ws://[::1]:7701/v3"), true);
+  assert.deepEqual(sent.splice(0), [config(true, "libp2p", "local", "ws://[::1]:7701/v3")]);
+  assert.equal(setLocalNodeUrl("ws://[::1]:7701/v2"), false);
+  assert.deepEqual(sent.splice(0), [], "nothing saved, nothing sent");
+  syncHostConfig();
+  assert.equal(sent.splice(0).length, 1);
+
+  desktop({ backends: ["webview", "libp2p"], rtcNode: true }, { rtc: false });
+  assert.doesNotThrow(() => {
+    setCallsEnabled(false);
+    setCallBackend("auto");
+    setRtcNodeMode("builtin");
+    setLocalNodeUrl(DEFAULT_LOCAL_NODE_URL);
+    syncHostConfig();
+  });
+  assert.deepEqual(sent, [], "no bridge.rtc: nothing sent anywhere");
+  (globalThis as any).__radicaNative = { call: () => {}, callCapabilities: () => "", rtc: () => { throw new Error("host gone"); } };
+  assert.doesNotThrow(() => setCallsEnabled(false), "a throwing bridge does not break the setting");
+  assert.equal(getCallsEnabled(), false);
+  for (const k of ["radica_rtc_node_mode", "radica_rtc_local_url"]) safeStorage.removeItem(k);
+});
+
+test("calls: canUseRtcNode needs rtcNode, the libp2p capability and bridge.rtc", () => {
+  desktop({ backends: ["webview", "libp2p"], rtcNode: true });
+  assert.equal(canUseRtcNode(), true);
+  desktop({ backends: ["webview", "libp2p"], rtcNode: true }, { rtc: false });
+  assert.equal(canUseRtcNode(), false, "no rtc method");
+  desktop({ backends: ["webview"], rtcNode: true });
+  assert.equal(canUseRtcNode(), false, "no libp2p build here");
+  desktop({ backends: ["webview", "libp2p"] });
+  assert.equal(canUseRtcNode(), false, "rtcNode absent (Android, older apps)");
+  desktop({ backends: ["webview", "libp2p"], rtcNode: "true" });
+  assert.equal(canUseRtcNode(), false, "only the boolean true");
+  (globalThis as any).__radicaNative = undefined;
+  assert.equal(canUseRtcNode(), false, "a browser");
 });
 
 // ---- the real client: gate, sealing, delivery ----

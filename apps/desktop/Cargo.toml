@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 publish = false
 build = "build.rs"
+default-run = "radica"
 
 [[bin]]
 name = "radica"
@@ -34,13 +35,20 @@ getrandom = "0.3" # rtc-node's token (rtc_node.rs)
 webrtc = "0.21"
 rtc = "0.21"
 opus = "0.4"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
+# rtc_client.rs: rtc-node's WebSocket, loopback `ws://` only, so no TLS
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 async-trait = "0.1"
 bytes = "1"
 
 # The icon inside radica.exe (build.rs). Built on Windows only.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+# rtc_node.rs: PR_SET_PDEATHSIG, so rtc-node dies with the app
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 # rtc_node.rs: the job object that kills rtc-node with the app
 [target.'cfg(windows)'.dependencies]

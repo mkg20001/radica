@@ -164,6 +164,7 @@ import type {
 import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
+import { getDebugMode } from "./debugInfo.ts";
 import { documentTitle, isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
@@ -7099,6 +7100,22 @@ initChatGlue({
 // The rail's places are pages of the main column, one at a time: opening one closes the others, and with none open the
 // feed (or the profile page) shows again.
 const treeModal = document.getElementById("tree-modal") as HTMLElement;
+// Debug view (TASK-092): its rail button shows only with Settings → Advanced → Debug mode on (preferences.ts); the page's
+// code loads on first open
+const debugModal = document.getElementById("debug-modal") as HTMLElement;
+let debugPageP: Promise<import("./debugPage.ts").DebugPage> | null = null;
+document.getElementById("open-debug-btn")!.addEventListener("click", () => {
+  debugModal.style.display = "flex";
+  debugPageP ??= withPageLoading(import("./debugPage.ts")).then((m) => m.createDebugPage(debugModal));
+  debugPageP.then(
+    (p) => p.open(),
+    (e) => {
+      debugPageP = null;
+      showToast(`Could not open the Debug view: ${e?.message || e}`, "error");
+    },
+  );
+});
+document.getElementById("debug-close-btn")!.addEventListener("click", () => (debugModal.style.display = "none"));
 const railPages: [HTMLElement, string][] = [
   [chatModal, "open-chat-btn"],
   [mailModal, "open-mail-btn"],
@@ -7106,6 +7123,7 @@ const railPages: [HTMLElement, string][] = [
   [identityModal, "open-identity-btn"],
   [settingsModal, "settings-open-btn"],
   [updatesModal, "updates-open-btn"],
+  [debugModal, "open-debug-btn"],
   [supportPage, "open-support-btn"],
   [guideModal, "guide-open-btn"],
   [greenhouseModal, "greenhouse-open-btn"],
@@ -7144,6 +7162,7 @@ const railPageNames = new Map<HTMLElement, PageName>([
   [musicModal, "music"],
   [welcomeModal, "welcome"],
   [blocklistsModal, "blocklists"],
+  [debugModal, "debug"],
 ]);
 // false until boot has routed the link it opened with: a boot-time page change must not rewrite a waiting link
 let routedBoot = false;
@@ -7197,6 +7216,12 @@ function syncPageHash() {
 function openPageFromHash(hash: string): boolean {
   const name = pageNameOfHash(hash);
   if (!name || name === "welcome") return false;
+  // Debug view (TASK-092): a `#page=debug` link with Debug mode off opens nothing and falls back to the feed
+  if (name === "debug" && !getDebugMode()) {
+    closeRailPages();
+    syncPageHash();
+    return true;
+  }
   const entry = railPages.find(([el]) => railPageNames.get(el) === name);
   if (!entry) return false;
   const [page, btnId] = entry;

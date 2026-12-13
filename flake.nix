@@ -1,0 +1,47 @@
+{
+  description = "Radica: decentralized social media on Freenet";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
+  outputs = { self, nixpkgs, flake-utils }:
+    flake-utils.lib.eachDefaultSystem (system:
+      let
+        pkgs = nixpkgs.legacyPackages.${system};
+        inherit (pkgs) lib stdenv;
+
+        # wry/tao link webkitgtk + gtk on Linux; cpal needs ALSA. WebKitGTK plays audio/video and
+        # WebRTC through GStreamer and does TLS through glib-networking: without them calls go silent.
+        gst = with pkgs.gst_all_1; [ gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ];
+        linuxLibs = with pkgs; [ webkitgtk_4_1 gtk3 libsoup_3 glib-networking alsa-lib ] ++ gst;
+      in
+      {
+        devShells.default = pkgs.mkShell {
+          packages = with pkgs; [
+            cargo rustc rustfmt clippy rust-analyzer
+            nodejs
+            pkg-config
+            cmake # the opus crate builds the bundled libopus
+          ] ++ lib.optionals stdenv.hostPlatform.isLinux linuxLibs;
+
+          shellHook = lib.optionalString stdenv.hostPlatform.isLinux ''
+            export GIO_EXTRA_MODULES=${pkgs.glib-networking}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}
+            export GST_PLUGIN_SYSTEM_PATH_1_0=${lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" gst}
+            export XDG_DATA_DIRS=${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
+          '';
+        };
+
+        # `nix run .#desktop` from the checkout: build ui/dist, then build and open the desktop app.
+        # ponytail: runs in the dev shell instead of a sandboxed package: the UI build downloads the
+        # moderation model and has a git npm dependency. Package it when we ship it through Nix.
+        apps.desktop = {
+          type = "app";
+          program = toString (pkgs.writeShellScript "radica-desktop" ''
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
+              '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app'
+          '');
+        };
+      });
+}

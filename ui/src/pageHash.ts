@@ -3,7 +3,8 @@
 // hash through `withRoute`: nothing private (requirement 5).
 import { parseGreenhouseHash } from "./greenhouse.ts";
 
-/** Rail pages that have a `page=<name>` route. `welcome` is written, never applied from a link. */
+/** Rail pages that have a `page=<name>` route. `welcome` is written, never applied from a link; `debug` opens only with
+ *  Debug mode on (main.ts). */
 export const PAGE_NAMES = [
   "chat",
   "mail",
@@ -21,6 +22,7 @@ export const PAGE_NAMES = [
   "articles",
   "music",
   "blocklists",
+  "debug",
   "welcome",
 ] as const;
 export type PageName = (typeof PAGE_NAMES)[number];

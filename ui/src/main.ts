@@ -164,6 +164,7 @@ import type {
 import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
+import { getDebugMode } from "./debugInfo.ts";
 import { isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
@@ -7158,6 +7159,7 @@ const railPageNames = new Map<HTMLElement, PageName>([
   [musicModal, "music"],
   [welcomeModal, "welcome"],
   [blocklistsModal, "blocklists"],
+  [debugModal, "debug"],
 ]);
 // false until boot has routed the link it opened with: a boot-time page change must not rewrite a waiting link
 let routedBoot = false;
@@ -7200,6 +7202,12 @@ function syncPageHash() {
 function openPageFromHash(hash: string): boolean {
   const name = pageNameOfHash(hash);
   if (!name || name === "welcome") return false;
+  // Debug view (TASK-092): a `#page=debug` link with Debug mode off opens nothing and falls back to the feed
+  if (name === "debug" && !getDebugMode()) {
+    closeRailPages();
+    syncPageHash();
+    return true;
+  }
   const entry = railPages.find(([el]) => railPageNames.get(el) === name);
   if (!entry) return false;
   const [page, btnId] = entry;

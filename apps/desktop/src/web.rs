@@ -703,8 +703,8 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 }
             }
             Event::UserEvent(Ui::Node(call, Ok(started))) => {
-                let url = format!("{}?token={}", started.url, started.token);
-                if let Some(actions) = relay.node_ready(&call, &url) {
+                let access = crate::rtc_client::NodeAccess { url: started.url.clone(), token: Some(started.token.clone()), local: false };
+                if let Some(actions) = relay.node_ready(&call, &access) {
                     _node = Some(started);
                     calls = actions;
                 }
@@ -791,7 +791,12 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                     }
                 }
                 call::Action::StopEngine => _engine = None,
-                call::Action::StartNode(call) => spawn_node(proxy.clone(), call, mode),
+                call::Action::NeedNode(call) => spawn_node(proxy.clone(), call, mode),
+                // carried out by the host's node and engine handling (TASK-092 core-7)
+                call::Action::StartLibp2p(..)
+                | call::Action::EngineAnswerP2p(_)
+                | call::Action::OpenApproval(_)
+                | call::Action::StoreToken(..) => {}
                 call::Action::ToWindow(msg) => {
                     if let Some(c) = &call_window {
                         let _ = c.webview.evaluate_script(&format!("window.radicaCall&&window.radicaCall({msg})"));

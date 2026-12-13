@@ -430,6 +430,8 @@ export interface CallControllerDeps {
   peerName(peer: string): string;
   notify(text: string): void;
   now?: () => number;
+  /** Debug mode is on (`debugInfo.ts` `getDebugMode`): the window then gets `op: "debug"` with the call's PeerIds. */
+  debug?(): boolean;
 }
 
 export interface CallController {
@@ -441,6 +443,10 @@ export interface CallController {
   end(reason?: CallReason): void;
   /** A call is on and not connected yet: ringing either way, or connecting. */
   waiting(): boolean;
+  /** The current call's transport and libp2p PeerIds (the Debug view's "Current call"), null without a call. */
+  debug(): CallDebugState | null;
+  /** Debug mode changed: the window's debug line shows (`info`) or hides (`info: null`). */
+  debugModeChanged(): void;
 }
 
 type Current = {
@@ -473,7 +479,12 @@ type Current = {
   timer?: ReturnType<typeof setTimeout>;
   /** A dual caller's wait for its other leg's offer. */
   wait?: ReturnType<typeof setTimeout>;
+  /** What Debug mode shows, and the last of it sent to the window (JSON). */
+  dbg: CallDebug;
+  dbgSent?: string;
 };
+
+const noDebug = (): CallDebug => ({ transport: null, me: null, peer: null, confirmed: false, path: null });
 
 export function createCallController(deps: CallControllerDeps): CallController {
   const now = deps.now ?? (() => Date.now());
@@ -566,6 +577,16 @@ export function createCallController(deps: CallControllerDeps): CallController {
       ...(offer?.p2p ? { p2p: offer.p2p } : {}),
       ...extra,
     });
+    showDebug(c);
+  }
+
+  /** Debug mode only: the window's debug line, when what it shows changed. */
+  function showDebug(c: Current) {
+    if (cur !== c || !deps.debug?.()) return;
+    const json = JSON.stringify(c.dbg);
+    if (json === c.dbgSent) return;
+    c.dbgSent = json;
+    deps.host({ v: 1, op: "debug", call: c.call, info: { ...c.dbg } });
   }
 
   /** A dual caller's legs with no offer yet. */
@@ -616,7 +637,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
     if (!(settings.webrtc || settings.libp2p) || !caps.length || !deps.canRing(s.from)) return;
     const c: Current = {
       call: s.call, peer: s.from, media: s.media, asked: s.media, transport: s.transport, role: "callee", state: "ringing",
-      invited: true, legs: {}, descs: {}, offers: [], lost: [], dual: false, setup: false,
+      invited: true, legs: {}, descs: {}, offers: [], lost: [], dual: false, setup: false, dbg: noDebug(),
     };
     if (cur) return signal(c, "decline", { reason: "busy" });
     const choice = chooseIncoming(offeredTransports(s), settings, caps, hasDualHost());
@@ -628,6 +649,8 @@ export function createCallController(deps: CallControllerDeps): CallController {
     // it has no video here, or the caller's side of this transport has none
     if (voiceHere(choice.backend) || s.audioOnly?.includes(t)) c.media = "audio";
     if (choice.kind === "enable") c.enable = t;
+    c.dbg.transport = t;
+    if (t === "libp2p") c.dbg.peer = s.p2p?.peerId ?? null;
     open(c, choice.backend, descriptionOf(s, t), choice.kind === "enable" ? { enable: t } : {});
   }
 
@@ -659,120 +682,154 @@ export function createCallController(deps: CallControllerDeps): CallController {
       const c: Current = {
         call, peer, media: plan.media, asked: media, transport: first.transport, role: "caller", state: "ringing", invited: false,
         legs: Object.fromEntries(plan.legs.map((l) => [l.transport, l.backend])), descs: {}, offers: plan.legs.map((l) => l.transport),
-        lost: [], dual, setup: false,
+        lost: [], dual, setup: false, dbg: noDebug(),
       };
       open(c, first.backend, undefined, dual ? { also: "libp2p" } : {});
       return true;
     },
 
     onSignal(s, author, ts) {
-      if (s.from !== author) return;
-      if (author === deps.me) {
-        // another device of mine answered (or is turning libp2p on to answer): stop ringing here
-        if (s.kind !== "accept" && s.kind !== "decline" && s.kind !== "setup") return;
-        handled.add(s.call);
-        if (cur?.call === s.call && cur.role === "callee" && cur.state === "ringing" && !cur.setup) close();
-        return;
-      }
-      if (s.to !== deps.me) return;
-      if (s.kind === "invite") return incoming(s, ts);
-      if (s.kind === "hangup") handled.add(s.call);
-      const c = cur;
-      if (!c || c.call !== s.call || c.peer !== author) return;
-      if (s.kind === "setup") {
-        if (c.role !== "caller" || c.state !== "ringing" || !c.invited || c.setup || !c.offers.includes("libp2p")) return;
-        // the callee is turning libp2p on (its first start downloads rtc-node): ring longer, and say so
-        c.setup = true;
-        arm(c, SETUP_TIMEOUT_MS, () => expire(c, "timeout"));
-        if (hasDualHost()) deps.host({ v: 1, op: "peer_setup", call: c.call });
-        return;
-      }
-      if (s.kind === "accept") {
-        if (c.role !== "caller" || c.state !== "ringing" || !c.invited) return;
-        if (!c.offers.includes(s.transport)) return void (c.lost.includes(s.transport) && fail());
-        c.state = "connecting";
-        c.transport = c.chosen = s.transport;
-        c.offers = [s.transport];
-        arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
-        // the callee can only take our video call as voice, or the chosen leg is voice only here: the window drops the camera
-        const downgrade = c.media === "video" && (s.media === "audio" || voiceHere(c.legs[s.transport]));
-        if (downgrade) c.media = "audio";
-        // the other leg stops at the host on this answer
-        c.legs = { [s.transport]: c.legs[s.transport] };
-        deps.host({
-          v: 1,
-          op: "answer",
-          call: c.call,
-          ...(downgrade ? { media: "audio" as const } : {}),
-          ...(c.dual ? { transport: s.transport } : {}),
-          ...descriptionOf(s, s.transport),
-        });
-        return;
-      }
-      if (s.kind === "decline" && (c.role !== "caller" || c.state !== "ringing")) return;
-      deps.notify(text(s.reason ?? (s.kind === "decline" ? "declined" : "ended"), c.peer, c.role));
-      close();
+      onSignal(s, author, ts);
+      if (cur) showDebug(cur);
     },
 
     onWindowEvent(m) {
-      const c = cur;
-      if (!c || m.call !== c.call) return;
-      // a dual call's event of a leg that is not (or not yet) the chosen one
-      const leg = c.dual && "transport" in m && m.transport && m.transport !== c.chosen ? m.transport : null;
-      switch (m.ev) {
-        case "offer": {
-          if (c.role !== "caller" || c.invited) return;
-          const t: CallTransport = m.transport ?? (m.p2p && !m.sdp ? "libp2p" : c.transport);
-          const d = descriptionOf(m, t);
-          if (!c.legs[t] || c.descs[t] || !(d.sdp || d.p2p)) return;
-          c.descs[t] = d;
-          if (!missing(c).length) return sendInvite(c);
-          // the other leg (rtc-node still downloading?) gets a little longer, then the call goes without it
-          c.wait ??= setTimeout(() => cur === c && !c.invited && sendInvite(c), DUAL_WAIT_MS);
-          return;
-        }
-        case "answer": {
-          if (c.role !== "callee" || c.state !== "ringing") return;
-          const d = descriptionOf(m, c.transport);
-          if (!(d.sdp || d.p2p)) return;
-          if (c.enable && !c.setup) enabled(c, c.enable); // its `enable` did not come through: the answer says it all
-          c.state = "connecting";
-          arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
-          signal(c, "accept", d);
-          return;
-        }
-        case "enable":
-          if (c.role !== "callee" || c.state !== "ringing" || !c.enable || c.setup) return;
-          return enabled(c, c.enable);
-        case "connected":
-          clearTimeout(c.timer);
-          c.state = "connected";
-          return;
-        case "decline":
-        case "hangup": {
-          // before the choice a leg's own failure drops just that leg; after it, the dropped leg's last word is ignored
-          if (leg && !c.chosen && m.reason === "failed") return legFailed(c, leg);
-          if (leg && c.chosen) return;
-          const reason = m.reason && REASONS.includes(m.reason) ? m.reason : m.ev === "decline" ? "declined" : "ended";
-          if (reason === "failed") deps.notify(text(reason, c.peer, c.role));
-          return end(reason);
-        }
-        case "closed":
-          return end("ended");
-        case "error":
-          if (leg) return void (!c.chosen && legFailed(c, leg, m.message));
-          if (m.code === "busy") {
-            deps.notify("A call window is already open");
-            return end("busy");
-          }
-          // "Enable libp2p and answer", and the node would not start
-          if (c.setup && c.enable === "libp2p") return fail(`libp2p is not available: ${m.message || "rtc-node did not start"}`);
-          return fail(m.message);
-      }
+      onWindowEvent(m);
+      if (cur) showDebug(cur);
     },
 
     end,
 
     waiting: () => !!cur && cur.state !== "connected",
+
+    debug: () => (cur ? { ...cur.dbg, call: cur.call, peerKey: cur.peer, role: cur.role, state: cur.state } : null),
+
+    debugModeChanged() {
+      const c = cur;
+      if (!c) return;
+      if (deps.debug?.()) {
+        c.dbgSent = undefined;
+        return showDebug(c);
+      }
+      if (c.dbgSent === undefined) return;
+      c.dbgSent = undefined;
+      deps.host({ v: 1, op: "debug", call: c.call, info: null });
+    },
   };
+
+  function onSignal(s: CallSignal, author: string, ts: number) {
+    if (s.from !== author) return;
+    if (author === deps.me) {
+      // another device of mine answered (or is turning libp2p on to answer): stop ringing here
+      if (s.kind !== "accept" && s.kind !== "decline" && s.kind !== "setup") return;
+      handled.add(s.call);
+      if (cur?.call === s.call && cur.role === "callee" && cur.state === "ringing" && !cur.setup) close();
+      return;
+    }
+    if (s.to !== deps.me) return;
+    if (s.kind === "invite") return incoming(s, ts);
+    if (s.kind === "hangup") handled.add(s.call);
+    const c = cur;
+    if (!c || c.call !== s.call || c.peer !== author) return;
+    if (s.kind === "setup") {
+      if (c.role !== "caller" || c.state !== "ringing" || !c.invited || c.setup || !c.offers.includes("libp2p")) return;
+      // the callee is turning libp2p on (its first start downloads rtc-node): ring longer, and say so
+      c.setup = true;
+      arm(c, SETUP_TIMEOUT_MS, () => expire(c, "timeout"));
+      if (hasDualHost()) deps.host({ v: 1, op: "peer_setup", call: c.call });
+      return;
+    }
+    if (s.kind === "accept") {
+      if (c.role !== "caller" || c.state !== "ringing" || !c.invited) return;
+      if (!c.offers.includes(s.transport)) return void (c.lost.includes(s.transport) && fail());
+      c.state = "connecting";
+      c.transport = c.chosen = s.transport;
+      c.offers = [s.transport];
+      arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
+      // the callee can only take our video call as voice, or the chosen leg is voice only here: the window drops the camera
+      const downgrade = c.media === "video" && (s.media === "audio" || voiceHere(c.legs[s.transport]));
+      if (downgrade) c.media = "audio";
+      // the other leg stops at the host on this answer
+      c.legs = { [s.transport]: c.legs[s.transport] };
+      c.dbg.transport = s.transport;
+      c.dbg.peer = s.transport === "libp2p" ? (s.p2p?.peerId ?? null) : null;
+      if (s.transport !== "libp2p") c.dbg.me = null;
+      deps.host({
+        v: 1,
+        op: "answer",
+        call: c.call,
+        ...(downgrade ? { media: "audio" as const } : {}),
+        ...(c.dual ? { transport: s.transport } : {}),
+        ...descriptionOf(s, s.transport),
+      });
+      return;
+    }
+    if (s.kind === "decline" && (c.role !== "caller" || c.state !== "ringing")) return;
+    deps.notify(text(s.reason ?? (s.kind === "decline" ? "declined" : "ended"), c.peer, c.role));
+    close();
+  }
+
+  function onWindowEvent(m: CallWindowEvent) {
+    const c = cur;
+    if (!c || m.call !== c.call) return;
+    // a dual call's event of a leg that is not (or not yet) the chosen one
+    const leg = c.dual && "transport" in m && m.transport && m.transport !== c.chosen ? m.transport : null;
+    switch (m.ev) {
+      case "offer": {
+        if (c.role !== "caller" || c.invited) return;
+        const t: CallTransport = m.transport ?? (m.p2p && !m.sdp ? "libp2p" : c.transport);
+        const d = descriptionOf(m, t);
+        if (!c.legs[t] || c.descs[t] || !(d.sdp || d.p2p)) return;
+        c.descs[t] = d;
+        if (d.p2p) c.dbg.me = d.p2p.peerId;
+        if (!missing(c).length) return sendInvite(c);
+        // the other leg (rtc-node still downloading?) gets a little longer, then the call goes without it
+        c.wait ??= setTimeout(() => cur === c && !c.invited && sendInvite(c), DUAL_WAIT_MS);
+        return;
+      }
+      case "answer": {
+        if (c.role !== "callee" || c.state !== "ringing") return;
+        const d = descriptionOf(m, c.transport);
+        if (!(d.sdp || d.p2p)) return;
+        if (c.enable && !c.setup) enabled(c, c.enable); // its `enable` did not come through: the answer says it all
+        if (d.p2p) c.dbg.me = d.p2p.peerId;
+        c.state = "connecting";
+        arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
+        signal(c, "accept", d);
+        return;
+      }
+      case "enable":
+        if (c.role !== "callee" || c.state !== "ringing" || !c.enable || c.setup) return;
+        return enabled(c, c.enable);
+      case "connected":
+        clearTimeout(c.timer);
+        c.state = "connected";
+        // libp2p connects only through channels of the PeerId the sealed signal named: that confirms it
+        if (c.transport === "libp2p") c.dbg.confirmed = true;
+        return;
+      case "path":
+        if (m.path === "direct" || m.path === "relayed") c.dbg.path = m.path;
+        return;
+      case "decline":
+      case "hangup": {
+        // before the choice a leg's own failure drops just that leg; after it, the dropped leg's last word is ignored
+        if (leg && !c.chosen && m.reason === "failed") return legFailed(c, leg);
+        if (leg && c.chosen) return;
+        const reason = m.reason && REASONS.includes(m.reason) ? m.reason : m.ev === "decline" ? "declined" : "ended";
+        if (reason === "failed") deps.notify(text(reason, c.peer, c.role));
+        return end(reason);
+      }
+      case "closed":
+        return end("ended");
+      case "error":
+        if (leg) return void (!c.chosen && legFailed(c, leg, m.message));
+        if (m.code === "busy") {
+          deps.notify("A call window is already open");
+          return end("busy");
+        }
+        // "Enable libp2p and answer", and the node would not start
+        if (c.setup && c.enable === "libp2p") return fail(`libp2p is not available: ${m.message || "rtc-node did not start"}`);
+        return fail(m.message);
+    }
+  }
 }

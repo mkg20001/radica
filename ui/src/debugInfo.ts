@@ -2,7 +2,7 @@
 // desktop app, what its rtc-node is doing (from the host's `status`, rtcHost.ts). DOM-free: `debugPage.ts` renders it,
 // `ui/tests` drives it with plain objects. Tokens never get here (the host keeps them), and the report text drops
 // anything that looks like one all the same.
-import { callCaps, getCallSettings, getRtcNodeMode, type CallEngine, type HostBackend, type RtcNodeMode } from "./calls.ts";
+import { callCaps, getCallSettings, getRtcNodeMode, type CallDebugState, type CallEngine, type HostBackend, type RtcNodeMode } from "./calls.ts";
 import { getNativeAppMode, getNativeAppVersion, hasNativeBridge } from "./platformBridge.ts";
 import type { RtcStatus } from "./rtcHost.ts";
 import { safeStorage } from "./storage.ts";
@@ -15,9 +15,23 @@ export const DEBUG_REFRESH_MS = 4000;
 /** Recent node events in the copied report (the view shows all the host sends). */
 const REPORT_EVENTS = 20;
 
-/** Debug mode, per device, off by default: shows the Debug entry in the rail. */
+const debugListeners = new Set<(on: boolean) => void>();
+
+/** Debug mode, per device, off by default: shows the Debug entry in the rail (and, TASK-095, the call window's PeerIds). */
 export const getDebugMode = (): boolean => safeStorage.getItem(DEBUG_KEY) === "1";
-export const setDebugMode = (on: boolean): void => safeStorage.setItem(DEBUG_KEY, on ? "1" : "0");
+export function setDebugMode(on: boolean): void {
+  const was = getDebugMode();
+  safeStorage.setItem(DEBUG_KEY, on ? "1" : "0");
+  if (was !== on) for (const cb of debugListeners) cb(on);
+}
+/** Hear Debug mode turned on or off (from `setDebugMode`); returns how to stop. */
+export function onDebugModeChange(cb: (on: boolean) => void): () => void {
+  debugListeners.add(cb);
+  return () => void debugListeners.delete(cb);
+}
+
+/** The Debug view's "Current call": the controller's `debug()` and the peer's name as shown (masked if asked). */
+export type DebugCall = CallDebugState & { peerName: string };
 
 export type DebugInfo = {
   app: string;
@@ -35,6 +49,8 @@ export type DebugInfo = {
   caps: HostBackend[];
   nodeMode: RtcNodeMode;
   rtc: RtcStatus | null;
+  /** The call on now (TASK-095), null without one. */
+  call: DebugCall | null;
 };
 
 function pageVersion(): string | null {
@@ -47,8 +63,9 @@ function browserPlatform(): string {
   return typeof p === "string" && p ? p : "unknown";
 }
 
-/** Everything the Debug view shows; `rtc` is the host's last status (null in a browser, or before it answered). */
-export function collectDebugInfo(rtc: RtcStatus | null): DebugInfo {
+/** Everything the Debug view shows; `rtc` is the host's last status (null in a browser, or before it answered), `call` the
+ *  current call (`callGlue.ts` `currentCallDebug()`). */
+export function collectDebugInfo(rtc: RtcStatus | null, call: DebugCall | null = null): DebugInfo {
   const host = rtc ? ` (${rtc.os} ${rtc.arch})` : "";
   const calls = getCallSettings();
   return {
@@ -63,6 +80,7 @@ export function collectDebugInfo(rtc: RtcStatus | null): DebugInfo {
     caps: callCaps(),
     nodeMode: getRtcNodeMode(),
     rtc,
+    call,
   };
 }
 
@@ -89,6 +107,8 @@ function json(value: unknown, indent?: number): string {
     return "(unreadable)";
   }
 }
+
+const TRANSPORT_TEXT = { webrtc: "WebRTC", libp2p: "libp2p" } as const;
 
 const GRANT_TEXT: Record<RtcStatus["grant"], string> = { builtin: "built-in node", token: "approved (stored grant)", none: "none" };
 
@@ -124,6 +144,17 @@ export function debugReportText(info: DebugInfo): string {
       lines.push("Recent node events:");
       for (const { at, event } of r.events.slice(0, REPORT_EVENTS)) lines.push(`  ${new Date(at).toISOString()} ${json(event)}`);
     }
+  }
+  const c = info.call;
+  if (c) {
+    lines.push(
+      "Current call:",
+      `  Peer: ${c.peerName} (${c.role === "caller" ? "outgoing" : "incoming"}, ${c.state})`,
+      `  Transport: ${c.transport ? TRANSPORT_TEXT[c.transport] : "not chosen yet"}`,
+      `  My PeerId: ${c.me ?? "-"}`,
+      `  Peer's PeerId: ${c.peer ?? "-"}${c.peer && c.confirmed ? " (confirmed)" : ""}`,
+    );
+    if (c.path) lines.push(`  Path: ${c.path}`);
   }
   // belt and braces: whatever the host passed through, nothing shaped like `token=…` or `"…token…": …` leaves
   return lines

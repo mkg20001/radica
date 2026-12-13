@@ -19,12 +19,12 @@ const NODE = "ws://127.0.0.1:41234/v3";
 const P2P_B = { peerId: "12D3KooWbob", hint: "hb" };
 
 /** A fake `CallMedia`: `prepare` resolves (or fails) when the test says; `accept`/`answer` count as a capture. */
-type Fake = CallMedia & { name: string; deps: CallMediaDeps; closed: boolean; captures: number; toggles: string[]; resolve(d?: CallDescription): void; reject(e: Error): void; accepted: unknown[]; answered: unknown[] };
+type Fake = CallMedia & { name: string; deps: CallMediaDeps; closed: boolean; captures: number; toggles: string[]; devices: unknown[]; resolve(d?: CallDescription): void; reject(e: Error): void; accepted: unknown[]; answered: unknown[] };
 function fakeMedia(name: string, deps: CallMediaDeps, log: string[]): Fake {
   let settle!: { resolve(d: CallDescription): void; reject(e: Error): void };
   const desc: CallDescription = name.startsWith("webrtc") ? { sdp: `${name}-offer` } : { p2p: { peerId: "12D3KooWme", hint: "hm" } };
   const m = {
-    name, deps, closed: false, captures: 0, toggles: [] as string[], accepted: [] as unknown[], answered: [] as unknown[],
+    name, deps, closed: false, captures: 0, toggles: [] as string[], devices: [] as unknown[], accepted: [] as unknown[], answered: [] as unknown[],
     resolve: (d: CallDescription = desc) => settle.resolve(d),
     reject: (e: Error) => settle.reject(e),
     prepare(media: CallMediaKind) {
@@ -47,6 +47,11 @@ function fakeMedia(name: string, deps: CallMediaDeps, log: string[]): Fake {
     },
     setMuted(on: boolean) { m.toggles.push(`mute:${on}`); },
     setCameraOff(on: boolean) { m.toggles.push(`camera:${on}`); },
+    setDevices(d: unknown) {
+      log.push(`${name}.setDevices`);
+      m.devices.push(d);
+      return Promise.resolve();
+    },
     close() {
       log.push(`${name}.close`);
       m.closed = true;
@@ -64,6 +69,7 @@ function rig() {
   const made: Fake[] = [];
   const states: string[] = [];
   const streams: unknown[] = [];
+  const fallbacks: string[] = [];
   const access: unknown[] = [];
   const deps: CallLegsDeps = {
     webrtc: (d) => {
@@ -78,9 +84,9 @@ function rig() {
       return m;
     },
     post: (msg) => posted.push(msg),
-    media: { onState: (s) => states.push(s), onRemoteStream: (s) => streams.push(s) },
+    media: { onState: (s) => states.push(s), onRemoteStream: (s) => streams.push(s), onDeviceFallback: (k) => fallbacks.push(k) },
   };
-  return { deps, log, posted, made, states, streams, access, take: () => posted.splice(0) };
+  return { deps, log, posted, made, states, streams, fallbacks, access, take: () => posted.splice(0) };
 }
 
 const open = (o: Partial<WindowOpen> = {}): WindowOpen => ({ v: 1, op: "open", call: CALL, role: "caller", media: "video", backend: "webview", peer: PEER, ...o });
@@ -427,4 +433,95 @@ test("callMedia prepare: the losing leg closed before any answer never opened a 
   await assert.rejects(m.prepare("video"), /ended/);
   await assert.rejects(m.accept({ sdp: SDP_VIDEO }), /no answer/);
   assert.equal(gum.length, 0);
+});
+
+// ---- TASK-099: the device choice held until a leg is chosen ----
+
+const CAM2 = { label: "Mock video device 2", web: "cam2" };
+const MIC2 = { label: "Mock audio device 2", web: "mic2" };
+
+test("callLegs 099: setDevices is kept until the answer, given to the chosen leg before its accept, live after; never the loser", async () => {
+  for (const chosen of ["libp2p", "webrtc"] as const) {
+    const r = rig();
+    const legs = createCallLegs(dual(), r.deps);
+    legs.start();
+    r.made.forEach((m) => m.resolve());
+    await settle();
+    r.take();
+    await legs.setDevices({ videoIn: CAM2 }); // resolves at once
+    await legs.setDevices({ videoIn: CAM2, audioIn: MIC2 }); // the last choice wins
+    assert.deepEqual(r.made.map((m) => m.devices), [[], []], `${chosen}: kept, not applied, before the choice`);
+    const got = (await legs.answer(chosen, chosen === "libp2p" ? { p2p: P2P_B } : { sdp: "answer-sdp" })) as Fake;
+    const lose = r.made.find((m) => m !== got)!;
+    assert.deepEqual([got.devices, lose.devices], [[{ videoIn: CAM2, audioIn: MIC2 }], []], chosen);
+    assert.ok(r.log.indexOf(`${got.name}.setDevices`) < r.log.indexOf(`${got.name}.accept`), `${chosen}: stored before accept opens the devices`);
+    await legs.setDevices({ audioIn: MIC2 });
+    assert.deepEqual([got.devices.at(-1), lose.devices], [{ audioIn: MIC2 }, []], `${chosen}: live after the choice`);
+    assert.deepEqual(r.take(), [], "a window leg: nothing for the host");
+  }
+});
+
+test("callLegs 099: a host-carried leg gets nothing from setDevices (the window posts ev devices itself)", async () => {
+  const r = rig();
+  const legs = createCallLegs(dual({ backend: "libp2p", hostMedia: true }), r.deps);
+  legs.start();
+  r.made[0].resolve();
+  await settle();
+  r.take();
+  await legs.setDevices({ audioIn: MIC2 });
+  assert.equal(await legs.answer("libp2p", { p2p: P2P_B }), "host");
+  await legs.setDevices({ videoIn: CAM2 });
+  assert.deepEqual([r.made[0].devices, r.take()], [[], []], "the closed webview leg never got it, the host is not told here");
+  // no leg at all, or closed: resolves, nothing
+  const none = createCallLegs(dual(), rig().deps);
+  await none.setDevices({ videoIn: CAM2 });
+});
+
+test("callLegs 099: a device fallback reaches the window from the chosen leg only", async () => {
+  const r = rig();
+  const legs = createCallLegs(dual(), r.deps);
+  legs.start();
+  r.made.forEach((m) => m.resolve());
+  await settle();
+  r.made.forEach((m) => m.deps.onDeviceFallback?.("videoIn")); // before the choice: no leg has devices
+  assert.deepEqual(r.fallbacks, []);
+  await legs.answer("webrtc", { sdp: "a" });
+  r.made[1].deps.onDeviceFallback?.("audioIn"); // the loser
+  r.made[0].deps.onDeviceFallback?.("videoIn");
+  assert.deepEqual(r.fallbacks, ["videoIn"]);
+});
+
+test("enable callee 099: setDevices kept until the media is made, applied before answer, live after; host media gets nothing", async () => {
+  const r = rig();
+  const e = createEnableCallee(enableOpen({ backend: "webview", enable: "webrtc", offer: "the-offer" }), r.deps);
+  await e.setDevices({ videoIn: CAM2 });
+  assert.equal(r.made.length, 0);
+  const leg = (await e.enable()) as Fake;
+  assert.deepEqual(leg.devices, [{ videoIn: CAM2 }]);
+  assert.ok(r.log.indexOf("webrtc0.setDevices") < r.log.indexOf("webrtc0.answer(video)"), "stored before answer opens the devices");
+  await e.setDevices({ audioIn: MIC2 });
+  assert.deepEqual(leg.devices.at(-1), { audioIn: MIC2 });
+  assert.equal(leg.deps, r.deps.media, "its fallback reaches the window directly");
+
+  const h = rig();
+  const eh = createEnableCallee(enableOpen({ backend: "libp2p", hostMedia: true, enable: "libp2p", p2p: P2P_B }), h.deps);
+  await eh.setDevices({ audioIn: MIC2 });
+  assert.equal(await eh.enable(), "host");
+  await eh.setDevices({ audioIn: MIC2 });
+  assert.deepEqual([h.made.length, h.take()], [0, [{ ev: "enable" }]], "the window posts ev devices itself");
+});
+
+test("callLegs 099 with the real webview leg: no device while ringing, the chosen devices open exact at the answer", async () => {
+  reset();
+  const r = rig();
+  const legs = createCallLegs(dual(), { ...r.deps, webrtc: (d) => createCallMedia(d) });
+  legs.start();
+  r.made[0].resolve(); // the libp2p fake
+  await settle();
+  await legs.setDevices({ videoIn: CAM2, audioIn: MIC2 });
+  assert.equal(gum.length, 0, "no device while ringing");
+  await legs.answer("webrtc", { sdp: SDP_VIDEO });
+  assert.deepEqual(gum, [{ audio: { deviceId: { exact: "mic2" } }, video: { deviceId: { exact: "cam2" } } }]);
+  assert.deepEqual(pcs[0].transceivers.map((t: any) => t.replaced), [["audio"], ["video"]]);
+  legs.closeAll();
 });

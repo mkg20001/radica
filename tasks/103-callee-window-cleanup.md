@@ -336,6 +336,33 @@ that clean up. `README.md` unchanged.
   > Caveat: the original leak was 1 in 11 and up to WebKit's teardown, so 30 green rounds do not prove its absence by
   > count alone; the traces show the new path ran every time (each window heard `op:"end"`, released, and closed well
   > before the deadline instead of being destroyed without a word).
+  > fail (seen once, not repeated): (2026-12-13, final verification of `feat/multi-backend-calls` HEAD `5e76d5eb`, full
+  > `RADICA_HARNESS_PORT=7530 nix run .#ci-e2e`, run `.testnet-harness/runs/20261213-212756`) `e2e-call-hangup: failed
+  > (best-effort): [harness] ui/testnet/e2e/call-hangup.mjs failed: Error: both call windows Connected: timed out after
+  > 60 s (last: false)`. Round 4 (A hangs up): rang in 1.38 s, B pressed Accept (~22:29:02 local), never Connected.
+  > Runner logs (no timestamps of their own; bracketed by WebKit's): A `Radica: libp2p open: open_failed: opening a
+  > channel failed: failed to open stream: io error: timed out` twice (the first between 22:29:04.3 and 22:29:26.6, the
+  > second after 22:29:26.6), then `Radica: libp2p open: closed: the connection to rtc-node closed (closed by Radica)` at
+  > the teardown; B the same `timed out` line once (after 22:29:04.7). Before round 4: rtc-node sessions/channels A 1/0,
+  > B 1/0 on both (round 3's post-hang-up `nodeLoad`, 0.94-0.96 s after its click, about 2.4 s before round 4 rang: the
+  > idle values of `before`). Round 3's windows: A released (op:end 0.37 s, closed 0.38 s), B released (op:end 0.47 s,
+  > closed 0.60 s), none on the grace timer. `protocol_taken` hypothesis: not supported. No `protocol_taken` in either
+  > log; both sides were back to their idle session count, so no previous window or engine session was left to hold
+  > `/radica/call/audio/1` or `/video/1`; and an unregistered protocol shows as `<peer> refused the channel` (4 to 13x
+  > per healthy run, the caller's first try before the callee's engine registers, retried 2 s later), while here the
+  > stream negotiation timed out in both directions (A to B and B to A): the libp2p connection between the two harness
+  > nodes stopped answering, after 3 clean rounds, under the full run's load. Limit: the built-in rtc-node writes
+  > nothing to `rtc-node.log` (also with `RUST_LOG` set), so the node-side registry at that moment is inferred from
+  > the Debug view counts, not read.
+  > Recheck (2026-12-13, same HEAD, harness port 7530, `--no-fedlink`, `RADICA_CALL_FAKE_AUDIO=1`): **7/7 runs passed,
+  > 105/105 rounds**. 5 standalone `--b` runs (`--fresh` the first): `20261213-213818`, `-214217`, `-214454`, `-214727`,
+  > `-215013`, each 15/15; then `RADICA_HARNESS_PORT=7530 nix run .#ci-e2e -- --only
+  > tools,build,desktop-build,e2e-call-hangup` twice: `e2e-call-hangup` passed in 2 min 55 s (`20261213-215349`) and
+  > 2 min 41 s (`20261213-215724`), 15/15 each. Over all 105 rounds: Accept to Connected 0.66-1.24 s, windows closed
+  > 0.17-1.39 s, rtc-node back 0.70-1.78 s (limits 2 s / 5 s), all 210 windows on `released` (none on the grace
+  > timer), idle load 1/0 on both before the first call and after every round; no `timed out` open in any of the 7
+  > runs' logs (only the expected `refused the channel` first tries: 13 in six runs, 4 in one). One failure seen under the full
+  > run's load (after the matrix, video and devices steps); not reproduced in 7 reruns.
 - [x] [test] test-5: rules check. `CHANGELOG.md` fix entry; `CONTEXT.md` **Window release** term present; no
   `updates.ts` or guide change (not user-visible); moderation unchanged (Report and Hide still in the call window);
   `README.md` unchanged. Close the spec and its `ISSUES.md` row. after: test-4.

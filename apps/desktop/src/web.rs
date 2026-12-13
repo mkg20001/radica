@@ -532,6 +532,9 @@ fn capabilities_json() -> String {
         "backends": call_backends(),
         "audioOnly": call::audio_only(),
         "rtcNode": has_rtc_node(),
+        // TASK-095: this host and its call window take `open.also`, `open.enable`, `drop`, `peer_setup` and
+        // `answer.transport`
+        "dual": true,
     })
     .to_string()
 }
@@ -1320,6 +1323,8 @@ mod tests {
         assert_eq!(caps["audioOnly"], serde_json::json!(call::audio_only()));
         assert_eq!(caps["rtcNode"], has_rtc_node());
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
+        // TASK-095: two legs per caller, enable-and-answer
+        assert_eq!(caps["dual"], true);
     }
 
     #[test]

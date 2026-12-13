@@ -83,6 +83,7 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
   let muted = false;
   let cameraOff = false;
   let audioOnly = false; // a video call the callee took as voice only
+  let prepared = false; // `prepare`d: no device opened before `accept`
   let videoEncoder: VideoEncoder | null = null;
   let needKey = true; // our video: the next chunk sent must be a keyframe
   let lostTimer: ReturnType<typeof setTimeout> | undefined;
@@ -338,6 +339,13 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
       await capture(media);
       return connect();
     },
+    /** A dual call's leg (TASK-095): connects and registers, no device opened; `accept` opens them if this leg is the
+     *  chosen one. */
+    async prepare(media: CallMediaKind): Promise<CallDescription> {
+      kind = media;
+      prepared = true;
+      return connect();
+    },
     /** Call only after Accept: it turns the devices on. */
     async answer(media: CallMediaKind, offer: CallDescription): Promise<CallDescription> {
       if (!offer.p2p) throw new Error("The call has no offer");
@@ -350,7 +358,11 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
     /** `media: "audio"`: the callee took our video call as voice only. */
     async accept(answer: CallDescription & { media?: CallMediaKind }): Promise<void> {
       if (!node || !answer.p2p) throw new Error("The call has no answer");
-      if (answer.media === "audio") downgrade();
+      if (prepared && !local) {
+        // prepared: the devices open only now, and no camera for a call taken as voice only
+        if (answer.media === "audio" && kind === "video") audioOnly = true;
+        await capture(answer.media === "audio" ? "audio" : kind);
+      } else if (answer.media === "audio") downgrade();
       gate.verify(answer.p2p.peerId);
       openTo(answer.p2p);
     },

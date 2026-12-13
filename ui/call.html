@@ -12,6 +12,8 @@
     <main class="call-main">
       <h1 id="call-name">Radica call</h1>
       <p id="call-status" role="status">Waiting for the call…</p>
+      <!-- "Enable … and answer" (TASK-095): what turning that transport on means, read with the button -->
+      <p id="call-enable-note" class="call-note" hidden></p>
 
       <p id="call-audio-only" hidden>Audio only</p>
 
@@ -23,6 +25,7 @@
 
       <div class="call-controls" role="group" aria-label="Call controls">
         <button type="button" class="btn-primary" id="call-accept" hidden>Accept</button>
+        <button type="button" class="btn-primary" id="call-enable" aria-describedby="call-enable-note" hidden>Enable and answer</button>
         <button type="button" class="btn-secondary call-danger" id="call-decline" hidden>Decline</button>
         <button type="button" class="btn-secondary" id="call-mute" aria-pressed="false" hidden>Mute</button>
         <button type="button" class="btn-secondary" id="call-camera" aria-pressed="false" hidden>Camera off</button>
@@ -33,6 +36,16 @@
         <button type="button" class="btn-secondary btn-sm" id="call-report" hidden>Report</button>
         <button type="button" class="btn-secondary btn-sm" id="call-hide" hidden>Hide Author</button>
       </div>
+
+      <!-- Debug mode only (TASK-095): the transport and both libp2p PeerIds, sent by the page; text only, ids selectable -->
+      <section id="call-debug" class="call-debug" aria-label="Call debug info" hidden>
+        <dl>
+          <div><dt>Transport</dt><dd><code id="call-debug-transport"></code></dd></div>
+          <div id="call-debug-me-row"><dt>Me</dt><dd><code id="call-debug-me"></code></dd></div>
+          <div id="call-debug-peer-row"><dt>Peer</dt><dd><code id="call-debug-peer"></code> <span id="call-debug-confirmed" hidden>(confirmed)</span></dd></div>
+          <div id="call-debug-path-row"><dt>Path</dt><dd><code id="call-debug-path"></code></dd></div>
+        </dl>
+      </section>
     </main>
     <script type="module" src="/src/callWindow.ts"></script>
   </body>

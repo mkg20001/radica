@@ -21,6 +21,20 @@
   overflow-wrap: anywhere;
 }
 
+/* long statuses ("Waiting for <name> to set up libp2p…") wrap instead of widening the window */
+#call-status {
+  overflow-wrap: anywhere;
+}
+
+/* the enable-and-answer prompt's privacy note */
+.call-note {
+  max-width: 42ch;
+  margin: 0 auto;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
 .call-stage {
   position: relative;
   flex: 1;
@@ -84,4 +98,39 @@
 .call-controls .call-danger {
   background: var(--danger);
   color: var(--bg);
+}
+
+/* Debug mode's line (TASK-095): small, left-aligned, full ids selectable in one click */
+.call-debug {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.call-debug dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.call-debug dl > div {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.call-debug dt {
+  flex: none;
+  min-width: 6em;
+  font-weight: 600;
+}
+
+.call-debug dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.call-debug code {
+  user-select: all;
+  -webkit-user-select: all;
+  overflow-wrap: anywhere;
 }

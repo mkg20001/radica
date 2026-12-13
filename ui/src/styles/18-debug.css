@@ -5,6 +5,13 @@
   color: var(--danger);
 }
 
+/* Settings → Voice & Video Calls (TASK-095): one block per transport, a rule between them */
+.settings-call-transport + .settings-call-transport {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 /* Rail: the Debug entry shows only with Debug mode on (`.rail-btn` sets display, which would beat [hidden]) */
 .rail-btn[hidden] {
   display: none !important;
@@ -68,6 +75,12 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* a full id (Current call PeerIds) selected in one click, to copy it */
+.debug-select {
+  user-select: all;
+  -webkit-user-select: all;
 }
 
 .debug-mono,

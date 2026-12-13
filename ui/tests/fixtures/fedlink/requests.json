@@ -1,0 +1,48 @@
+{
+  "answer_claim_own": "{\"request\":{\"op\":\"claim_own_author\"},\"outcome\":{\"status\":\"done\",\"detail\":\"@alice@radica.bridge.example\"}}",
+  "answer_claim_own_rejected": "{\"request\":{\"op\":\"claim_own_author\"},\"outcome\":{\"status\":\"rejected\",\"reason\":\"no account of yours is mirrored here yet; try again in a few minutes\"}}",
+  "answer_unreadable": "{\"outcome\":{\"error\":\"unreadable request: unknown variant `something_new`, expected one of `claim_subdomain`, `create_account`, `update_profile`, `delete_account`, `name_device`, `unlink_device`, `appeal`, `claim_author`, `claim_own_author` at line 1 column 21\",\"status\":\"failed\"},\"request\":null}",
+  "outcomes": [
+    {
+      "final": false,
+      "text": "{\"status\":\"pending\"}"
+    },
+    {
+      "final": false,
+      "text": "{\"status\":\"awaiting_proof\",\"text\":\"proof\"}"
+    },
+    {
+      "final": true,
+      "text": "{\"status\":\"moderated\",\"reason\":\"spam\"}"
+    },
+    {
+      "final": false,
+      "text": "{\"status\":\"appealed\",\"reason\":\"spam\",\"appeal\":\"no\",\"by_system\":true}"
+    },
+    {
+      "final": true,
+      "text": "{\"status\":\"done\",\"detail\":\"@alice@radica.bridge.example\"}"
+    },
+    {
+      "final": true,
+      "text": "{\"status\":\"rejected\",\"reason\":\"@alice@radica.bridge.example is claimed already\"}"
+    },
+    {
+      "final": true,
+      "text": "{\"status\":\"failed\",\"error\":\"boom\"}"
+    }
+  ],
+  "requests": [
+    "{\"op\":\"claim_own_author\"}",
+    "{\"op\":\"claim_author\",\"handle\":\"@alice@radica.bridge.example\"}",
+    "{\"op\":\"name_device\",\"name\":\"Radica\"}",
+    "{\"op\":\"claim_subdomain\",\"name\":\"ada\"}",
+    "{\"op\":\"unlink_device\",\"app_key\":\"{{other.base58}}\"}",
+    "{\"op\":\"appeal\",\"request\":\"r1\",\"text\":\"please\"}",
+    "{\"op\":\"update_profile\",\"handle\":\"@a@b\",\"display_name\":\"A\",\"summary\":null,\"enabled\":true}",
+    "{\"op\":\"delete_account\",\"handle\":\"@a@b\"}",
+    "{\"op\":\"create_account\",\"name\":\"a\",\"display_name\":null,\"summary\":null,\"sources\":{\"site\":null,\"feed_path\":null,\"owner_key\":null,\"contract\":null,\"portal\":true}}"
+  ],
+  "unreadable_error": "unreadable request: unknown variant `something_new`, expected one of `claim_subdomain`, `create_account`, `update_profile`, `delete_account`, `name_device`, `unlink_device`, `appeal`, `claim_author`, `claim_own_author` at line 1 column 21",
+  "unreadable_note": "fedlink-bridge (trunk 8fe377e and b30cb92) stores this answer but leaves it out of the responses shard (portal.rs `entries`: `continue; // unreadable when it came in`)"
+}

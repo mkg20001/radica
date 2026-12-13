@@ -1,6 +1,7 @@
 // TASK-102 test-4: a testnet without a fediverse bridge (`--no-fedlink`) says so plainly and never falls back to the
 // production bridge. A signs in as Alice, opens Identity → Fediverse: "No bridge" (`data-state="none"`), the bridge
-// domain "none", TESTNET_NO_BRIDGE_TEXT in the status line, Refresh / Claim / Follow disabled and described by it; then
+// domain "none", TESTNET_NO_BRIDGE_TEXT in the status line, Refresh / Claim / Follow disabled and described by it, and
+// (TASK-104) Claim, Follow and the follow input look disabled (computed opacity < 1, cursor not-allowed); then
 // Settings → Fediverse Bridge: empty inputs, the same sentence. Nothing in the tab or Settings names freenet-fedlink.com,
 // the build config has no `fedlink`, no status.json was written, and nothing the page loaded or tried to open (nor the
 // runner's and the node's logs) mentions the production bridge.
@@ -54,6 +55,10 @@ export default async (h) => {
         domain: $("fedi-bridge-domain")?.textContent.trim(),
         claimStatus: $("fedi-claim-status")?.textContent.trim(),
         disabled: Object.fromEntries(["fedi-refresh-btn", "fedi-claim-btn", "fedi-follow-input", "fedi-follow-btn"].map((id) => [id, !!$(id)?.disabled])),
+        look: Object.fromEntries(["fedi-claim-btn", "fedi-follow-btn", "fedi-follow-input"].map((id) => {
+          const cs = $(id) ? getComputedStyle($(id)) : null;
+          return [id, { opacity: cs ? Number(cs.opacity) : null, cursor: cs?.cursor ?? null }];
+        })),
         describedBy: Object.fromEntries(["fedi-refresh-btn", "fedi-claim-btn", "fedi-follow-input", "fedi-follow-btn"].map((id) => [id, ($(id)?.getAttribute("aria-describedby") ?? "").split(/\\s+/)])),
         text: $("identity-panel-fediverse")?.innerText ?? "",
         attrs: [...($("identity-panel-fediverse")?.querySelectorAll("input, a, [title], [placeholder]") ?? [])].map((e) => [e.getAttribute("placeholder"), e.getAttribute("title"), e.getAttribute("href"), e.value].filter(Boolean).join(" ")).join(" | "),
@@ -69,11 +74,16 @@ export default async (h) => {
   if (tab.domain !== "none") fail.push(`bridge domain "${tab.domain}"`);
   if (tab.claimStatus !== TEXT) fail.push(`claim status "${tab.claimStatus}"`);
   for (const [id, d] of Object.entries(tab.disabled)) if (!d) fail.push(`${id} enabled`);
+  // TASK-104: disabled controls look disabled (faded, not-allowed cursor)
+  for (const [id, l] of Object.entries(tab.look)) {
+    if (!(typeof l.opacity === "number" && l.opacity < 1)) fail.push(`${id} not faded (opacity ${l.opacity})`);
+    if (l.cursor !== "not-allowed") fail.push(`${id} cursor "${l.cursor}", not not-allowed`);
+  }
   for (const [id, ids] of Object.entries(tab.describedBy)) if (!ids.includes("fedi-claim-status")) fail.push(`${id} not described by the reason (${ids.join(" ")})`);
   if (!/no bridge/i.test(tab.text)) fail.push("the tab's visible text lacks \"No bridge\""); // the badge is upper-cased by CSS
   if (PROD.test(tab.text) || PROD.test(tab.attrs)) fail.push("the tab names freenet-fedlink.com");
   if (fail.length) throw new Error(`Fediverse tab without a bridge: ${fail.join("; ")}`);
-  log(`Fediverse tab: "No bridge", domain "none", the no-bridge sentence, 4 controls disabled and described by it`);
+  log(`Fediverse tab: "No bridge", domain "none", the no-bridge sentence, 4 controls disabled and described by it, claim/follow faded with a not-allowed cursor (${js(tab.look)})`);
 
   // ---- 2. Settings → Fediverse Bridge: empty inputs, the same sentence, no production domain ----
   const settingsShown = () => p.eval(`!!document.getElementById("settings-fedi-section")?.offsetParent`);

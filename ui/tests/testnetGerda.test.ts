@@ -263,6 +263,22 @@ test("followAddress and notRunningText", () => {
   assert.match(GERDA_USAGE, /Non-loopback URLs are refused/);
 });
 
+test("START_HINT / START_HINT_HARNESS (TASK-104): plain commands, no bare --fedlink, --no-fedlink only as the reason", () => {
+  const bareFedlink = /(?<!no-)--fedlink/;
+  for (const [name, hint] of [["START_HINT", START_HINT], ["START_HINT_HARNESS", START_HINT_HARNESS]] as const) {
+    assert.doesNotMatch(hint, bareFedlink, `${name} still tells people to pass --fedlink`);
+    assert.ok(hint.includes("`--no-fedlink`"), `${name} names --no-fedlink as why fedlink may be off`);
+    assert.match(hint, /fedlink is on unless/, name);
+  }
+  assert.ok(START_HINT.includes("`nix run .#desktop-testnet`"), "START_HINT names the plain nix command");
+  assert.ok(START_HINT.includes("`npm run testnet`"), "START_HINT names the plain npm command");
+  assert.ok(START_HINT_HARNESS.includes("`npm run app:testnet-headless -- run --hold`"), "START_HINT_HARNESS names the plain harness command");
+  // every message built from them stays free of a bare --fedlink
+  const ctx = { dir: "/s", statusFile: "/s/fedlink/status.json" };
+  for (const error of ["no-status", "off", "bad-status"])
+    for (const harness of [false, true]) assert.doesNotMatch(notRunningText({ error, reason: "r" }, { ...ctx, harness }), bareFedlink);
+});
+
 // ---------------------------------------------------------------- runGerda end to end (fake GoToSocial)
 
 type Req = { method: string; url: string; auth?: string; body?: unknown };
@@ -354,7 +370,7 @@ test("runGerda: no / off / unreadable / non-loopback status.json, no token, a de
     [{ ok: false, reason: "gotosocial not found" }, "TOK", /fedlink is off .*gotosocial not found/],
     ["{not json", "TOK", /not a fedlink status this tool understands/],
     [{ ok: true, gts: { url: "https://freenet-fedlink.com" } }, "TOK", /Refusing GoToSocial at https:\/\/freenet-fedlink\.com/],
-    [{ ok: true, gts: { url: "http://localhost:7733" } }, null, /gerda has no saved token/],
+    [{ ok: true, gts: { url: "http://localhost:7733" } }, null, /gerda has no saved token .*Restart it, start a testnet: `nix run \.#desktop-testnet`.*unless it was started with `--no-fedlink`\.$/],
   ];
   for (const [status, token, re] of cases) {
     const dir = stateDir(status, token);
@@ -362,6 +378,7 @@ test("runGerda: no / off / unreadable / non-loopback status.json, no token, a de
       const r = await run(["whoami"], dir);
       assert.equal(r.code, 1, String(re));
       assert.match(r.err, re);
+      assert.doesNotMatch(r.err, /(?<!no-)--fedlink/, "no bare --fedlink in the hint");
       assert.deepEqual(r.fetched, [], "refused before any request");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -385,7 +402,7 @@ test("runGerda: no / off / unreadable / non-loopback status.json, no token, a de
 
 test("runGerda: a refused token (401) or another user's token → exit 1, nothing posted", async () => {
   for (const [opts, re] of [
-    [{ credsStatus: 401 }, /GoToSocial refused gerda's saved token/],
+    [{ credsStatus: 401 }, /GoToSocial refused gerda's saved token .*: restart the testnet \(it signs her in again\)\.$/],
     [{ me: { username: "admin" } }, /belongs to admin, not gerda: refusing to post/],
   ] as const) {
     const gts = await fakeGts(opts);

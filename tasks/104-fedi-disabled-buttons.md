@@ -79,22 +79,43 @@ No product decision is needed.
   > `--no-fedlink` appears only as the reason fedlink may be off. `notRunningText` and its callers are unchanged. The existing
   > `tests/testnetGerda.test.ts` still passes (18/18) without edits. Note for test-1: the no-token message reads
   > "Restart it, start a testnet: ...; fedlink is on unless ...". That is the unchanged caller at :292 joined with the new hint.
-- [ ] [test] test-1: `ui/tests/testnetGerda.test.ts`: assert neither hint contains a bare `--fedlink`
+- [x] [test] test-1: `ui/tests/testnetGerda.test.ts`: assert neither hint contains a bare `--fedlink`
   (`/(?<!no-)--fedlink/` does not match). `START_HINT` names `nix run .#desktop-testnet` and `START_HINT_HARNESS` names
   `run --hold`, and both name `--no-fedlink`. Keep the existing `notRunningText` / `runGerda` cases. The 401 case, if one
   exists, no longer expects "with fedlink". Then `node --experimental-strip-types --test tests/testnetGerda.test.ts`. (after: core-1)
-- [ ] [test] test-2: new `ui/tests/fediDisabledStyle.test.ts` (source check on `19-fediverse.css`, same style as
+  > test: new case "START_HINT / START_HINT_HARNESS (TASK-104)": `/(?<!no-)--fedlink/` matches neither hint nor any
+  > `notRunningText` message (both modes); `START_HINT` names `` `nix run .#desktop-testnet` `` and `` `npm run testnet` ``,
+  > `START_HINT_HARNESS` `` `npm run app:testnet-headless -- run --hold` ``, both `` `--no-fedlink` `` and "fedlink is on unless".
+  > `runGerda` cases: the no-token message is pinned to "Restart it, start a testnet: `nix run .#desktop-testnet` … `--no-fedlink`."
+  > and every refusal is checked for no bare `--fedlink`; the 401 case is pinned to ": restart the testnet (it signs her in again)."
+  > Existing cases kept. 19/19 pass.
+- [x] [test] test-2: new `ui/tests/fediDisabledStyle.test.ts` (source check on `19-fediverse.css`, same style as
   `a11yQuickFixes.test.ts`): a `#identity-panel-fediverse ... :disabled` rule with `opacity` < 1 and `cursor: not-allowed`.
   Disabled `:hover` rules reset the `.btn-primary` / `.btn-secondary` backgrounds to their tokens. `.fedi-card .fedi-action:hover`
   is guarded by `:not(:disabled)`. The forced-colors block sets `GrayText` on disabled fedi controls. (after: ui-1)
-- [ ] [test] test-3: `ui/testnet/e2e/fedi-nobridge.mjs`: in the tab probe, also read `getComputedStyle` of `#fedi-claim-btn`,
+  > test: `ui/tests/fediDisabledStyle.test.ts` (6 cases) parses `19-fediverse.css` into rules (selector list, declarations,
+  > enclosing `@media`): the disabled rule (opacity 0.5, in (0, 0.6], `not-allowed`; no other tab `:disabled` rule raises
+  > opacity; no `.fedi-follow-row input:disabled`), disabled `:hover` backgrounds `var(--primary)` / `var(--btn-secondary-bg)`
+  > (both tokens defined for light and dark in `01-base.css`), `:active` `transform: none`, no unguarded `.fedi-action:hover`,
+  > the card `:disabled` rule kept, `GrayText` + `opacity: 1` for both selectors in forced colors, and `19-fediverse.css` last
+  > in `style.css`. 6/6 pass; against the pre-ui-1 CSS (`e942ebbb^`) 4 of 6 fail, as they should.
+- [x] [test] test-3: `ui/testnet/e2e/fedi-nobridge.mjs`: in the tab probe, also read `getComputedStyle` of `#fedi-claim-btn`,
   `#fedi-follow-btn` and `#fedi-follow-input`. Fail unless `opacity` < 1 and `cursor` is `not-allowed`. Run it on a free port,
   never 7509/7510/7718/7719 or the maintainer's fedlink ports 7711-7713. First check that no harness run is active and
   `ss -ltn` shows 7530 free. Then run `nix run .#desktop-testnet-headless -- run --no-fedlink --port 7530 --script ui/testnet/e2e/fedi-nobridge.mjs`
   (no `--fresh`, never touch `.testnet/`). Record the `nobridge-1-fediverse-tab` screenshot path here and check that the disabled
   look shows. (after: ui-1)
-- [ ] [test] test-4: `npm test`, `npm run build` (zero errors). Add a `CHANGELOG.md` **FIX** line under the current heading
+  > test: the tab probe reads `getComputedStyle` of `#fedi-claim-btn`, `#fedi-follow-btn`, `#fedi-follow-input` and fails unless
+  > opacity < 1 and cursor `not-allowed`. No harness run was active (no `current.json`, no harness process) and 7530 was free.
+  > `nix run .#desktop-testnet-headless -- run --no-fedlink --port 7530 --script ui/testnet/e2e/fedi-nobridge.mjs`: passed,
+  > exit 0; all three `{"opacity":0.5,"cursor":"not-allowed"}`. Screenshot
+  > `.testnet-harness/runs/20261213-204303/shots/002-nobridge-1-fediverse-tab.png`: Refresh, Claim my handle, Follow and
+  > the follow box are visibly faded next to the enabled Bridge settings button.
+- [x] [test] test-4: `npm test`, `npm run build` (zero errors). Add a `CHANGELOG.md` **FIX** line under the current heading
   (`ui/src/styles/19-fediverse.css`, `ui/scripts/gerda.mjs`, the tests). Mark TASK-104 🟢 DONE in the spec and `ISSUES.md`. (after: test-1..3)
+  > test: `npm test` 1548/1548 pass; `npm run build` exit 0, no errors (only Vite's chunk size note). CHANGELOG **FIX** line
+  > under 5.8.0. Rules: no user-generated content touched (moderation n/a), no new capability (no `updates.ts` /
+  > `#guide-modal` / README entry, as planned), no contract change.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-13)

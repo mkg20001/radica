@@ -3,13 +3,16 @@
 // signals. No DOM and no node: `ui/tests` drives it with plain objects.
 import type { LogEntry } from "./logfold.ts";
 import { getNativeBridge } from "./platformBridge.ts";
-import { rtcHost } from "./rtcHost.ts";
+import { rtcHost, type RtcHostMessage } from "./rtcHost.ts";
 import { safeStorage } from "./storage.ts";
 
 export type CallMediaKind = "audio" | "video";
 export type CallTransport = "webrtc" | "libp2p";
 export type HostBackend = "webview" | "rust" | "libp2p";
-export type CallBackend = "auto" | HostBackend;
+/** The WebRTC switch's engine (TASK-095): Automatic picks the first of webview, rust that this device has. */
+export type CallEngine = "auto" | "webview" | "rust";
+/** The two per-device call switches (TASK-095), and the WebRTC engine. Both off: calls are off. */
+export type CallSettings = { webrtc: boolean; libp2p: boolean; engine: CallEngine };
 export type CallReason = "busy" | "declined" | "unsupported" | "timeout" | "ended" | "failed";
 export type P2pInfo = { peerId: string; hint: string };
 export type CallDescription = { sdp?: string; p2p?: P2pInfo };
@@ -135,9 +138,13 @@ export function pendingCallEntries(entries: LogEntry[], me: string, seen: Set<st
   return out.sort((x, y) => Number(y.e.author === me) - Number(x.e.author === me) || x.e.ts - y.e.ts);
 }
 
-// Settings, per device.
+// Settings, per device (TASK-095: two switches; `radica_calls_enabled` and `radica_call_backend` are the pre-095 keys,
+// read once for the migration and kept as a mirror for an older binary sharing this storage).
 const ENABLED_KEY = "radica_calls_enabled";
 const BACKEND_KEY = "radica_call_backend";
+const WEBRTC_KEY = "radica_call_webrtc";
+const LIBP2P_KEY = "radica_call_libp2p";
+const ENGINE_KEY = "radica_call_engine";
 const NODE_MODE_KEY = "radica_rtc_node_mode";
 const LOCAL_URL_KEY = "radica_rtc_local_url";
 
@@ -145,19 +152,73 @@ const LOCAL_URL_KEY = "radica_rtc_local_url";
 export type RtcNodeMode = "builtin" | "local";
 export const DEFAULT_LOCAL_NODE_URL = "ws://127.0.0.1:7700/v3";
 
-export const getCallsEnabled = (): boolean => safeStorage.getItem(ENABLED_KEY) === "1";
-export function setCallsEnabled(on: boolean): void {
-  safeStorage.setItem(ENABLED_KEY, on ? "1" : "0");
+const engineOf = (v: string | null): CallEngine => (v === "webview" || v === "rust" ? v : "auto");
+
+/** The call settings from storage (`get` reads a key). Pure. With neither switch stored yet, from the pre-095 keys: calls
+ *  on with the libp2p backend -> libp2p on, WebRTC off; with `auto`/`webview`/`rust` -> WebRTC on with that engine,
+ *  libp2p off; calls off -> both off. */
+export function migrateCallSettings(get: (k: string) => string | null): CallSettings {
+  const webrtc = get(WEBRTC_KEY);
+  const libp2p = get(LIBP2P_KEY);
+  if (webrtc !== null || libp2p !== null) return { webrtc: webrtc === "1", libp2p: libp2p === "1", engine: engineOf(get(ENGINE_KEY)) };
+  const on = get(ENABLED_KEY) === "1";
+  const b = get(BACKEND_KEY);
+  return { webrtc: on && b !== "libp2p", libp2p: on && b === "libp2p", engine: engineOf(get(ENGINE_KEY) ?? b) };
+}
+
+const write = (s: CallSettings): void => {
+  safeStorage.setItem(WEBRTC_KEY, s.webrtc ? "1" : "0");
+  safeStorage.setItem(LIBP2P_KEY, s.libp2p ? "1" : "0");
+  safeStorage.setItem(ENGINE_KEY, s.engine);
+};
+
+/** This device's call settings. The first read after TASK-095 migrates the old keys and stores the new ones. */
+export function getCallSettings(): CallSettings {
+  const get = (k: string) => safeStorage.getItem(k);
+  const s = migrateCallSettings(get);
+  if (get(WEBRTC_KEY) === null && get(LIBP2P_KEY) === null) write(s);
+  return s;
+}
+
+function save(s: CallSettings): void {
+  write(s);
+  // the legacy mirror: an older binary (or a downgrade) reading the same storage does what these settings say
+  safeStorage.setItem(ENABLED_KEY, s.webrtc || s.libp2p ? "1" : "0");
+  safeStorage.setItem(BACKEND_KEY, s.libp2p ? "libp2p" : s.engine);
   syncHostConfig();
 }
-export function getCallBackend(): CallBackend {
-  const v = safeStorage.getItem(BACKEND_KEY) as HostBackend | null;
-  return v && HOST_BACKENDS.includes(v) ? v : "auto";
+
+/** Turns one call transport on or off (it sticks: Settings and the enable-and-answer prompt). */
+export function setCallTransportEnabled(t: CallTransport, on: boolean): void {
+  save({ ...getCallSettings(), [t]: on });
 }
-export function setCallBackend(b: CallBackend): void {
-  safeStorage.setItem(BACKEND_KEY, b);
-  syncHostConfig();
+
+export function setCallEngine(e: CallEngine): void {
+  save({ ...getCallSettings(), engine: engineOf(e) });
 }
+
+/** Calls are on: either switch. */
+export const getCallsEnabled = (): boolean => {
+  const s = getCallSettings();
+  return s.webrtc || s.libp2p;
+};
+
+/** The WebRTC backend this device uses with `engine`, or null when it has none. */
+export function webrtcBackend(engine: CallEngine, caps: readonly HostBackend[]): "webview" | "rust" | null {
+  const wanted: ("webview" | "rust")[] = engine === "webview" || engine === "rust" ? [engine] : ["webview", "rust"];
+  return wanted.find((b) => caps.includes(b)) ?? null;
+}
+
+/** The transports this device can run at all, whatever the switches say. */
+export function transportsHere(caps: readonly HostBackend[]): CallTransport[] {
+  const out: CallTransport[] = [];
+  if (caps.includes("webview") || caps.includes("rust")) out.push("webrtc");
+  if (caps.includes("libp2p")) out.push("libp2p");
+  return out;
+}
+
+/** The transport a call button turns on when calls are off: WebRTC if this device has a WebRTC backend, else libp2p. */
+export const defaultCallTransport = (caps: readonly HostBackend[]): CallTransport => (transportsHere(caps).includes("webrtc") ? "webrtc" : "libp2p");
 
 export const getRtcNodeMode = (): RtcNodeMode => (safeStorage.getItem(NODE_MODE_KEY) === "local" ? "local" : "builtin");
 export function setRtcNodeMode(m: RtcNodeMode): void {
@@ -198,6 +259,10 @@ function readCaps(): Record<string, any> | null {
   }
 }
 
+/** The host and its call window speak TASK-095 (dual invites, `drop`, `peer_setup`, enable-and-answer). Absent on
+ *  Android and older desktops: one transport per call, as before. */
+export const hasDualHost = (): boolean => readCaps()?.dual === true;
+
 /** The call backends this native app offers; empty in a browser and in an app too old for calls. */
 export function callCaps(): HostBackend[] {
   const caps = readCaps();
@@ -215,11 +280,17 @@ export function canUseRtcNode(): boolean {
   return readCaps()?.rtcNode === true && callCaps().includes("libp2p") && typeof getNativeBridge()?.rtc === "function";
 }
 
-/** Tells the host the node settings (contract 2): it runs the built-in node only while calls are on with the libp2p
- *  backend. Call at page init and after each change; the setters here do. No-op without the bridge's `rtc`. */
+/** The `config` message (contract 2 of TASK-092, wire unchanged by TASK-095): `backend: "libp2p"` exactly while the
+ *  libp2p switch is on, so old and new hosts keep the built-in node up just then. Pure. */
+export function hostConfig(s: CallSettings, node: RtcNodeMode, localUrl: string): RtcHostMessage {
+  return { v: 1, op: "config", calls: s.webrtc || s.libp2p, backend: s.libp2p ? "libp2p" : s.engine, node, localUrl };
+}
+
+/** Tells the host the node settings. Call at page init and after each change; the setters here do. No-op without the
+ *  bridge's `rtc`. */
 export function syncHostConfig(): void {
   if (typeof getNativeBridge()?.rtc !== "function") return;
-  rtcHost({ v: 1, op: "config", calls: getCallsEnabled(), backend: getCallBackend(), node: getRtcNodeMode(), localUrl: getLocalNodeUrl() });
+  rtcHost(hostConfig(getCallSettings(), getRtcNodeMode(), getLocalNodeUrl()));
 }
 /** Whether to show call buttons at all. Calls may still be off (`getCallsEnabled`): then ask before `start`. */
 export const canCall = (): boolean => callCaps().length > 0;
@@ -233,17 +304,6 @@ export function readCallEvent(ev: { data: unknown; source: unknown }, win: { par
   const d = ev.data as { type?: unknown; msg?: any } | null;
   const m = d?.type === "radica_call" ? d.msg : null;
   return m && m.v === 1 && typeof m.ev === "string" && typeof m.call === "string" ? m : null;
-}
-
-/** The transport an outgoing call offers. */
-export const offerTransport = (setting: CallBackend): CallTransport => (setting === "libp2p" ? "libp2p" : "webrtc");
-
-/** The backend this device uses for `transport`, or null when it cannot. libp2p needs the setting too: a caller never
- *  makes a callee download the sidecar. */
-export function localBackend(setting: CallBackend, transport: CallTransport, caps: readonly HostBackend[]): HostBackend | null {
-  if (transport === "libp2p") return setting === "libp2p" && caps.includes("libp2p") ? "libp2p" : null;
-  const wanted: HostBackend[] = setting === "webview" || setting === "rust" ? [setting] : ["webview", "rust"];
-  return wanted.find((b) => caps.includes(b)) ?? null;
 }
 
 export interface CallControllerDeps {
@@ -366,7 +426,8 @@ export function createCallController(deps: CallControllerDeps): CallController {
     if (!getCallsEnabled() || !caps.length || !deps.canRing(s.from)) return;
     const c: Current = { call: s.call, peer: s.from, media: s.media, transport: s.transport, role: "callee", state: "ringing", invited: true };
     if (cur) return signal(c, "decline", { reason: "busy" });
-    const backend = localBackend(getCallBackend(), s.transport, caps);
+    const settings = getCallSettings();
+    const backend = s.transport === "libp2p" ? (settings.libp2p && caps.includes("libp2p") ? "libp2p" : null) : settings.webrtc ? webrtcBackend(settings.engine, caps) : null;
     if (!backend) return signal(c, "decline", { reason: "unsupported" });
     if (callAudioOnly().includes(backend)) c.media = "audio"; // it has no video here
     open(c, backend, s);
@@ -379,9 +440,11 @@ export function createCallController(deps: CallControllerDeps): CallController {
         return false;
       }
       if (!getCallsEnabled()) return false;
-      const setting = getCallBackend();
-      const transport = offerTransport(setting);
-      const backend = localBackend(setting, transport, callCaps());
+      const settings = getCallSettings();
+      const caps = callCaps();
+      const wb = settings.webrtc ? webrtcBackend(settings.engine, caps) : null;
+      const transport: CallTransport = wb ? "webrtc" : "libp2p";
+      const backend = wb ?? (settings.libp2p && caps.includes("libp2p") ? "libp2p" : null);
       if (!backend) {
         deps.notify("This app cannot make calls with the selected backend");
         return false;

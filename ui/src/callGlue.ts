@@ -7,7 +7,9 @@ import {
   getCallsEnabled,
   inboxPollMs,
   readCallEvent,
-  setCallsEnabled,
+  callCaps,
+  defaultCallTransport,
+  setCallTransportEnabled,
   syncHostConfig,
   type CallController,
   type CallMediaKind,
@@ -67,7 +69,7 @@ export async function enableCalls(): Promise<boolean> {
     { okLabel: "Turn on calls" },
   );
   if (!ok) return false;
-  setCallsEnabled(true);
+  setCallTransportEnabled(defaultCallTransport(callCaps()), true);
   const toggle = document.getElementById("calls-toggle") as HTMLInputElement | null;
   if (toggle) toggle.checked = true;
   return true;

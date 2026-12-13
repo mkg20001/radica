@@ -2,7 +2,7 @@
 // desktop app, what its rtc-node is doing (from the host's `status`, rtcHost.ts). DOM-free: `debugPage.ts` renders it,
 // `ui/tests` drives it with plain objects. Tokens never get here (the host keeps them), and the report text drops
 // anything that looks like one all the same.
-import { callCaps, getCallBackend, getCallsEnabled, getRtcNodeMode, type CallBackend, type HostBackend, type RtcNodeMode } from "./calls.ts";
+import { callCaps, getCallSettings, getRtcNodeMode, type CallEngine, type HostBackend, type RtcNodeMode } from "./calls.ts";
 import { getNativeAppMode, getNativeAppVersion, hasNativeBridge } from "./platformBridge.ts";
 import type { RtcStatus } from "./rtcHost.ts";
 import { safeStorage } from "./storage.ts";
@@ -25,8 +25,13 @@ export type DebugInfo = {
   version: string | null;
   platform: string;
   appMode: string;
+  /** Either switch on. */
   callsEnabled: boolean;
-  backend: CallBackend;
+  /** The WebRTC calls switch and its engine (TASK-095). */
+  webrtc: boolean;
+  engine: CallEngine;
+  /** The libp2p calls switch. */
+  libp2p: boolean;
   caps: HostBackend[];
   nodeMode: RtcNodeMode;
   rtc: RtcStatus | null;
@@ -45,13 +50,16 @@ function browserPlatform(): string {
 /** Everything the Debug view shows; `rtc` is the host's last status (null in a browser, or before it answered). */
 export function collectDebugInfo(rtc: RtcStatus | null): DebugInfo {
   const host = rtc ? ` (${rtc.os} ${rtc.arch})` : "";
+  const calls = getCallSettings();
   return {
     app: "Radica",
     version: getNativeAppVersion() ?? rtc?.version ?? pageVersion(),
     platform: browserPlatform() + host,
     appMode: getNativeAppMode() ?? (hasNativeBridge() ? "native" : "browser"),
-    callsEnabled: getCallsEnabled(),
-    backend: getCallBackend(),
+    callsEnabled: calls.webrtc || calls.libp2p,
+    webrtc: calls.webrtc,
+    engine: calls.engine,
+    libp2p: calls.libp2p,
     caps: callCaps(),
     nodeMode: getRtcNodeMode(),
     rtc,
@@ -90,7 +98,7 @@ export function debugReportText(info: DebugInfo): string {
     `${info.app} ${info.version ?? "(version unknown)"}`,
     `Platform: ${info.platform}`,
     `App mode: ${info.appMode}`,
-    `Calls: ${info.callsEnabled ? "on" : "off"}, backend ${info.backend}, this app offers ${info.caps.length ? info.caps.join(", ") : "none"}`,
+    `Calls: WebRTC ${info.webrtc ? "on" : "off"} (engine ${info.engine}), libp2p ${info.libp2p ? "on" : "off"}, this app offers ${info.caps.length ? info.caps.join(", ") : "none"}`,
     `rtc-node mode: ${info.nodeMode}`,
   ];
   const r = info.rtc;

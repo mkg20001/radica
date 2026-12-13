@@ -198,13 +198,19 @@ export function appPathOf(webUrl) {
 /** The Radica line the bridge posts for a Matrix message from `name` (`relayText`, `[Matrix] name: text`). */
 export const expectedInbound = (name, text) => relayText(name, text);
 
-/** The Matrix body the bridge sends for a Radica message by `pubkey` whose profile name it cannot verify (every local
- *  testnet persona today, see the TASK-100 reality check): `<first 8 hex>: text`. */
-export function expectedOutbound(pubkey, text) {
-  const req = radicaToMatrix({ id: "msg_expected", sender: pubkey, text }, "", "privroom_expected");
+/** The Matrix body the bridge sends for a Radica message by `pubkey`: `name: text` when the bridge verified that profile
+ *  name, else `<first 8 hex>: text` (pass no name). */
+export function expectedOutbound(pubkey, text, name = "") {
+  const req = radicaToMatrix({ id: "msg_expected", sender: pubkey, text }, name, "privroom_expected");
   if (!req) throw new Error("expectedOutbound: empty text");
   return req.content.body;
 }
+
+/** Both bodies the bridge may correctly send for `text` by `pubkey` whose profile names `name`: `[named, hex]`. Which
+ *  one depends on the testnet's history: the bridge names the sender only when it can verify the profile, and it
+ *  cannot for a profile whose `enc_pub` is the key itself (a seed-only persona; TASK-100 reality check finding), but
+ *  can once the desktop app signed in as that persona and published its own `enc_pub` (the harness steps do). */
+export const outboundBodies = (pubkey, name, text) => [...new Set([expectedOutbound(pubkey, text, name), expectedOutbound(pubkey, text)])];
 
 /** How long the test waits after both positives arrived before it checks that nothing else did: the negatives went out
  *  first, so the bridge has passed them after a few of its ticks. */

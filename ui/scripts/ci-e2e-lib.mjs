@@ -17,7 +17,8 @@ const HEADLESS = ["node", "ui/scripts/testnet-headless.mjs", "run"];
 /** The sequence, in order. `cmd`: argv ("node" = the runner's own node; null for `tools`, which the runner checks itself);
  *  `timeoutMin`: per step; `kind`: "required" (a failure fails the run) or "best-effort" (reported, never fails it);
  *  `needs`: steps that must have passed (when they are part of the run) for this one to run; `harness`: a run of the
- *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs. */
+ *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs; `env`: variables added to the
+ *  step's environment (`stepEnv`). */
 export const STEPS = [
   { id: "tools", title: "Pinned freenet and fdev", cmd: null, timeoutMin: 1, kind: "required", needs: [] },
   { id: "unit", title: "UI unit tests", cmd: ["npm", "run", "test:ui"], timeoutMin: 10, kind: "required", needs: [] },
@@ -90,6 +91,20 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-095 test-6: both ↔ both (libp2p), WebRTC-only ↔ both (WebRTC both ways), the libp2p enable prompt, Debug
+    // mode's PeerIds; the Rust WebRTC and native libp2p engines need the debug build's fake audio device on the harness
+    id: "e2e-call-matrix",
+    title: "E2E: call matrix (WebRTC and libp2p side by side)",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call-matrix.mjs"],
+    script: "ui/testnet/e2e/call-matrix.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 25,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "no-testnet-after",
     title: "No testnet settings in ui/dist (with the harness testnet's keys)",
     cmd: ["node", "ui/scripts/check-no-testnet.mjs", "ui/dist"],
@@ -107,7 +122,7 @@ headless harness e2e scripts on a fresh testnet (.testnet-harness/), check-no-te
   --skip id,…  leave these steps out
   --list       print the plan and exit
 Steps: ${STEPS.map((s) => s.id).join(", ")}
-Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call step fails the run), RADICA_E2E_* (scripts).
+Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call steps fail the run), RADICA_E2E_* (scripts).
 Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/.
 Exit: 0 every required step passed, 1 a required step failed or did not run, 2 bad arguments, 130/143 interrupted.`;
 
@@ -148,13 +163,21 @@ const harnessPlatformError = (platform) => (platform === "linux" ? null : "harne
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
  *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
  *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
- *  step required. */
+ *  steps (`e2e-call`, `e2e-call-matrix`) required. */
+/** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix"];
+
+/** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
+export function stepEnv(step, base) {
+  return { ...base, ...(step?.env ?? {}) };
+}
+
 export function planSteps(steps = STEPS, { only = null, skip = [], platform = "linux", ci = false, env = {} } = {}) {
   const callRequired = env.RADICA_E2E_CALL_REQUIRED === "1";
   return steps
     .filter((s) => (only === null || only.includes(s.id)) && !skip.includes(s.id))
     .map((s) => {
-      const kind = s.id === "e2e-call" && callRequired ? "required" : s.kind;
+      const kind = CALL_STEPS.includes(s.id) && callRequired ? "required" : s.kind;
       let preset = null;
       const pErr = s.harness ? harnessPlatformError(platform) : null;
       if (pErr) preset = ci ? { status: "failed", reason: `${pErr} (CI must run on Linux)` } : { status: "skipped", reason: pErr };

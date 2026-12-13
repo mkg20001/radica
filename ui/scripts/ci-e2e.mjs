@@ -29,6 +29,7 @@ import {
   renderSummary,
   secretsFrom,
   statusText,
+  stepEnv,
 } from "./ci-e2e-lib.mjs";
 import { harnessPaths } from "./harness-lib.mjs";
 import { CHECKOUT_ROOT, testnetPaths } from "./testnet-lib.mjs";
@@ -139,7 +140,7 @@ function runStep(step, cmd, logFile) {
     const exe = cmd[0] === "node" ? process.execPath : cmd[0];
     let child;
     try {
-      child = spawn(exe, cmd.slice(1), { cwd: root, env: process.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(exe, cmd.slice(1), { cwd: root, env: stepEnv(step, process.env), detached: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       log.end(`[ci-e2e] cannot start ${cmd[0]}: ${e.message}\n`);
       return resolve({ code: 127, signal: null, timedOut: false, output: `cannot start ${cmd[0]}: ${e.message}` });

@@ -2,6 +2,7 @@
 //   npm run app:testnet-headless -- --fresh --script ui/testnet/e2e/signin-alice.mjs
 //   npm run app:testnet-headless -- --b --script ui/testnet/e2e/two-users.mjs
 //   npm run app:testnet-headless -- --b --script ui/testnet/e2e/call.mjs
+//   RADICA_CALL_FAKE_AUDIO=1 npm run app:testnet-headless -- --fresh --b --script ui/testnet/e2e/call-matrix.mjs
 // Each step reads the page through the harness's page client (`h.page`) and acts with real pointer/keyboard input
 // (`clickElement`, `h.type`, `h.key`). Not part of `npm test`: they need Linux, Xvfb and a testnet (the harness starts
 // both). See README "Local testnet (developers)".
@@ -10,7 +11,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { listTargets } from "../../scripts/inspector.mjs";
 import { SKIP_FILE } from "../../scripts/ci-e2e-lib.mjs";
 
 export { SKIP_FILE };
@@ -183,59 +183,87 @@ export async function ensureDm(h, w, peer) {
   if (!open) await openDm(h, w, peer);
 }
 
-// ---- the libp2p call (call.mjs; TASK-093 test-9's call step, TASK-097 core-4) ----
+// ---- calls (call.mjs: TASK-093 test-9's call step, TASK-097 core-4; call-matrix.mjs: TASK-095 test-6) ----
 
-/** Evaluate `js` (an expression, JSON result) in window `w`'s call window (`call.html`, not Radica's page client). */
-async function callEval(h, w, js) {
-  const port = h.session.instances[w].inspectorPort;
-  const target = (await listTargets(port)).find((t) => /\/call\.html(?:[?#]|$)/.test(t.url));
-  if (!target) throw new Error(`${w}: no call window target`);
-  const ws = new WebSocket(`ws://127.0.0.1:${port}${target.socket}`);
-  try {
-    await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", () => reject(new Error(`${w}: call window inspector did not open`)), { once: true });
-    });
-    let targetId = null;
-    const answers = new Map();
-    ws.addEventListener("message", (ev) => {
-      const m = JSON.parse(ev.data);
-      if (m.method === "Target.targetCreated") targetId = m.params.targetInfo.targetId;
-      if (m.method === "Target.dispatchMessageFromTarget") {
-        const inner = JSON.parse(m.params.message);
-        answers.get(inner.id)?.(inner);
-      }
-    });
-    await until(`${w}: call window page target`, () => targetId, 5000, 50);
-    const id = 1;
-    const reply = new Promise((resolve) => answers.set(id, resolve));
-    ws.send(JSON.stringify({ id, method: "Target.sendMessageToTarget", params: { targetId, message: JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: js, returnByValue: true } }) } }));
-    const inner = await Promise.race([reply, sleep(10_000).then(() => ({ error: "timeout" }))]);
-    if (inner.error || inner.result?.wasThrown) throw new Error(`${w}: call window eval failed: ${JSON.stringify(inner.error ?? inner.result)}`);
-    return inner.result?.result?.value;
-  } finally {
-    ws.close();
+/** The call window of `w` ("A" / "B"): the harness's page client on its `call.html` (TASK-095 core-10). */
+export const callPage = (h, w) => h.page(`${w}-call`);
+/** The call window's status line, or null when it has none (or is gone). */
+export const callStatus = async (h, w) => (await callPage(h, w)).eval(`document.getElementById("call-status")?.textContent?.trim() ?? null`);
+/** Whether element `id` of `w`'s call window is shown (present and not `hidden`). */
+export const callShown = async (h, w, id) => (await callPage(h, w)).eval(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return !!e && !e.hidden; })()`);
+/** Text of element `id` in `w`'s call window (trimmed), or null. */
+export const callText = async (h, w, id) => (await callPage(h, w)).eval(`document.getElementById(${JSON.stringify(id)})?.textContent?.trim() ?? null`);
+
+/** Press call window button `id` of `w` with a real pointer click (`clickElement`: the harness scales the element's CSS
+ *  rect by the window's devicePixelRatio, TASK-095 core-10), then wait until `took()` says it worked. */
+export async function callPress(h, w, id, took) {
+  const p = await callPage(h, w);
+  if (!(await callShown(h, w, id))) throw new Error(`${w}-call: no visible #${id} (status "${await callStatus(h, w).catch(() => "?")}")`);
+  await p.clickElement(`#${id}`);
+  await until(`${w}-call: #${id} took`, took, 5000, 200);
+  log(`${w}-call: #${id} pressed`);
+}
+
+/** Open Settings in `w` (it stays open; `closeSettings` closes it). */
+export async function openSettings(h, w) {
+  const p = await h.page(w);
+  if (!(await p.eval(`!!document.getElementById("calls-webrtc-toggle")?.offsetParent`))) await p.clickElement("#settings-open-btn");
+  await until(`${w}: call settings`, () => p.eval(`!!document.getElementById("calls-webrtc-toggle")?.offsetParent`), 20_000);
+  return p;
+}
+export async function closeSettings(h, w) {
+  const p = await h.page(w);
+  if (await p.eval(`!!document.getElementById("settings-close-btn")?.offsetParent`)) await p.clickElement("#settings-close-btn");
+}
+
+/** The two call switches of `w` as the page shows them (TASK-095: `#calls-webrtc-toggle`, `#calls-libp2p-toggle`). */
+export const callSwitches = async (h, w) =>
+  (await h.page(w)).eval(`({ webrtc: !!document.getElementById("calls-webrtc-toggle")?.checked, libp2p: !!document.getElementById("calls-libp2p-toggle")?.checked })`);
+
+/** Set `w`'s call switches through Settings like a person: a click on each switch that must change; turning one on
+ *  answers its privacy prompt ("Turn on WebRTC calls" / "Turn on libp2p calls"), turning it off asks nothing. libp2p uses
+ *  the built-in rtc-node (`#rtc-node-mode-select`). Settings is closed again afterwards. */
+export async function setCallSwitches(h, w, want) {
+  const p = await openSettings(h, w);
+  for (const t of ["webrtc", "libp2p"]) {
+    if (want[t] === undefined) continue;
+    const id = `calls-${t}-toggle`;
+    if ((await p.eval(`document.getElementById(${js(id)}).checked`)) === want[t]) continue;
+    await p.clickElement(`#${id}`);
+    if (want[t]) {
+      const label = t === "webrtc" ? "Turn on WebRTC calls" : "Turn on libp2p calls";
+      const pick = `[...document.querySelectorAll("button")].find((b) => b.offsetParent && b.textContent.trim() === ${js(label)})`;
+      await until(`${w}: "${label}" prompt`, () => p.eval(`!!${pick}`), 10_000);
+      await clickWhere(h, w, pick);
+    }
+    await until(`${w}: ${t} calls ${want[t] ? "on" : "off"}`, () => p.eval(`document.getElementById(${js(id)}).checked === ${want[t]}`), 10_000);
   }
-}
-const callStatus = (h, w) => callEval(h, w, `document.getElementById("call-status")?.textContent?.trim() ?? null`);
-/** Click a call window button with the real pointer (its rect from the page: call.html has no frames). */
-async function callClick(h, w, id) {
-  const r = await callEval(h, w, `(() => { const e = document.getElementById(${JSON.stringify(id)}); if (!e || e.hidden) return null; const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
-  if (!r) throw new Error(`${w}-call: no visible #${id}`);
-  await h.click(`${w}-call`, r.x, r.y);
+  if (want.libp2p)
+    await p.eval(`(() => { const s = document.getElementById("rtc-node-mode-select"); if (s && s.value !== "builtin") { s.value = "builtin"; s.dispatchEvent(new Event("change")); } })()`);
+  await closeSettings(h, w);
+  log(`${w}: calls WebRTC ${want.webrtc ? "on" : "off"}, libp2p ${want.libp2p ? "on" : "off"}`);
 }
 
-/** Press call window button `id` with real input: a pointer click, else (it does not always reach the button on Xvfb
- *  without a window manager) focus it and press Return. `took()` says whether it worked. */
-async function callPress(h, w, id, took) {
-  const check = () => until(`${w}-call: #${id} took`, took, 3000, 300).then(() => true, () => false);
-  await callClick(h, w, id);
-  if (await check()) return log(`${w}-call: #${id} pressed (pointer)`);
-  await callEval(h, w, `document.getElementById(${JSON.stringify(id)})?.focus()`);
-  await h.key(`${w}-call`, "Return");
-  if (!(await check())) throw new Error(`${w}-call: neither a click nor Return on #${id} took (status "${await callStatus(h, w).catch(() => "?")}")`);
-  log(`${w}-call: #${id} pressed (Return; the pointer click did not reach it)`);
+/** Debug mode on in `w` (Settings → Advanced's switch, set as the page would; it shows the Debug rail entry). */
+export async function debugModeOn(h, w) {
+  const p = await h.page(w);
+  await p.eval(`(() => { const t = document.getElementById("debug-mode-toggle"); if (!t.checked) { t.checked = true; t.dispatchEvent(new Event("change")); } })()`);
 }
+
+/** Open `w`'s Debug view (its rail button may sit behind "More": clicked through the DOM). */
+export async function openDebug(h, w) {
+  const p = await h.page(w);
+  await until(`${w}: Debug view`, async () => {
+    if (!(await p.eval(`getComputedStyle(document.getElementById("debug-modal")).display !== "none"`))) await p.eval(`document.getElementById("open-debug-btn").click()`);
+    return p.eval(`getComputedStyle(document.getElementById("debug-modal")).display !== "none" && !!document.getElementById("debug-rtc-dl")`);
+  }, 20_000, 1000);
+  return p;
+}
+export const closeDebug = async (h, w) => (await h.page(w)).eval(`document.getElementById("debug-close-btn")?.click()`);
+
+/** The rows of a Debug view list (`#debug-calls-dl`, `#debug-call-dl`, `#debug-rtc-dl`): `{ label: text }`. */
+export const debugRows = (p, dl) =>
+  p.eval(`Object.fromEntries([...document.querySelectorAll(${js(`#${dl} dt`)})].map((dt) => [dt.textContent.trim(), dt.nextElementSibling?.textContent?.trim() ?? ""]))`);
 
 /** A row of the Debug view's rtc-node list (`#debug-rtc-dl`: "State", "URL", …), or null. */
 const rtcRow = (p, label) =>
@@ -272,40 +300,24 @@ async function waitRtcRunning(h, w, p, waitMs) {
   skip(h, `${w}: rtc-node not running after ${secs} s (built-in rtc-node download from the nightly release; Debug view: ${shown})`);
 }
 
-/** A calls B over libp2p (TASK-093 test-9's call step, moved here by TASK-097 core-4): both turn calls on with the
- *  libp2p backend and the built-in rtc-node; the rtc-node must run on both (read from the Debug view); then A's call
+/** A calls B over libp2p (TASK-093 test-9's call step, moved here by TASK-097 core-4): both turn libp2p calls on (and
+ *  WebRTC calls off, TASK-095) with the built-in rtc-node; the rtc-node must run on both (read from the Debug view); then A's call
  *  window opens without a microphone error, B rings, Accept connects both (B's capture devices are WebKit's mock ones),
  *  A hangs up and both call windows end. rtc-node not running on a side within `rtcWaitMs` (or in its error state
  *  for `RTC_ERROR_MS`) → `skip` (it is downloaded from the rolling nightly release: network, GitHub rate limits);
  *  anything after both run (no B-call window, no ring, Accept not connecting) → a plain failure. */
 export async function callAtoB(h, { rtcWaitMs = Number(process.env.RADICA_E2E_RTC_WAIT_MS) || 240_000 } = {}) {
-  for (const w of ["A", "B"]) {
-    const p = await h.page(w);
-    await p.clickElement("#settings-open-btn");
-    await until(`${w}: call settings`, () => p.eval(`!!document.getElementById("calls-toggle")?.offsetParent`), 20_000);
-    if (!(await p.eval(`document.getElementById("calls-toggle").checked`))) {
-      await p.clickElement("#calls-toggle");
-      await until(`${w}: privacy confirm`, () => p.eval(`[...document.querySelectorAll("button")].some((b) => b.offsetParent && b.textContent.trim() === "Turn on calls")`), 10_000);
-      await clickWhere(h, w, `[...document.querySelectorAll("button")].find((b) => b.offsetParent && b.textContent.trim() === "Turn on calls")`);
-    }
-    // a native <select> popup cannot be driven on Xvfb without a window manager: set the value as the page would
-    await p.eval(`(() => { const s = document.getElementById("call-backend-select"); s.value = "libp2p"; s.dispatchEvent(new Event("change")); })()`);
-    await p.eval(`(() => { const s = document.getElementById("rtc-node-mode-select"); if (s) { s.value = "builtin"; s.dispatchEvent(new Event("change")); } })()`);
-  }
-  // the built-in rtc-node (downloaded on first use) must run on both: read its state from the Debug view's list. The
-  // Debug rail button may sit behind "More", so it is clicked through the DOM, not the pointer.
+  // libp2p alone on both sides (TASK-095: the two switches; WebRTC off so the call can only go over libp2p)
+  for (const w of ["A", "B"]) await setCallSwitches(h, w, { webrtc: false, libp2p: true });
+  // the built-in rtc-node (downloaded on first use) must run on both: read its state from the Debug view's list
   const nodes = {};
   for (const w of ["A", "B"]) {
-    const p = await h.page(w);
-    await p.eval(`(() => { const t = document.getElementById("debug-mode-toggle"); if (!t.checked) { t.checked = true; t.dispatchEvent(new Event("change")); } })()`);
-    await until(`${w}: Debug view`, async () => {
-      await p.eval(`document.getElementById("open-debug-btn").click()`);
-      return p.eval(`getComputedStyle(document.getElementById("debug-modal")).display !== "none" && !!document.getElementById("debug-rtc-dl")`);
-    }, 20_000, 1000);
+    await debugModeOn(h, w);
+    const p = await openDebug(h, w);
     await waitRtcRunning(h, w, p, rtcWaitMs);
     nodes[w] = { url: await rtcRow(p, "URL"), peer: await rtcRow(p, "Peer id") };
     log(`${w} rtc-node running, ${nodes[w].url}, peer ${String(nodes[w].peer).slice(0, 16)}…`);
-    await p.eval(`document.getElementById("debug-close-btn").click()`);
+    await closeDebug(h, w);
   }
 
   // A calls B: A's call window opens (no microphone error), B rings, Accept connects both, A hangs up
@@ -332,18 +344,35 @@ export async function callAtoB(h, { rtcWaitMs = Number(process.env.RADICA_E2E_RT
   }, 60_000, 1000);
   log(`Accept → A "${connected.a}", B "${connected.b}"`);
   // the harness's WebKit capture devices are the mock ones (RADICA_HARNESS=1), never a real camera or microphone
-  await callEval(h, "B", `(window.__e2eDevs = null, navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => { window.__e2eDevs = s.getTracks().map((t) => t.kind + ":" + t.label); s.getTracks().forEach((t) => t.stop()); }, (e) => { window.__e2eDevs = ["error " + e.name]; }), 0)`);
-  const devs = await until("B-call: capture devices", () => callEval(h, "B", `window.__e2eDevs`), 10_000, 300);
+  const bc = await callPage(h, "B");
+  await bc.eval(`(window.__e2eDevs = null, navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => { window.__e2eDevs = s.getTracks().map((t) => t.kind + ":" + t.label); s.getTracks().forEach((t) => t.stop()); }, (e) => { window.__e2eDevs = ["error " + e.name]; }), 0)`);
+  const devs = await until("B-call: capture devices", () => bc.eval(`window.__e2eDevs`), 10_000, 300);
   if (!devs.length || !devs.every((d) => /^(audio|video):Mock /.test(d))) throw new Error(`B-call capture devices: ${JSON.stringify(devs)}`);
   log(`B-call capture devices: ${devs.join(", ")}`);
   await sleep(3000);
   await h.screenshot("screen", "call-connected");
-  await callPress(h, "A", "call-hangup", async () => !(await h.windows())["A-call"] || /ended/i.test((await callStatus(h, "A").catch(() => "ended")) ?? "ended"));
+  await hangUp(h, "A");
+  await h.screenshot("screen", "call-ended");
+}
+
+/** `w` hangs up; both call windows must end or close. Returns the ms it took. */
+export async function hangUp(h, w) {
+  const t0 = Date.now();
+  await callPress(h, w, "call-hangup", async () => !(await h.windows())[`${w}-call`] || /ended/i.test((await callStatus(h, w).catch(() => "ended")) ?? "ended"));
   await until("the call ends on both sides", async () => {
     const wins = await h.windows();
-    const gone = async (w) => !wins[`${w}-call`] || /ended|declined/i.test((await callStatus(h, w).catch(() => "ended")) ?? "ended");
+    const gone = async (x) => !wins[`${x}-call`] || /ended|declined/i.test((await callStatus(h, x).catch(() => "ended")) ?? "ended");
     return (await gone("A")) && (await gone("B"));
-  }, 30_000, 1000);
-  log(`hung up: both call windows ended or closed`);
-  await h.screenshot("screen", "call-ended");
+  }, 30_000, 500);
+  log(`hung up by ${w}: both call windows ended or closed`);
+  return Date.now() - t0;
+}
+
+/** Wait until `w`'s built-in rtc-node is running, from its Debug view (opened and closed again). */
+export async function rtcRunning(h, w, waitMs = Number(process.env.RADICA_E2E_RTC_WAIT_MS) || 240_000) {
+  const p = await openDebug(h, w);
+  await waitRtcRunning(h, w, p, waitMs);
+  const rows = await debugRows(p, "debug-rtc-dl");
+  await closeDebug(h, w);
+  return rows;
 }

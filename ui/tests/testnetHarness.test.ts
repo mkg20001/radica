@@ -2,25 +2,36 @@
 // TASK-094 test-1: the headless harness's pure helpers (scripts/harness-lib.mjs): the children's environment (never the
 // user's display, session bus, runtime dir or browser), CLI arguments and ctl ops, platform and tool checks, window
 // titles and layout, Xvfb's -displayfd output, the WebKit inspector index and protocol wrapping, the Radica frame pick,
-// run ids and screenshot names.
+// run ids and screenshot names; TASK-093 test-9: media isolation (ALSA null device, dropped audio variables, GStreamer
+// plugin filtering, RADICA_HARNESS, XDG_DATA_HOME).
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import {
   CALL_WINDOW_SIZE,
   DEFAULT_SCREEN,
+  GST_BLOCKED_PLUGINS,
+  HARNESS_USAGE,
   HARNESS_DEFAULT_PORT,
   HARNESS_ENV_DROP,
   HARNESS_REFUSED_PORTS,
   HARNESS_TOOLS,
   LAYOUT_CELL,
   WINDOWS,
+  alsaConfigPath,
+  alsaNullConfig,
   ctlCommand,
   displayNumber,
   flattenFrames,
+  gstMissingMessage,
+  gstPluginDir,
+  gstPluginLinks,
+  gstPluginName,
+  gstSearchDirs,
   harnessEnv,
   harnessPaths,
   harnessPort,
+  isBlockedGstPlugin,
   layout,
   matchesTitle,
   missingTools,
@@ -39,6 +50,7 @@ import {
   unwrapFromTarget,
   windowTitle,
   wrapForTarget,
+  xdgDataDir,
   xdgOpenShim,
 } from "../scripts/harness-lib.mjs";
 
@@ -417,4 +429,141 @@ test("harnessPaths / runId / shotName", () => {
   assert.equal(shotName(6, "a".repeat(100)).length, "006-".length + 60 + ".png".length);
   assert.throws(() => shotName(-1, "x"), /sequence/);
   assert.throws(() => shotName(1.5, "x"), /sequence/);
+});
+
+// ---- TASK-093 test-9: media isolation (core-17) ----
+
+test("alsaNullConfig: the null PCM as the only default device, no card, no plugin, no include", () => {
+  const conf = alsaNullConfig();
+  assert.equal(conf, alsaNullConfig(), "pure");
+  assert.match(conf, /pcm\.!default\s*\{\s*type null\s*\}/);
+  const body = conf.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  for (const bad of [/\bhw\b/, /plughw/, /\bcard\b/, /pulse/i, /pipewire/i, /jack/i, /<.*>/, /@hooks/, /asoundrc/, /ctl\./])
+    assert.doesNotMatch(body, bad, `no ${bad}`);
+  assert.equal((body.match(/\{/g) ?? []).length, (body.match(/\}/g) ?? []).length, "balanced braces");
+});
+
+test("harnessEnv: media isolation (ALSA null config, RADICA_HARNESS, XDG_DATA_HOME, GStreamer dir) and dropped audio variables", () => {
+  const base = {
+    PATH: "/usr/bin",
+    HOME: "/home/u",
+    PULSE_SERVER: "unix:/run/user/1000/pulse/native",
+    pulse_runtime_path: "/run/user/1000/pulse",
+    PULSE_COOKIE: "/home/u/.config/pulse/cookie",
+    PULSE_SINK: "s",
+    PULSE_SOURCE: "s",
+    PIPEWIRE_REMOTE: "pipewire-0",
+    PIPEWIRE_RUNTIME_DIR: "/run/user/1000",
+    PIPEWIRE_CORE: "c",
+    JACK_DEFAULT_SERVER: "default",
+    JACK_PROMISCUOUS_SERVER: "1",
+    ALSA_CARD: "0",
+    ALSA_PCM_CARD: "0",
+    Alsa_Ctl_Card: "0",
+    ALSA_CONFIG_DIR: "/etc/alsa",
+    ALSA_CONFIG_UCM: "/u",
+    ALSA_CONFIG_UCM2: "/u2",
+    ALSA_PLUGIN_DIR: "/usr/lib/alsa-lib",
+    ALSA_CONFIG_PATH: "/home/u/.asoundrc",
+    GST_PLUGIN_PATH: "/home/u/gst",
+    gst_plugin_path_1_0: "/home/u/gst1",
+    GST_PLUGIN_FEATURE_RANK: "v4l2src:NONE",
+    GST_PLUGIN_SYSTEM_PATH_1_0: "/nix/store/x-gst-plugins-good/lib/gstreamer-1.0",
+    GST_REGISTRY_1_0: "/home/u/.cache/gstreamer-1.0/registry.bin",
+    NIX_PROFILES: "/run/current-system/sw /home/u/.nix-profile",
+    RADICA_HARNESS: "0",
+    XDG_DATA_HOME: "/home/u/.local/share",
+  };
+  const env = harnessEnv(base, OPTS);
+  const upper = Object.keys(env).map((k) => k.toUpperCase());
+  assert.equal(new Set(upper).size, upper.length, "no case duplicates");
+  for (const gone of [
+    "PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_COOKIE", "PULSE_SINK", "PULSE_SOURCE",
+    "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_CORE",
+    "JACK_DEFAULT_SERVER", "JACK_PROMISCUOUS_SERVER",
+    "ALSA_CARD", "ALSA_PCM_CARD", "ALSA_CTL_CARD", "ALSA_CONFIG_DIR", "ALSA_CONFIG_UCM", "ALSA_CONFIG_UCM2", "ALSA_PLUGIN_DIR",
+    "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_FEATURE_RANK", "NIX_PROFILES",
+  ]) {
+    assert.ok(!upper.includes(gone), `${gone} must be dropped`);
+    assert.ok(HARNESS_ENV_DROP.includes(gone), `${gone} in HARNESS_ENV_DROP`);
+  }
+  assert.equal(env.ALSA_CONFIG_PATH, path.join(RUN, "alsa.conf"), "the run's own ALSA config replaces the user's");
+  assert.equal(env.ALSA_CONFIG_PATH, alsaConfigPath(RUN));
+  assert.equal(env.RADICA_HARNESS, "1");
+  assert.equal(env.XDG_DATA_HOME, "/repo/.testnet-harness/xdg-data", "shared by every run, never the user's ~/.local/share");
+  assert.equal(env.XDG_DATA_HOME, xdgDataDir(RUN));
+  assert.equal(env.GST_PLUGIN_SYSTEM_PATH_1_0, path.join(RUN, "gst-plugins"));
+  assert.equal(env.GST_PLUGIN_SYSTEM_PATH, gstPluginDir(RUN));
+  assert.equal(env.GST_REGISTRY_1_0, path.join(RUN, "gst-registry.bin"));
+  assert.equal(env.GST_REGISTRY, path.join(RUN, "gst-registry.bin"));
+  assert.ok(!Object.values(env).some((v) => typeof v === "string" && (v.includes("/run/user/") || v.includes("/home/u/.local/share") || v.includes(".asoundrc"))), "nothing of the user's session or profile");
+
+  // overrides must be absolute paths
+  const custom = harnessEnv({}, { ...OPTS, alsaConfig: "/x/a.conf", dataHome: "/x/data", gstPlugins: "/x/gst" });
+  assert.equal(custom.ALSA_CONFIG_PATH, "/x/a.conf");
+  assert.equal(custom.XDG_DATA_HOME, "/x/data");
+  assert.equal(custom.GST_PLUGIN_SYSTEM_PATH_1_0, "/x/gst");
+  for (const k of ["alsaConfig", "dataHome", "gstPlugins"])
+    for (const v of ["relative/path", "", 5])
+      assert.throws(() => harnessEnv({}, { ...OPTS, [k]: v }), new RegExp(k), `${k}=${JSON.stringify(v)}`);
+  assert.match(HARNESS_USAGE, /ALSA_CONFIG_PATH/);
+  assert.match(HARNESS_USAGE, /mock capture/);
+});
+
+test("gstPluginName / isBlockedGstPlugin: every camera, capture card and audio plugin is blocked, the rest kept", () => {
+  assert.equal(gstPluginName("libgstalsa.so"), "alsa");
+  assert.equal(gstPluginName("libgstvideo4linux2.so"), "video4linux2");
+  assert.equal(gstPluginName("libgstcoreelements.dylib"), "coreelements");
+  assert.equal(gstPluginName("libgstopus.dll"), "opus");
+  for (const no of ["libgstalsa.so.1", "gstalsa.so", "libalsa.so", "libgst.so", "README", "", undefined]) assert.equal(gstPluginName(no as string), null, String(no));
+  for (const name of GST_BLOCKED_PLUGINS) assert.equal(isBlockedGstPlugin(`libgst${name}.so`), true, name);
+  for (const must of ["video4linux2", "v4l2codecs", "libcamera", "alsa", "pulseaudio", "pipewire", "jack", "ossaudio", "oss4", "openal", "decklink", "dvb", "uvch264"])
+    assert.ok(GST_BLOCKED_PLUGINS.includes(must), must);
+  for (const keep of ["libgstcoreelements.so", "libgstwebrtc.so", "libgstopus.so", "libgstvpx.so", "libgstautodetect.so", "libgstaudiotestsrc.so", "libgstvideotestsrc.so", "libgstplayback.so"])
+    assert.equal(isBlockedGstPlugin(keep), false, keep);
+  assert.equal(isBlockedGstPlugin("libgstalsasomething.so"), false, "whole names only");
+});
+
+test("gstPluginLinks: blocked plugins and non-plugin files left out, the first directory wins per name", () => {
+  const links = gstPluginLinks([
+    { dir: "/user/gst", files: ["libgstopus.so", "libgstv4l2codecs.so", "notes.txt"] },
+    { dir: "/sys/good", files: ["libgstvideo4linux2.so", "libgstopus.so", "libgstvpx.so", "libgstpulseaudio.so", "libgstautodetect.so"] },
+    { dir: "/sys/base", files: ["libgstalsa.so", "libgstcoreelements.so", "libgstplayback.so"] },
+    { dir: "/sys/bad", files: ["libgstpipewire.so", "libgstlibcamera.so", "libgstjack.so"] },
+  ]);
+  assert.deepEqual(links, [
+    { name: "libgstopus.so", target: "/user/gst/libgstopus.so" },
+    { name: "libgstautodetect.so", target: "/sys/good/libgstautodetect.so" },
+    { name: "libgstvpx.so", target: "/sys/good/libgstvpx.so" },
+    { name: "libgstcoreelements.so", target: "/sys/base/libgstcoreelements.so" },
+    { name: "libgstplayback.so", target: "/sys/base/libgstplayback.so" },
+  ]);
+  assert.deepEqual(gstPluginLinks([]), []);
+  assert.deepEqual(gstPluginLinks([{ dir: "/d", files: ["libgstalsa.so"] }]), []);
+});
+
+test("gstSearchDirs: null without a system path (the harness then refuses to start), else user paths then system, deduplicated", () => {
+  const d = path.delimiter;
+  assert.equal(gstSearchDirs({}), null);
+  assert.equal(gstSearchDirs({ GST_PLUGIN_PATH_1_0: "/u" }), null, "a user path alone is not enough: the compiled-in default is unknown");
+  assert.equal(gstSearchDirs({ GST_PLUGIN_SYSTEM_PATH_1_0: "" }), null);
+  assert.equal(gstSearchDirs({ GST_PLUGIN_SYSTEM_PATH_1_0: `${d}${d}` }), null);
+  assert.deepEqual(gstSearchDirs({ GST_PLUGIN_SYSTEM_PATH_1_0: `/a${d}/b` }), ["/a", "/b"]);
+  assert.deepEqual(gstSearchDirs({ GST_PLUGIN_SYSTEM_PATH: "/old" }), ["/old"], "the unversioned name as a fallback");
+  assert.deepEqual(gstSearchDirs({ GST_PLUGIN_SYSTEM_PATH_1_0: "/new", GST_PLUGIN_SYSTEM_PATH: "/old" }), ["/new"], "_1_0 wins");
+  assert.deepEqual(gstSearchDirs({ GST_PLUGIN_PATH_1_0: `/u${d}/a`, GST_PLUGIN_PATH: "/x", GST_PLUGIN_SYSTEM_PATH_1_0: `/a${d}/b` }), ["/u", "/a", "/b"]);
+  assert.deepEqual(gstSearchDirs({ gst_plugin_path: "/u", Gst_Plugin_System_Path_1_0: "/s" }), ["/u", "/s"], "any case");
+  assert.match(gstMissingMessage, /GST_PLUGIN_SYSTEM_PATH_1_0/);
+  assert.match(gstMissingMessage, /nix develop/);
+});
+
+test("harnessPaths: the run's alsa.conf and gst-plugins, the shared xdg-data", () => {
+  const p = harnessPaths("/repo", "20261213-120000");
+  assert.equal(p.alsaConf, path.join(RUN, "alsa.conf"));
+  assert.equal(p.gstPlugins, path.join(RUN, "gst-plugins"));
+  assert.equal(p.xdgData, "/repo/.testnet-harness/xdg-data");
+  const none = harnessPaths("/repo");
+  assert.equal(none.alsaConf, null);
+  assert.equal(none.gstPlugins, null);
+  assert.equal(none.xdgData, "/repo/.testnet-harness/xdg-data");
 });

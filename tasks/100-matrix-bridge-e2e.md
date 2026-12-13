@@ -274,13 +274,15 @@ the architect with this plan).
   7509/7510/`.testnet/`), `createGroup`, `addBridge` with a random key, `send`, `messages`, `room` from a throwaway
   script; then `npm run testnet` seed still passes (`SEED_VERSION` unchanged).
   > core: driver `ui/testnet/personaDriver.ts` → `<testnet>/build/persona.mjs` (protocol from `matrix-e2e-lib.mjs`; `messages` items also carry `join` for room_join pseudo-messages); smoke on a fresh harness testnet on 7690: whoami, unknown op refused, createGroup, addBridge (random key: member + bridge), send, messages, room, quit, all in 1.3 s, exit 0; refuses without RADICA_HOME/RADICA_WEB_URL or with an unknown persona (exit 2); the same fresh run seeded fine ("Testnet seeded", `SEED_VERSION` 1 unchanged).
-- [~] builder [core] core-4 (after: core-1, core-2, core-3): `ui/scripts/matrix-bridge-e2e.mjs` per Plan (preflight, testnet
+- [x] [core] core-4 (after: core-1, core-2, core-3): `ui/scripts/matrix-bridge-e2e.mjs` per Plan (preflight, testnet
   runner, continuwuity, Matrix setup via `createMatrixClient`, driver, bridge, checks 1–12, artifacts, leak check +
   scrub, teardown on every way out, exit codes) and root `package.json` `e2e:matrix`. Move `scrubDir` to
   `ui/scripts/scrub.mjs` (ci-e2e.mjs imports it, behaviour unchanged). Run it green inside `nix develop .#e2e` with
   your own `RADICA_HARNESS_PORT`; note duration and `result.json` here; afterwards no `conduwuit`, bridge, driver or
   `freenet` process left (`pgrep`).
-- [ ] [core] core-5 (after: core-4): `ci:e2e` wiring per Plan (`ci-e2e-lib.mjs` step + `testnet`/`runs` fields +
+  > core: `ui/scripts/matrix-bridge-e2e.mjs`, `ui/scripts/scrub.mjs` (ci-e2e.mjs imports it), root `e2e:matrix`. Green locally (`RADICA_HARNESS_PORT=7690 RADICA_MATRIX_PORT=7695`, testnet already seeded) in 32.1 s: `result.json` ok, 15 checks (`register-token`, `bridge-added`, `bridge-key`, `bridge-app`, `bridge-bot`, `announcement`, `consent-unadded-log`, `encrypted-refused-log`, `matrix-to-radica`, `radica-to-matrix`, `loop-guard`, `consent-unlisted`, `consent-unadded`, `encrypted-refused`, `no-token-in-logs`; the step-6 log checks carry a `-log` suffix so ids stay unique), 6 secrets, logs clean; afterwards no `conduwuit`/bridge/driver/`freenet` process, `state/` gone. SIGTERM after the bridge started: exit 143, same clean state. Deviations: a wrong registration token is refused with **401** `M_FORBIDDEN` (UIAA stage failure), not 403; the check accepts any non-200 with `M_FORBIDDEN` and no token.
+  > core: **finding (bridge bug, not fixed here, for the maintainer):** continuwuity's default room version 12 makes room ids without a server part (`!s4Br…`, no `:server`, MSC4291), and `bridge-matrix/src/config.js` `MATRIX_ROOM` (`/^[!#][^:\s,=]+:[^\s,=]+$/`) rejects them: every `BRIDGE_ROOMS` pair is "pair ignored", nothing is bridged (first run, `announcement` failed). Any v12 room on any homeserver hits this. The test creates its rooms with `room_version: "11"` (`MATRIX_ROOM_VERSION` in the lib, comment at the call); a fix (accept `!opaque` without `:server`, aliases still need one) is a separate bug spec, then drop the pin.
+- [~] builder [core] core-5 (after: core-4): `ci:e2e` wiring per Plan (`ci-e2e-lib.mjs` step + `testnet`/`runs` fields +
   `CI_USAGE`; `ci-e2e.mjs` generalized run dir, node kill and node log copy) and `.github/workflows/e2e.yml` (`paths`,
   artifact path, comment). Check: `nix run .#ci-e2e -- --only tools,build,e2e-matrix` exit 0, summary row shows the
   matrix run dir, node logs in `ci/e2e-matrix/node/`. Do not push.

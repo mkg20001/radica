@@ -115,7 +115,7 @@ import {
   ACTIVE_TTL_STORAGE_KEY,
 } from "./secretChat.ts";
 import { dmPeerOf, localReadMarks, READ_MARKS_KEY, seedReadMark } from "./conversationState.ts";
-import { buildModerationPolicy, type ModerationPolicy } from "./moderationPolicy.ts";
+import { buildModerationPolicy, reportExtraFor, type ModerationPolicy, type ReportExtra } from "./moderationPolicy.ts";
 import {
   dedupeNotifications,
   filterRoomMessagesForNotifs,
@@ -1171,9 +1171,11 @@ export class FreenetClient {
     return this.blockedBy(this.me).has(pubkey);
   }
   /** Report a post on my own blocklist: I and anyone who trusts my list stop seeing it, and its media (`media`, an
-   *  image's or video's hash) wherever it is posted again. */
-  public async reportPost(author: string, postId: string, reason: string, media?: string | null, toModerators = false): Promise<void> {
-    const body = { type: "report", target: `${author}:${postId}`, reason: reason.slice(0, 200), ...(media ? { media } : {}) };
+   *  image's or video's hash) wherever it is posted again. A remote note: `author` = `fediAuthorKey(actor)`, `postId` =
+   *  the note id, `extra.fedi` = `{url, handle}` for the moderators (written only for a `fedi:` author, checked). */
+  public async reportPost(author: string, postId: string, reason: string, media?: string | null, toModerators = false, extra?: ReportExtra): Promise<void> {
+    const more = reportExtraFor(author, extra);
+    const body = { type: "report", target: `${author}:${postId}`, reason: reason.slice(0, 200), ...(media ? { media } : {}), ...(more?.fedi ? { fedi: more.fedi } : {}) };
     await this.logAppend(`blocklist/${this.me}`, body);
     // a public post also lands in the open `reports` log, the queue Radica's moderators work through
     if (toModerators) await this.logAppend("reports", body).catch(() => {});
@@ -1897,7 +1899,9 @@ export class FreenetClient {
           this.savePeerReadUpto(b.room, e.author, b.upto);
         } else if (b.type === "notif" && b.notif?.from === e.author) {
           if (this.isBlocked(e.author) || policy.isAuthorHidden(e.author)) continue;
-          const item: NotificationItem = { ...b.notif, id: `n_${e.author}:${e.id}`, timestamp: e.ts, read: false };
+          // `linkUrl` (an external link) is for notifications made on this device only (fediverse Activity): never from the network
+          const { linkUrl: _remoteUrl, ...notif } = b.notif;
+          const item: NotificationItem = { ...notif, id: `n_${e.author}:${e.id}`, timestamp: e.ts, read: false };
           if (isLegacyRoomMessageNotif(item)) continue;
           this.storeNotification(this.me, item);
         } else if (b.type === "room_invite" && b.room?.creator === e.author && typeof b.room.id === "string") {

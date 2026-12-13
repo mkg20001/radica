@@ -84,6 +84,11 @@ export const STORAGE_KEY_RULES: readonly StorageKeyRule[] = [
   { prefix: "radica_chat_read", durable: true },
   { prefix: "radica_chat_sidebar_w", durable: true },
 
+  // Non-secret per-device settings and caches (listed for the record: not sensitive, not durable, not hash-safe)
+  { prefix: "radica_fedlink_bridge" }, // fedlinkConfig.ts: the chosen fedlink bridge {domain, key}; absent = default
+  { prefix: "radica_fedlink_media" }, // fedlinkConfig.ts: "1" = load fediverse pictures without asking
+  { prefix: "radica_fedlink_" }, // fedlinkConfig.ts `fedlinkCacheKey(persona, bridge key)`: public bridge data, dropped on sign-out
+
   // Hash-safe non-durable UI/cache prefixes
   { prefix: "radica_profile_", hashSafe: "soft" },
   { prefix: "freenet_chat_peers_", hashSafe: "soft" },

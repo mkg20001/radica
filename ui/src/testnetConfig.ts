@@ -8,6 +8,8 @@ export interface TestnetConfig {
   visoKey: string;
   /** extra trusted PoH issuers (same shape as viso.ts `PohIssuer`) */
   pohIssuers: { keyId: string; provider: string; tier: string; epoch: string; spkiDerHex: string }[];
+  /** the local fedlink bridge (TASK-098), only when the runner started one: `host[:port]` and its base58 key */
+  fedlink?: { domain: string; bridgeKey: string };
 }
 
 declare const __RADICA_TESTNET__: TestnetConfig | null;

@@ -1,6 +1,7 @@
 // Layer 2 & Layer 3 content moderation policy: hidden authors, curator blocklists, global moderators,
 // reported posts/media, AI holds, hidden communities, and DOM-free report dispatch.
 // Zero DOM or WASM dependencies so both the web app and Terminal chat (`ui/cli`) share one source of truth.
+import { fediReportMeta, isFediKey, type FediReportMeta } from "./fediKeys.ts";
 import { mediaRef, mediaUris } from "./media.ts";
 import { parseBlobVideoRef } from "./reels.ts";
 import { RADICA_MAINTAINER, type Comment, type Community, type Post } from "./types.ts";
@@ -23,11 +24,18 @@ export interface ModerationLogSource {
   aiHeldTargets(): Set<string>;
 }
 
+/** Extra fields a report body carries besides `type`/`target`/`reason`/`media` (old clients ignore them). */
+export interface ReportExtra {
+  /** Remote (`fedi:`) targets: where moderators open the note and whose it is (see `fediKeys.ts`). */
+  fedi?: FediReportMeta;
+}
+
 export interface ModerationActionSink {
-  reportPost(author: string, postId: string, reason: string, mediaHash: string | null, notifyGlobal: boolean): Promise<void>;
+  /** `extra` is passed only when the report has one (Radica posts: five arguments, as before). */
+  reportPost(author: string, postId: string, reason: string, mediaHash: string | null, notifyGlobal: boolean, extra?: ReportExtra): Promise<void>;
   addNotification(
     recipient: string,
-    item: { type: "report"; from: string; text: string; linkPostId: string; linkPostOwner: string },
+    item: { type: "report"; from: string; text: string; linkPostId?: string; linkPostOwner?: string },
   ): Promise<void>;
 }
 
@@ -204,7 +212,16 @@ export function reportRecipients(opts: {
   return [...recipients].filter(Boolean);
 }
 
-/** Publish a signed content report and notify global moderators (plus community creator/mods if applicable). */
+/** The `extra` a report body may carry, checked: a `fedi` field only for a remote (`fedi:`) author and only when valid. */
+export function reportExtraFor(author: string, extra: ReportExtra | undefined): ReportExtra | undefined {
+  if (!extra || !isFediKey(author)) return undefined;
+  const fedi = fediReportMeta(extra.fedi);
+  return fedi ? { fedi } : undefined;
+}
+
+/** Publish a signed content report and notify global moderators (plus community creator/mods if applicable).
+ *  A remote author (`fedi:` key, `targetId` = the note id): `extra.fedi` goes into the report body, the moderators'
+ *  notification names the handle and links no Radica post (there is none). */
 export async function submitContentReport(opts: {
   author: string;
   targetId: string;
@@ -216,12 +233,22 @@ export async function submitContentReport(opts: {
   logs: Pick<ModerationLogSource, "modsOf">;
   sink: ModerationActionSink;
   defaultCurator?: string;
+  extra?: ReportExtra;
 }): Promise<{ recipients: string[] }> {
   const defaultCurator = opts.defaultCurator ?? RADICA_MAINTAINER;
   const trimmedReason = opts.reason.trim();
-  await opts.sink.reportPost(opts.author, opts.targetId, trimmedReason, opts.mediaHash ?? null, !opts.community);
+  const remote = isFediKey(opts.author);
+  const extra = reportExtraFor(opts.author, opts.extra);
+  const notifyGlobal = !opts.community;
+  if (extra) await opts.sink.reportPost(opts.author, opts.targetId, trimmedReason, opts.mediaHash ?? null, notifyGlobal, extra);
+  else await opts.sink.reportPost(opts.author, opts.targetId, trimmedReason, opts.mediaHash ?? null, notifyGlobal);
 
-  const targetLabel = opts.author === opts.reporterPubkey ? "your" : `@${opts.authorDisplayName}'s`;
+  const remoteName = extra?.fedi?.handle ?? opts.authorDisplayName;
+  const targetLabel = remote
+    ? `${remoteName.startsWith("@") || /^https?:\/\//i.test(remoteName) ? remoteName : `@${remoteName}`}'s fediverse`
+    : opts.author === opts.reporterPubkey
+      ? "your"
+      : `@${opts.authorDisplayName}'s`;
   const reasonSuffix = trimmedReason ? `: "${trimmedReason.slice(0, 80)}"` : "";
   const text = opts.community
     ? `reported ${targetLabel} post in r/${opts.community.slug}${reasonSuffix}`
@@ -235,13 +262,12 @@ export async function submitContentReport(opts: {
 
   for (const recipient of recipients) {
     void opts.sink
-      .addNotification(recipient, {
-        type: "report",
-        from: opts.reporterPubkey,
-        text,
-        linkPostId: opts.targetId,
-        linkPostOwner: opts.author,
-      })
+      .addNotification(
+        recipient,
+        remote
+          ? { type: "report", from: opts.reporterPubkey, text }
+          : { type: "report", from: opts.reporterPubkey, text, linkPostId: opts.targetId, linkPostOwner: opts.author },
+      )
       .catch(() => {});
   }
 

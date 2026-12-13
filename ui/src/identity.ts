@@ -22,6 +22,7 @@ import { renderSupporterStatus } from "./supporterPanel.ts";
 import { isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
 import { checkNativeAppUpdate, getAppVersion, GITHUB_RELEASES_PAGE } from "./versionCheck.ts";
 import { renderMailList, updateMailBadges } from "./mailGlue.ts";
+import { stopFediverse } from "./fediGlue.ts";
 import { isIdentityTab, nextIdentityTab, resolveIdentityTab, visibleIdentityTabs, type IdentityTab, type IdentityTabContext } from "./identityTabs.ts";
 
 /** main.ts state the block reads and writes: live getters/setters, the variables stay in main.ts. */
@@ -233,6 +234,11 @@ function applyIdentityTabs() {
   document.querySelectorAll<HTMLElement>("#identity-tabs [data-identity-tab]").forEach((button) => {
     button.hidden = !visible.includes(button.dataset.identityTab as IdentityTab);
   });
+  // Fediverse tab: a guest sees why there is nothing to do yet (TASK-098)
+  const fediGuest = document.getElementById("fedi-guest-note");
+  const fediAccount = document.getElementById("fedi-account-box");
+  if (fediGuest) fediGuest.hidden = ctx.signedIn;
+  if (fediAccount) fediAccount.hidden = !ctx.signedIn;
   showIdentityTab(resolveIdentityTab(activeTab, ctx));
 }
 
@@ -395,6 +401,7 @@ const handleSignOut = async () => {
   ) {
     return;
   }
+  stopFediverse(); // TASK-098: stop polling the fediverse bridge, drop this persona's bridge cache
   await signOut();
   restart();
 };
@@ -486,6 +493,20 @@ export function initIdentity(deps: IdentityDeps) {
       openIdentityModal();
     });
   }
+
+  // Fediverse (TASK-098): Identity tab <-> Settings section. Behaviour lives in fediGlue.ts.
+  document.getElementById("fedi-open-settings-btn")?.addEventListener("click", () => {
+    identityModal.style.display = "none";
+    openSettingsModal();
+    const section = document.getElementById("settings-fedi-section");
+    section?.scrollIntoView({ block: "start" });
+    document.getElementById("fedi-bridge-domain-input")?.focus({ preventScroll: true });
+  });
+  document.getElementById("settings-to-fediverse-btn")?.addEventListener("click", () => {
+    settingsModal.style.display = "none";
+    openIdentityModal("fediverse");
+    document.getElementById("identity-tab-fediverse")?.focus();
+  });
 
   for (const [btnId, targetRailBtnId] of [
     ["settings-to-blocklists-btn", "blocklists-open-btn"],

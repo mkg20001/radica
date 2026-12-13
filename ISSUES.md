@@ -89,6 +89,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
 | `TASK-101` | The Matrix bridge rejects room version 12 room ids | 🟢 DONE (2026-12-13) | Medium | [`tasks/101-bridge-room-v12.md`](tasks/101-bridge-room-v12.md) |
 | `TASK-100` | E2E test of the Matrix bridge against a real continuwuity | 🟢 DONE (2026-12-13) | Medium | [`tasks/100-matrix-bridge-e2e.md`](tasks/100-matrix-bridge-e2e.md) |
+| `TASK-098` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟢 DONE (2026-12-13) | High | [`tasks/098-fedlink-mastodon.md`](tasks/098-fedlink-mastodon.md) |
 | `TASK-097` | End-to-end tests in CI (testnet + headless harness) | 🟢 DONE (2026-12-13) | High | [`tasks/097-e2e-ci.md`](tasks/097-e2e-ci.md) |
 | `TASK-098` | Support page lists the libp2p-rtc relay; guide and updates check | 🟢 DONE (2026-12-13) | Low | [`tasks/098-support-libp2p-relay.md`](tasks/098-support-libp2p-relay.md) |
 | `TASK-099` | Founder creates and links a community chat from the banner | 🟢 DONE (2026-12-13) | Medium | [`tasks/099-community-chat-button.md`](tasks/099-community-chat-button.md) |

@@ -193,4 +193,7 @@ export interface NotificationItem {
   linkMailId?: string;
   /** Whether this chat notification is for a Secret Chat (ephemeral ratchet). */
   isSecret?: boolean;
+  /** An external page the notification opens (a fediverse note or profile; `openExternalUrl`). Only set by this device
+   *  (`recordLocalNotification`); stripped from notifications that arrive through the inbox log. */
+  linkUrl?: string;
 }

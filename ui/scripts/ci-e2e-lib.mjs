@@ -20,7 +20,8 @@ const HEADLESS = ["node", "ui/scripts/testnet-headless.mjs", "run"];
  *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs; `env`: variables added to the
  *  step's environment (`stepEnv`); `testnet`: uses the harness testnet without the harness (node kill after the grace,
  *  node log copy); `runs`: where its run dirs appear (checkout-relative: recorded in the summary, skip file read,
- *  scrubbed). `harness: true` implies both, with the harness's own runs dir. */
+ *  scrubbed). `harness: true` implies both, with the harness's own runs dir. `tools`: programs it needs on PATH beyond
+ *  the e2e shell's (missing: skipped, see `planSteps`). */
 export const STEPS = [
   { id: "tools", title: "Pinned freenet and fdev", cmd: null, timeoutMin: 1, kind: "required", needs: [] },
   { id: "unit", title: "UI unit tests", cmd: ["npm", "run", "test:ui"], timeoutMin: 10, kind: "required", needs: [] },
@@ -133,6 +134,20 @@ export const STEPS = [
     runs: ".testnet-harness/matrix/runs",
   },
   {
+    // TASK-098: the testnet fediverse (fedlink bridge + GoToSocial on harness port + 201..203). Only the e2e-fedlink shell
+    // has the tools (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e); elsewhere it is skipped. No --fresh: the harness
+    // testnet of the steps before is reused (the runner rebuilds Radica with the local bridge either way).
+    id: "e2e-fedlink",
+    title: "E2E: follow a GoToSocial account through fedlink",
+    cmd: [...HEADLESS, "--fedlink", "--script", "ui/testnet/e2e/fedlink.mjs"],
+    script: "ui/testnet/e2e/fedlink.mjs",
+    timeoutMin: 25,
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+    tools: ["fedlink-bridge", "gotosocial"],
+  },
+  {
     id: "no-testnet-after",
     title: "No testnet settings in ui/dist (with the harness testnet's keys)",
     cmd: ["node", "ui/scripts/check-no-testnet.mjs", "ui/dist"],
@@ -151,7 +166,8 @@ continuwuity on the same testnet (no display), check-no-testnet again. Same as t
   --skip id,…  leave these steps out
   --list       print the plan and exit
 Steps: ${STEPS.map((s) => s.id).join(", ")}
-Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call steps fail the run), RADICA_E2E_* (scripts).
+Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call steps fail the run), RADICA_E2E_* (scripts),
+     RADICA_E2E_SHELL=e2e-fedlink (nix run .#ci-e2e: the shell with fedlink-bridge and gotosocial for e2e-fedlink).
 Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/
 and .testnet-harness/matrix/runs/.
 Exit: 0 every required step passed, 1 a required step failed or did not run, 2 bad arguments, 130/143 interrupted.`;
@@ -190,10 +206,17 @@ export function parseCiArgs(argv, ids = STEPS.map((s) => s.id)) {
 /** Why the harness cannot run on `platform` (`process.platform`), or null on Linux. */
 const harnessPlatformError = (platform) => (platform === "linux" ? null : "harness is Linux only");
 
+/** Why a step with `tools` cannot run in this shell (some not on PATH per `hasTool`), or null. */
+export function missingStepTools(step, hasTool = () => true) {
+  const missing = (step.tools ?? []).filter((t) => !hasTool(t));
+  return missing.length ? `${missing.join("/")} not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink)` : null;
+}
+
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
- *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
- *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
- *  steps (`e2e-call`, `e2e-call-matrix`, `e2e-call-video`) required. */
+ *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`; a step whose `tools` are not
+ *  on PATH (`hasTool(name)` false): skipped, it is best-effort). `only`/`skip` drop steps (dropped steps are not in the plan
+ *  and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call steps (`e2e-call`, `e2e-call-matrix`,
+ *  `e2e-call-video`) required. */
 /** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
 export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video"];
 
@@ -202,7 +225,7 @@ export function stepEnv(step, base) {
   return { ...base, ...(step?.env ?? {}) };
 }
 
-export function planSteps(steps = STEPS, { only = null, skip = [], platform = "linux", ci = false, env = {} } = {}) {
+export function planSteps(steps = STEPS, { only = null, skip = [], platform = "linux", ci = false, env = {}, hasTool = () => true } = {}) {
   const callRequired = env.RADICA_E2E_CALL_REQUIRED === "1";
   return steps
     .filter((s) => (only === null || only.includes(s.id)) && !skip.includes(s.id))
@@ -211,6 +234,8 @@ export function planSteps(steps = STEPS, { only = null, skip = [], platform = "l
       let preset = null;
       const pErr = s.harness ? harnessPlatformError(platform) : null;
       if (pErr) preset = ci ? { status: "failed", reason: `${pErr} (CI must run on Linux)` } : { status: "skipped", reason: pErr };
+      const tErr = pErr ? null : missingStepTools(s, hasTool);
+      if (tErr) preset = kind === "best-effort" ? { status: "skipped", reason: tErr } : { status: "failed", reason: tErr };
       return { ...s, needs: [...s.needs], kind, preset };
     });
 }

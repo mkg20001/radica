@@ -33,6 +33,7 @@ import {
 } from "./ci-e2e-lib.mjs";
 import { harnessPaths } from "./harness-lib.mjs";
 import { scrubDir } from "./scrub.mjs";
+import { onPath } from "./harness.mjs";
 import { CHECKOUT_ROOT, testnetPaths } from "./testnet-lib.mjs";
 
 const root = CHECKOUT_ROOT;
@@ -57,7 +58,7 @@ if (opts.help) {
   process.exit(0);
 }
 
-const plan = planSteps(STEPS, { only: opts.only, skip: opts.skip, platform: process.platform, ci: process.env.CI === "true", env: process.env });
+const plan = planSteps(STEPS, { only: opts.only, skip: opts.skip, platform: process.platform, ci: process.env.CI === "true", env: process.env, hasTool: (t) => onPath(t) });
 const planIds = plan.map((s) => s.id);
 
 if (opts.list) {

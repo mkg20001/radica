@@ -43,7 +43,7 @@ import {
   xdgOpenShim,
 } from "./harness-lib.mjs";
 import { connectInspector } from "./inspector.mjs";
-import { CHECKOUT_ROOT, KEY_NAMES, attachPlan, childEnv, tailLines, testnetPaths } from "./testnet-lib.mjs";
+import { CHECKOUT_ROOT, KEY_NAMES, attachPlan, childEnv, fedlinkPorts, tailLines, testnetPaths } from "./testnet-lib.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -166,7 +166,8 @@ function waitExit(child, ms) {
  * Start a harness run: refusals first (platform, port, tools, another active run), then the run dir, Xvfb on a display
  * of its own, `current.json` and `session.json`. Apps start with `startA` / `startB`.
  * Options: `root` (checkout), `port` (harness testnet, default 7520), `screen` ({ width, height }), `fresh` (A's runner
- * gets `--fresh`), `messenger` (both runners get `--messenger`), `env` (base environment, default process.env), `log`
+ * gets `--fresh`), `messenger` (both runners get `--messenger`), `fedlink` (A's runner gets `--fedlink`: a fedlink bridge and
+ * GoToSocial on harness port + 201..203, best-effort; `h.fedlinkStatus()` reads their status.json), `env` (base environment, default process.env), `log`
  * (progress lines), `handleSignals` (default true: SIGINT/SIGTERM/SIGHUP stop the run and exit 130/143/129).
  */
 export async function startHarness({
@@ -175,6 +176,7 @@ export async function startHarness({
   screen = DEFAULT_SCREEN,
   fresh = false,
   messenger = false,
+  fedlink = false,
   env = process.env,
   log = (m) => console.log(`[harness] ${m}`),
   handleSignals = true,
@@ -186,6 +188,13 @@ export async function startHarness({
   } catch (e) {
     throw refuse(e.message);
   }
+  let fedlinkPlan = null;
+  if (fedlink)
+    try {
+      fedlinkPlan = fedlinkPorts(port, env.RADICA_TESTNET_FEDLINK_PORT);
+    } catch (e) {
+      throw refuse(e.message);
+    }
   const missing = missingTools((t) => onPath(t, env));
   if (missing.length) throw refuse(missingToolsMessage(missing));
   const gstDirs = gstSearchDirs(env);
@@ -225,6 +234,7 @@ export async function startHarness({
     stateDir: P.state,
     screen,
     messenger,
+    ...(fedlinkPlan ? { fedlink: fedlinkPlan } : {}),
     instances: {},
     startedAt: new Date().toISOString(),
     stoppedAt: null,
@@ -479,11 +489,11 @@ export async function startHarness({
     return child;
   }
 
-  const avoid = () => [7509, 7510, port, ...Object.values(session.instances).map((i) => i.inspectorPort).filter(Boolean)];
+  const avoid = () => [7509, 7510, port, ...(fedlinkPlan ? [fedlinkPlan.bridge, fedlinkPlan.admin, fedlinkPlan.gts] : []), ...Object.values(session.instances).map((i) => i.inspectorPort).filter(Boolean)];
 
   /** Runner A (build, node, publish, seed as needed, app A); resolves with A's window id once it is mapped. */
   async function startA({ timeoutMs = 900_000 } = {}) {
-    await startRunner("A", [...(fresh ? ["--fresh"] : []), ...(messenger ? ["--messenger"] : [])], await freePort(avoid()));
+    await startRunner("A", [...(fresh ? ["--fresh"] : []), ...(messenger ? ["--messenger"] : []), ...(fedlink ? ["--fedlink"] : [])], await freePort(avoid()));
     return waitForWindow("A", { timeoutMs });
   }
 
@@ -630,6 +640,15 @@ export async function startHarness({
     externalUrls,
     /** Called with (instance, code, signal) when a runner exits on its own (not during stop). */
     onRunnerExit: (fn) => exitListeners.push(fn),
+    /** A's `<state>/fedlink/status.json` (TASK-098, --fedlink): `{ ok: true, bridge, gts, gerda }`, `{ ok: false, reason }`,
+     *  or null (not written yet, or fedlink not asked for). */
+    fedlinkStatus() {
+      try {
+        return JSON.parse(fs.readFileSync(T.fedlinkStatus, "utf8"));
+      } catch {
+        return null;
+      }
+    },
     stop,
   };
 

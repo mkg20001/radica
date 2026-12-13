@@ -48,8 +48,270 @@ touching the user's real node, identity or data.
    address override and any pure runner/seed helpers; `cargo test -p radica-desktop`, `npm test`, `npm run build`.
    A real end-to-end run (node up, publish, seed, app opens on it) by the tester if `freenet`/`fdev` work here.
 
+9. **Mock Viso** (maintainer request, 2026-12-13): auth must be testable on the testnet without the real Viso.
+   - A small static web container, published to the testnet node next to Radica, that speaks Viso's sign-in handoff as
+     Radica expects it (`ui/src/whoiam.ts` `startSignIn`/`finishSignIn`): reads `connect=v1`, `challenge`, `return`,
+     `base`, `key=v1`/`epk`/`kek`; lets the tester pick one of the seeded test personas or **Deny**; answers with `pk`,
+     `challenge`, `ts`, `sig` (`connectMessage`, shared/protocol.js) and the app key sealed as `visoSeal.ts` opens it
+     (v2 hybrid, with the legacy v1 path only if cheap). The persona seeds are the seed script's deterministic ones.
+   - PoH and persona profiles: a **test PoH issuer** (RSA-PSS SHA-384, salt 48, as `verifyVisoPoh` checks; its key is
+     generated per testnet and kept in `.testnet/`) attests some test personas, so `🛡️ Verified Human` badges, lifted
+     PoW limits and Greenhouse voting can be tried. Where the attestation lives depends on what Radica reads (the
+     persona's Viso identity contract needs `identity_contract.wasm`, not in this repo; Radica's own stored PoH records
+     may do): the architect decides and says what is not covered.
+   - The testnet build of Radica points its Viso URL at the mock (whoiam.ts `VISO_KEY` default) and trusts the test
+     issuer, via **build-time** settings used only by the runner. A normal build contains neither the mock key nor the
+     test issuer (a test checks this). The desktop override accepts the mock's contract as an allowed navigation in
+     testnet mode only.
+
 No user-generated content is created by users in a new UI (seed data goes through the normal client, which applies its
 own checks), so the moderation layers are unchanged.
 
 ## Status
 🟡 IN_PROGRESS
+
+## Reality check (2026-12-13)
+Checked against the code on `feat/testnet` (on top of TASK-092) and against the installed `freenet` 0.2.177 / `fdev` 0.3.339.
+Nothing here has shipped yet: no `.testnet`, no override in `web.rs`, no `RADICA_*` node override in `ui/src`. The requirements
+are all feasible; five facts change *how* they are built (none is a product decision):
+
+1. **fdev ignores `--config-dir` for website keys.** `fdev website init/publish/update/list` read
+   `dirs::config_dir()/freenet/website-keys/<name>.toml` (source `crates/fdev/src/website.rs` `keys_dir()`, unchanged
+   0.3.332 → 0.3.336; probed on 0.3.339 in a scratch dir: `--config-dir` and `CONFIG_DIR` are ignored, `XDG_CONFIG_HOME`
+   is honoured). So the runner never calls `fdev website init`: it makes the ed25519 key itself (same TOML,
+   `[keys] signing_key/verifying_key` hex) in `.testnet/keys/` and points fdev at a copy by environment: Linux/BSD
+   `XDG_CONFIG_HOME=.testnet/fdev`, macOS `HOME=.testnet/fdev-home` (`dirs` reads `$HOME` there). **Windows** has no
+   override (`dirs` asks the Known Folder API): there the two key files go into the user's
+   `%APPDATA%\freenet\website-keys\` under names unique to the checkout (`radica-testnet-<hash8>`,
+   `radica-viso-mock-<hash8>`), never overwriting another file. That is the one piece of testnet state outside
+   `.testnet/`, and the runner says so when it writes it.
+2. **fdev prints the wrong URL.** `publish`/`update` print `Publishing website as contract <KEY> (version <N>)` and then
+   a hard-coded `URL: http://127.0.0.1:7509/...`, whatever `--port`. The runner takes the key from the first line (and
+   knows it in advance from `fdev website list`, which prints `<name>  <key>`) and builds the 7510 URL itself.
+   `website update` is `publish` (the node turns a PUT on an existing contract into an update); its version is unix
+   seconds and must grow, so a second publish within the same second fails ("must be higher than current version"):
+   the runner waits 1.1 s and retries once. Verified: a probe site published with `fdev --port 7510 website publish`
+   to a scratch `freenet local` and was served at `http://127.0.0.1:7510/v1/contract/web/<key>/` (200).
+3. **`freenet local` is safe next to the real node.** Probed with scratch dirs: it answers `/v1/version` within ~1 s,
+   binds only the API port (127.0.0.1 + [::1]), no network port (no clash with the real node's UDP 31337), accepts
+   `Host: 127.0.0.1:7510` and `localhost:7510`, keeps its KEK in the file backend inside `--data-dir`
+   (`data/secrets/local/node_kek`), and stops on SIGTERM. `FREENET_TELEMETRY_ENABLED=false` turns telemetry off on every
+   release. Several flags also have env twins (`MODE`, `WS_API_PORT`, `DATA_DIR`, `CONFIG_DIR`, `LOG_DIR`), and fdev
+   reads `WS_API_PORT` / `FREENET_NODE_URL` too: the runner passes every value as a flag and removes those variables
+   from the children's environment.
+4. **The seed must also use the testnet app path, not only the node address.** `whoiam.ts` `appPath()` is part of
+   every contract's parameters (`crypto.ts` log messages, `network.ts:92`, supporter, polls). In a page on the testnet
+   it is `/v1/contract/web/<testnet key>/`; in Node (no `location`) it is the published `RADICA_APP_PATH`. A seed that
+   only overrides the node address would write to contracts the testnet app never reads. So Node takes one
+   variable, **`RADICA_WEB_URL`** (the same contract URL the desktop gets), and derives from it both the node address
+   (`network.ts` `wsUrl`, `delegate.ts` `wsEndpoint`) and the app path (`appPath`). This replaces the spec's suggested
+   `RADICA_NODE`; one variable cannot get the two out of step.
+5. **Heavy containers and the published-fingerprint check.** `split-freenet-dist.mjs app` refuses to run when the
+   heavy containers' fingerprints differ from `ui/freenet-assets.json` (a real-network check). The testnet build
+   skips that check (new `--testnet` flag) and is written outside `ui/dist` (to `.testnet/build/`), so neither
+   `freenet:publish` nor the desktop's bundled offline UI (`apps/desktop/build.rs` embeds `ui/dist`) can ever pick
+   up a testnet build. The heavy containers are not on the testnet: stock GIFs, translation and the image filter's
+   model do not load there (see "Not covered").
+
+Mock Viso (requirement 9), checked against `whoiam.ts`, `visoSeal.ts`, `viso.ts`, `storage.ts`, `main.ts`:
+- Viso's answer is a navigation to `<return>?pk=<persona>&challenge=<c'>&ts=<ms>&sig=<hex>#esk=<sealed>`, or
+  `<return>?viso=denied`. With `key=v1`, `c'` is `wd1.<pub of the handed app key>.<epk>` (`finishSignIn` checks the
+  handed key's public key against the challenge's middle part and only the nonce against the pending one), `sig` is
+  ed25519 by the persona over `connectMessage(pk, base, c', ts)`, and `esk` is `visoSeal.openEsk`'s format (v2 hybrid
+  when `kek` is sent, v1 X25519 otherwise). `ts` must be within 10 min (`LINK_MAX_AGE_MS`).
+- `startSignIn` accepts a Viso on `location.host`, so a mock on the same testnet node passes. `officialViso()` builds
+  the URL from `VISO_KEY` and the page's host, so overriding `VISO_KEY` in the testnet build is enough for the
+  Identity panel's default (and the ecosystem launcher's Viso entry).
+- PoH: contracts never check PoH. Radica reads it in two ways: (a) its own public `"poh"` log
+  (`freenet.pohProofs()` → `verifiedPohs` / `verifiedPohBadgesByAuthor`, used by WoT tiers, Greenhouse sprouts,
+  badges, the supporter wall), and (b) the persona's Viso identity contract (`visoPoh`, `visoPohResolved`: the
+  **Verify with Viso** button), which needs Viso's `identity_contract.wasm`, not in this repo. Decision: the mock
+  covers (a) only. The seed appends real `PohAttestationV1` entries to the testnet `"poh"` log for the attested
+  personas, signed RSA-PSS SHA-384 / salt 48 by a per-testnet issuer key, and the testnet build trusts that issuer.
+  Every verifier takes `issuers = VISO_POH_ISSUERS` by default and the list sits between sync markers
+  (`// BEGIN/END VISO_POH_ISSUERS`, synced from Viso by a script), so the markers stay untouched and a new
+  `POH_ISSUERS` (Viso's plus the testnet's, empty in a normal build) becomes the default.
+
+**Not covered by the testnet** (said in the README): the Viso identity contract (Verify with Viso, Viso profile and
+ghostkey slots, `ante`, `DelegationProofV1` flows), the heavy containers (GIFs, translation, image-filter model; the
+on-device text checks still run), Viso's real UI and key derivation (the mock's app key is its own deterministic
+derivation), other companion apps (Delta, Orto, FreeTunes, Freenames still point at 7509), and calls between two
+testnet users on one machine. Real network propagation is not covered either: `freenet local` is a single node.
+
+## Plan
+
+### Env vars and files (contract between the runner, Node, the desktop and the build)
+| Name | Read by | Value / rule |
+|---|---|---|
+| `RADICA_WEB_URL` | desktop (`target.rs`), Node client (`ui/src/nodeAddress.ts`) | `http://127.0.0.1:<port>/v1/contract/web/<key>/` or `http://localhost:<port>/...`; port 1–65535 explicit; key base58 (`[1-9A-HJ-NP-Za-km-z]{32,64}`); trailing `/` optional (normalised to present); no userinfo, query, fragment, other path, https or other host. Anything else: desktop prints `Radica: RADICA_WEB_URL must be http://127.0.0.1:<port>/v1/contract/web/<key>/ (got …)` and exits 2; Node throws the same text from `nodeOverride()`. Node reads it only when `globalThis.location` is undefined. |
+| `RADICA_TESTNET_VISO_URL` | desktop | Same format and same host:port as `RADICA_WEB_URL`, else refused like it. Ignored without `RADICA_WEB_URL`. Adds that contract to the nav allowlist. |
+| `RADICA_PROFILE_DIR` | desktop | Absolute path; ignored without `RADICA_WEB_URL`. Root for the webview profiles, storage blob, rtc-node state and grants in override mode. Without it, override mode uses the normal data dir with a `-testnet` suffix. |
+| `RADICA_TESTNET_CONFIG` | `ui/vite.config.ts` (via `ui/scripts/testnet-define.mjs`) | Path to `.testnet/build/config.json`. Unset: `__RADICA_TESTNET__` is `null`. |
+| `RADICA_NO_MESH=1` | `ui/cli/node-bridge.ts` | Do not bind UDP 47509 (the seed must not broadcast on the LAN). |
+| `RADICA_TESTNET_POH_KEY` | seed | Path to `.testnet/keys/poh-issuer.json`. |
+| `RADICA_TESTNET_FRESH=1`, `RADICA_TESTNET_PORT` (default 7510; 7509 refused), `FREENET_BIN`, `FDEV_BIN` | runner | |
+
+Build config (`.testnet/build/config.json`, also the `__RADICA_TESTNET__` value):
+`{ "marker": "radica-testnet-build", "visoKey": "<mock key>", "pohIssuers": [{ "keyId": "google:verified:testnet", "provider": "google", "tier": "verified", "epoch": "testnet", "spkiDerHex": "<hex>" }] }`
+(`provider`/`tier` reuse Google's so badges render as they do for real ones; `keyId` is what makes it distinct).
+
+`.testnet/` layout (gitignored, `/.testnet/`): `node/{data,config,logs,freenet.out}`, `node.pid`, `keys/{radica.toml,viso-mock.toml,poh-issuer.json}` (0600),
+`fdev/` or `fdev-home/` (fdev's view of the keys), `build/{config.json,radica-dist/,seed.mjs}`, `web/{radica/,viso-mock/}`,
+`published.json` (`{ name: { key, version } }`), `seed/{<persona>/ (RADICA_HOME), seeded.json}`, `desktop/` (`RADICA_PROFILE_DIR`).
+
+### Desktop override (`apps/desktop/src/target.rs` new, `web.rs`, `host.rs`, `lib.rs`)
+- `target.rs` (pure, unit-tested): `pub struct WebTarget { url, host_port, key, testnet: bool, viso_key: Option<String>, profile_dir: Option<PathBuf> }`;
+  `WebTarget::published()` (today's constants: 7509, `RADICA_KEY`, Viso `VISO_KEY` on 7509); `parse_web_url(&str) -> Result<(host_port, key), String>`;
+  `from_vars(web: Option<&str>, viso: Option<&str>, profile: Option<&str>) -> Result<WebTarget, String>` (`from_env()` wraps it);
+  `version_url()`; `is_contract_prefix(url, key)` (both `127.0.0.1` and `localhost` on the target's port; same `/ ? #` boundary rule as today);
+  `is_radica_url(url)` (own key, or `BUNDLED_ORIGIN`, passed in); `is_allowed_nav(url)` (Radica, the Viso key on that port, `about:blank`, `data:text/html`);
+  `storage_regex()` (the JS regex in `native_storage_script`, built from the escaped host/port/key, then `BUNDLED_ORIGIN`s as today);
+  `suffix()` (`""` / `"-testnet"`); `title(base)` (`"Radica"` → `"Radica (testnet)"`); `data_root(default)` (profile dir or default).
+- `web.rs`: one `static TARGET: OnceLock<WebTarget>` set first thing in `run_with_mode` (`from_env()`, error → stderr, exit 2). `is_radica_url`,
+  `is_allowed_nav`, `native_storage_script`, `storage_path`, `node_dirs`, `grants_path`, the two `WebContext` dirs, `Ui::Open`'s `load_url`, the window
+  and loading-page titles and `open_call_window`'s title read it. Names in override mode: `<webview_dir_name><suffix>` (+ `-call`, `-p2p`),
+  `storage<suffix>.json`, `rtc-node-grants<suffix>.json`, all under `data_root`. The rtc-node binary stays shared. No offline button in override mode.
+  Without the env vars every value equals today's (tests pin this).
+- `bring_up`: override mode never installs or starts anything: probe `version_url()` once a second; `Running` → open; `Outdated` → today's error;
+  anything else for 30 s → `Failed("No testnet node answers at 127.0.0.1:<port>. Start it with `npm run testnet`, then try again.")`. Pure step
+  function `unmanaged_step(probe, waited) -> Step { Open, Wait, Fail(String) }`, tested.
+- `host.rs`: `DesktopHost` keeps a `version_url: String`; `new()` uses today's `VERSION_URL`, new `at(url)`; `ask_node` reads the field.
+
+### UI client (`ui/src/nodeAddress.ts` new, `network.ts`, `delegate.ts`, `whoiam.ts`)
+- `nodeAddress.ts`: `parseWebUrl(s) -> { host: "127.0.0.1:7510", appPath: "/v1/contract/web/<key>/" }` (throws on anything else, same rule as Rust);
+  `nodeOverride()` → `null` when `location` exists or the env var is unset, read through `(globalThis as any).process?.env?.RADICA_WEB_URL` (no
+  `process` in pages; Vite does not replace it).
+- `network.ts` `wsUrl()` / `delegate.ts` `wsEndpoint()`: off-node host = `nodeOverride()?.host ?? "127.0.0.1:7509"`. `whoiam.ts` `appPath()`: Node
+  branch returns `nodeOverride()?.appPath ?? RADICA_APP_PATH` (the `radica:` / `radica.local*` bundled branch is unchanged).
+- `cli/node-bridge.ts`: `RADICA_NO_MESH=1` skips the UDP socket (`lanMeshUp()` false). `cli/chat.ts` "No Freenet node at …" names the override host.
+
+### Testnet build settings (`ui/src/testnetConfig.ts` new, `ui/scripts/testnet-define.mjs` new, `vite.config.ts`, `whoiam.ts`, `viso.ts`)
+- `testnet-define.mjs`: `testnetDefine(env, readFile) -> string` (JSON text for `define`): `"null"` when `RADICA_TESTNET_CONFIG` is unset; else reads,
+  validates (marker exact, `visoKey` base58, each issuer's fields non-empty, `spkiDerHex` hex) and returns it; invalid → throws (build fails).
+  `vite.config.ts` adds `__RADICA_TESTNET__: testnetDefine(process.env, fs.readFileSync)` to `define`.
+- `testnetConfig.ts`: `declare const __RADICA_TESTNET__`; `export const TESTNET = typeof __RADICA_TESTNET__ === "object" ? __RADICA_TESTNET__ : null`
+  (also `null` under `node --test`, where the define does not exist).
+- `whoiam.ts`: `VISO_KEY = TESTNET?.visoKey ?? "GzHy…"` (one place; `WHOIAM_KEY`, `officialViso`, ecosystem follow).
+- `viso.ts`: after `// END VISO_POH_ISSUERS`, `export const POH_ISSUERS = [...VISO_POH_ISSUERS, ...(TESTNET?.pohIssuers ?? [])]`; the default of every
+  `issuers` parameter in `viso.ts` becomes `POH_ISSUERS`. No caller passes issuers today; none changes.
+- Normal builds: the define is `null`, so the mock key, the issuer key and the marker string never enter `ui/dist`.
+  `ui/scripts/check-no-testnet.mjs <dir>` fails if any file under `<dir>` contains `radica-testnet-build` or a `.testnet/build/config.json`'s
+  `visoKey`/`spkiDerHex` when that file exists. The tester runs it on `ui/dist` after `npm run build`.
+
+### Personas and seed (`ui/testnet/`, new; bundled by `ui/testnet/build.mjs`)
+- `personas.ts` (data + pure helpers, shared by the seed and the mock): `SEED_VERSION = 1`; `PERSONAS`: `alice` (PoH), `bob` (PoH), `carol`, `dave`
+  (newcomer, no PoH); each `{ id, name, bio, seed }` with `seed = sha256hex("radica-testnet-persona:" + id)` computed by `personaSeed(id)` (fixed,
+  reproducible); `COMMUNITY = { slug: "testnet_lounge", name: "Testnet Lounge", description, creator: "alice", members: ["bob","carol"] }`;
+  `ACTIONS`: posts (2 per persona, keys `alice-1`…; `bob-2` in the community), follows (alice↔bob, carol→alice, carol→bob, dave→alice),
+  comments (bob and carol on `alice-1`, alice on `bob-1`), likes (bob, carol, dave on `alice-1`; carol on `bob-1`). Captions avoid personal data
+  (`personalDataIn` must find nothing: a test checks) and bad words.
+- `seedPlan.ts` (pure): `phase1(personaId)` (profile, hello, own posts, PoH entry if attested, community if creator) and `phase2(personaId, postIds)`
+  (follows, join, community post, comments, likes), each returning a list of typed actions; `validatePersonas()` (unique ids, refs resolve).
+- `poh.ts`: `pohAttestation(keyId, pkHex, randomizer32, signFn) -> Uint8Array` (CBOR `{ version: 1, key_id, msg_randomizer, sig }` with `cbor.ts`
+  `cborEncode`, signing `msg_randomizer || pohMsg(keyId, pk)`); `nodeRsaPssSigner(pkcs8Pem)` (node:crypto `sign("sha384", …, { padding:
+  RSA_PKCS1_PSS_PADDING, saltLength: 48 })`). Round trip against `viso.ts` `verifyVisoPoh(att, pk, [issuer])` in tests.
+- `seed.ts` (entry; first import `../cli/node-bridge.ts`):
+  - no `--persona`: orchestrator. Spawns itself (`process.execPath`, no shell) per persona for phase 1, collects each child's last stdout line
+    (`{"posts": {"alice-1": "<id>"}, "community": "c_testnet_lounge"}`), then phase 2 with `--posts <json file>`, then one `--verify` child (dave)
+    that refreshes every persona's feed and the community and checks counts. Each child gets `RADICA_HOME=.testnet/seed/<id>`, `RADICA_NO_MESH=1`,
+    the caller's `RADICA_WEB_URL`; 10 min timeout each. On success writes `seed/seeded.json` `{ seedVersion, radicaKey, at, counts }` and prints
+    a summary (personas with names and short keys, posts, comments, likes, follows, community, which personas are PoH-attested). Any failure: exit 1
+    naming the child and its `chat.log`; no marker.
+  - `--persona <id> --phase 1|2`: set `radica_ed25519_seed` in `safeStorage`, `getIdentity()`, `freenet.setIdentity`, `freenet.connect()` must return
+    true (else fail with `freenet.connectError`), `refresh(own, true)`; every action is skipped when already present (post with the same caption in
+    my feed, follow listed, like by me, comment by me with the same text, community exists, PoH entry by me), so a re-run after a partial failure adds
+    nothing twice; posts and comments use `solvePoW` as `chat.ts` does; likes and comments first `refresh(author, true)`. Before exit, wait until
+    `hasUnsentLog(name)` is false for every log written (60 s cap) and the feed save resolved, then `shutdown()`.
+- `build.mjs <testnetDir>`: esbuild (as `cli/build.mjs`: node22 ESM, wasm as data URLs) → `<dir>/build/seed.mjs`; esbuild browser ESM →
+  `<dir>/web/viso-mock/main.js`, plus copies of `ui/testnet/viso-mock/index.html` and `style.css`.
+
+### Mock Viso (`ui/testnet/viso-mock/`)
+- `handoff.ts` (pure, core): `parseRequest(search) -> { challenge, epk?, kek?, ret, base } | Error` (requires `connect=v1`, `challenge` matching
+  `^wd1\.[0-9a-f]{64}\.[0-9a-f]+$`, `return` and `base` http URLs on the same host:port as the mock; with `key=v1`, `epk` = the challenge nonce);
+  `mockAppKey(personaSeed, retPath) = sha256("radica-testnet-viso-mock/app-key/v1|" + seed + "|" + retPath)`;
+  `answer(req, persona, now) -> url`: with `epk`, `c' = wd1.<pub(appKey)>.<epk>` and `#esk=` sealed; without, `c' = challenge`, no esk;
+  signs `connectMessage(pk, base, c', ts)` (`base` as given when its path equals `return`'s path, else `return`, as Viso does); `denied(req) -> url`.
+- `seal.ts` (core): `sealEsk(appKeyHex, epkHex, kekB64u?, challenge) -> string`, the inverse of `visoSeal.openEsk` (v2 X25519 + ML-KEM-768 encapsulate,
+  same HKDF salt/info and AAD, zero IV; v1 when no `kek`), using `@noble/curves` / `@noble/post-quantum` already in the deps.
+- `main.ts` (core): reads `location.search`, renders a button per persona (`PERSONAS` names, short keys, "PoH" mark) into `#personas`, wires
+  `#deny`, shows request errors in `#error`; navigates like `whoiam.ts` `goTo` (shell `postMessage({ __freenet_shell__: true, type: "navigate", href })`
+  when framed, else `location.href`). No inline script (the shell's CSP).
+- `index.html` + `style.css` (ui): title "Mock Viso (testnet)", a visible "Testnet only" notice, `<ul id="personas">`, `<button id="deny">`,
+  `<p id="error" hidden>`, `<script type="module" src="./main.js">`.
+
+### Runner (`ui/scripts/testnet.mjs`, helpers in `ui/scripts/testnet-lib.mjs`)
+Node ≥ 22, ESM, `path.join` everywhere, `spawn(cmd, args, { shell: false, windowsHide: true })` only; npm/vite run as
+`process.execPath ui/node_modules/vite/bin/vite.js` (a `.cmd` cannot be spawned without a shell on Windows).
+Options: `--fresh`, `--no-app` (node + publish + seed, then wait for Ctrl-C, printing both URLs), `--messenger` (`--bin radica-messenger`).
+Steps, in order:
+1. Resolve `root` (two levels above the script), `T = root/.testnet`, options (`parseOptions(argv, env)`), port (≠ 7509).
+2. Tools: `FREENET_BIN`/`FDEV_BIN` or `freenet`/`fdev`, each run with `--version`; ENOENT or nonzero → exit 1:
+   `freenet not found (PATH or FREENET_BIN). Install it: https://freenet.org/quickstart/` / `fdev not found (PATH or FDEV_BIN). Install it: cargo install fdev`.
+3. Port free: GET `http://127.0.0.1:<port>/v1/version` (2 s). Anything answers → exit 1 naming the port and, if `node.pid` exists, that pid
+   ("a testnet node left from an earlier run?"); never kill it.
+4. Fresh: `fs.rmSync(T, { recursive, force })` (and on Windows the two `%APPDATA%` key files of this checkout). Create the layout.
+5. Keys (only when missing): two ed25519 keys (node:crypto, raw 32-byte seed/public as hex, fdev TOML), the RSA-2048 issuer (`poh-issuer.json`
+   with `pkcs8Pem` and the public issuer fields). Install the fdev view (`fdevEnv(platform, T, env)` / `fdevKeyTargets(platform, T, env, root)`),
+   then `fdev website list` → both contract keys (`parseFdevList`).
+6. Write `build/config.json`; build Radica: vite `build --outDir T/build/radica-dist --emptyOutDir` (cwd `ui`, env `RADICA_TESTNET_CONFIG`);
+   `split-freenet-dist.mjs app --testnet --dist T/build/radica-dist --out T/web/radica`; `ui/testnet/build.mjs T`.
+7. Node: spawn `freenet local --ws-api-address 127.0.0.1 --ws-api-port <port> --data-dir … --config-dir … --log-dir … --disable-auto-update`,
+   env without `MODE WS_API_PORT DATA_DIR CONFIG_DIR LOG_DIR FREENET_NODE_URL`, plus `FREENET_TELEMETRY_ENABLED=false`; stdout+stderr appended to
+   `node/freenet.out`; write `node.pid`. Poll `/v1/version` every 250 ms for 60 s; child exits first or timeout → print the last 20 lines of
+   `freenet.out`, fail.
+8. Publish mock then Radica: `fdev --port <port> website publish|update --key <name> <dir> --timeout 120` (`update` once `published.json` has the
+   name), fdev env from step 5; `parsePublishOutput` must yield the listed key; "must be higher than current version" → wait 1.1 s, retry once.
+   Update `published.json`; GET the Radica URL must be 200.
+9. Seed unless `seed/seeded.json` has `seedVersion === SEED_VERSION` and `radicaKey` equal to the published key (and not fresh): run
+   `node T/build/seed.mjs` with `RADICA_WEB_URL`, `RADICA_TESTNET_POH_KEY`, `RADICA_NO_MESH=1`, `--out T/seed`; nonzero → fail
+   ("seeding failed: see …chat.log; re-run (idempotent) or --fresh"). Skipped → print "already seeded" and the marker's counts.
+10. App unless `--no-app`: `cargo run --manifest-path apps/Cargo.toml -p radica-desktop [--bin radica-messenger]`, stdio inherited, env
+    `RADICA_WEB_URL`, `RADICA_TESTNET_VISO_URL`, `RADICA_PROFILE_DIR=T/desktop`. Wait for it.
+Cleanup (`cleanup()` runs once, from: app exit, `SIGINT`/`SIGTERM`/`SIGHUP`, any step error, `uncaughtException`): kill the app child if alive;
+`node.kill()` (SIGTERM; TerminateProcess on Windows), wait ≤ 10 s, then `kill("SIGKILL")`; remove `node.pid`. Exit code: the app's (0 on a normal
+close), 130 after Ctrl-C, 1 on any failure. A runner killed with SIGKILL leaves the node running: step 3 of the next run reports it.
+Pure helpers in `testnet-lib.mjs` (tested): `parseOptions`, `testnetPaths`, `webUrl(port, key)`, `fdevKeyToml(seed, pub)`, `fdevEnv`,
+`fdevKeyTargets`, `parseFdevList`, `parsePublishOutput`, `isVersionRace(stderr)`, `childEnv(base, extra, drop)`, `seedIsCurrent(marker, key, version)`.
+
+### Wiring
+- `split-freenet-dist.mjs`: `app` takes optional `--dist <dir>`, `--out <dir>`, `--testnet` (skip the key and fingerprint checks; never writes
+  `freenet-assets.json`); without them, unchanged.
+- Root `package.json`: `"testnet": "node ui/scripts/testnet.mjs --no-app"`, `"app:testnet": "node ui/scripts/testnet.mjs"`.
+- `flake.nix`: `apps.desktop-testnet` like `apps.desktop`, command `'[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet -- "$@"' sh "$@"`
+  (so `nix run .#desktop-testnet -- --fresh` works). `freenet`/`fdev` come from the user's PATH (the dev shell keeps it).
+- `.gitignore`: `/.testnet/`.
+- UI marker (ui): the testnet build shows a small fixed "Testnet" badge (`#testnet-badge` in `ui/index.html`, hidden by default; `main.ts` sets
+  `body.is-testnet` when `TESTNET` is non-null; CSS shows it). Not in a normal build's behaviour (TESTNET is null).
+
+### Data shape / signed messages / legacy
+No contract, wire format or signed message changes. Seed data goes through the existing client calls (`updateProfile`, `announceIdentity`,
+`publishPost`, `addComment`, `toggleLike`, `toggleFollow`, `createCommunity`, `toggleJoinCommunity`, `setPohProof`), so it is exactly what the
+app writes. PoH entries use the existing `"poh"` log body. Nothing old needs to stay readable (`legacy.ts` untouched).
+
+### Moderation (3 layers)
+Unchanged: no new UI creates or shows user content. The seeded posts are ordinary posts and go through the reader's existing Layer 1–3 code
+(masking, hidden authors, reports, AI holds, Report / Hide Author on every card). The mock Viso page shows only the fixed persona names.
+Seed captions are checked by a test with `personalDataIn` and `analyzeTextContent` so the demo data is clean.
+
+### Docs
+README development section "Local testnet" (commands, what it isolates, the Windows fdev key note, Not covered list), CHANGELOG entry, CONTEXT terms
+(added now). No `updates.ts` / `#guide-modal` entry (developer-only, requirement 7).
+
+## Tasks
+- [ ] [core] core-1: `apps/desktop/src/target.rs` (new) + `lib.rs` mod: `WebTarget`, `parse_web_url`, `from_vars`/`from_env`, `version_url`, `is_contract_prefix`, `is_radica_url`, `is_allowed_nav`, `storage_regex`, `suffix`, `title`, `data_root`, `unmanaged_step`, per Plan. Inline tests: parser accept/refuse table (127.0.0.1, localhost, missing port, port 0/65536, https, other host, userinfo, query, fragment, extra path, bad key chars, trailing slash normalised); Viso URL on another port refused; `published()` reproduces today's URL, key and checks (port these from `web.rs` tests); override: Radica URL on 7510 accepted, same key on 7509 refused, mock key nav allowed only in override; `storage_regex` matches its URL and not 7509; `unmanaged_step` table.
+- [ ] [core] core-2 (after: core-1): `host.rs` `DesktopHost::at(url)` + field; `web.rs` uses `TARGET` everywhere per Plan (titles, dirs with suffix/`data_root`, storage file, grants, rtc-node state, `load_url`, no offline button and unmanaged `bring_up` in override mode, exit 2 on a bad env). Update `web.rs` tests to go through `WebTarget::published()` and add: bridge script for an override target carries the 7510 regex; dir/file names with and without override. `cargo test --manifest-path apps/Cargo.toml -p radica-desktop` and `cargo build` green.
+- [ ] [core] core-3: `ui/src/nodeAddress.ts` (new); `network.ts` `wsUrl`, `delegate.ts` `wsEndpoint`, `whoiam.ts` `appPath` use `nodeOverride()`; `cli/node-bridge.ts` `RADICA_NO_MESH`; `cli/chat.ts` message names the override host.
+- [ ] [core] core-4 (after: core-3, both edit `whoiam.ts`): `ui/scripts/testnet-define.mjs` (new), `vite.config.ts` define, `ui/src/testnetConfig.ts` (new), `whoiam.ts` `VISO_KEY`, `viso.ts` `POH_ISSUERS` after the END marker + defaults, `ui/scripts/check-no-testnet.mjs` (new). `npm run build` green.
+- [ ] [core] core-5: `ui/testnet/personas.ts`, `seedPlan.ts`, `poh.ts` per Plan (pure, no network).
+- [ ] [core] core-6 (after: core-3, core-4, core-5): `ui/testnet/seed.ts` (orchestrator + persona phases + verify, idempotent actions, flush before exit) and `ui/testnet/build.mjs` (seed bundle + mock bundle/copies). Smoke-run it against a scratch `freenet local` on a free port ≠ 7509 if possible; note results under this task.
+- [ ] [core] core-7 (after: core-5): `ui/testnet/viso-mock/seal.ts`, `handoff.ts`, `main.ts` per Plan (element ids from the ui-1 contract: `#personas`, `#deny`, `#error`).
+- [ ] [core] core-8: `ui/scripts/testnet-lib.mjs` (pure helpers per Plan) and `split-freenet-dist.mjs` `--dist/--out/--testnet`.
+- [ ] [core] core-9 (after: core-2, core-4, core-6, core-7, core-8): `ui/scripts/testnet.mjs` runner (steps 1–10 + cleanup per Plan); root `package.json` `testnet` / `app:testnet`; `flake.nix` `apps.desktop-testnet`; `.gitignore` `/.testnet/`.
+- [ ] [ui] ui-1: `ui/testnet/viso-mock/index.html` + `style.css` per Plan (ids `#personas`, `#deny`, `#error`; "Testnet only" notice; module script `./main.js`; no inline script or style attribute needing CSP exceptions).
+- [ ] [ui] ui-2 (after: core-4): testnet badge: `#testnet-badge` in `ui/index.html` (hidden), `body.is-testnet` set in `ui/src/main.ts` from `testnetConfig.ts` `TESTNET`, CSS in the existing stylesheet; accessible text "Testnet". No `updates.ts` / `#guide-modal` change.
+- [ ] [test] test-1 (after: core-3): `ui/tests/nodeAddress.test.ts`: `parseWebUrl` accept/refuse table matching core-1's; `nodeOverride()` null with `location` set or env unset; `appPath()` in Node with `RADICA_WEB_URL` = testnet path, without = `RADICA_APP_PATH`; `wsUrl`-equivalent host via `nodeOverride()`.
+- [ ] [test] test-2 (after: core-4): `ui/tests/testnetConfig.test.ts`: `testnetDefine` returns `"null"` without the env, valid JSON with a good file, throws on bad marker/key/issuer; under `node --test` `TESTNET` is null, `VISO_KEY` is the real key and `POH_ISSUERS` equals `VISO_POH_ISSUERS`.
+- [ ] [test] test-3 (after: core-5): `ui/tests/testnetSeed.test.ts`: `validatePersonas`, seeds = fixed sha256 values (pin alice's), phase plans reference only defined posts/personas, captions pass `personalDataIn`/`analyzeTextContent`; `ui/tests/testnetPoh.test.ts`: `pohAttestation` with a generated RSA key verifies with `verifyVisoPoh(att, pk, [issuer])`, fails for another pk and another issuer.
+- [ ] [test] test-4 (after: core-7): `ui/tests/visoMock.test.ts`: `sealEsk` → `openEsk` round trip v2 and v1, wrong challenge refused; `parseRequest` refusals (no `connect=v1`, bad challenge, foreign return host); `answer()` URL: `verifyProof` passes for the persona, the challenge's middle part equals `pub(mockAppKey)`, nonce kept, `ts` fresh; `denied()` gives `viso=denied`.
+- [ ] [test] test-5 (after: core-8): `ui/tests/testnetLib.test.ts`: every helper in `testnet-lib.mjs` (options incl. env FRESH and port 7509 refused, `fdevEnv`/`fdevKeyTargets` per platform `linux`/`darwin`/`win32`, `parseFdevList`, `parsePublishOutput` on the real 0.3.339 output lines quoted in the Reality check, `isVersionRace`, `childEnv` drops `MODE`/`WS_API_PORT`/…, `seedIsCurrent`).
+- [ ] [test] test-6 (after: all core, ui): `cargo test --manifest-path apps/Cargo.toml -p radica-desktop`, `npm test`, `npm run build`, then `node ui/scripts/check-no-testnet.mjs ui/dist` passes on the normal build. End to end (this machine, never against 7509): `npm run testnet` (node up, publish, seed summary), re-run (seed skipped, update publish), `npm run app:testnet` (title says testnet, seeded feed and community visible, sign in through the mock Viso as alice: badge shows, Deny shows the error toast), Ctrl-C and app close both stop the node (port 7510 free), `--fresh` wipes `.testnet`; confirm `~/.config/freenet/website-keys` and the normal desktop profile are untouched. README "Local testnet" + CHANGELOG, close the spec.

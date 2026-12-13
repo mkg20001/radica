@@ -1,7 +1,10 @@
 // The testnet fedlink bridge's admin API (TASK-098 core-10), for the runner (scripts/testnet.mjs --fedlink) and e2e
 // scripts. The admin API is unauthenticated and answers only to a loopback Host: it listens on 127.0.0.1:<admin port>.
 // fedlink b30cb92: GET /api/status → { domain, bridge_key, sources: [{ config, handle, accounts: [{ handle, author, … }],
-// last_error, … }] }; POST /api/sources and PUT /api/sources/<name> take a SourceConfig; POST /api/sync syncs now.
+// last_error, … }], portal: { settings: { mode }, pending: [{ app_key, id, … }], appeals, … } }; POST /api/sources and
+// PUT /api/sources/<name> take a SourceConfig; POST /api/sync syncs now. fedlink 1a39f1b: PUT /api/portal/settings
+// { mode: "manual" | "llm" | "allow" } (stored in the bridge's DB, no fedlink.toml key), POST
+// /api/portal/requests/<app_key>/<id> { approve, reason } decides a waiting request.
 import { FEDLINK_SOURCE, RADICA_LOG_KIND, mirroredHandles } from "../../scripts/testnet-lib.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,6 +61,46 @@ export async function ensureRadicaSource(base, contract, { name = FEDLINK_SOURCE
     if (Date.now() >= end || (r.status !== 422 && r.status !== 500)) throw new Error(`fedlink ${have ? "PUT" : "POST"} source ${name}: HTTP ${r.status} ${r.text.trim()}`);
     await sleep(3000);
   }
+}
+
+/** The approval mode of the testnet bridge (TASK-102, maintainer decision 2026-12-13): fedlink's "always allow", so new
+ *  subdomains and accounts are carried out at once and a local test never waits on an admin or an LLM. Production
+ *  bridges are never touched by the testnet runner. */
+export const TESTNET_APPROVAL_MODE = "allow";
+
+/** The approval mode a `GET /api/status` answer reports (`portal.settings.mode`), or null (no portal, no answer). */
+export const approvalMode = (status) => {
+  const m = status?.portal?.settings?.mode;
+  return typeof m === "string" ? m : null;
+};
+
+/** The requests waiting for a decision in a `GET /api/status` answer (`portal.pending` and `portal.appeals`). */
+export const waitingRequests = (status) =>
+  [...(status?.portal?.pending ?? []), ...(status?.portal?.appeals ?? [])].filter((r) => typeof r?.app_key === "string" && typeof r?.id === "string");
+
+/** Set the bridge's approval mode to `mode` (default TESTNET_APPROVAL_MODE) unless it is already, read it back, then
+ *  approve whatever still waits (a request an earlier run left pending under another mode). Idempotent: a re-run with the
+ *  mode set and nothing waiting changes nothing (no PUT, so no new meta config version). → `{ mode, changed, approved }`;
+ *  throws when the bridge has no portal, refuses the mode or reports another one afterwards. */
+export async function ensureApprovalMode(base, mode = TESTNET_APPROVAL_MODE) {
+  const before = await bridgeStatus(base);
+  if (!before?.portal) throw new Error("the bridge reports no portal (GET /api/status has no portal): cannot set its approval mode");
+  let changed = false;
+  if (approvalMode(before) !== mode) {
+    const r = await call(base, "PUT", "/api/portal/settings", { mode });
+    if (!r.ok) throw new Error(`fedlink PUT /api/portal/settings {mode: ${mode}}: HTTP ${r.status} ${r.text.trim()}`);
+    changed = true;
+  }
+  const after = changed ? await bridgeStatus(base) : before;
+  const now = approvalMode(after);
+  if (now !== mode) throw new Error(`the bridge's approval mode is ${now ?? "unknown"} after setting it to ${mode}`);
+  let approved = 0;
+  for (const req of waitingRequests(after)) {
+    const r = await call(base, "POST", `/api/portal/requests/${encodeURIComponent(req.app_key)}/${encodeURIComponent(req.id)}`, { approve: true, reason: null }, 60_000);
+    if (!r.ok && r.status !== 404) throw new Error(`fedlink approving request ${req.id}: HTTP ${r.status} ${r.text.trim()}`);
+    if (r.ok) approved++;
+  }
+  return { mode: now, changed, approved };
 }
 
 /** `POST /api/sync`: sync every source now (best-effort). */

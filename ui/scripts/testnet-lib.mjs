@@ -18,19 +18,25 @@ export const FEDLINK_PORT_OFFSET = 200;
 export const FEDLINK_REFUSED_PORTS = [REAL_NODE_PORT, 7510, 7520];
 const KEY_RE = "[1-9A-HJ-NP-Za-km-z]{32,64}";
 
-export const USAGE = `Usage: node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger] [--fedlink]
+export const USAGE = `Usage: node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger] [--fedlink | --no-fedlink]
        node ui/scripts/testnet.mjs --attach [--messenger]
-  --fresh      wipe the state dir (.testnet/ or RADICA_TESTNET_DIR) first (also RADICA_TESTNET_FRESH=1)
-  --no-app     node + publish + seed, then wait for Ctrl-C (npm run testnet)
-  --messenger  open the messenger window (radica-messenger) instead of Radica
-  --fedlink    also a local fedlink bridge and a GoToSocial on loopback (TASK-098; also RADICA_TESTNET_FEDLINK=1):
-               best-effort, <state>/fedlink/status.json says whether they run and why not
-  --attach     open a second app (instance B, profile .testnet/desktop-b) on the testnet another runner already started
-               on the same port (npm run app:testnet-b); starts no node, never publishes or seeds, leaves the node running
+  --fresh       wipe the state dir (.testnet/ or RADICA_TESTNET_DIR) first (also RADICA_TESTNET_FRESH=1)
+  --no-app      node + publish + seed, then wait for Ctrl-C (npm run testnet)
+  --messenger   open the messenger window (radica-messenger) instead of Radica
+  (default)     also a local fedlink bridge and a GoToSocial on loopback (TASK-098, TASK-102), best-effort:
+                <state>/fedlink/status.json says whether they run and why not; missing tools (fedlink-bridge, gotosocial:
+                nix run .#desktop-testnet or nix develop .#testnet has them) or a fedlink port clash only turn fedlink off
+  --fedlink     fedlink on (as the default), but a bad fedlink port plan fails the run (also RADICA_TESTNET_FEDLINK=1)
+  --no-fedlink  no fedlink bridge, no GoToSocial, no status.json; the build has no fediverse bridge (also
+                RADICA_TESTNET_FEDLINK=0). A flag beats the environment
+  --attach      open a second app (instance B, profile .testnet/desktop-b) on the testnet another runner already started
+                on the same port (npm run app:testnet-b); starts no node, never publishes or seeds, leaves the node running;
+                takes neither --fedlink nor --no-fedlink (B sees A's bridge through the build) and ignores RADICA_TESTNET_FEDLINK
 Environment: RADICA_TESTNET_PORT (default ${DEFAULT_PORT}; ${REAL_NODE_PORT} is refused), FREENET_BIN, FDEV_BIN,
              RADICA_TESTNET_DIR (state dir, absolute or relative to the checkout; default .testnet; the headless harness
              uses .testnet-harness/testnet so it never touches an interactive testnet's files)
-             with --fedlink: RADICA_TESTNET_FEDLINK_PORT (base, default testnet port + ${FEDLINK_PORT_OFFSET}: bridge base+1, its admin
+             RADICA_TESTNET_FEDLINK (0 or 1; unset or empty: fedlink on, best-effort)
+             with fedlink: RADICA_TESTNET_FEDLINK_PORT (base, default testnet port + ${FEDLINK_PORT_OFFSET}: bridge base+1, its admin
              API base+2, GoToSocial base+3), FEDLINK_BRIDGE_BIN (default fedlink-bridge), GOTOSOCIAL_BIN (default gotosocial),
              GOTOSOCIAL_WEB_DIR (default <gotosocial>/../share/gotosocial/web)`;
 
@@ -50,23 +56,32 @@ export function testnetDirOption(raw, root = CHECKOUT_ROOT) {
 }
 
 /** Runner options from `argv` (after the script) and `env`; throws on unknown flags, on a bad or real-node port and on a
- *  bad RADICA_TESTNET_DIR. `o.dir`: the state dir (absolute), or undefined for the default `<root>/.testnet`. */
+ *  bad RADICA_TESTNET_DIR. `o.dir`: the state dir (absolute), or undefined for the default `<root>/.testnet`.
+ *  fedlink (TASK-102: on by default for the runner that starts the testnet): `o.fedlink` = the port plan (`fedlinkPorts`)
+ *  when on, absent when off; `o.fedlinkSkip` = why the default-mode port plan does not work (fedlink then off, the run goes
+ *  on). Precedence: `--fedlink` / `--no-fedlink` > RADICA_TESTNET_FEDLINK (`1` / `0`, read only without a flag; any other
+ *  non-empty value throws) > default on. An explicit on (`--fedlink`, `=1`) throws on a bad port plan. `--attach` refuses
+ *  both flags and ignores the variable (only A starts fedlink). */
 export function parseOptions(argv, env, root = CHECKOUT_ROOT) {
   const o = { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: DEFAULT_PORT };
   let freshFlag = false;
   let fedlinkFlag = false;
+  let noFedlinkFlag = false;
   for (const a of argv) {
     if (a === "--fresh") freshFlag = true;
     else if (a === "--fedlink") fedlinkFlag = true;
+    else if (a === "--no-fedlink") noFedlinkFlag = true;
     else if (a === "--attach") o.attach = true;
     else if (a === "--no-app") o.noApp = true;
     else if (a === "--messenger") o.messenger = true;
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`unknown option ${a}\n${USAGE}`);
   }
+  if (fedlinkFlag && noFedlinkFlag) throw new Error(`--fedlink cannot be combined with --no-fedlink\n${USAGE}`);
   if (o.attach && freshFlag) throw new Error(`--attach cannot be combined with --fresh: it never touches the testnet's state\n${USAGE}`);
   if (o.attach && o.noApp) throw new Error(`--attach cannot be combined with --no-app: attaching only opens an app\n${USAGE}`);
-  if (o.attach && fedlinkFlag) throw new Error(`--attach cannot be combined with --fedlink: only the runner that started the testnet starts (and stops) fedlink\n${USAGE}`);
+  if (o.attach && (fedlinkFlag || noFedlinkFlag))
+    throw new Error(`--attach cannot be combined with ${fedlinkFlag ? "--fedlink" : "--no-fedlink"}: only the runner that started the testnet starts (and stops) fedlink\n${USAGE}`);
   // RADICA_TESTNET_FRESH=1 is ignored by --attach (a shell may keep it exported from an earlier run): attach never wipes
   o.fresh = !o.attach && (freshFlag || env.RADICA_TESTNET_FRESH === "1");
   const rawPort = env.RADICA_TESTNET_PORT;
@@ -76,10 +91,26 @@ export function parseOptions(argv, env, root = CHECKOUT_ROOT) {
   }
   if (o.port === REAL_NODE_PORT) throw new Error(`RADICA_TESTNET_PORT ${REAL_NODE_PORT} is the real Freenet node's port: the testnet never uses it`);
   const dir = testnetDirOption(env.RADICA_TESTNET_DIR, root);
-  if (dir !== undefined) o.dir = dir; // absent by default: the default options are unchanged
-  // fedlink: A only (RADICA_TESTNET_FEDLINK=1 is ignored by --attach, as RADICA_TESTNET_FRESH); absent when off
-  if (!o.attach && (fedlinkFlag || env.RADICA_TESTNET_FEDLINK === "1")) o.fedlink = fedlinkPorts(o.port, env.RADICA_TESTNET_FEDLINK_PORT);
+  if (dir !== undefined) o.dir = dir; // absent by default
+  if (o.attach) return o; // fedlink: A only (RADICA_TESTNET_FEDLINK is ignored by --attach, as RADICA_TESTNET_FRESH)
+  const mode = fedlinkFlag ? "on" : noFedlinkFlag ? "off" : fedlinkEnvMode(env.RADICA_TESTNET_FEDLINK);
+  if (mode === "on") o.fedlink = fedlinkPorts(o.port, env.RADICA_TESTNET_FEDLINK_PORT);
+  else if (mode === "default") {
+    try {
+      o.fedlink = fedlinkPorts(o.port, env.RADICA_TESTNET_FEDLINK_PORT);
+    } catch (e) {
+      o.fedlinkSkip = e.message; // default mode: a port clash turns fedlink off, the testnet still runs
+    }
+  }
   return o;
+}
+
+/** RADICA_TESTNET_FEDLINK → "on" (`1`), "off" (`0`) or "default" (unset or empty); throws on anything else. */
+export function fedlinkEnvMode(raw) {
+  if (raw === undefined || raw === "") return "default";
+  if (raw === "1") return "on";
+  if (raw === "0") return "off";
+  throw new Error(`RADICA_TESTNET_FEDLINK must be 0 or 1 (got ${raw}); unset, fedlink is on, best-effort`);
 }
 
 /** The fedlink port plan for testnet `port`: `{ base, bridge, admin, gts }` = base + 1, 2, 3, base = `rawBase`
@@ -139,7 +170,7 @@ export function testnetPaths(root, dir = path.join(root, ".testnet")) {
     seedMarker: path.join(seed, "seeded.json"),
     desktop: path.join(T, "desktop"),
     desktopB: path.join(T, "desktop-b"),
-    // fedlink (TASK-098, --fedlink): state wiped by --fresh with the rest; logs next to the node's (copied by ci:e2e)
+    // fedlink (TASK-098, on by default since TASK-102): state wiped by --fresh with the rest; logs next to the node's (copied by ci:e2e)
     fedlink,
     fedlinkStatus: path.join(fedlink, "status.json"),
     fedlinkBridge: fbridge,
@@ -263,7 +294,8 @@ export const seedIsCurrent = (marker, key, version) =>
 export const tailLines = (text, n) => String(text).replace(/(\r?\n)+$/, "").split(/\r?\n/).slice(-n).join("\n");
 
 /** The build config (`.testnet/build/config.json`, `__RADICA_TESTNET__`) for the mock's key and the issuer; with
- *  `fedlink` (`{ domain, bridgeKey }`, only with --fedlink) the local bridge (TASK-098), never the production key. */
+ *  `fedlink` (`{ domain, bridgeKey }`, only when the runner's bridge started) the local bridge (TASK-098), never the
+ *  production key. Without it the build has no fediverse bridge (TASK-102). */
 export function buildConfig(visoKey, issuer, fedlink = null) {
   const c = { marker: "radica-testnet-build", visoKey, pohIssuers: [issuer] };
   if (!fedlink) return c;
@@ -370,8 +402,19 @@ export async function radicaWasmHashes(uiDir) {
   };
 }
 
-/** What `<state>/fedlink/status.json` says: `{ ok: false, reason, at }`, or `{ ok: true, at, bridge, gts, gerda }`. */
-export const fedlinkStatus = (ok, fields) => (ok ? { ok: true, at: new Date().toISOString(), ...fields } : { ok: false, at: new Date().toISOString(), reason: String(fields) });
+/** What `<state>/fedlink/status.json` says: `{ ok: true, at, bridge, gts, gerda }` (`fields`), or `{ ok: false, at, reason }`
+ *  (`fields` = the reason) plus `extra` (TASK-102: `{ bridge: { domain, key, url, admin } }` when fedlink is partly off
+ *  and the bridge keeps running). Readers that check `ok` treat both off verdicts alike. */
+export const fedlinkStatus = (ok, fields, extra = undefined) =>
+  ok
+    ? { ok: true, at: new Date().toISOString(), ...fields }
+    : { ok: false, at: new Date().toISOString(), reason: String(fields), ...(extra && typeof extra === "object" ? extra : {}) };
+
+/** The one line the runner prints when fedlink's tools are missing (TASK-102): `missing` = `["fedlink-bridge
+ *  (FEDLINK_BRIDGE_BIN)", …]`. The testnet goes on without a bridge. */
+export const fedlinkToolsMissingText = (missing) =>
+  `fedlink off: ${missing.join(", ")} not found: this testnet runs without a fediverse bridge (Identity → Fediverse says so). ` +
+  "They come with `nix run .#desktop-testnet` or `nix develop .#testnet`; --no-fedlink skips fedlink.";
 
 /** A known reason in the bridge's log why it mirrors no testnet persona, or null. clover-extract c967bb1 (fedlink b30cb92)
  *  checks a feed against its owner's feed id under the *published* app path (`extract_feed_edited` → `feed_id(&pk)`), so

@@ -228,7 +228,16 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > every other `call: "setup"` event stops before the controller (`error` `busy` -> info toast). Exports
   > `openDeviceSetup(): boolean` (false and nothing sent without the capability, or with a toast while a call is current;
   > else sends `{v: 1, op: "setup", devices}`) and re-exports `onCallDevicesChange` from `calls.ts`.
-- [~] builder-ts [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
+- [x] [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
+  > core: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?(kind: DeviceKind)`, `CallMediaOptions = { devices? }`,
+  > `createCallMedia(deps, opts = {})`; capture through `openCapture` (constraints `{audio: true, video}` unchanged without
+  > a choice; `fallback` kinds -> `onDeviceFallback`); `CallMedia.setDevices(d): Promise<void>` (never rejects): stored
+  > before capture (and a choice made while `getUserMedia` is pending is switched to right after), live: per changed input
+  > kind the new track via `openCapture` -> sender (`prepare`'s, else the one holding the old track, else the transceiver
+  > of that kind) `replaceTrack` -> old track stopped, swapped in `localStream` (same `MediaStream` object), toggles kept;
+  > no camera switch when `audioOnly`; switches run one at a time (`serialQueue`). A live track's `ended` -> that kind's
+  > default the same way, `onDeviceFallback(kind)` only when that kind had a choice. Also exported (pure helpers):
+  > `withoutDevice(devices, kind)`, `serialQueue(tag)`. `callLibp2p.ts` had a no-op `setDevices` until core-5.
 - [~] builder-ts [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
 - [~] builder-ts [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
 - [ ] [core] core-7: `call_audio.rs`: `AudioChoice`, `NativeDevice`, `device_id(dir, name)`, `list_devices()`, `devices_for(&choice) -> (Io, Streams, Opened)` with fallback flags, debug fake list + fake open by id, `Event::Devices(Opened)`, `Audio` with `FnMut(&AudioChoice)` + `switch(&mut io, choice)` (drop old first, default on failure); unit tests (id stable and 16 hex, fake list, unknown id → fallback, switch reopens once, deferred stores).

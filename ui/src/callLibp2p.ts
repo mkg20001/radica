@@ -658,6 +658,10 @@ export function createCallLibp2p(
       cameraOff = on;
       applyToggles();
     },
+    /** TASK-099: device switching comes with core-5; the choice is ignored until then. */
+    setDevices(): Promise<void> {
+      return Promise.resolve();
+    },
     get localStream(): MediaStream | null {
       return local;
     },

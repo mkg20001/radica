@@ -90,7 +90,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-097` | End-to-end tests in CI (testnet + headless harness) | 🟢 DONE (2026-12-13) | High | [`tasks/097-e2e-ci.md`](tasks/097-e2e-ci.md) |
 | `TASK-098` | Support page lists the libp2p-rtc relay; guide and updates check | 🟢 DONE (2026-12-13) | Low | [`tasks/098-support-libp2p-relay.md`](tasks/098-support-libp2p-relay.md) |
 | `TASK-099` | Founder creates and links a community chat from the banner | 🟢 DONE (2026-12-13) | Medium | [`tasks/099-community-chat-button.md`](tasks/099-community-chat-button.md) |
-| `TASK-095` | WebRTC and libp2p calls side by side (invite offers both, enable-and-answer, debug PeerIds) | 🟡 IN_PROGRESS | High | [`tasks/095-multi-backend-calls.md`](tasks/095-multi-backend-calls.md) |
+| `TASK-095` | WebRTC and libp2p calls side by side (invite offers both, enable-and-answer, debug PeerIds) | 🟢 DONE (2026-12-13) | High | [`tasks/095-multi-backend-calls.md`](tasks/095-multi-backend-calls.md) |
 | `TASK-094` | Headless desktop test harness (Xvfb) | 🟢 DONE (2026-12-13) | Medium | [`tasks/094-xvfb-harness.md`](tasks/094-xvfb-harness.md) |
 | `TASK-093` | Seeded local Radica testnet with a mock Viso, `nix run .#desktop-testnet` and a second user `desktop-testnet-b` | 🟢 DONE (2026-12-13) | Medium | [`tasks/093-local-testnet.md`](tasks/093-local-testnet.md) |
 | `TASK-092` | libp2p calls on every desktop OS, rtc-node protocol v3, local node, Debug view | 🟢 DONE (2026-12-13) | High | [`tasks/092-libp2p-cross-platform-debug.md`](tasks/092-libp2p-cross-platform-debug.md) |

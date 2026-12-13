@@ -17,3 +17,210 @@ the user can choose the video input and the audio input (and, if cheap, the audi
 
 ## Status
 🟡 IN_PROGRESS
+
+## Reality check (2026-12-13)
+Nothing of this has shipped: no `enumerateDevices`, `deviceId`, `setSinkId` or `replaceTrack` anywhere in `ui/src`, no
+`input_devices`/`output_devices` in `apps/desktop/src`, no device entry in `ui/src/updates.ts`. The spec still rests on
+code that exists (no River / community rooms involved). What the code does today:
+- **Webview capture** is three plain `getUserMedia` calls with no device: `callMedia.ts` `open` (`{audio: true, video}`),
+  `callLibp2p.ts` `capture` (Windows, `{audio: {channelCount: 1}, video: {640x360, 20 fps}}`) and `captureVideo`
+  (window video, camera only). Dual-call legs (`callLegs.ts`) prepare without devices and open them on the chosen leg at
+  `accept` (deferred capture); window video (`callWindowVideo.ts`) opens the camera after its verdict.
+- **Where webview audio is used**: Windows (webview WebRTC, libp2p in the window) and macOS (webview WebRTC). On Linux the
+  webview captures only the camera (window video); all audio is native (`backends_on`: `rust`, `libp2p`).
+- **Native audio** (`call_audio.rs` `devices()`) opens `default_input_device()` / `default_output_device()` of cpal's
+  default host; both engines take it as `open: FnOnce() -> Result<(Io, G)>`, run on the engine thread, and already
+  replace `io` in place inside the session loop (`audio.open(&mut io)` at a deferred accept), so reopening with another
+  device mid-call reuses an existing pattern. `RADICA_CALL_FAKE_AUDIO=1` (debug builds) swaps in a silent fake.
+- **cpal 0.15.3** (`Cargo.toml` `cpal = "0.15"`, source read in the registry): `input_devices()`/`output_devices()`
+  filter `devices()` by supported configs; `Device::name()` is the only label (on ALSA the PCM hint name, e.g. `default`,
+  `pipewire`, `sysdefault:CARD=…`); there is no stable device id in 0.15. On ALSA enumeration **opens every PCM hint**
+  and skips the ones that fail, so a hw device busy in the current call can vanish from a list taken mid-call.
+- **Relay** (`call.rs`): page `open` fields pass through to the window except `HOST_FIELDS` (stripped); window → page
+  events are a fixed allow-list; there is no page → host settings channel for calls besides `open` (and `rtc:` `config`
+  for rtc-node). The call window loads `radica://localhost/call.html` (WebView2: `https://radica.localhost`) in its own
+  persistent `WebContext` (`{webview}-call`) and has no access to the page's storage; it learns everything from `open`.
+- **Settings** (`preferences.ts` `initCallSettings`, `#settings-calls-section`): two switches, engine, rtc-node. The
+  page runs in the node's sandboxed iframe: it cannot capture, so it cannot list webview devices itself either.
+
+**WebKitGTK probe (2.54.3, the flake's nixpkgs).** A standalone WebKit2 4.1 view with
+`enable-mock-capture-devices`, on a private `xvfb-run -a` display, ephemeral context, no network port, no harness run
+needed (results hold for the harness, which uses the same setting):
+- Before any grant: `enumerateDevices()` = one `audioinput` + one `videoinput`, both with empty `label` and `deviceId`
+  (that is the "one audio + one video device" seen so far).
+- Labels are revealed **per granted kind**: after `getUserMedia({audio})` 4 microphones ("Mock audio device 1"…"4") and
+  still one masked camera; after a video grant 2 cameras ("Mock video device 1", "Mock video device 2"). So the mock set
+  already has more than one device of each input kind: no extra mocking is needed for e2e switching.
+- No `audiooutput` entries, `HTMLMediaElement.prototype.setSinkId` and `selectAudioOutput` undefined: **no speaker choice
+  in WebKitGTK** (macOS WKWebView expected the same, unverified).
+- `{deviceId: {exact: id}}` opens that device (`cam2`/`mic2` labels matched); an unknown exact id rejects with
+  `OverconstrainedError`; a bare `deviceId: "gone"` (ideal) **silently opens the default**. So: `exact`, catch, retry
+  default, and tell the user.
+- `track.getSettings().deviceId` equals the enumerated id; `ondevicechange` exists; a second `getUserMedia` while the
+  first track is live leaves it `live` (switching can open the new device before stopping the old one).
+- `deviceId`s are hashed per origin with a per-profile salt (random in the ephemeral probe). The call window's context is
+  persistent, so ids should survive restarts; not verified here, hence every choice also keeps its label for matching.
+- Incident while setting the probe up: one attempt put the whole Nix closure's GStreamer plugin dirs on the path, which
+  loaded the libcamera plugin; its camera manager **enumerated** (did not open for capture) the machine's USB camera. The
+  next runs used only the flake's GStreamer list (gstreamer, base, good, bad, libav) and a private registry file. The
+  harness already uses that list; test-5 keeps 096's `/dev/video*` check.
+
+**WebView2 / Windows (no Windows machine here, by Chromium's documented behaviour, to verify on a Windows run).** Labels
+after a grant in the document, `audiooutput` listed, `HTMLMediaElement.setSinkId` available; ids per origin + profile.
+The window's permission handler allows camera/microphone, so the window asks with `getUserMedia` before listing.
+
+**Decisions taken in the Plan (no product change of course, so not stopping):** the device list for Settings comes from
+the **call window opened without a call** (device setup), because only that origin can list and its ids are the ones
+calls use; one choice per kind joins the webview and native spaces by label; speaker choice only where it can apply
+(native engines everywhere, webview paths only where `setSinkId` exists, i.e. Windows).
+
+## Plan
+
+### Overview
+The choice is the page's (page storage `radica_call_devices`, this device only), sent to the host in every call `open`
+(`devices`, page-set, sanitized and rebuilt by the host) and passed on to the window. The window applies the webview
+part (`deviceId` exact constraints, `setSinkId`), the host the native part (cpal device by opaque id). The window has a
+**Devices** menu that switches mid-call and posts the new choice (`ev:"devices"`), which the host applies to its engines
+and forwards to the page, which saves it. Settings → Voice & Video Calls gets a "Camera and microphone" row whose
+**Choose…** opens the call window in **device setup** mode (no call): lists, camera preview, Save. A chosen device that is
+gone falls back to the default with a notice, and stays chosen for when it comes back.
+
+### Reuse
+- `call.rs` relay: `strip_host_fields`, the `debug_info` pattern (rebuild page-set JSON from known fields), held `open`
+  until ready (`send_open`, `holds_open`), `tell_window`, `closed_by_user`, `perform`.
+- `call_audio.rs`: `devices()` body becomes `devices_for(choice)`; `Audio::later/now/open` gains `switch`; the
+  `fake_devices` debug path grows a fake list. Engines keep `Cmd` + `select!` loops; `HostEngines::set_muted` pattern for
+  `set_devices`.
+- `callLegs.ts` / `callWindowVideo.ts`: store-until-chosen pattern of `setMuted`/`setCameraOff` for `setDevices`;
+  `legDeps(t)` forwards only the chosen leg's callbacks.
+- `callMedia.ts` `prepare` senders (`replaceTrack` already used at `accept`), `applyToggles`; `callLibp2p.ts`
+  `videoEncoderFor` (reconfigure + `needKey` on size change), `grabFrames`/`encode` loops that end with their track,
+  `showPreview`.
+- `calls.ts` settings helpers (`safeStorage`, `readCaps`), `callGlue.ts` window-event routing; `preferences.ts`
+  `initCallSettings`; harness `RADICA_CALL_FAKE_AUDIO=1`, mock capture, call-window inspector (`radicaCallStats`).
+
+### Data shape (new module `ui/src/callDevices.ts`, pure, imports only types)
+```ts
+type DeviceKind = "audioIn" | "videoIn" | "audioOut";
+/** One chosen device. `label` joins the spaces; `web`: the call window's deviceId; `native`: the host's opaque id. */
+type DeviceRef = { label: string; web?: string; native?: string };
+/** Absent kind = system default (today's behaviour). */
+type CallDevices = Partial<Record<DeviceKind, DeviceRef>>;
+type NativeDevice = { id: string; label: string };
+type NativeDeviceList = { inputs: NativeDevice[]; outputs: NativeDevice[] };
+```
+- Limits (TS `parseCallDevices` and Rust `devices_of` agree): only the three kinds; `label` 1–128 chars after trim;
+  `web` 1–256 printable ASCII; `native` exactly 16 lowercase hex; anything else dropped (kind or field).
+- `resolveDevice(ref, list, space)`: id in that space, else exact label (trimmed, case-insensitive), else `null`
+  (default + notice). `mergeDeviceLists(web, native)`: options by label, each with the ids it has in either space.
+- `openCapture(md, want)`: per kind `{deviceId: {exact}}` when a ref resolves; on `OverconstrainedError`/`NotFoundError`
+  retries that kind without a device and returns `fallback: DeviceKind[]`. Base constraints stay the callers' (640x360,
+  20 fps, `channelCount: 1`).
+- `listWebDevices(md, kinds, {output})`: `enumerateDevices`; for a wanted kind with empty labels, one `getUserMedia` of
+  exactly those kinds, tracks stopped, enumerate again; `audiooutput` only with `output` (setSinkId present).
+- Storage: `radica_call_devices` (JSON) in `calls.ts` next to the call settings: not registered as durable or hashSafe
+  (ids mean nothing on another device; labels stay off the delegate). Empty choice removes the key.
+- **Native opaque id**: first 16 hex of `sha256("radica-call-audio:" + "in"|"out" + ":" + cpal name)` (`sha2`, `hex`
+  already deps). The page and window see only these ids and the names.
+
+### Wire (all `v: 1`, additive; no signed message or call signal changes, `legacy.ts` not involved)
+- Capability: `callCapabilities().devices: true` (new host). The page sends `devices` / `op:"setup"` only then; an old
+  host never gets them, an old page never sends them (defaults, as today). The window shows its Devices menu only when
+  `open.devices` is an object, so Android (shares `callWindow.ts`, no capability) is unchanged.
+- Page → host: `open.devices: CallDevices` (rebuilt by the host, never a host field); `{op:"setup", devices}`.
+- Host → window: `open.devices`; `{op:"setup", call:"setup", devices, native: NativeDeviceList|null, web:{audio, video}}`
+  (`web.audio` = this host uses webview audio: `webview` in backends or libp2p not native; `web.video` = any video path);
+  `{op:"native_devices", call, list}`; `{op:"device_state", call, input, output, fallback: ("audioIn"|"audioOut")[]}`
+  (labels the engine actually opened, after each open/switch).
+- Window → host: `{ev:"devices", call, devices}` (forwarded to the page rebuilt; the native part also goes to running
+  engines), `{ev:"list", call}` (host-only: enumerate native devices), `{ev:"done", call:"setup"}` (host-only: close).
+- Host → page: `{ev:"devices", call, devices}`; setup refused during a call: `{ev:"error", call:"setup", code:"busy"}`;
+  setup window closed: `{ev:"closed", call:"setup"}`.
+- Relay rules: `call:"setup"` is reserved (a page `open` with it is refused); setup is not a call (`busy()` false, no
+  engines, no node); a page `open` while setup is open closes the setup window first; setup accepts only `ready`,
+  `devices`, `done` from its window (no `frame`, `report`, `hide`, `offer`…).
+
+### Native engines (`[core]`, Rust)
+- `call_audio.rs`: `AudioChoice { input: Option<String>, output: Option<String> }` (opaque ids); `list_devices()`
+  (default host, `input_devices`/`output_devices`, names, de-duplicated; errors → empty list); `devices_for(&choice)`:
+  only with a choice set it enumerates and matches ids, else today's defaults; returns `Opened { input, output:
+  Option<String> (labels), fallback }`. Debug `RADICA_CALL_FAKE_AUDIO=1`: list = "Fake microphone 1/2", "Fake speaker
+  1/2" (ids by the same hash), opening records which was opened; unknown id → default + fallback.
+- `Audio` takes `FnMut(&AudioChoice)`, keeps the choice; `switch(&mut io, choice)`: not opened yet (deferred) → stored;
+  opened → drop the old guard, open the new one (a hw PCM cannot be opened twice), failure → default, failure → `Err`.
+- `Event::Devices(Opened)` emitted after each open/switch; engines get `Engine::start(.., choice, emit)`,
+  `set_devices(choice)` → `Cmd::Devices`. Mid-call unplug (core-11): the streams' error callback
+  (`StreamError::DeviceNotAvailable`) signals an `Io.lost` channel; the session switches to the default and emits.
+- Enumeration runs on a spawned thread (ALSA opens every PCM), result back as a `Ui` event; the current call's chosen
+  device is kept in the window's options even when a mid-call list misses it.
+
+### Webview capture (`[core]`, TS)
+- `CallMediaDeps.onDeviceFallback?(kind)`; factories take `devices` (`createCallMedia(deps, {devices})`,
+  `CallLibp2pOptions.devices`); `CallMedia.setDevices(d)`: before capture stored, live switched:
+  - WebRTC (`callMedia.ts`): new track via `openCapture` for the changed kind → sender of that kind (transceiver lookup,
+    prepared or not) `replaceTrack` → old track stopped and swapped in `local`, toggles re-applied. No camera when
+    `audioOnly`.
+  - libp2p (`callLibp2p.ts`): MSTP path: new track, new `encode` loop (audio gets its own encoder per loop already),
+    video `videoEncoderFor(new size)` + `needKey`; element path (WebKit window video): `preview.srcObject` = new stream,
+    `play`, new `grabFrames`, `needKey`; the old track stopped ends its loop. Receive-only stays receive-only.
+  - A live track's `ended` (unplug) → same switch to the default + `onDeviceFallback(kind)`.
+- Speaker on webview paths: the window calls `remote.setSinkId(ref.web)` when the function exists (Windows); never
+  elsewhere.
+
+### Window UI (`[ui]`)
+- Call window: a **Devices** button (`aria-expanded`) opening `#call-devices`: labelled selects for Camera (video calls
+  with a local camera), Microphone, Speaker (rows hidden when not applicable); `#call-device-note` (`role="status"`) for
+  fallbacks ("Your chosen camera is not available: using the default camera."). Webview options are listed only for
+  kinds this call already captures (no new permission prompt mid-call); native ones via `ev:"list"`.
+- Setup mode (`op:"setup"`): `body.call-setup`, heading "Camera and microphone", the same selects, camera preview in
+  `#call-local` (restarted on change), Save (posts `devices` then `done`) / Cancel (`done`); remote video, blur check,
+  moderation and debug hidden; every track stopped on Save, Cancel or unload.
+- Settings: "Camera and microphone" row in `#settings-calls-section` (summary from labels, "Default" when absent,
+  **Choose…** → `openDeviceSetup()`), shown only with `devices` capability; refreshed when `ev:"devices"` arrives.
+- `window.radicaCallDevices()` inspector for the e2e: live track labels per kind, last `device_state`, fallback kinds.
+  No content.
+
+### Moderation (AGENTS.md, all 3 layers)
+No new user-generated content: device names are local, never published. Layer 1: the frame check is unchanged (the
+setup window has no remote video and posts no `frame`; the call window keeps sampling `#call-remote`). Layer 2: the
+page's hidden/blocked checks end calls as before; the setup window shows only the user's own camera. Layer 3: Report and
+Hide Author stay in the call window, outside the Devices panel, never hidden by it.
+
+### Platform notes
+- Linux: camera = WebKit (window video), mic/speaker = native. No webview mic permission is ever asked (`web.audio`
+  false).
+- macOS: webview mic/camera for webview WebRTC, native mic/speaker for `rust`/libp2p, joined by label (CoreAudio names
+  are expected to match WebKit labels; unverified). Speaker applies to native paths only.
+- Windows: WebView2 for webview WebRTC and window libp2p (speaker via `setSinkId`), cpal WASAPI for `rust`. Unverified
+  until a Windows run; README/guide say so like macOS video.
+
+### CONTEXT.md terms (added now)
+Call device choice, Device spaces, Native device id, Device setup window, Device fallback.
+
+## Tasks
+- [ ] [core] core-1: new `ui/src/callDevices.ts` (pure, imports only types): `DeviceKind`, `DeviceRef`, `CallDevices`, `NativeDevice`, `NativeDeviceList`; `parseCallDevices` (limits above), `mergeDeviceLists`, `resolveDevice`, `chooseDevice(devices, kind, option | null)`, `deviceSummary`, `openCapture(md, want)` (exact id, retry default on `OverconstrainedError`/`NotFoundError`, `fallback` kinds), `listWebDevices(md, kinds, {output})` (one `getUserMedia` only for masked wanted kinds, tracks stopped).
+- [ ] [core] core-2: `calls.ts`: `getCallDevices()`/`setCallDevices()` on `radica_call_devices` (parsed, empty → removed), `hasCallDevices()` (caps `devices === true`); types: `OpenFields.devices`, `HostMessage` `op:"setup"`, `WindowMessage` `op:"setup"`/`native_devices`/`device_state`, `CallWindowEvent` `ev:"devices"`, `CallWindowHostEvent` `ev:"list"`/`done`; controller `open()` adds `devices` from an optional `deps.devices?.()`. after: core-1.
+- [ ] [core] core-3: `callGlue.ts`: `deps.devices` only with `hasCallDevices()`; `ev:"devices"` (any call, setup included) → parse + `setCallDevices` + notify `onCallDevicesChange` listeners; `call:"setup"` events (`error` busy → toast, `closed`) never reach the controller; export `openDeviceSetup()` (toast and no message while a call is current). after: core-2.
+- [ ] [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
+- [ ] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
+- [ ] [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
+- [ ] [core] core-7: `call_audio.rs`: `AudioChoice`, `NativeDevice`, `device_id(dir, name)`, `list_devices()`, `devices_for(&choice) -> (Io, Streams, Opened)` with fallback flags, debug fake list + fake open by id, `Event::Devices(Opened)`, `Audio` with `FnMut(&AudioChoice)` + `switch(&mut io, choice)` (drop old first, default on failure); unit tests (id stable and 16 hex, fake list, unknown id → fallback, switch reopens once, deferred stores).
+- [ ] [core] core-8: `call_rtc.rs` + `call_libp2p.rs`: `Engine::start(.., choice, emit)`, `set_devices` → `Cmd::Devices` → `audio.switch` → `Event::Devices`; `Event::Devices` after every open; test helpers moved to the new factory type; tests: switch mid-call reopens once with the new choice, deferred caller opens the stored choice at accept. after: core-7.
+- [ ] [core] core-9: `call.rs`: `devices_of` sanitizer (page `open.devices` and window `ev:"devices"` rebuilt); `Call.audio` from it into `StartEngine`/`StartLibp2p`; `ev:"devices"` → `ToPage` + `EngineDevices`; `ev:"list"` → `ListAudio`; `audio_devices(list)` → `op:"native_devices"` or the held setup `open`; `Event::Devices` → `op:"device_state"`; setup state per the relay rules (busy refusal, held open until ready + list, `web` flags, `done`/`closed_by_user`, replaced by a page `open`, reserved id, `busy()` false); Rust tests for each. after: core-7.
+- [ ] [core] core-10: `web.rs`: caps `devices: true`; `ListAudio` → thread `list_devices()` → `Ui::AudioDevices` → `relay.audio_devices`; engines started with the choice; `EngineDevices` → `HostEngines::set_devices`; setup window through `open_call_window`; caps test. after: core-8, core-9.
+- [ ] [core] core-11: native unplug mid-call: `call_audio.rs` stream error callbacks (`DeviceNotAvailable`) → `Io.lost`; `call_rtc.rs`/`call_libp2p.rs` sessions switch to the default and emit `Event::Devices` with fallback; fake `Io` never fires; tests with a fake that fires. after: core-8.
+- [ ] [ui] ui-1: `call.html` + `callWindow.css`: Devices button (`aria-expanded`, `aria-controls`) in the controls, `#call-devices` panel with three labelled selects (rows hideable), `#call-device-note` (`role="status"`, hidden), setup-mode markup and `body.call-setup` styles (heading, Save/Cancel, remote/check/moderation/debug hidden), fits 480x640.
+- [ ] [ui] ui-2: `callWindow.ts` in-call: menu only when `open.devices` is an object; window-level `devices` into every factory (`createCallMedia`, `createCallLibp2p`, window video media, `legDeps`); options from `listWebDevices` (kinds already captured) + `ev:"list"`/`op:"native_devices"` when the host carries audio; choose → `chooseDevice` → `setDevices` on `rtc`/`legs`/`enabler`/`wv` + `remote.setSinkId` (feature-detected) → post `ev:"devices"`; `onDeviceFallback` + `op:"device_state"` → `#call-device-note`; `devicechange` refresh; `window.radicaCallDevices()`. after: core-1, core-2, core-4, core-5, core-6, ui-1.
+- [ ] [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
+- [ ] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
+- [ ] [ui] ui-5: docs: `#guide-modal` calls section (Settings → Choose…, the call window's Devices menu, default + notice when a device is gone, speaker choice where supported) and a new top entry in `updates.ts` (2026-12-13 or the merge date). after: ui-2, ui-3, ui-4.
+- [ ] [test] test-1: `ui/tests/callDevices.test.ts` (new): `parseCallDevices` limits, `mergeDeviceLists` by label, `resolveDevice` id → label → null, `chooseDevice`, `deviceSummary`, `openCapture` exact and fallback (both errors) with a fake `mediaDevices`, `listWebDevices` asks only masked wanted kinds and stops the tracks, `audiooutput` gating. after: core-1.
+- [ ] [test] test-2: `calls.test.ts` (storage round trip, corrupt value, `hasCallDevices`, `open.devices` only with the capability); `callBackends.test.ts` (`callMedia` `replaceTrack` prepared and not, toggles kept, unplug fallback; `callLibp2p` switch on MSTP and element paths with `needKey`, receive-only untouched); `callLegs.test.ts` + `callWindowVideo.test.ts` (`setDevices` kept until chosen/made, fallback forwarded for the chosen leg only). after: core-2, core-5, core-6.
+- [ ] [test] test-3: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets`: core-7..11 tests plus relay cases (sanitizer drops junk and oversize, `devices` cannot carry host fields, setup busy/held/done/closed/replaced, `list` → `native_devices`, `device_state`), caps. after: core-10, core-11.
+- [ ] [test] test-4: `npm test`, `npm run build` (zero errors). after: test-1, test-2, ui-5.
+- [ ] [test] test-5: e2e `ui/testnet/e2e/call-devices.mjs` (+ `lib.mjs` helpers): harness on a port of its own (never 7509/7510/7520/7640/7645/7690/7695/7696/7714/7720–7730), `--b`, `RADICA_CALL_FAKE_AUDIO=1`, mock capture: A's Settings → Choose… lists 2 mock cameras and the fake microphones/speakers (native ids 16 hex only), choose "Mock video device 2" + "Fake microphone 2", Save → `radica_call_devices` saved; libp2p video call A → B: A's `radicaCallDevices()` camera "Mock video device 2", `device_state` input "Fake microphone 2"; mid-call camera → device 1: A `sent` and B `decoded` keep growing; a stored camera with an unknown id and label → fallback note, call goes on; Report/Hide shown; no `/dev/video*` opened (096 scan); best-effort `ci:e2e` step `e2e-call-devices` (`ci-e2e-lib.mjs`, `ciE2e.test.ts`). after: test-3, test-4.
+- [ ] [test] test-6: rules check (moderation unchanged: Report/Hide outside the panel, setup posts no frames), `updates.ts`, guide, `CHANGELOG.md`, `README.md` calls bullet (device choice; Windows and macOS unverified until run there), `CONTEXT.md` terms; close the spec and its `ISSUES.md` row. after: test-5, ui-5.
+
+Parallel: TS `[core]` (core-1..6) and Rust `[core]` (core-7..11) share no file and can run as two builders in separate
+worktrees, both following the Wire section; `radica-ui` can start ui-1 at once and ui-4 after core-3, ui-2/ui-3 after
+the TS core tasks. Within Rust, core-8 and core-9 can run in parallel after core-7.

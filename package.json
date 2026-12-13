@@ -28,7 +28,8 @@
     "testnet": "node ui/scripts/testnet.mjs --no-app",
     "app:testnet": "node ui/scripts/testnet.mjs",
     "app:testnet-b": "node ui/scripts/testnet.mjs --attach",
-    "app:testnet-headless": "node ui/scripts/testnet-headless.mjs"
+    "app:testnet-headless": "node ui/scripts/testnet-headless.mjs",
+    "ci:e2e": "node ui/scripts/ci-e2e.mjs"
   },
   "keywords": [
     "freenet",

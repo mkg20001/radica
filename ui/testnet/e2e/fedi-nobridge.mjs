@@ -70,7 +70,7 @@ export default async (h) => {
   if (tab.claimStatus !== TEXT) fail.push(`claim status "${tab.claimStatus}"`);
   for (const [id, d] of Object.entries(tab.disabled)) if (!d) fail.push(`${id} enabled`);
   for (const [id, ids] of Object.entries(tab.describedBy)) if (!ids.includes("fedi-claim-status")) fail.push(`${id} not described by the reason (${ids.join(" ")})`);
-  if (!tab.text.includes("No bridge")) fail.push("the tab's visible text lacks \"No bridge\"");
+  if (!/no bridge/i.test(tab.text)) fail.push("the tab's visible text lacks \"No bridge\""); // the badge is upper-cased by CSS
   if (PROD.test(tab.text) || PROD.test(tab.attrs)) fail.push("the tab names freenet-fedlink.com");
   if (fail.length) throw new Error(`Fediverse tab without a bridge: ${fail.join("; ")}`);
   log(`Fediverse tab: "No bridge", domain "none", the no-bridge sentence, 4 controls disabled and described by it`);

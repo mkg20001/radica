@@ -140,3 +140,169 @@
   -webkit-user-select: all;
   overflow-wrap: anywhere;
 }
+
+/* ---- Device choice (TASK-099): Devices button, panel, fallback note, setup mode ---- */
+
+/* fallback notice: a state of the call, main text colour; never `hidden` (a live region must exist before its text),
+   so while empty it leaves the layout (absolute, out of the flex gaps) but stays in the accessibility tree */
+#call-device-note {
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+#call-device-note:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* the open Devices panel: an inset ring, not the filled look of a pressed toggle (Mute, Camera off) */
+.call-controls [aria-expanded="true"] {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.call-devices {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+  color: var(--text-main);
+  text-align: left;
+}
+
+.call-devices-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.call-device-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.call-device-row label {
+  flex: 0 0 6.5rem;
+  font-size: 0.9rem;
+}
+
+/* long device names ("Microphone (Realtek High Definition Audio)") shrink inside the row, never widen the window */
+.call-device-row select {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--input-text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+}
+
+.call-device-row select:disabled {
+  opacity: 0.6;
+}
+
+/* narrow windows: label above its select */
+@media (max-width: 360px) {
+  .call-device-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+
+  .call-device-row label {
+    flex: none;
+  }
+}
+
+.call-setup-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.call-setup-actions button {
+  min-height: 40px;
+  min-width: 6rem;
+}
+
+/* setup mode (`body.call-setup`, opened from Settings without a call): heading, help, devices, camera preview,
+   Save/Cancel. No peer, so no remote video, blur check, call controls, moderation or debug line */
+.call-setup-only {
+  display: none;
+}
+
+.call-setup .call-setup-only {
+  display: revert;
+}
+
+.call-setup .call-setup-actions {
+  display: flex;
+}
+
+.call-setup .call-in-call,
+.call-setup .call-controls,
+.call-setup .call-moderation,
+.call-setup .call-debug,
+.call-setup #call-remote,
+.call-setup #call-check,
+.call-setup #call-audio-only,
+.call-setup #call-enable-note,
+.call-setup #call-video-note {
+  display: none;
+}
+
+/* the panel's own heading repeats the page's: kept as its accessible name only */
+.call-setup .call-devices-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.call-setup .call-devices {
+  position: relative;
+}
+
+/* the camera preview fills the stage (ui-3 sets data-media="video" while it shows), instead of the in-call corner */
+.call-setup .call-stage[data-media="video"] {
+  min-height: 120px;
+}
+
+.call-setup .call-local {
+  position: static;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 0;
+}
+
+@media (forced-colors: active) {
+  .call-devices,
+  .call-device-row select {
+    border-color: CanvasText;
+  }
+
+  .call-controls [aria-pressed="true"],
+  .call-controls [aria-expanded="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

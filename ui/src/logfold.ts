@@ -6,6 +6,7 @@ import { isDelegationProofShape, type DelegationProofV1, type PohLogEntry } from
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ANNOUNCE_POW_BITS, powBits } from "./pow.ts";
 import { dmPeerOf } from "./conversationState.ts";
+import { fediReportMeta, isFediKey, isFediTarget } from "./fediKeys.ts";
 import {
   foldBlocklist as sharedFoldBlocklist,
   foldPostEdits as sharedFoldPostEdits,
@@ -412,19 +413,26 @@ export interface ReportedItem {
   reporterKeys?: string[];
   /** Detailed list of reports (reporter pubkey, reason, timestamp). */
   reports?: { reporter: string; reason: string; ts: number }[];
+  /** Remote (`fedi:`) targets only: the note's URL and the author's handle from the newest report that named them
+   *  (`fedi: {url, handle}` in the body). Absent for Radica targets and for remote reports without them. */
+  url?: string;
+  handle?: string;
 }
+
+/** Targets the moderators' queue lists: `<persona key>:<id>` or a well-formed remote `fedi:<actor>:<note>` one. */
+const isQueueTarget = (t: string): boolean => /^[0-9a-f]{64}:.+/.test(t) || (isFediKey(t) && isFediTarget(t));
 
 /**
  * The public `reports` log as a queue for Radica's moderators: one item per reported post, most reporters first, then
  * newest. `resolved` (posts already removed or dismissed by a moderator) are left out, and so is any target that is not
- * `<author>:<id>` shaped. The log is open to everybody and a key costs nothing, so what counts is how many different people
+ * `<author>:<id>` shaped (a persona key, or a remote `fedi:<actor>:<note>` target, which carries `url`/`handle`). The log is open to everybody and a key costs nothing, so what counts is how many different people
  * reported, not how many entries, and, given `weigh`, each by what they weigh for the reader: twenty fresh keys weigh
  * nothing, one person the reader trusts weighs a lot. What only strangers reported comes after, still listed.
  */
 export function foldReportQueue(entries: LogEntry[], resolved: ReadonlySet<string>, max = 50, weigh: (reporter: string) => number = () => 1): ReportedItem[] {
   const latest = new Map<string, { e: LogEntry; b: any }>(); // `<reporter>|<target>` -> newest entry
   for (const { e, b } of bodies(entries)) {
-    if (b.type !== "report" || typeof b.target !== "string" || !/^[0-9a-f]{64}:.+/.test(b.target)) continue;
+    if (b.type !== "report" || typeof b.target !== "string" || !isQueueTarget(b.target)) continue;
     latest.set(`${e.author}|${b.target}`, { e, b });
   }
   const items = new Map<string, ReportedItem>();
@@ -440,6 +448,7 @@ export function foldReportQueue(entries: LogEntry[], resolved: ReadonlySet<strin
     if (reason && !item.reasons.includes(reason) && item.reasons.length < 3) item.reasons.push(reason);
     if (!item.reporterKeys!.includes(e.author)) item.reporterKeys!.push(e.author);
     item.reports!.push({ reporter: e.author, reason, ts: e.ts });
+    if (isFediKey(b.target)) carryFediMeta(item, b.fedi, e.ts);
     items.set(b.target, item);
   }
   for (const item of items.values()) {
@@ -463,6 +472,20 @@ export interface HandledReportItem {
   reporters: number;
   /** Up to 3 report reasons from the public `reports` log. */
   reasons: string[];
+  /** Remote (`fedi:`) targets only: note URL and author handle, from the deciding moderator's entry or else the newest
+   *  report naming them. */
+  url?: string;
+  handle?: string;
+}
+
+const fediMetaTs = new WeakMap<object, number>();
+/** Keep the `fedi: {url, handle}` of the newest entry (by `ts`) that carries a valid one. */
+function carryFediMeta(item: { url?: string; handle?: string }, raw: unknown, ts: number): void {
+  const meta = fediReportMeta(raw);
+  if (!meta || (fediMetaTs.get(item) ?? -Infinity) > ts) return;
+  fediMetaTs.set(item, ts);
+  item.url = meta.url;
+  item.handle = meta.handle;
 }
 
 /**
@@ -476,12 +499,12 @@ export function foldHandledReports(
   reportEntries: LogEntry[],
   max = 20,
 ): HandledReportItem[] {
-  const latestDecision = new Map<string, { moderator: string; action: "removed" | "dismissed"; reason: string; ts: number }>();
+  const latestDecision = new Map<string, { moderator: string; action: "removed" | "dismissed"; reason: string; ts: number; fedi?: unknown }>();
 
   for (const { moderator, entries } of modLogs) {
-    const byTarget = new Map<string, { action: "removed" | "dismissed"; reason: string; ts: number } | null>();
+    const byTarget = new Map<string, { action: "removed" | "dismissed"; reason: string; ts: number; fedi?: unknown } | null>();
     for (const { e, b } of bodies(entries)) {
-      if (e.author !== moderator || typeof b.target !== "string" || !/^[0-9a-f]{64}:.+/.test(b.target)) continue;
+      if (e.author !== moderator || typeof b.target !== "string" || !isQueueTarget(b.target)) continue;
       if (b.type !== "report" && b.type !== "dismiss") continue;
       if (b.on === false) {
         byTarget.set(b.target, null);
@@ -490,6 +513,7 @@ export function foldHandledReports(
           action: b.type === "report" ? "removed" : "dismissed",
           reason: typeof b.reason === "string" ? b.reason.trim().slice(0, 200) : "",
           ts: e.ts,
+          ...(isFediKey(b.target) && b.fedi !== undefined ? { fedi: b.fedi } : {}),
         });
       }
     }
@@ -504,7 +528,7 @@ export function foldHandledReports(
 
   if (!latestDecision.size) return [];
 
-  const latestReports = new Map<string, { reporter: string; target: string; reason: string; on: boolean }>();
+  const latestReports = new Map<string, { reporter: string; target: string; reason: string; on: boolean; ts: number; fedi?: unknown }>();
   for (const { e, b } of bodies(reportEntries)) {
     if (b.type !== "report" || typeof b.target !== "string" || !latestDecision.has(b.target)) continue;
     latestReports.set(`${e.author}|${b.target}`, {
@@ -512,22 +536,25 @@ export function foldHandledReports(
       target: b.target,
       reason: typeof b.reason === "string" ? b.reason.trim().slice(0, 200) : "",
       on: b.on !== false,
+      ts: e.ts,
+      ...(isFediKey(b.target) && b.fedi !== undefined ? { fedi: b.fedi } : {}),
     });
   }
 
-  const reportMeta = new Map<string, { reporters: Set<string>; reasons: string[] }>();
+  const reportMeta = new Map<string, { reporters: Set<string>; reasons: string[]; url?: string; handle?: string }>();
   for (const r of latestReports.values()) {
     if (!r.on) continue;
     const meta = reportMeta.get(r.target) ?? { reporters: new Set<string>(), reasons: [] };
     meta.reporters.add(r.reporter);
     if (r.reason && !meta.reasons.includes(r.reason) && meta.reasons.length < 3) meta.reasons.push(r.reason);
+    if (r.fedi !== undefined) carryFediMeta(meta, r.fedi, r.ts);
     reportMeta.set(r.target, meta);
   }
 
   return [...latestDecision.entries()]
-    .map(([target, dec]) => {
+    .map(([target, dec]): HandledReportItem => {
       const meta = reportMeta.get(target);
-      return {
+      const item: HandledReportItem = {
         target,
         moderator: dec.moderator,
         action: dec.action,
@@ -536,6 +563,13 @@ export function foldHandledReports(
         reporters: meta?.reporters.size ?? 0,
         reasons: meta?.reasons ?? [],
       };
+      if (isFediKey(target)) {
+        const own = fediReportMeta(dec.fedi);
+        const url = own?.url ?? meta?.url;
+        const handle = own?.handle ?? meta?.handle;
+        if (url && handle) Object.assign(item, { url, handle });
+      }
+      return item;
     })
     .sort((a, b) => b.ts - a.ts || (a.target < b.target ? -1 : 1))
     .slice(0, max);

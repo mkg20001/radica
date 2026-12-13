@@ -24,7 +24,7 @@ the call window's rtc-node session promptly and deterministically, on both sides
 - CHANGELOG; no `updates.ts` unless user-visible.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-13)
 
 ## Reality check (2026-12-13)
 Checked on `feat/call-devices` (TASK-095/096/099 merged, HEAD `54838cd7`). Nothing of this spec has shipped. The
@@ -291,10 +291,18 @@ that clean up. `README.md` unchanged.
   > `released` is posted only in answer to `op:"end"` for the current call (not after a local Hang up alone, not for
   > another call's id), once. In `callLibp2p.ts`, `accept` with `media:"audio"` (video-only) does `return release()`:
   > once `release` returns a promise, `void release(); return;` keeps `accept` from waiting for the socket's close.
-- [ ] [test] test-2: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets` in the nix dev
+- [x] [test] test-2: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets` in the nix dev
   shell (core-1..4 tests green, core-1's red test now green). after: core-3, core-4.
-- [ ] [test] test-3: `npm test`, `npm run build` (zero errors). after: core-5, ui-1, test-1.
-- [ ] [test] test-4: harness e2e `ui/testnet/e2e/call-hangup.mjs` (new; `lib.mjs` helpers as needed). Run it with
+  > test (2026-12-13, `nix develop`, target dir `apps/target` in the worktree, HEAD `1a51f7cb`): `cargo test --locked -p
+  > radica-desktop`: 202 passed (lib) + 1 (integration), 0 failed. core-1's `a_page_end_lets_a_ready_window_release_first`
+  > is green; core-2's 8 new tests and core-4's `a_dropped_engine_ends_its_session_with_a_close_frame` pass. `cargo clippy
+  > --all-targets`: exit 0, the 4 old warnings only (`audio.rs:117`, `:125`, `mesh.rs:26` collapsible `if`, `DesktopHost`
+  > `Default`), none in `call*.rs`/`web.rs`/`rtc_client.rs`.
+- [x] [test] test-3: `npm test`, `npm run build` (zero errors). after: core-5, ui-1, test-1.
+  > test (2026-12-13): `npm ci` in `ui/` and `attester/` (0 vulnerabilities), `npm test` 1418/1418 pass (test-1's 18 red
+  > tests green), `npm run build` exit 0 (Vite chunk-size warnings only, as before). After test-4's `ciE2e.test.ts`
+  > change: `ciE2e.test.ts` 37/37, and the `unit` step of the full `ci:e2e` passed.
+- [x] [test] test-4: harness e2e `ui/testnet/e2e/call-hangup.mjs` (new; `lib.mjs` helpers as needed). Run it with
   `RADICA_CALL_FAKE_AUDIO=1 npm run app:testnet-headless -- --fresh --b --port 7718 --script ui/testnet/e2e/call-hangup.mjs`
   (port 7718 only, never 7509/7510/7520/7530 or `.testnet/`; harness media isolation, own display). Steps:
   - libp2p only on both, rtc-node running, `before` = `nodeLoad` on both;
@@ -305,6 +313,37 @@ that clean up. `README.md` unchanged.
 
   Write per-round timings and counts to `call-hangup.json`; on any failure name the side and round. Add it to
   `ci:e2e` as the best-effort step `e2e-call-hangup` (`ci-e2e-lib.mjs`, `ciE2e.test.ts`). after: test-2, test-3.
-- [ ] [test] test-5: rules check. `CHANGELOG.md` fix entry; `CONTEXT.md` **Window release** term present; no
+  > test (2026-12-13): `ui/testnet/e2e/call-hangup.mjs` (`RADICA_E2E_HANGUP_ROUNDS=a,b,d` overrides 10,3,2). Each round:
+  > ring (B "Incoming video call"), for hang-ups Accept → both Connected → `radicaCallStats` sent > 0 and decoded >= 10
+  > each way; the click; both call windows polled on the harness's own Xvfb (`xdotool search --onlyvisible`, gone = 2
+  > misses in a row: `h.windows()` reports every window missing when one is destroyed mid-search); both sides'
+  > `nodeLoad` polled in parallel (new optional `every` in `lib.mjs`, 150 ms). Limits from the click: closed ≤ 2 s, load
+  > back to `before` ≤ 5 s. Each window's `op:"end"`, `ev:*` posts and status lines are traced into its
+  > `localStorage` (wry freezes `window.ipc`, so `window.webkit.messageHandlers.ipc.postMessage` is wrapped) and read back
+  > by the next call window of the same app (the last round's through Settings → Choose… → Cancel): a window closed < 1 s
+  > after its `op:"end"` went on its `released`, ≥ 1 s on `CLOSE_GRACE`. Plus a `/proc/*/fd` device scan.
+  > Run 1, alone: `RADICA_CALL_FAKE_AUDIO=1 npm run app:testnet-headless -- run --fresh --b --port 7718 --script
+  > ui/testnet/e2e/call-hangup.mjs` (run `20261213-205406`): **15/15 rounds passed**, before A 1/0, B 1/0 (during a call
+  > 3/4 each; A ringing before a decline 3/0). A hangs up ×10: closed 0.16-0.66 s (median 0.20), back 0.45-1.03 s; B
+  > hangs up ×3: closed 0.17-0.67 s, back 0.51-0.99 s; B declines ×2: closed 0.16-0.37 s, back 0.55-0.71 s. All 30
+  > windows went on `released` (remote op:end → closed 41-279 ms), none on the 1 s grace. No capture or sound device
+  > opened (1328 scans, 161 processes).
+  > Run 2, the full `RADICA_HARNESS_PORT=7718 nix run .#ci-e2e` (exit 0, **16 passed**, 0 failed, 0 skipped):
+  > `e2e-call-hangup` passed in 2 min 59 s (run `20261213-210732`, load average ~12): 15/15, closed 0.26-1.31 s, back
+  > 0.77-1.77 s, all 30 windows on `released` (op:end → closed 64-155 ms), no device opened. Other steps: tools, unit,
+  > build, no-testnet, desktop-test, desktop-build, e2e-signin, e2e-two-users, e2e-close-b, e2e-call, e2e-call-matrix
+  > (3 min 07 s), e2e-call-video, e2e-call-devices, e2e-matrix, no-testnet-after: all passed.
+  > Caveat: the original leak was 1 in 11 and up to WebKit's teardown, so 30 green rounds do not prove its absence by
+  > count alone; the traces show the new path ran every time (each window heard `op:"end"`, released, and closed well
+  > before the deadline instead of being destroyed without a word).
+- [x] [test] test-5: rules check. `CHANGELOG.md` fix entry; `CONTEXT.md` **Window release** term present; no
   `updates.ts` or guide change (not user-visible); moderation unchanged (Report and Hide still in the call window);
   `README.md` unchanged. Close the spec and its `ISSUES.md` row. after: test-4.
+  > test (2026-12-13): `CHANGELOG.md` FIX entry at the top of 5.8.0. `CONTEXT.md` **Window release** (TASK-103) present
+  > under Calls, matches the code (`op:"end"`, `ev:"released"`, `RELEASE_MAX_MS` 600, `CLOSE_GRACE` 1 s, unready /
+  > setup / Android close at once). TASK-103's commits touch neither `ui/src/updates.ts` nor `ui/index.html`
+  > (`#guide-modal`): correct, nothing user-visible. Moderation unchanged: the `callWindow.ts` diff touches only
+  > `finish`/`hostEnded`/`radicaCall`'s `op:"end"`; frame checks, blur, Report and Hide Author untouched (both shown in
+  > every e2e call window, also while ringing in the decline rounds); `moderation.ts` untouched. `README.md` Key Features
+  > unchanged; only its developer section (headless scripts list, `ci:e2e` steps, best-effort list) and `CONTEXT.md`'s
+  > **CI e2e sequence** name the new `e2e-call-hangup` step. All tasks `[x]`: spec closed 🟢 DONE (2026-12-13).

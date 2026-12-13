@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Mock Viso (testnet)</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <!-- TASK-093: a local stand-in for Viso, published only to the testnet node. main.js (ui/testnet/viso-mock/main.ts) fills #personas, wires #deny and shows request errors in #error. No inline script or style (shell CSP). -->
+    <main class="mock" aria-labelledby="mock-title">
+      <header class="mock-head">
+        <h1 id="mock-title">Mock Viso <span class="mock-tag">testnet</span></h1>
+      </header>
+
+      <section class="mock-notice" role="note" aria-labelledby="mock-notice-title">
+        <h2 id="mock-notice-title">Testnet only</h2>
+        <p>
+          This page is a test stand-in for Viso. It is not the real Viso and does not verify anyone: it runs on your
+          local test network and signs in as fixed test personas. Nothing here touches your real identity or the
+          real Freenet network.
+        </p>
+      </section>
+
+      <p id="error" class="mock-error" role="alert" hidden></p>
+
+      <section class="mock-pick" aria-labelledby="mock-pick-title">
+        <h2 id="mock-pick-title">Sign in to Radica as</h2>
+        <p class="mock-hint">Pick a test persona. Personas marked PoH come with a test proof of humanity.</p>
+        <ul id="personas" class="mock-personas" aria-labelledby="mock-pick-title"></ul>
+      </section>
+
+      <div class="mock-actions">
+        <button type="button" id="deny" class="mock-deny" aria-describedby="deny-help">Deny</button>
+        <p id="deny-help" class="mock-hint">Sends Radica a refusal, as Viso does when you decline.</p>
+      </div>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

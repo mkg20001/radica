@@ -54,6 +54,9 @@ type OpenFields = {
   /** Callee (TASK-095, `dual` hosts): this transport is off here; the window asks "Enable … and answer" first, and the
    *  host starts nothing (no rtc-node download) before the window's `enable`. */
   enable?: CallTransport;
+  /** **Window video** (TASK-096, Linux/macOS): this host-media libp2p leg's video runs in the call window, on its own
+   *  rtc-node session (the node fields are the window's grant); the window posts its video verdict. Host only. */
+  windowVideo?: true;
 } & Pick<CallDescription, "p2p">;
 
 /** Page -> native host. The TASK-095 additions (`also`, `enable`, `drop`, `peer_setup`, `answer.transport`) go only to a
@@ -75,8 +78,9 @@ export type HostMessage = { v: 1 } & (
 );
 
 /** A dual call's libp2p leg as the host hands it to the window: `hostMedia` when the host's native engine carries it,
- *  else the node access (or none yet: `op: "node"` follows). */
-export type WindowLeg = { backend: "libp2p"; hostMedia?: true; node?: string; nodeToken?: string; nodeLocal?: true };
+ *  else the node access (or none yet: `op: "node"` follows). `hostMedia` + `windowVideo`: the engine carries the audio,
+ *  the window the video, with the node access for that (TASK-096). */
+export type WindowLeg = { backend: "libp2p"; hostMedia?: true; windowVideo?: true; node?: string; nodeToken?: string; nodeLocal?: true };
 
 /** The call window's `open`: the page's, host fields filled in, `also` as a `WindowLeg`. */
 export type WindowOpen = { v: 1 } & OpenFields & { also?: WindowLeg };

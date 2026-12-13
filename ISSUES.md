@@ -87,6 +87,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-083` | Music waveform invisible (bars drawn as lines, painted with fill) | 🟢 DONE (2026-12-09) | High | [`tasks/083-wave-bars-invisible.md`](tasks/083-wave-bars-invisible.md) |
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
+| `TASK-095` | WebRTC and libp2p calls side by side (invite offers both, enable-and-answer, debug PeerIds) | 🟡 IN_PROGRESS | High | [`tasks/095-multi-backend-calls.md`](tasks/095-multi-backend-calls.md) |
 | `TASK-094` | Headless desktop test harness (Xvfb) | 🟢 DONE (2026-12-13) | Medium | [`tasks/094-xvfb-harness.md`](tasks/094-xvfb-harness.md) |
 | `TASK-093` | Seeded local Radica testnet with a mock Viso, `nix run .#desktop-testnet` and a second user `desktop-testnet-b` | 🟡 IN_PROGRESS | Medium | [`tasks/093-local-testnet.md`](tasks/093-local-testnet.md) |
 | `TASK-092` | libp2p calls on every desktop OS, rtc-node protocol v3, local node, Debug view | 🟢 DONE (2026-12-13) | High | [`tasks/092-libp2p-cross-platform-debug.md`](tasks/092-libp2p-cross-platform-debug.md) |

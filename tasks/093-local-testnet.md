@@ -418,6 +418,97 @@ Checked against `apps/desktop/src` and `ui/src` on `feat/testnet`:
   "Not covered" line about calls between two testnet users becomes "covered when rtc-node runs; Delta/Orto/… still not".
 - No contract, wire format, signed message or content change: moderation unchanged. Developer-only: no `updates.ts` / `#guide-modal` entry.
 
+## Reality check: live DMs (2026-12-13)
+Bug report: test-8's last `> fail:` (two-users.mjs, `runs/20261213-122521`). Reproduced by the architect **only through the headless
+harness** (port 7520, `.testnet-harness/`, runs `20261213-123158`, `-123332`, `-123824`; everything stopped afterwards, 7509/7510 and
+`.testnet/` untouched). The probes wrote 4 `notif` entries "probe …" from Alice into Bob's inbox on the harness testnet (`--fresh` wipes them).
+
+**Reproduction 1 (app level).** A harness script hooked `MessageEvent.prototype.data` and `WebSocket.prototype.send` in A's and B's
+Radica frames, then A sent B two DMs (60 s each). B's socket received **nothing** in those 60 s except the answer to its own periodic GET
+(one 152-byte send, one 2052-byte reply, ~every 60 s); B never showed the messages. The node holds them (a fresh reader sees them).
+
+**Reproduction 2 (node level, the decisive one).** A Node script built from Radica's own `network.ts` + `logStore.ts` (bundled like the
+seed) against the harness node (freenet 0.2.177, `freenet local`):
+
+| subscriber on its own socket | Alice appends to `inbox/<bob>` from another socket | from the same socket |
+|---|---|---|
+| `FreenetNetwork.getText` (GET `subscribe: true`, what Radica does) | no notification | no notification |
+| raw stdlib GET `subscribe: true, blockingSubscribe: true` | no notification | – |
+| raw stdlib GET `subscribe: true` | no notification | – |
+| raw stdlib `api.subscribe(new SubscribeRequest(key))` | **UpdateNotification (delta) in < 1 s** | **yes** |
+
+The explicit Subscribe's own answer never came (the stdlib's 30 s "Request timeout", awaited 40 s), yet the subscription works.
+
+### Causes
+1. **Radica never really subscribes (real product bug, every user).** `network.ts` subscribes only through the GET flag:
+   `sendGet` → `api.get(new GetRequest(key, fetchCode, subscribe))` (`ui/src/network.ts:107`), from `getText` (`:339`) and
+   `getRawWithKey` with `watch` (`:379`, used by `watchByInstance` for Freenet Mail). On the current node a GET with `subscribe: true`
+   registers no working notification channel (Reproduction 2), so `onContractUpdateNotification` (`:269`) never fires for feeds, logs,
+   DMs, rooms, mail or call signals. Not specific to two apps on one node: a real user's node applies a network UPDATE through the same
+   local fan-out (`finalize_state_commit` → `send_update_notification`, freenet-core `executor_impl.rs`), and the client registered the
+   same way. Worse, the client *believes* it is subscribed: `getText` sets `live` (`:341`) and `shouldFetch` (`ui/src/refresh.ts:10-14`)
+   then skips every non-forced read of that contract for `LIVE_RECHECK_MS` = 10 min. That is why the message did not show "after
+   reopening the chat": `getChatMessages` calls `refreshLog("dm/<room>")` and `refreshLog("inbox/<me>")` unforced (`ui/src/freenet.ts:2926-2928`,
+   Secret Chat `:3111-3112`), both skipped; a restart starts with no `live` entries, so it reads everything. The core-10 GET sharing
+   (`network.ts:100-105`) is **not** the cause: it only shares a GET that subscribes at least as much, and Reproduction 2 fails with a raw
+   stdlib GET too. Two websocket clients on one node both get notifications (the explicit-subscribe socket got Alice's write from another
+   socket), so the testnet setup is not the cause either.
+2. **A `dm_ref` wake-up does not wake the conversation (real product bug, follows from 1).** When the inbox does change (a forced read),
+   `applyLog` collects the rooms of `dm_ref` entries and calls `refreshLog("dm/<id>")` **unforced** (`ui/src/freenet.ts:1917`), which
+   `shouldFetch` skips while the `dm/` log is "live". `dm_ref` exists exactly to say "this conversation changed" (`freenet.ts:2061-2071`),
+   so a newer `dm_ref` than the one last handled must force the `dm/` read. Without it even a working inbox notification, or the call
+   poll's forced inbox read every 10 s (`ui/src/callGlue.ts:133-137`), never brings the message. Same for `keysFresh`
+   (`freenet.ts:1998-2008`): its "refresh behind" of the peer's feed and `devices/` log is unforced, so for a subscribed peer it is a no-op
+   for 10 min although it is already rate-limited by `KEYS_FRESH_TTL_MS` (60 s, `ui/src/chatSend.ts:3`).
+3. **First DM after B's sign-in stays undecryptable (testnet-triggered race on a documented shortcut; staleness made it last).** The seed
+   writes Bob's profile with his *local* key (`seedWorker.ts:59-61`: `radica_ed25519_seed`, so `encPub === pubkey`, `crypto.ts:79`). B
+   signs in through the Mock Viso: its identity's `encPub` is the app key's public key (`crypto.ts:58`), so `syncOwnFeed` rewrites the
+   profile's `enc_pub` (`ui/src/feedStore.ts:387-388`) and `announceDevice` adds it to `devices/<bob>` (`freenet.ts:2017-2034`). A already
+   holds Bob's old profile, so `keysFresh` does not wait (`freenet.ts:1995-2007`, "shortcut: a key changed in the last moments misses this
+   one message") and `sealDirect` seals to Bob's persona key (`encPubOf` → `pubkey`, `freenet.ts:1967`) plus the device keys A knows (none
+   new), which B's device cannot open: sealed bytes never become readable later. A real Viso persona's profile names Viso's shared app key
+   from its first publish and keeps it across devices, so the key flip itself is a testnet artefact (the seed acts with the persona's own
+   secret, which a real Viso persona never does in Radica). What is a product bug is causes 1-2: A should have had B's new profile and
+   device key pushed within a second; instead A kept the stale copy up to 10 min. After the fix the window is the propagation time;
+   test-9 checks the first DM decrypts when sent after B's sign-in has settled (≥ 5 s), and only if it still fails does the seed get a
+   follow-up (publish the Mock Viso app key as `enc_pub`). No product change to the sealing shortcut.
+4. **The A→B libp2p call never rang: the harness, not the inbox.** A's call failed before any signal was sent: "Could not open the
+   microphone: … Host is down" is cpal (`apps/desktop/src/call_audio.rs:144`) opening ALSA's default device, which on this machine routes to
+   PipeWire through `XDG_RUNTIME_DIR`, which the harness replaces with a private empty dir (`ui/scripts/harness-lib.mjs:181`). Call signals
+   would still arrive without cause 1 fixed: with calls on, `callGlue.ts:133-137` forces an inbox read every 10 s (2 s while ringing). The
+   harness must give the apps a null audio device and WebKit's mock capture devices, so a harness run can never reach the real camera or
+   microphone: WebKitGTK's GStreamer capture can open `/dev/video*` (v4l2) and ALSA `hw:` devices directly, whatever `XDG_RUNTIME_DIR` is.
+
+### Plan (core-15 … core-18)
+- **Explicit subscription** (`ui/src/network.ts`, core-15): after a GET that returned a non-empty state with `subscribe` (`getText`,
+  `getRawWithKey(watch)`), send `api.subscribe(new SubscribeRequest(key))` **once per contract per socket** (a `WeakMap<FreenetWsApi,
+  Set<instance>>` beside `outstanding`; the socket drop already clears `live`, a new socket starts empty so `resubscribe()` re-sends).
+  Fire and forget: never awaited by the reader, its rejection (the stdlib's 30 s timeout today) swallowed and logged once at debug level,
+  sent through no gate. Sent only after the GET settled, so it never overlaps a GET of the same key (core-10 invariant: an Error reply for
+  a key settles every pending entry of that key). Keep `subscribe: true` on the GET (the network path's upstream subscription rides on
+  it, `maybe_subscribe_child`); a node that also delivers through the GET listener gives a duplicate notification, which `LogStore.take`
+  and `FeedStore` already treat as no change. `live` is set only once the Subscribe went out on the current socket. Not for the
+  watchdog probe (`subscribe: false`). No wire-format, contract or stored-data change: old records unaffected, no `legacy.ts` change.
+- **Wake-ups force reads** (`ui/src/freenet.ts` + a pure helper, core-16): a pure `dmRefStamps(entries, me): Map<room, ts>` (in
+  `ui/src/logfold.ts`, next to `STATE_SUBJECT.dm_ref`) gives the newest `dm_ref` per room from me or the room's peer; `applyLog` keeps the
+  stamps it handled in memory and calls `refreshLog("dm/<id>", true, true)` only for rooms whose stamp is newer (the first `applyLog` after
+  sign-in seeds the map without forcing, so a start does not refetch every conversation). `keysFresh` forces its refresh behind
+  (`refresh(pubkey, true, true)`, `refreshLog("devices/<pk>", true)`), still at most once per `KEYS_FRESH_TTL_MS` per peer.
+  `getChatMessages` stays unforced (it runs on every redraw).
+- **Harness media isolation** (`ui/scripts/harness-lib.mjs`, `ui/scripts/harness.mjs`, core-17): the harness writes
+  `<run>/alsa.conf` (`pcm.!default { type null }` plus a matching `ctl.!default`; the builder checks the ctl form against the installed
+  alsa-lib) and `harnessEnv` sets `ALSA_CONFIG_PATH=<run>/alsa.conf` (replaces the system and user ALSA config: no `hw:` card, no PipeWire
+  plugin, no `~/.asoundrc`), drops `PULSE_SERVER`, `PULSE_RUNTIME_PATH`, `PIPEWIRE_REMOTE`, `PIPEWIRE_RUNTIME_DIR`, `JACK_DEFAULT_SERVER`,
+  `ALSA_CARD`, `ALSA_PCM_CARD`, sets `RADICA_HARNESS=1` and `XDG_DATA_HOME=.testnet-harness/xdg-data` (shared across runs, so rtc-node is
+  downloaded once and never into the user's profile). Pure parts (`alsaNullConfig()`, the env) unit-tested.
+- **WebKit mock capture** (`apps/desktop/src/target.rs`, `web.rs`, core-18): `WebTarget` reads `RADICA_HARNESS=1` only in override mode
+  (ignored without `RADICA_WEB_URL`); then both the main webview and every call window enable WebKitGTK's
+  `enable-mock-capture-devices` (`webkit2gtk` `SettingsExt::set_enable_mock_capture_devices(true)` via `wry::WebViewExtUnix::webview()`,
+  Linux only; add the `webkit2gtk` dependency at the version wry 0.57 already pulls, `Cargo.lock` has it). Never on in a normal run.
+- Moderation: no new content, nothing displayed differently: layers unchanged. Product-visible: DMs, call rings, feed and room changes
+  arrive live → `updates.ts` entry (ui-4). No `#guide-modal` change.
+- `CONTEXT.md`: **Live subscription**, **Conversation wake-up**, **Harness media isolation** (added with this check).
+
 ## Tasks
 - [x] [core] core-1: `apps/desktop/src/target.rs` (new) + `lib.rs` mod: `WebTarget`, `parse_web_url`, `from_vars`/`from_env`, `version_url`, `is_contract_prefix`, `is_radica_url`, `is_allowed_nav`, `storage_regex`, `suffix`, `title`, `data_root`, `unmanaged_step`, per Plan. Inline tests: parser accept/refuse table (127.0.0.1, localhost, missing port, port 0/65536, https, other host, userinfo, query, fragment, extra path, bad key chars, trailing slash normalised); Viso URL on another port refused; `published()` reproduces today's URL, key and checks (port these from `web.rs` tests); override: Radica URL on 7510 accepted, same key on 7509 refused, mock key nav allowed only in override; `storage_regex` matches its URL and not 7509; `unmanaged_step` table.
   > core: `target.rs` (`WebTarget`, parser, checks, `storage_regex`, `unmanaged_step`, `outdated_message`) + 10 inline tests; `RADICA_PROFILE_DIR` relative or any set-but-bad var refused (no fallback to 7509).
@@ -475,3 +566,10 @@ Checked against `apps/desktop/src` and `ui/src` on `feat/testnet`:
   > test: (2026-12-13) unit: `testnetLib.test.ts` (`--attach` options/refusals, `attachPlan`, `noTestnetMessage`, `desktopB`; test-5's two `deepEqual`s got `attach: false`), `testnetConfig.test.ts` (`testnetInstance` null under `node --test` for any `__radicaNative` value, `validTestnetInstance`, `delegateKeyFor` = blake3(hash) for empty params, pinned `8228aadd…`/`a37622a9…`); `npm test` 1152/1152, `npm run build` green, `check-no-testnet` passes on `ui/dist`, cargo 142 lib + 1, clippy the 4 old warnings. E2E (port 7560): B with no testnet → "No testnet runs on 127.0.0.1:7560: start `nix run .#desktop-testnet` (or `npm run testnet`) first." exit 1 (node script and `npm run app:testnet-b`); with A up, B opens "Radica (testnet B)", profile `.testnet/desktop-b` (`webview-testnet`, `webview-testnet-call`), not signed in as Alice, A stays Alice; closing B (exit 0) leaves the node answering; closing A stops it (port free, `node.pid` removed). **Fail**: B never connects (core-13 fail), so sign-in as Bob, A↔B messages and the A↔B call were not run.
   > test: (2026-12-13, re-run after core-13's fix, all through the TASK-094 harness, port 7520) unit: `testnetConfig.test.ts` +1, the packed wire bytes decoded with freenet-stdlib's own flatbuffers: normal build → empty params in both RegisterDelegate and ApplicationMessages (key `8228aadd…`), instance b → `radica-testnet-instance:b` in both (key `a37622a9…`), blake3(codeHash ‖ params) = key in every request (what the node checks), the pre-fix message (b's key, empty params) does not match. `npm test` 1171/1171, `npm run build` green, `check-no-testnet ui/dist` passes, cargo 142 lib + 1, clippy the 4 old warnings. E2E: B "Radica (testnet B)" at 1300,0 gets past "Connecting to Node…" ("Your node is online"), signs in through the Mock Viso as Bob (`#sidebar-name` "Bob (testnet)", key 8iih4m9s…) while A stays Alice, both still signed in after both apps restart; node logs: 0 "Delegate request refused" in every run (`runs/20261213-113946/shots/006-b-signed-in-bob.png`, `004-screen1.png`). Closing B (`ui/testnet/e2e/close-b.mjs`, exit 0): node pid alive, Radica answers 200, A unchanged; the teardown of A then stops the node (port free, `node.pid` removed). Profile in `.testnet-harness/testnet/desktop-b`; `~/.local/share/radica` unchanged. Messages and call: see the fail below. Call: rtc-node downloaded (into a scratch `XDG_DATA_HOME`, never `~/.local/share/radica`) and running for A and B (UDP/TCP on random ports, ws `127.0.0.1:39289` / `127.0.0.1:43091`); with a null ALSA device A's call window opens, B never rings, A's window closes again.
   > fail: (tester, 2026-12-13) a running app never shows the other user's new direct messages: `ui/testnet/e2e/two-users.mjs` on a fresh testnet → `B: "hello Bob from Alice 12:26:09" (not live within 60 s, nor after reopening the chat)` (`runs/20261213-122521`). Same in both directions with settled sessions (A→B "settled live A to B 5" not on B after 122 s; B→A not on A after 3 and 7 min); the messages are on the node: they show after the receiving app restarts (once after reopening the chat ~4 min later). Also the first DM sent seconds after B's sign-in stays "[Encrypted message - unable to decrypt]" on B even after restarts, while later ones decrypt. The call failure (B never rings) is likely the same cause, since call signals use the same inbox. No core task owns it: needs an architect reality check (two instances on one node vs. a general live-receive bug).
+  > architect: (2026-12-13) a general bug, not the testnet: see "Reality check: live DMs"; fixed by core-15, core-16 (product), core-17, core-18 (harness audio/camera), checked by test-9.
+- [ ] [core] core-15: cause 1, per "Plan (core-15 … core-18)": `ui/src/network.ts` sends an explicit `SubscribeRequest` once per contract per socket after a GET with `subscribe` returned state (`getText`, `getRawWithKey(watch)`), fire and forget (rejection swallowed, never awaited by the reader, no gate), never overlapping a GET of the same key; `live` set only once it went out on the current socket; GET keeps `subscribe: true`; watchdog probe unchanged. Only `network.ts`.
+- [ ] [core] core-16 (after: core-15 for the `live` meaning): cause 2: `ui/src/logfold.ts` pure `dmRefStamps(entries, me)` (newest `dm_ref` per room, from me or the room's peer only); `ui/src/freenet.ts` `applyLog` forces `refreshLog("dm/<id>", true, true)` only for rooms whose stamp is newer than the one handled (in memory, seeded without forcing on the first fold after sign-in); `keysFresh` forces its refresh behind (`refresh(pk, true, true)`, `refreshLog("devices/<pk>", true)`), still once per `KEYS_FRESH_TTL_MS`.
+- [ ] [core] core-17: harness media isolation: `ui/scripts/harness-lib.mjs` `alsaNullConfig()` (pure), `harnessEnv` sets `ALSA_CONFIG_PATH` (new option `alsaConfig`), `RADICA_HARNESS=1`, `XDG_DATA_HOME=<.testnet-harness>/xdg-data`, drops the PulseAudio/PipeWire/JACK/ALSA card variables (add them to `HARNESS_ENV_DROP`); `ui/scripts/harness.mjs` writes `<run>/alsa.conf` before starting the runners and passes it; `HARNESS_USAGE` and the `two-users.mjs` header comment (drop the manual `ALSA_CONFIG_PATH` / `XDG_DATA_HOME` advice) updated. Check by hand that `aplay -D default`/`arecord -D default -d 1` with that env open the null device and that `ctl` does not error.
+- [ ] [core] core-18: WebKit mock capture: `apps/desktop/src/target.rs` `WebTarget.harness` from `RADICA_HARNESS=1` (override mode only, ignored without `RADICA_WEB_URL`); `apps/desktop/src/web.rs` enables `enable-mock-capture-devices` on the main webview and on each call window when set (Linux, `webkit2gtk` at wry's version); inline tests: parser table (absent, `1`, other values, ignored without `RADICA_WEB_URL`). `cargo test --manifest-path apps/Cargo.toml -p radica-desktop`, `cargo build` green.
+- [ ] [ui] ui-4 (after: core-15, core-16): `ui/src/updates.ts` entry at the top (2026-12-13): new direct messages, Secret Chat messages, call rings, feed and room changes now arrive live while Radica is open, instead of after a minute to ten minutes or a restart; a message sent right after someone signs in on a new device reaches it too. No `#guide-modal` change.
+- [ ] [test] test-9 (after: core-15, core-16, core-17, core-18, ui-4): regression first, shown failing on the pre-fix commit: `ui/tests/networkSubscribe.test.ts` with the fake api of `networkCrossReject.test.ts` (stdlib 0.4.0 queue rules; a `subscribe()` that never answers): `getText` of an existing contract sends exactly one `SubscribeRequest` for it, after its GET settled; a second `getText` on the same socket sends none; after the socket drops and reconnects it is sent again; none for a missing contract; the never-answered subscribe's 30 s timeout neither rejects the reader nor any other pending GET; `liveAge` is null until the Subscribe went out; an `UpdateNotification` reaches `onChange`. `ui/tests/logfold.test.ts` (or a new file) for `dmRefStamps` (stranger's `dm_ref` ignored, newest per room); `ui/tests/testnetHarness.test.ts`: `alsaNullConfig()`, `harnessEnv` sets `ALSA_CONFIG_PATH`/`RADICA_HARNESS`/`XDG_DATA_HOME` and drops the audio server variables. `npm test`, `npm run build`, `check-no-testnet` on `ui/dist`, `cargo test … -p radica-desktop`. Then **through the headless harness only** (port 7520 or a scratch port, never 7509/7510/`.testnet/`): `--fresh --b --script ui/testnet/e2e/two-users.mjs` passes with both DMs "live" and the first DM (sent ≥ 5 s after B's sign-in) readable on B, no "[Encrypted message"; `RADICA_E2E_CALL=1` run: A's call window opens (no microphone error), B rings, Accept connects (rtc-node ports noted); the run's env shows `ALSA_CONFIG_PATH` and no `PULSE_SERVER`, and the call window's devices are WebKit's mock ones. If the first DM still fails, note it here for a seed follow-up (cause 3), not a product change. Then finish test-8 and close the spec with test-6/test-7.

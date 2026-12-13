@@ -1,5 +1,7 @@
 // TASK-098 test-1: the fedlink bridge setting (`src/fedlinkConfig.ts`): default, validation, storage, cache keys; and the
 // testnet build's optional local bridge (`scripts/testnet-define.mjs`, `scripts/check-no-testnet.mjs`).
+// TASK-102 test-1: a testnet build never uses the production bridge (no default without `TESTNET.fedlink`, a stored or
+// typed production bridge refused); a normal build is unchanged.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -27,6 +29,8 @@ import {
   validFedlinkKey,
   validateFedlinkBridge,
 } from "../src/fedlinkConfig.ts";
+// TASK-102 exports, read through the namespace so a missing one fails its own test, not the whole file
+import * as fedlinkConfig from "../src/fedlinkConfig.ts";
 import { safeStorage } from "../src/storage.ts";
 import { STORAGE_KEY_RULES, isSensitiveStorageKey } from "../src/storageKeys.ts";
 import { isBase58Key32, validateTestnetConfig } from "../scripts/testnet-define.mjs";
@@ -36,14 +40,15 @@ const KEY = DEFAULT_FEDLINK_BRIDGE.key;
 const LOCAL_KEY = "9hSR6S7WPtxmTojgo6GG3k4yDPecgJY292j7xrsUGWBu"; // fixture bridge key [2;32]
 const PERSONA = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
 
-test("fedlinkConfig: the default bridge is the maintainer's instance; a testnet build's local bridge wins", () => {
+test("fedlinkConfig: the default bridge is the maintainer's instance; a testnet build's local bridge wins, else none", () => {
   assert.deepEqual({ ...DEFAULT_FEDLINK_BRIDGE }, { domain: "freenet-fedlink.com", key: "DCm9tzWRvkxzho3tqFExfCVmjx756P1i1uQuiY9N7gSg" });
   assert.equal(Object.isFrozen(DEFAULT_FEDLINK_BRIDGE), true);
   assert.deepEqual(defaultFedlinkBridge(null), DEFAULT_FEDLINK_BRIDGE);
   assert.deepEqual(defaultFedlinkBridge(), DEFAULT_FEDLINK_BRIDGE); // node --test: no testnet define
   const testnet = { marker: "radica-testnet-build", visoKey: "x", pohIssuers: [], fedlink: { domain: "localhost:7721", bridgeKey: LOCAL_KEY } } as any;
   assert.deepEqual(defaultFedlinkBridge(testnet), { domain: "localhost:7721", key: LOCAL_KEY });
-  assert.deepEqual(defaultFedlinkBridge({ ...testnet, fedlink: undefined }), DEFAULT_FEDLINK_BRIDGE);
+  assert.equal(defaultFedlinkBridge({ ...testnet, fedlink: undefined }), null); // TASK-102: a testnet has no production default
+  assert.equal(defaultFedlinkBridge({ ...testnet, fedlink: null }), null);
   assert.equal(fedlinkKeyHex(LOCAL_KEY), "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394");
   assert.throws(() => fedlinkKeyHex("nope"), /not a bridge key/);
 });
@@ -154,6 +159,77 @@ test("fedlinkConfig: sign-out drops one persona's caches only", () => {
   assert.equal(fedlinkMediaAuto(), true);
   assert.equal(dropFedlinkCache(), 1);
   setFedlinkMediaAuto(false);
+});
+
+// ---------------------------------------------------------------- TASK-102: a testnet build refuses the production bridge
+
+const LOCAL = { domain: "localhost:7721", key: LOCAL_KEY };
+const PROD = { ...DEFAULT_FEDLINK_BRIDGE };
+
+test("fedlinkConfig: isProductionFedlinkBridge matches the production key or domain", () => {
+  const isProd = (fedlinkConfig as any).isProductionFedlinkBridge;
+  assert.equal(typeof isProd, "function", "isProductionFedlinkBridge is exported");
+  assert.equal(isProd(PROD), true);
+  assert.equal(isProd(DEFAULT_FEDLINK_BRIDGE), true);
+  assert.equal(isProd({ domain: "mirror.example", key: KEY }), true); // production key under another domain
+  assert.equal(isProd({ domain: "freenet-fedlink.com", key: LOCAL_KEY }), true); // production domain, another key
+  assert.equal(isProd(LOCAL), false);
+  assert.equal(isProd({ domain: "bridge.example", key: LOCAL_KEY }), false);
+  assert.equal(isProd({ domain: "sub.freenet-fedlink.com", key: LOCAL_KEY }), false);
+});
+
+test("fedlinkConfig: a testnet build refuses a typed production bridge; a normal build accepts it", () => {
+  const refused = { ok: false, error: "production" };
+  // testnet build (allowPort, testnetBuild)
+  assert.deepEqual(validateFedlinkBridge(PROD, true, true), refused);
+  assert.deepEqual(validateFedlinkBridge({ domain: "localhost:7721", key: KEY }, true, true), refused); // key alone
+  assert.deepEqual(validateFedlinkBridge({ domain: "freenet-fedlink.com", key: LOCAL_KEY }, true, true), refused); // domain alone
+  assert.deepEqual(validateFedlinkBridge({ domain: " https://Freenet-Fedlink.COM/ ", key: LOCAL_KEY }, true, true), refused); // as typed
+  assert.deepEqual(validateFedlinkBridge(LOCAL, true, true), { ok: true, bridge: LOCAL });
+  assert.deepEqual(validateFedlinkBridge({ domain: "bridge.example", key: LOCAL_KEY }, true, true), { ok: true, bridge: { domain: "bridge.example", key: LOCAL_KEY } });
+  assert.deepEqual(validateFedlinkBridge({ domain: "x y", key: LOCAL_KEY }, true, true), { ok: false, error: "domain" });
+  assert.deepEqual(validateFedlinkBridge({ domain: "localhost:7721", key: "x" }, true, true), { ok: false, error: "key" });
+  // normal build: unchanged
+  assert.deepEqual(validateFedlinkBridge(PROD, false, false), { ok: true, bridge: PROD });
+  assert.deepEqual(validateFedlinkBridge({ domain: "mirror.example", key: KEY }, false, false), { ok: true, bridge: { domain: "mirror.example", key: KEY } });
+  assert.deepEqual(validateFedlinkBridge(PROD, false), { ok: true, bridge: PROD }); // node --test: no testnet define
+  // a normal build saves it (it is the default: stored as nothing)
+  safeStorage.removeItem(FEDLINK_BRIDGE_KEY);
+  assert.equal(saveFedlinkBridge({ domain: "mirror.example", key: KEY }).ok, true);
+  assert.deepEqual(saveFedlinkBridge(PROD), { ok: true, bridge: PROD, changed: true });
+  assert.equal(safeStorage.getItem(FEDLINK_BRIDGE_KEY), null);
+  assert.deepEqual(loadFedlinkBridge(), PROD);
+});
+
+test("fedlinkConfig: a testnet build ignores a stored production bridge; a normal build reads it", () => {
+  const prodRaw = JSON.stringify(PROD);
+  // testnet build: a refused stored value falls back to the build's default (the local bridge, or none)
+  assert.deepEqual(parseStoredBridge(prodRaw, LOCAL, true, true), LOCAL);
+  assert.equal(parseStoredBridge(prodRaw, null, true, true), null);
+  assert.deepEqual(parseStoredBridge(JSON.stringify({ domain: "localhost:7721", key: KEY }), LOCAL, true, true), LOCAL);
+  assert.deepEqual(parseStoredBridge(JSON.stringify({ domain: "freenet-fedlink.com", key: LOCAL_KEY }), LOCAL, true, true), LOCAL);
+  assert.equal(parseStoredBridge(null, null, true, true), null);
+  assert.equal(parseStoredBridge("{bad", null, true, true), null);
+  assert.deepEqual(parseStoredBridge(JSON.stringify(LOCAL), null, true, true), LOCAL); // a valid local bridge without a default
+  const local = parseStoredBridge(null, LOCAL, true, true);
+  assert.deepEqual(local, LOCAL);
+  assert.notEqual(local, LOCAL); // a copy
+  // normal build: unchanged
+  assert.deepEqual(parseStoredBridge(prodRaw, LOCAL, false, false), PROD);
+  assert.deepEqual(parseStoredBridge(prodRaw, PROD, false), PROD);
+  safeStorage.setItem(FEDLINK_BRIDGE_KEY, prodRaw);
+  assert.deepEqual(loadFedlinkBridge(), PROD);
+  safeStorage.removeItem(FEDLINK_BRIDGE_KEY);
+});
+
+test("fedlinkConfig: TESTNET_NO_BRIDGE_TEXT says how to get a bridge and where to look", () => {
+  const text = (fedlinkConfig as any).TESTNET_NO_BRIDGE_TEXT;
+  assert.equal(typeof text, "string", "TESTNET_NO_BRIDGE_TEXT is exported");
+  assert.match(text, /no fediverse bridge/i);
+  assert.match(text, /--no-fedlink/);
+  assert.match(text, /status\.json/);
+  assert.doesNotMatch(text, /freenet-fedlink\.com/); // the tab never names the production bridge in a testnet
+  assert.doesNotMatch(text, /\n/);
 });
 
 // ---------------------------------------------------------------- testnet build config

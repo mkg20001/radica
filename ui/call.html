@@ -12,6 +12,8 @@
     <main class="call-main">
       <h1 id="call-name">Radica call</h1>
       <p id="call-status" role="status">Waiting for the call…</p>
+      <!-- "Enable … and answer" (TASK-095): what turning that transport on means, read with the button -->
+      <p id="call-enable-note" class="call-note" hidden></p>
 
       <p id="call-audio-only" hidden>Audio only</p>
 
@@ -23,6 +25,7 @@
 
       <div class="call-controls" role="group" aria-label="Call controls">
         <button type="button" class="btn-primary" id="call-accept" hidden>Accept</button>
+        <button type="button" class="btn-primary" id="call-enable" aria-describedby="call-enable-note" hidden>Enable and answer</button>
         <button type="button" class="btn-secondary call-danger" id="call-decline" hidden>Decline</button>
         <button type="button" class="btn-secondary" id="call-mute" aria-pressed="false" hidden>Mute</button>
         <button type="button" class="btn-secondary" id="call-camera" aria-pressed="false" hidden>Camera off</button>

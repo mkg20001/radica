@@ -129,8 +129,8 @@
           '');
         };
         # TASK-097: the CI end-to-end sequence (unit tests, UI build, check-no-testnet, desktop tests, the harness e2e
-        # scripts on a fresh testnet) in the e2e shell; the same thing .github/workflows/e2e.yml runs. attester/'s
-        # dependencies too: two UI tests import attester/src.
+        # scripts on a fresh testnet, the Matrix bridge e2e of TASK-100) in the e2e shell; the same thing
+        # .github/workflows/e2e.yml runs. attester/'s dependencies too: two UI tests and the bridge import attester/src.
         # nix run .#ci-e2e -- --only tools,unit   (--skip id,…, --list)
         apps.ci-e2e = {
           type = "app";

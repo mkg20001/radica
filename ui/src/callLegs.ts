@@ -3,6 +3,7 @@
 // the callee's accept picks one. Only then do devices open, on the chosen leg alone; the others close (their peer
 // connection or rtc-node WebSocket with them). Also the callee's "Enable … and answer". Imports only types: the media
 // factories come in through deps, so `ui/tests` drives it with fakes. Single-transport calls do not use this file.
+import type { CallDevices } from "./callDevices.ts";
 import type { CallMedia, CallMediaDeps } from "./callMedia.ts";
 import type { CallNodeAccess } from "./callLibp2p.ts";
 import type { CallDescription, CallMediaKind, CallTransport, WindowOpen } from "./calls.ts";
@@ -14,7 +15,7 @@ export interface CallLegsDeps {
   libp2p(access: CallNodeAccess, deps: CallMediaDeps): CallMedia;
   /** Window -> host (`cw:`); the window adds `v` and `call`. */
   post(msg: Record<string, unknown>): void;
-  /** The window's own handlers, for the chosen leg only (connection state, remote stream). */
+  /** The window's own handlers, for the chosen leg only (connection state, remote stream, device fallback). */
   media: CallMediaDeps;
 }
 
@@ -40,6 +41,8 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
   let closed = false;
   let muted = false;
   let cameraOff = false;
+  /** TASK-099: a choice made in the window before the accept (null: none; the factories' own applies). */
+  let devices: CallDevices | null = null;
 
   /** Before the choice a leg's failure is its own (`error` with `transport`, the page drops it); after, only the chosen
    *  leg reaches the window. */
@@ -51,6 +54,9 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
       },
       onRemoteStream(stream) {
         if (chosen === t) deps.media.onRemoteStream(stream);
+      },
+      onDeviceFallback(kind) {
+        if (chosen === t) deps.media.onDeviceFallback?.(kind);
       },
     };
   }
@@ -120,6 +126,7 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
       }
       leg.setMuted(muted);
       leg.setCameraOff(cameraOff);
+      if (devices) void leg.setDevices(devices); // before capture: stored, `accept` opens it
       await leg.accept(answer);
       return leg;
     },
@@ -134,6 +141,13 @@ export function createCallLegs(open: WindowOpen, deps: CallLegsDeps) {
       cameraOff = on;
       const leg = current();
       if (leg && leg !== "host") leg.setCameraOff(on);
+    },
+    /** TASK-099: kept until the choice, then applied to the chosen window leg (switching live devices). A host leg's
+     *  native part is the host's: the window posts `ev: "devices"` itself. */
+    setDevices(d: CallDevices): Promise<void> {
+      devices = d;
+      const leg = current();
+      return leg && leg !== "host" ? leg.setDevices(d) : Promise.resolve();
     },
     /** The chosen transport, null before the accept. */
     get chosen(): CallTransport | null {
@@ -168,12 +182,14 @@ export function createEnableCallee(open: WindowOpen, deps: CallLegsDeps) {
   let closed = false;
   let muted = false;
   let cameraOff = false;
+  let devices: CallDevices | null = null;
   const host = !!open.hostMedia || open.backend === "rust";
 
   async function answer(m: CallMedia, offer: CallDescription): Promise<ChosenLeg> {
     rtc = m;
     m.setMuted(muted);
     m.setCameraOff(cameraOff);
+    if (devices) void m.setDevices(devices); // before capture: stored, `answer` opens it
     const d = await m.answer(open.media, offer);
     if (closed) throw new Error("The call has ended");
     deps.post({ ev: "answer", ...d });
@@ -213,6 +229,12 @@ export function createEnableCallee(open: WindowOpen, deps: CallLegsDeps) {
     setCameraOff(on: boolean): void {
       cameraOff = on;
       rtc?.setCameraOff(on);
+    },
+    /** TASK-099: kept until the media is made, then applied (live switch after the answer). Host media: the window
+     *  posts `ev: "devices"` itself. */
+    setDevices(d: CallDevices): Promise<void> {
+      devices = d;
+      return rtc ? rtc.setDevices(d) : Promise.resolve();
     },
     /** The window's media once made (null for host media and before the answer). */
     get media(): CallMedia | null {

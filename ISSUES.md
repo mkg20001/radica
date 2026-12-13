@@ -87,7 +87,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-083` | Music waveform invisible (bars drawn as lines, painted with fill) | 🟢 DONE (2026-12-09) | High | [`tasks/083-wave-bars-invisible.md`](tasks/083-wave-bars-invisible.md) |
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
-| `TASK-093` | Seeded local Radica testnet with a mock Viso, and `nix run .#desktop-testnet` | 🟡 IN_PROGRESS | Medium | [`tasks/093-local-testnet.md`](tasks/093-local-testnet.md) |
+| `TASK-093` | Seeded local Radica testnet with a mock Viso, `nix run .#desktop-testnet` and a second user `desktop-testnet-b` | 🟡 IN_PROGRESS | Medium | [`tasks/093-local-testnet.md`](tasks/093-local-testnet.md) |
 | `TASK-092` | libp2p calls on every desktop OS, rtc-node protocol v3, local node, Debug view | 🟢 DONE (2026-12-13) | High | [`tasks/092-libp2p-cross-platform-debug.md`](tasks/092-libp2p-cross-platform-debug.md) |
 | `TASK-091` | UX and accessibility quick fixes: toasts, contrast, IME Enter, target size, roles, empty feed | 🟢 DONE (2026-12-12) | High | [`tasks/091-ux-accessibility-quick-fixes.md`](tasks/091-ux-accessibility-quick-fixes.md) |
 | `TASK-090` | rtc-node updates itself and sends crash reports behind Radica's back | 🟢 DONE (2026-12-11) | High | [`tasks/090-rtc-node-flags.md`](tasks/090-rtc-node-flags.md) |

@@ -64,6 +64,16 @@ touching the user's real node, identity or data.
      test issuer (a test checks this). The desktop override accepts the mock's contract as an allowed navigation in
      testnet mode only.
 
+10. **`desktop-testnet-b`** (maintainer request, confirmed 2026-12-13): a second desktop app, signed in as another user on the same
+    testnet, so calls and messages between two people can be tested on one machine.
+   - `nix run .#desktop-testnet-b` / `npm run app:testnet-b` attaches to a testnet already started by `desktop-testnet` / `npm run testnet`
+     (same port, same `.testnet/`). It starts no node, never publishes or seeds, and never stops the node on exit. With no testnet running it
+     fails loudly: "start `nix run .#desktop-testnet` first".
+   - Its own profile (`.testnet/desktop-b` via `RADICA_PROFILE_DIR`) and title "Radica (testnet B)", so it signs in as a different persona
+     through the Mock Viso. LAN mesh off, as in testnet mode.
+   - Two radica-desktop processes must be able to run at once (single-instance lock, rtc-node state dir and binary, mesh port, webview data
+     dir checked); each app has its own rtc-node state dir (identity), or libp2p calls between A and B cannot work.
+
 No user-generated content is created by users in a new UI (seed data goes through the normal client, which applies its
 own checks), so the moderation layers are unchanged.
 
@@ -297,6 +307,117 @@ Seed captions are checked by a test with `personalDataIn` and `analyzeTextConten
 README development section "Local testnet" (commands, what it isolates, the Windows fdev key note, Not covered list), CHANGELOG entry, CONTEXT terms
 (added now). No `updates.ts` / `#guide-modal` entry (developer-only, requirement 7).
 
+## Reality check: sign-in failure (2026-12-13)
+Reproduced on a scratch testnet (copy of this checkout, `RADICA_TESTNET_PORT=7530`, `--fresh --no-app`, headless Chrome through the node's
+shell; never 7509/7510; node stopped after). After **Sign in with Viso → Alice**: sidebar stays "Persona @G1Fs7bdv68…", the Welcome modal
+asks for a name, Following (0), My Posts (0), Explore "No posts here yet", communities only the defaults (no `r/testnet_lounge`), no badge;
+identical after a reload (= cold restart). Signed out, the same build shows every seeded post with Bob's 🛡️ Verified Human · Google badge.
+Traced with temporary markers in the scratch copy (removed again).
+
+**The tester's guess is not the cause on the testnet.** `refreshSupporters()` runs to the end in ~50 ms: the testnet node answers a GET for a
+contract it lacks (the Viso identity contracts) at once with `client error: missing contract: <key>` (2 ms, probed), not after 45 s, and
+`visoPohResolved` / `visoPoh` catch it. It is a real but separate problem on the real network (cause 2).
+
+**Cause 1 (all three symptoms; product code, made reliable by the local node): one failed duplicate GET rejects every request in flight.**
+1. A signed-in boot looks up the same old-generation contracts twice at once: `freenet.ts:783` `setIdentity` → `loadDmHistory()` →
+   `net.legacy("log:inbox/<me>", BEFORE_DM_SPLIT)` (`freenet.ts:2150`), while `freenet.ts:639` `connect` → `refreshLog("inbox/<me>")` →
+   `getText` fails → `fromLegacy` → `legacy("log:inbox/<me>")` (`network.ts:401`, `:426`) asks the overlapping generations again.
+   `legacy()` and `getRawWithKey()` (`network.ts:310`) have no in-flight de-duplication (only `getText` has, per `ContractId`); `probing`
+   guards `fromLegacy` only. Signed out there is no `me`, so this pair never runs: why signed-out works.
+2. The node answers each of the two GETs with an Error response `missing contract: ADv4u…`. freenet-stdlib 0.4.0 `websocket-interface.js`
+   matches the first by key and settles **both** pending entries for that key (`takeMatching`, `:546`). The second Error then names a key with
+   nothing pending, and `rejectForError` (`:579`) falls back to `rejectAllPending` (`:591`): every GET in flight on the socket is rejected with
+   "missing contract: ADv4u…". Traced: 14 unrelated GETs rejected at once (own feed `6uDH2G8L…`, `log:communities`, `log:directory`,
+   `log:poh`, …), then a cascade: each of their own late Error replies is unmatched again and rejects the next batch.
+3. Radica treats a rejection that names another contract as a real failure of its own request and never retries it: `getText`
+   (`network.ts:291`) only knows `not found` / `timeout`, so it rethrows; `feedStore.refresh` has already set `lastRefresh` (`feedStore.ts:158`),
+   so the own feed is not asked again (`shouldFetch` false) and no subscription exists to bring it later. Hence: no own profile (Welcome
+   modal), no following list (no Rooted on Bob, Following 0), no `poh` log (no Verified Human), no `communities` log (no Joined
+   `r/testnet_lounge`), Explore with no known peers. The tester's desktop run got the partial version (4 of 8) of the same race.
+4. Persistent across restarts: `legacy()` counts anything but `not found` as incomplete (`network.ts:416`), and the local node says
+   `missing contract`, so neither `radica_dm_history_v2_<me>` nor the `PROBED` marks are ever set and every boot repeats step 1.
+
+Testnet-only or real? The trigger (an Error reply for a missing contract, fast and twice) is what `freenet local` always does; whether the
+real network node also answers some misses with an Error rather than a `NotFound` response or a timeout was not checked (7509 is off limits).
+The mechanism is in product code either way: duplicate concurrent GETs of one key, and a client that fails (and never retries) its own read
+because of another contract's error. A brand-new user has no older generations either. So the fix goes into `network.ts` / `feedStore.ts`,
+not into the testnet; the testnet is already realistic here (a new node with no old contracts).
+
+**Cause 2 (real network only; tester's guess, real but not this failure): optional Viso lookups block badges and use the foreground queue.**
+`main.ts` `refreshSupporters()` awaits `visoPohResolved(me)` then `visoPoh(me)` (and `verifyVisoDelegation` work) before it computes
+`badgeMap` from the public `poh` log; each is `net.visoIdentity()` (`network.ts:338`) = `getRaw(..., urgent = true)` on `fgGate` (6 slots)
+with the 45 s `TIMEOUT_MS`. For a persona with no Viso identity contract (every Mock Viso persona, every local-key user, most real users) on the
+real network that is up to 2 × 45 s before any badge can change, repeated on **every** signed-in sync pass (`main.ts` `syncBody`
+`void refreshSupporters()`), with no de-duplication or negative cache, and each pass holds foreground slots meant for clicks, media and chat.
+`visoAnte(me)` is re-fired every pass while it returns null. Fix: draw from the `poh` log first; Viso lookups in the background, once per
+persona per session, on the background queue with a short timeout.
+
+**Not a cause:** `durable.ready`, the identity delegate (answers in < 10 ms), the Mock Viso handoff, the seed (the fresh verify reader and
+the signed-out page see all 8 posts, 3 comments, 4 likes, 5 follows and the community).
+
+### Plan (core-10, core-11)
+- `ui/src/getErrors.ts` (new, pure): `MISSING_RE` (`not found` or `missing contract`), `isMissing(e)`; `namedContract(e) -> string | null`
+  (the base58 key an error names); `crossRejected(e, instanceId) -> boolean` (the error names a contract, and not this one).
+- `network.ts`:
+  - one in-flight map per socket keyed by the instance id (`key.encode()`), used by every stdlib GET (`getText`, `getRawWithKey`, `legacy`,
+    the watchdog probe): a second GET of the same instance while one is outstanding awaits that one (a subscribing GET may follow a
+    non-subscribing one, never run beside it). Invariant: **never two outstanding GETs of one contract on one socket**. Cleared with the socket.
+  - `isMissing` everywhere `/not found/` is tested today (`getText` `:291`, `getRawWithKey` `:324`, `legacy` `:416`): a missing contract is
+    absent (null / legacy lookup), and an all-missing `legacy()` is `complete`.
+  - a GET rejected with `crossRejected(e, ownInstance)` is re-sent once (fresh timeout, same gate) instead of failing.
+  - `visoIdentity(pk)` (for core-11): `getRaw(key, undefined, false)` (background queue) with `OPTIONAL_LOG_TIMEOUT_MS` (10 s).
+- `feedStore.ts` `refresh`: when the fetch throws, restore the previous `lastRefresh` so the next sync pass asks again.
+- `ui/src/visoLookup.ts` (new, core-11): `createVisoLookup(fetch, { ttlMs, now })` → `get(pk)`: one in-flight promise per pk, the result
+  (including "none") cached for the session (`ttlMs`, default 10 min), errors → null. `freenet.ts` `visoPoh` / `visoPohResolved` / `visoAnte` /
+  `visoProfile` / `visoGhostkey` read the identity state through one shared lookup (one GET per persona however many callers).
+- `main.ts` `refreshSupporters()` (core-11): compute and draw `badgeMap`/supporters/GhostKeys first, then start the Viso part
+  (`visoPohResolved(me)`, `visoPoh(me)`, `visoAnte(me)`) without awaiting it; when it resolves and changes `pohKeys`/provider sets, redraw
+  (same `unchanged` check). `visoAnte(me)` only once per session per persona (a null result is remembered too).
+- Upstream note (not a task): freenet-stdlib's `rejectAllPending` fallback for an unmatched Error is the amplifier; worth an issue upstream.
+  Radica must not depend on it being fixed.
+- No contract, wire format or signed message change; nothing old to keep readable (`legacy.ts` untouched; old generations are still read,
+  just once at a time). Moderation unchanged (no new content path). `updates.ts`: user-facing fix ("feeds, badges and joined communities load
+  right after signing in"), no `#guide-modal` change.
+
+## Reality check + Plan: desktop-testnet-b (requirement 10, 2026-12-13)
+Checked against `apps/desktop/src` and `ui/src` on `feat/testnet`:
+- **Two processes can run.** No single-instance lock: tao 0.37.2 creates `gtk::Application::new(app_id, empty flags)` and Radica sets no
+  app id, so GApplication does not make it unique; nothing similar on macOS/Windows. The webview dirs, storage blob, grants and rtc-node state
+  are all under `data_root()` = `RADICA_PROFILE_DIR` (`web.rs` `profile_paths`), so `.testnet/desktop-b` separates them, rtc-node identity
+  included (`<webview>-testnet-p2p` under B's root). The LAN mesh (UDP 47509, `mesh.rs`) is already off in testnet mode
+  (`WebTarget::lan_mesh`). rtc-node's WebSocket port is picked per start (`127.0.0.1:0`). Shared and fine: the rtc-node **binary** dir
+  (`<app data>/rtc-node`, sha256-checked, installed by atomic rename); concurrent first downloads both write a temp file and rename.
+  Not checked here (no rtc-node binary on this machine): whether rtc-node's libp2p listener uses a fixed default port; the e2e checks it, and
+  if two nodes collide, core-12 adds a free-port listen flag to `node_args` in testnet mode.
+- **The real collision is the node's identity delegate.** Radica registers `identity.wasm` with empty parameters (`delegate.ts` `register`:
+  key `blake3(code hash)`), so every page on one node shares one delegate store: the app key (`getAppKeySecret`: "the node's key wins",
+  `whoiam.ts` `nodeAppKey`; Viso sign-in replaces it, `useAppKey` → `nodeReplaceAppKey`), `viso-session`, `signin-pending`, `viso-epriv`,
+  `local-seed`, `read-keys`, preferences. Seen live: a brand-new browser profile on the scratch testnet came up already signed in as Alice
+  (restored from `viso-session`). B signing in as Bob would replace the node's app key, and A's next start would take Bob's app key under
+  Alice's certificate. Two personas on one node is also a limitation for real users (two browser profiles on one node), out of scope here.
+  Fix, testnet only: each desktop instance gets its own delegate instance through parameters.
+  - `target.rs`: `RADICA_TESTNET_INSTANCE` (only with `RADICA_WEB_URL`; `[a-z0-9]{1,8}`, else refused like the other vars, exit 2) →
+    `WebTarget.instance: Option<String>`; `title("Radica")` → `"Radica (testnet B)"` for instance `b` (upper-cased). `web.rs`
+    `native_storage_script` adds `testnetInstance: "<id>"` to `window.__radicaNative` in override mode only.
+  - `ui/src/testnetConfig.ts`: `testnetInstance(): string | null` = `TESTNET ? __radicaNative?.testnetInstance` (validated, same rule) `: null`;
+    a normal build always gets null, whatever the page sees.
+  - `delegate.ts`: the identity delegate registers with parameters `utf8("radica-testnet-instance:" + id)` when `testnetInstance()` is set,
+    key = Freenet's delegate key for (code hash, params) (`delegateKeyFor(hash, params)`, pure; the builder checks the derivation against
+    freenet-stdlib's `DelegateKey` source and the node log's `delegate=` key). No instance: today's empty parameters and key, unchanged.
+    The `ghostkeys`/ante delegates are untouched (per-persona or vault-owned).
+- **Runner attach mode** (`ui/scripts/testnet.mjs`, `testnet-lib.mjs`): `--attach` (refused with `--fresh` / `--no-app`; `--messenger` allowed).
+  `attachPlan(paths, published, port)` (pure) gives the Radica and mock URLs from `published.json` or the reason to refuse. Steps: read
+  `published.json` (both names), `node.pid` names a live process (`process.kill(pid, 0)`), `/v1/version` answers on the port, the Radica URL
+  answers 200; any miss → exit 1 `No testnet runs on 127.0.0.1:<port>: start \`nix run .#desktop-testnet\` (or \`npm run testnet\`) first.`
+  Then `cargo run … -p radica-desktop` with `RADICA_WEB_URL`, `RADICA_TESTNET_VISO_URL`, `RADICA_PROFILE_DIR=.testnet/desktop-b`,
+  `RADICA_TESTNET_INSTANCE=b`. No `checkPortFree`, no keys, build, node, publish, seed or `node.pid` write; cleanup kills only the app; exit
+  code is the app's (130/143 on signals). cargo releases its build lock before running the binary, so A's `cargo run` does not block B once
+  built (the e2e confirms; else B runs `cargo build` then the binary itself). `.testnet/desktop-b` is in the layout (`testnetPaths.desktopB`).
+- Wiring: root `package.json` `"app:testnet-b": "node ui/scripts/testnet.mjs --attach"`; `flake.nix` `apps.desktop-testnet-b` like
+  `apps.desktop-testnet` with `npm run app:testnet-b -- "$@"`. README "Local testnet": the B command and the "start A first" rule; the
+  "Not covered" line about calls between two testnet users becomes "covered when rtc-node runs; Delta/Orto/… still not".
+- No contract, wire format, signed message or content change: moderation unchanged. Developer-only: no `updates.ts` / `#guide-modal` entry.
+
 ## Tasks
 - [x] [core] core-1: `apps/desktop/src/target.rs` (new) + `lib.rs` mod: `WebTarget`, `parse_web_url`, `from_vars`/`from_env`, `version_url`, `is_contract_prefix`, `is_radica_url`, `is_allowed_nav`, `storage_regex`, `suffix`, `title`, `data_root`, `unmanaged_step`, per Plan. Inline tests: parser accept/refuse table (127.0.0.1, localhost, missing port, port 0/65536, https, other host, userinfo, query, fragment, extra path, bad key chars, trailing slash normalised); Viso URL on another port refused; `published()` reproduces today's URL, key and checks (port these from `web.rs` tests); override: Radica URL on 7510 accepted, same key on 7509 refused, mock key nav allowed only in override; `storage_regex` matches its URL and not 7509; `unmanaged_step` table.
   > core: `target.rs` (`WebTarget`, parser, checks, `storage_regex`, `unmanaged_step`, `outdated_message`) + 10 inline tests; `RADICA_PROFILE_DIR` relative or any set-but-bad var refused (no fallback to 7509).
@@ -321,6 +442,7 @@ README development section "Local testnet" (commands, what it isolates, the Wind
   > note: the app step (`cargo run … -p radica-desktop` with `RADICA_WEB_URL`, `RADICA_TESTNET_VISO_URL`, `RADICA_PROFILE_DIR`) is not run live here: it needs core-2, which is not on this branch. The node runs in its own process group on POSIX (`detached`), so a terminal Ctrl-C reaches only the runner, which stops the node in order. Exit codes: 130 SIGINT, 143 SIGTERM, 129 SIGHUP.
   > fail: (tester, 2026-12-13, app on a fresh testnet, port 7520) after **Sign in with Viso → Alice**, no trust badge renders on any card or on Alice's profile (no 🛡️ Verified Human, not even Rooted on Bob, whom she follows) for 3.5+ min, across an app restart; signed out, the same build shows Bob's Verified Human · Google badge. Signed-in Explore also stays at 4 of 8 posts and `r/testnet_lounge` is missing from Joined after a cold restart (the first session reached 8 after ~1 min).
   > note: (tester) likely cause, not verified: `main.ts` `refreshSupporters()` awaits `freenet.visoPohResolved(me)` / `visoPoh(me)` (and `visoAnte`) before computing `badgeMap`; each does `net.visoIdentity()` GETs for the Viso identity contract, which the testnet does not have, and a missing contract waits `TIMEOUT_MS` = 45 s each (network.ts) and may hold the background gate. Signed out (`me` null) that branch is skipped, which matches what was seen.
+  > arch: (2026-12-13) cause found, not in the runner: see "Reality check: sign-in failure". core-10 (cause 1) and core-11 (cause 2) fix it; test-7 proves it and re-runs the sign-in e2e, then core-9 is closed by the tester.
 - [x] [ui] ui-1: `ui/testnet/viso-mock/index.html` + `style.css` per Plan (ids `#personas`, `#deny`, `#error`; "Testnet only" notice; module script `./main.js`; no inline script or style attribute needing CSP exceptions).
   > ui: `ui/testnet/viso-mock/index.html` (title "Mock Viso (testnet)", "Testnet only" `role="note"` notice saying it is a test stand-in for Viso, `<p id="error" role="alert" hidden>`, `<ul id="personas">` labelled by its heading, `<button id="deny">` "Deny" with a described-by hint, `./style.css` + module `./main.js`, nothing inline) and `style.css` (own tokens, system light/dark, phone width, focus ring, forced-colors). For core-7: render `<li><button type="button">` per persona; optional inner spans `.persona-name`, `.persona-key`, `.persona-poh` are styled; set `#error` text then `hidden = false`.
 - [x] [ui] ui-2 (after: core-4): testnet badge: `#testnet-badge` in `ui/index.html` (hidden), `body.is-testnet` set in `ui/src/main.ts` from `testnetConfig.ts` `TESTNET`, CSS in the existing stylesheet; accessible text "Testnet". No `updates.ts` / `#guide-modal` change.
@@ -332,3 +454,11 @@ README development section "Local testnet" (commands, what it isolates, the Wind
 - [x] [test] test-5 (after: core-8): `ui/tests/testnetLib.test.ts`: every helper in `testnet-lib.mjs` (options incl. env FRESH and port 7509 refused, `fdevEnv`/`fdevKeyTargets` per platform `linux`/`darwin`/`win32`, `parseFdevList`, `parsePublishOutput` on the real 0.3.339 output lines quoted in the Reality check, `isVersionRace`, `childEnv` drops `MODE`/`WS_API_PORT`/…, `seedIsCurrent`).
 - [ ] [test] test-6 (after: all core, ui): `cargo test --manifest-path apps/Cargo.toml -p radica-desktop`, `npm test`, `npm run build`, then `node ui/scripts/check-no-testnet.mjs ui/dist` passes on the normal build. End to end (this machine, never against 7509): `npm run testnet` (node up, publish, seed summary), re-run (seed skipped, update publish), `npm run app:testnet` (title says testnet, seeded feed and community visible, sign in through the mock Viso as alice: badge shows, Deny shows the error toast), Ctrl-C and app close both stop the node (port 7510 free), `--fresh` wipes `.testnet`; confirm `~/.config/freenet/website-keys` and the normal desktop profile are untouched. README "Local testnet" + CHANGELOG, close the spec.
   > test: (2026-12-13) npm test 1133/1133 (60 new); `cargo test -p radica-desktop` 139 lib + 1 main; clippy 4 warnings (the pre-existing ones); `npm run build` green; `check-no-testnet` passes on `ui/dist`, fails as intended on `.testnet/build/radica-dist`. E2E: `npm run testnet` first run ~30 s (keys, build, node, publish, seed 8/3/4/5/1/2), re-run ~9 s (`website update` x2, "already seeded"); SIGINT 130 / SIGTERM 143 stop the node, port free, `node.pid` removed; second runner refuses with the pid; port 7509 and a missing `freenet` refused. App (separate copy of the checkout, port 7520, because the maintainer had a live `app:testnet` on 7510): title "Radica (testnet)", `RADICA_PROFILE_DIR` profile (`webview-testnet`, `storage-testnet.json`), no UDP 47509, WebKit connects only to the testnet port; unmanaged page without node shows only "Try again"; seeded feed, community, TESTNET badge visible; Mock Viso opens in-app, **Deny** → "Viso sign-in failed: You chose not to share a persona in Viso."; **Alice** signs in (key G1Fs7bdv68…, her profile/follow/activity load) but see the core-9 fail; app close → node stopped (exit 0, ~0.2 s); Ctrl-C with the app open → app + node gone (130); `--fresh` wiped `.testnet`; `nix run .#desktop-testnet -- --no-app` runs (ready ~12 s, 130 on Ctrl-C). `~/.config/freenet/website-keys` absent before/after, `~/.radica` absent, `~/.local/share/radica` identical (mtimes, sizes, storage.json sha256); real node pid unchanged.
+- [ ] [core] core-10: cause 1, per "Plan (core-10, core-11)": `ui/src/getErrors.ts` (new: `isMissing`, `namedContract`, `crossRejected`); `network.ts`: one outstanding GET per instance id per socket (`getText`, `getRawWithKey`, `legacy`, watchdog probe), `isMissing` instead of `/not found/` (`:291`, `:324`, `:416`; an all-missing `legacy()` is complete), one re-send of a cross-rejected GET; `feedStore.ts` `refresh` restores `lastRefresh` when the fetch throws. No change to `freenet.ts`, `main.ts`.
+- [ ] [core] core-11 (after: core-10, both edit `network.ts`): cause 2: `ui/src/visoLookup.ts` (new: `createVisoLookup`, in-flight + session cache incl. "none"); `network.ts` `visoIdentity` on the background queue with `OPTIONAL_LOG_TIMEOUT_MS`; `freenet.ts` `visoPoh`/`visoPohResolved`/`visoAnte`/`visoProfile`/`visoGhostkey` share one lookup; `main.ts` `refreshSupporters` draws log-based badges first and runs the Viso part unawaited (redraw on change), `visoAnte(me)` once per session per persona.
+- [ ] [core] core-12: desktop instance: `target.rs` `RADICA_TESTNET_INSTANCE` (`[a-z0-9]{1,8}`, only with `RADICA_WEB_URL`, bad value exit 2) → `WebTarget.instance`, `title` → "Radica (testnet B)"; `web.rs` `native_storage_script` exposes `testnetInstance` in override mode only. Inline tests: parser table (absent, `b`, upper case/too long/punctuation refused, ignored without `RADICA_WEB_URL`), titles, the script carries `testnetInstance` only with an instance. If the e2e shows two rtc-nodes colliding on a fixed libp2p port, add a free-port listen flag to `node_args` in testnet mode here.
+- [ ] [core] core-13 (after: core-12 for the field name): `ui/src/testnetConfig.ts` `testnetInstance()` (null unless `TESTNET` and a valid `__radicaNative.testnetInstance`); `delegate.ts` identity delegate with params `radica-testnet-instance:<id>` and `delegateKeyFor(hash, params)` (pure, derivation checked against freenet-stdlib `DelegateKey`); no instance → today's key, byte for byte.
+- [ ] [core] core-14: runner attach mode: `testnet-lib.mjs` `parseOptions` `--attach` (refused with `--fresh`/`--no-app`), `testnetPaths.desktopB`, `attachPlan`, USAGE; `testnet.mjs` attach path (checks, app with `RADICA_PROFILE_DIR=.testnet/desktop-b` + `RADICA_TESTNET_INSTANCE=b`, never touches the node, cleanup kills only the app); root `package.json` `app:testnet-b`; `flake.nix` `apps.desktop-testnet-b`.
+- [ ] [ui] ui-3 (after: core-10, core-11): `ui/src/updates.ts` entry at the top (2026-12-13): after signing in, your own profile, the people you follow, trust badges and joined communities load right away, even when some old contracts are missing on your node; Verified Human badges no longer wait for optional Viso lookups. No `#guide-modal` change, no `main.ts` edit.
+- [ ] [test] test-7 (after: core-10, core-11): regression, must fail on today's code: `ui/tests/networkCrossReject.test.ts` with the `legacyCarry.test.ts` harness and a fake api that reproduces freenet-stdlib 0.4.0's queue rules (Error replies matched by key, settling every pending entry of that key; an unmatched Error rejects all pending, `websocket-interface.js:546/579/591`) and answers `client error: missing contract: <key>` for absent contracts: `getText("log:inbox/<me>")` + `legacy("log:inbox/<me>", BEFORE_DM_SPLIT)` + `getText("feed:<me>")` concurrently → the own feed's state comes back, each legacy key is asked once, `legacy()` is `complete`; a GET whose rejection names another contract is retried once and resolves; `getErrors.ts` table; `feedStore` refresh retries after a thrown fetch; `ui/tests/visoLookup.test.ts`: one fetch for concurrent callers, "none" cached, errors → null. Show the new network test failing on the pre-fix commit. Then re-run test-6's sign-in e2e on a fresh testnet (never 7509/7510 if the maintainer runs one): Mock Viso → Alice: her name (no Welcome modal), Following (1), My Posts (2), Explore 8 of 8 within 30 s, 🛡️ Verified Human on Bob's and Alice's cards, Rooted on Bob's profile, `r/testnet_lounge` under Joined; same after closing and reopening the app. Close core-9 when it passes.
+- [ ] [test] test-8 (after: core-12, core-13, core-14, test-7): `cargo test --manifest-path apps/Cargo.toml -p radica-desktop`; `ui/tests/testnetLib.test.ts`: `--attach` options and refusals, `attachPlan` (no `published.json`, one name missing, URLs); `ui/tests/testnetConfig.test.ts`: `testnetInstance()` null under `node --test` and with a bad value, `delegateKeyFor(hash, empty)` equals today's `blake3(hash)`, another params value gives another key; `npm test`, `npm run build`, `check-no-testnet` on `ui/dist`. E2E (display available): `npm run app:testnet-b` with no testnet → the "start … first" error, exit 1; A (`app:testnet`) then B: title "Radica (testnet B)", B signs in as Bob while A stays Alice (also after restarting A), A↔B direct message both ways, a call A→B if rtc-node runs (note the rtc-node ports), closing B leaves the node up, Ctrl-C on A stops it; `.testnet/desktop-b` holds B's profile, `~/.local/share/radica` unchanged. README "Local testnet" (B command, start A first, the Not covered line), CHANGELOG, then close the spec with test-6.

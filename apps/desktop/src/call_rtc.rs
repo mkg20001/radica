@@ -15,8 +15,8 @@ use rtc::rtp_transceiver::rtp_sender::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::call_audio::{Audio, FRAME, Io, MAX_CONCEALED, RATE, devices};
 pub use crate::call_audio::{Desc, Event};
-use crate::call_audio::{FRAME, Io, MAX_CONCEALED, RATE, devices};
 use webrtc::media_stream::track_local::TrackLocal;
 use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
@@ -43,9 +43,22 @@ pub struct Engine {
 
 impl Engine {
     /// A caller's engine (`offer` None, which emits `Offer`) or a callee's, which answers `offer`. Turns the
-    /// microphone on: a callee's is started only after Accept.
-    pub fn start(offer: Option<String>, emit: impl Fn(Event) + Send + 'static) -> Engine {
-        Self::spawn(offer, "0.0.0.0:0", vec![STUN.into()], devices, emit)
+    /// microphone on: a callee's is started only after Accept. `deferred` (a caller with two offers, TASK-095): the
+    /// offer comes first and the microphone opens only at [`Engine::accept`], so a call answered on its other
+    /// transport, or dropped while ringing, never touches the audio devices.
+    pub fn start(
+        offer: Option<String>,
+        deferred: bool,
+        emit: impl Fn(Event) + Send + 'static,
+    ) -> Engine {
+        Self::spawn(
+            offer,
+            deferred,
+            "0.0.0.0:0",
+            vec![STUN.into()],
+            devices,
+            emit,
+        )
     }
 
     pub fn accept(&self, answer: String) {
@@ -56,9 +69,11 @@ impl Engine {
         let _ = self.cmds.send(Cmd::Mute(on));
     }
 
-    /// `open` runs on the engine's own thread: `cpal` streams cannot leave the one that made them.
-    fn spawn<G>(
+    /// `open` runs on the engine's own thread: `cpal` streams cannot leave the one that made them (a deferred one
+    /// in the session, which `block_on` polls on this thread too).
+    fn spawn<G: 'static>(
         offer: Option<String>,
+        deferred: bool,
         bind: &'static str,
         stun: Vec<String>,
         open: impl FnOnce() -> Result<(Io, G), String> + Send + 'static,
@@ -66,10 +81,16 @@ impl Engine {
     ) -> Engine {
         let (cmds, commands) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
+        // only a caller waits for its answer: a callee's engine starts at Accept
+        let deferred = deferred && offer.is_none();
         std::thread::spawn(move || {
-            let (io, _streams) = match open() {
-                Ok(x) => x,
-                Err(e) => return emit(Event::Error(e)),
+            let (audio, io) = if deferred {
+                Audio::later(open)
+            } else {
+                match Audio::now(open) {
+                    Ok(x) => x,
+                    Err(e) => return emit(Event::Error(e)),
+                }
             };
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -79,7 +100,7 @@ impl Engine {
                 Ok(runtime) => runtime.block_on(async {
                     tokio::select! {
                         _ = stopped => {}
-                        r = session(offer, bind, stun, io, commands, &emit) => {
+                        r = session(offer, bind, stun, audio, io, commands, &emit) => {
                             if let Err(e) = r {
                                 emit(Event::Error(e));
                             }
@@ -151,10 +172,11 @@ fn opus_codec() -> RTCRtpCodec {
 }
 
 /// The session runs until the connection is lost for good; the caller of `block_on` cancels it to hang up.
-async fn session(
+async fn session<G>(
     offer: Option<String>,
     bind: &str,
     stun: Vec<String>,
+    mut audio: Audio<impl FnOnce() -> Result<(Io, G), String>, G>,
     mut io: Io,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
     emit: &impl Fn(Event),
@@ -268,6 +290,8 @@ async fn session(
                 Some(Cmd::Answer(sdp)) => {
                     let answer = RTCSessionDescription::answer(sdp).map_err(err)?;
                     pc.set_remote_description(answer).await.map_err(err)?;
+                    // a deferred caller's microphone: now that this transport won
+                    audio.open(&mut io)?;
                 }
                 Some(Cmd::Mute(on)) => muted = on,
                 None => break,
@@ -342,13 +366,32 @@ async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
 
-    /// An engine fed a tone (or silence) instead of a microphone, on loopback, without STUN.
     fn engine(offer: Option<String>, tone: bool) -> (Engine, Receiver<Event>, Receiver<Vec<i16>>) {
+        let (engine, events, heard, _) = counted(offer, tone, false);
+        (engine, events, heard)
+    }
+
+    /// An engine fed a tone (or silence) instead of a microphone, on loopback, without STUN; with how often its
+    /// devices were opened.
+    fn counted(
+        offer: Option<String>,
+        tone: bool,
+        deferred: bool,
+    ) -> (
+        Engine,
+        Receiver<Event>,
+        Receiver<Vec<i16>>,
+        Arc<AtomicUsize>,
+    ) {
         let (events, got) = channel();
         let (played, heard) = channel();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
         let open = move || {
+            count.fetch_add(1, Ordering::SeqCst);
             let (tx, mic) = mpsc::channel(16);
             std::thread::spawn(move || {
                 let mut t = 0u32;
@@ -372,10 +415,97 @@ mod tests {
             });
             Ok((Io { mic, speaker }, ()))
         };
-        let engine = Engine::spawn(offer, "127.0.0.1:0", vec![], open, move |e| {
+        let engine = Engine::spawn(offer, deferred, "127.0.0.1:0", vec![], open, move |e| {
             let _ = events.send(e);
         });
-        (engine, got, heard)
+        (engine, got, heard, opened)
+    }
+
+    /// Mean loudness of the next `samples` that `heard` plays.
+    fn loudness(heard: &Receiver<Vec<i16>>, samples: usize) -> f64 {
+        let mut got = Vec::new();
+        while got.len() < samples {
+            got.extend(
+                heard
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("no audio"),
+            );
+        }
+        (got.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / got.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn a_deferred_caller_offers_first_and_opens_its_devices_once_at_the_answer() {
+        let (a, a_events, _a_heard, opened) = counted(None, true, true);
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
+            panic!("no offer");
+        };
+        assert_eq!(opened.load(Ordering::SeqCst), 0, "no device while ringing");
+        a.set_muted(true); // before the answer: remembered
+        let (_b, b_events, b_heard) = engine(Some(offer), false);
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
+            panic!("no answer");
+        };
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        a.accept(answer);
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        assert_eq!(
+            opened.load(Ordering::SeqCst),
+            1,
+            "opened once, at the answer"
+        );
+        loudness(&b_heard, FRAME * 10); // Opus' start-up
+        assert!(
+            loudness(&b_heard, FRAME * 25) < 100.0,
+            "the mute set while ringing holds"
+        );
+        a.set_muted(false);
+        loudness(&b_heard, FRAME * 25);
+        assert!(loudness(&b_heard, FRAME * 25) > 4000.0, "the tone arrives");
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_deferred_caller_dropped_while_ringing_never_opens_its_devices() {
+        let (a, a_events, _, opened) = counted(None, true, true);
+        assert!(matches!(next(&a_events), Event::Offer(Desc::Sdp(_))));
+        drop(a);
+        assert!(a_events.recv_timeout(Duration::from_secs(2)).is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        // a deferred engine whose devices fail says so at the answer, not before
+        let (events, got) = channel();
+        let a = Engine::spawn(
+            None,
+            true,
+            "127.0.0.1:0",
+            vec![],
+            || Err::<(Io, ()), _>("No microphone was found".into()),
+            move |e| {
+                let _ = events.send(e);
+            },
+        );
+        let Event::Offer(Desc::Sdp(offer)) = next(&got) else {
+            panic!("no offer");
+        };
+        let (_b, b_events, _) = engine(Some(offer), false);
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
+            panic!("no answer");
+        };
+        a.accept(answer);
+        assert_eq!(next(&got), Event::Error("No microphone was found".into()));
+    }
+
+    #[test]
+    fn a_callee_is_never_deferred() {
+        let (a, a_events, _) = engine(None, false);
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
+            panic!("no offer");
+        };
+        let (_b, b_events, _, opened) = counted(Some(offer), false, true);
+        assert!(matches!(next(&b_events), Event::Answer(_)));
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        drop(a);
     }
 
     fn next(events: &Receiver<Event>) -> Event {
@@ -454,7 +584,7 @@ mod tests {
             let speaker = Box::new(|_: &[i16]| {});
             Ok((Io { mic, speaker }, ()))
         };
-        let _engine = Engine::spawn(Some(offer), "127.0.0.1:0", vec![], open, move |e| {
+        let _engine = Engine::spawn(Some(offer), false, "127.0.0.1:0", vec![], open, move |e| {
             let _ = events.send(e);
         });
         let Event::Answer(Desc::Sdp(answer)) = next(&got) else {
@@ -469,6 +599,7 @@ mod tests {
         let (events, got) = channel();
         let _engine = Engine::spawn(
             None,
+            false,
             "127.0.0.1:0",
             vec![],
             || Err::<(Io, ()), _>("No microphone was found".into()),

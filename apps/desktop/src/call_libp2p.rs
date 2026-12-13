@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::call_audio::{Desc, Event, FRAME, Io, MAX_CONCEALED, RATE, devices};
+use crate::call_audio::{Audio, Desc, Event, FRAME, Io, MAX_CONCEALED, RATE, devices};
 use crate::rtc_client::{self, Client, NodeAccess, SessionEvent};
 
 pub const AUDIO_PROTOCOL: &str = "/radica/call/audio/1";
@@ -125,13 +125,16 @@ pub struct Engine {
 
 impl Engine {
     /// A caller's engine (`offer` None: it emits `Offer`, then waits for `accept`) or a callee's, which opens to the
-    /// offer's peer and emits `Answer`. Turns the microphone on: a callee's is started only after Accept.
+    /// offer's peer and emits `Answer`. Turns the microphone on: a callee's is started only after Accept. `deferred`
+    /// (a caller with two offers, TASK-095): connects and registers, emits `Offer`, and opens the microphone only at
+    /// [`Engine::accept`], so a call answered on its other transport never touches the audio devices.
     pub fn start(
         access: NodeAccess,
         offer: Option<P2p>,
+        deferred: bool,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
-        Self::spawn(access, offer, devices, emit)
+        Self::spawn(access, offer, deferred, devices, emit)
     }
 
     /// The callee's answer reached a caller.
@@ -143,19 +146,27 @@ impl Engine {
         let _ = self.cmds.send(Cmd::Mute(on));
     }
 
-    /// `open` runs on the engine's own thread: `cpal` streams cannot leave the one that made them.
-    fn spawn<G>(
+    /// `open` runs on the engine's own thread: `cpal` streams cannot leave the one that made them (a deferred one
+    /// in the session, which `block_on` polls on this thread too).
+    fn spawn<G: 'static>(
         access: NodeAccess,
         offer: Option<P2p>,
+        deferred: bool,
         open: impl FnOnce() -> Result<(Io, G), String> + Send + 'static,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
         let (cmds, commands) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
+        // only a caller waits for its answer: a callee's engine starts at Accept
+        let deferred = deferred && offer.is_none();
         std::thread::spawn(move || {
-            let (io, _streams) = match open() {
-                Ok(x) => x,
-                Err(e) => return emit(Event::Error(e)),
+            let (audio, io) = if deferred {
+                Audio::later(open)
+            } else {
+                match Audio::now(open) {
+                    Ok(x) => x,
+                    Err(e) => return emit(Event::Error(e)),
+                }
             };
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -165,7 +176,7 @@ impl Engine {
                 Ok(runtime) => runtime.block_on(async {
                     tokio::select! {
                         _ = stopped => {}
-                        r = session(access, offer, io, commands, &emit) => {
+                        r = session(access, offer, audio, io, commands, &emit) => {
                             if let Err(e) = r {
                                 emit(Event::Error(e));
                             }
@@ -208,9 +219,10 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 /// The call, until it fails for good; the caller of `block_on` cancels it to hang up.
-async fn session(
+async fn session<G>(
     access: NodeAccess,
     offer: Option<P2p>,
+    mut audio: Audio<impl FnOnce() -> Result<(Io, G), String>, G>,
     mut io: Io,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
     emit: &impl Fn(Event),
@@ -286,6 +298,8 @@ async fn session(
             command = commands.recv() => match command {
                 Some(Cmd::Accept(answer)) => {
                     if peer.is_none() {
+                        // a deferred caller's microphone: now that this transport won
+                        audio.open(&mut io)?;
                         verify(&mut gate, &mut receiving, &mut lost, &answer);
                         peer = Some(answer);
                     }
@@ -423,6 +437,8 @@ fn disconnected(lost: &mut Option<tokio::time::Instant>, emit: &impl Fn(Event)) 
 mod tests {
     use super::*;
     use crate::rtc_client::fake::{FakeNode, Options, Plan};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
 
     #[test]
@@ -490,15 +506,33 @@ mod tests {
         assert_eq!(concealed(1000), 5);
     }
 
-    /// An engine fed a tone (or silence) instead of a microphone.
     fn engine(
         access: NodeAccess,
         offer: Option<P2p>,
         tone: bool,
     ) -> (Engine, Receiver<Event>, Receiver<Vec<i16>>) {
+        let (engine, events, heard, _) = counted(access, offer, tone, false);
+        (engine, events, heard)
+    }
+
+    /// An engine fed a tone (or silence) instead of a microphone; with how often its devices were opened.
+    fn counted(
+        access: NodeAccess,
+        offer: Option<P2p>,
+        tone: bool,
+        deferred: bool,
+    ) -> (
+        Engine,
+        Receiver<Event>,
+        Receiver<Vec<i16>>,
+        Arc<AtomicUsize>,
+    ) {
         let (events, got) = channel();
         let (played, heard) = channel();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
         let open = move || {
+            count.fetch_add(1, Ordering::SeqCst);
             let (tx, mic) = mpsc::channel(16);
             std::thread::spawn(move || {
                 let mut t = 0u32;
@@ -522,10 +556,74 @@ mod tests {
             });
             Ok((Io { mic, speaker }, ()))
         };
-        let engine = Engine::spawn(access, offer, open, move |e| {
+        let engine = Engine::spawn(access, offer, deferred, open, move |e| {
             let _ = events.send(e);
         });
-        (engine, got, heard)
+        (engine, got, heard, opened)
+    }
+
+    /// Mean loudness of the next `samples` that `heard` plays.
+    fn loudness(heard: &Receiver<Vec<i16>>, samples: usize) -> f64 {
+        let mut got = Vec::new();
+        while got.len() < samples {
+            got.extend(
+                heard
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("no audio"),
+            );
+        }
+        (got.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / got.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn a_deferred_caller_offers_first_and_opens_its_devices_once_at_the_answer() {
+        let (_rt, node) = fake(Options::default());
+        let (a, a_events, _a_heard, opened) = counted(builtin(&node), None, true, true);
+        let Event::Offer(Desc::P2p { peer_id, hint }) = next(&a_events) else {
+            panic!("no offer");
+        };
+        assert_eq!(opened.load(Ordering::SeqCst), 0, "no device while ringing");
+        a.set_muted(true); // before the answer: remembered
+        let (_b, b_events, b_heard) = engine(builtin(&node), Some(P2p { peer_id, hint }), false);
+        let Event::Answer(Desc::P2p { peer_id, hint }) = next(&b_events) else {
+            panic!("no answer");
+        };
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        a.accept(P2p { peer_id, hint });
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        assert_eq!(
+            opened.load(Ordering::SeqCst),
+            1,
+            "opened once, at the answer"
+        );
+        loudness(&b_heard, FRAME * 10); // Opus' start-up
+        assert!(
+            loudness(&b_heard, FRAME * 25) < 100.0,
+            "the mute set while ringing holds"
+        );
+        a.set_muted(false);
+        loudness(&b_heard, FRAME * 25);
+        assert!(loudness(&b_heard, FRAME * 25) > 4000.0, "the tone arrives");
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_deferred_caller_dropped_while_ringing_never_opens_its_devices() {
+        let (_rt, node) = fake(Options::default());
+        let (a, a_events, _, opened) = counted(builtin(&node), None, true, true);
+        assert!(matches!(next(&a_events), Event::Offer(Desc::P2p { .. })));
+        drop(a);
+        assert!(a_events.recv_timeout(Duration::from_secs(2)).is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+        // a callee is never deferred
+        let peer = P2p {
+            peer_id: "12D3A".into(),
+            hint: String::new(),
+        };
+        let (_b, b_events, _, opened) = counted(builtin(&node), Some(peer), false, true);
+        assert!(matches!(next(&b_events), Event::Answer(_)));
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
     }
 
     fn next(events: &Receiver<Event>) -> Event {
@@ -656,6 +754,7 @@ mod tests {
         let _engine = Engine::spawn(
             access,
             None,
+            false,
             || Err::<(Io, ()), _>("No microphone was found".into()),
             move |e| {
                 let _ = events.send(e);

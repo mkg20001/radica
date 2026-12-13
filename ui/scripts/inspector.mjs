@@ -20,11 +20,14 @@ export async function listTargets(port, timeoutMs = 3000) {
 }
 
 /** Connect to the inspector on 127.0.0.1:`port` and select Radica's frame. `radicaUrl`: the testnet contract URL (picks
- *  the target and the frame; without it the first non-call target and its main frame). `timeoutMs`: how long to wait for
- *  the index to list a target (the webview may still be starting) and the default for every command.
- *  Returns `{ eval, text, exists, waitFor, rect, frames, target, close }`. */
-export async function connectInspector(port, { radicaUrl = null, timeoutMs = 30_000 } = {}) {
-  const radicaKey = KEY_RE.exec(String(radicaUrl ?? ""))?.[1] ?? null;
+ *  the target and the frame; without it the first non-call target and its main frame). `call: true` (TASK-095 core-10):
+ *  the app's call window instead (its `call.html` target, `pickTarget(…, { call: true })`; one frame, no Radica key),
+ *  e.g. `connectInspector(port, { call: true })`. `timeoutMs`: how long to wait for the index to list a target (the
+ *  webview may still be starting) and the default for every command.
+ *  Returns `{ eval, text, exists, waitFor, rect, frames, target, close, send, isClosed }` (`isClosed()`: the connection
+ *  ended, e.g. the call window closed; connect again for the next one). */
+export async function connectInspector(port, { radicaUrl = null, call = false, timeoutMs = 30_000 } = {}) {
+  const radicaKey = call ? null : (KEY_RE.exec(String(radicaUrl ?? ""))?.[1] ?? null);
 
   // 1. the index: wait until it answers and lists a target
   const until = Date.now() + timeoutMs;
@@ -35,7 +38,7 @@ export async function connectInspector(port, { radicaUrl = null, timeoutMs = 30_
     try {
       const targets = await listTargets(port);
       listed = true;
-      target = pickTarget(targets, radicaUrl);
+      target = pickTarget(targets, radicaUrl, { call });
       if (target) break;
     } catch (e) {
       lastErr = e;
@@ -44,7 +47,9 @@ export async function connectInspector(port, { radicaUrl = null, timeoutMs = 30_
   }
   if (!target)
     throw new InspectorError(
-      listed
+      listed && call
+        ? `no call window target on 127.0.0.1:${port} within ${timeoutMs} ms (is a call window open?)`
+        : listed
         ? `no inspectable target on 127.0.0.1:${port} (debug build needed: release builds turn WebKit's developer extras off)`
         : `the WebKit inspector does not answer on 127.0.0.1:${port} (${lastErr?.cause?.code ?? lastErr?.message ?? "no answer"}); is the app a debug build started with WEBKIT_INSPECTOR_HTTP_SERVER?`
     );
@@ -169,6 +174,12 @@ export async function connectInspector(port, { radicaUrl = null, timeoutMs = 30_
       pageId = null;
       contexts = [];
       resetPageReady();
+      // a call window's page never comes back on this socket (its window closed): end the client so the harness
+      // connects again to the next call window instead of waiting out a timeout
+      if (call) {
+        failAll("the call window closed");
+        close();
+      }
     }
   });
   ws.addEventListener("close", () => {
@@ -288,5 +299,5 @@ export async function connectInspector(port, { radicaUrl = null, timeoutMs = 30_
     } catch {}
   };
 
-  return { eval: evaluate, text, exists, waitFor, rect, frames, target, close, send };
+  return { eval: evaluate, text, exists, waitFor, rect, frames, target, close, send, isClosed: () => closed };
 }

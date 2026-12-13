@@ -21,8 +21,12 @@ export const DEFAULT_SCREEN = { width: 2 * LAYOUT_CELL.width, height: LAYOUT_CEL
 export const HARNESS_TOOLS = ["Xvfb", "xdotool", "import", "xwininfo"];
 /** The windows the harness knows, in layout order (the index `layout` takes). */
 export const WINDOWS = ["A", "B", "A-call", "B-call"];
-/** Window names a page client exists for (call windows show the bundled call.html, not Radica). */
-export const PAGE_WINDOWS = ["A", "B"];
+/** Window names a page client exists for: every window. "A"/"B" drive Radica's frame, "A-call"/"B-call" the call
+ *  window's bundled `call.html` (TASK-095 core-10: its own inspector target, picked with `pickTarget(…, { call: true })`). */
+export const PAGE_WINDOWS = [...WINDOWS];
+
+/** Whether harness window `name` is a call window ("A-call", "B-call"). */
+export const isCallWindow = (name) => /^[AB]-call$/.test(String(name));
 
 export const HARNESS_USAGE = `Usage: node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--port N] [--screen WxH]
                                            [--script file.mjs | --hold]
@@ -44,10 +48,10 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
     shot <A|B|A-call|B-call|screen> [name]   screenshot → prints the PNG path
     click <window> <x> <y>        click at window-relative pixels
     type <window> <text…>         type text      key <window> <keysym…>   send keys (e.g. Return ctrl+a)
-    eval <A|B> <js>               evaluate in Radica's frame → JSON
-    text <A|B> <selector>         textContent of the first match → JSON
-    wait <A|B> <selector> [ms]    wait until the selector matches (default 30000 ms)
-    clicksel <A|B> <selector>     click the middle of the first match
+    eval <window> <js>            evaluate in Radica's frame (A, B) or the call window's page (A-call, B-call) → JSON
+    text <window> <selector>      textContent of the first match → JSON
+    wait <window> <selector> [ms] wait until the selector matches (default 30000 ms)
+    clicksel <window> <selector>  click the middle of the first match (a real pointer click)
   stop         stop the active run (SIGTERM to its harness), wait until it is gone
 Media: the apps never reach your camera, microphone or sound card: ALSA's null device only (runs/<run>/alsa.conf via
 ALSA_CONFIG_PATH), no PipeWire/Pulse/JACK, GStreamer without its camera and audio plugins (runs/<run>/gst-plugins),
@@ -404,6 +408,37 @@ export function layout(index, size, screen = DEFAULT_SCREEN) {
   return { x, y };
 }
 
+/** `KEY=value` lines (xdotool's `--shell` output: `getmouselocation`, `getwindowgeometry`) → `{ KEY: number|string }`
+ *  (integers as numbers). */
+export function parseShellVars(text) {
+  const out = {};
+  for (const line of String(text ?? "").split("\n")) {
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const k = line.slice(0, eq).trim();
+    const v = line.slice(eq + 1).trim();
+    out[k] = /^-?\d+$/.test(v) ? Number(v) : v;
+  }
+  return out;
+}
+
+/** How to click at window-relative `x`,`y` of a window at `win` (`{ x, y, width, height }`, root coordinates; no window
+ *  manager, so X's window position is the screen position) with the pointer at `pointer` (`{ x, y }`, root):
+ *  `{ x, y }` the screen pixel, `move` false when the pointer is already there (`xdotool mousemove --sync` waits for a
+ *  motion that never comes then, and times out), and `nudge` a neighbouring pixel inside the window to pass through
+ *  first in that case, so the page still sees a fresh enter/motion before the press. Throws when the point is outside
+ *  the window. Coordinates are rounded. */
+export function clickPlan(win, x, y, pointer = null) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  if (!(rx >= 0 && ry >= 0 && rx < win.width && ry < win.height))
+    throw new Error(`click at ${rx},${ry} is outside the ${win.width}x${win.height} window`);
+  const at = { x: win.x + rx, y: win.y + ry };
+  const here = !!pointer && pointer.x === at.x && pointer.y === at.y;
+  const nudge = here ? { x: rx > 0 ? rx - 1 : rx + 1, y: ry } : null;
+  return { ...at, rel: { x: rx, y: ry }, move: !here, nudge };
+}
+
 /** What Xvfb wrote to its `-displayfd` descriptor → the display number, or null until a full line is there. */
 export function parseDisplayFd(text) {
   const m = /^\s*(\d{1,5})\s*\n/.exec(String(text));
@@ -446,16 +481,18 @@ export function parseInspectorIndex(html) {
 /** `/v1/contract/web/<key>/` of a contract URL, or null. */
 const contractPath = (url) => /^https?:\/\/[^/]+(\/v1\/contract\/web\/[1-9A-HJ-NP-Za-km-z]{32,64}\/)/.exec(String(url ?? ""))?.[1] ?? null;
 
-/** The inspector target to drive: the one showing the Radica contract (`radicaUrl`; same contract path, any loopback
- *  host spelling), else the first that is not a call window (`call.html`), else null. */
-export function pickTarget(targets, radicaUrl) {
-  const want = contractPath(radicaUrl);
+/** Whether `url` is the call window's page (the bundled `call.html`, `radica://…/call.html` or any origin). */
+export const isCallUrl = (url) => /\/call\.html(?:[?#]|$)/.test(String(url ?? ""));
+
+/** The inspector target to drive. Default: the one showing the Radica contract (`radicaUrl`; same contract path, any
+ *  loopback host spelling), else the first that is not a call window (`call.html`), else null. With `{ call: true }`:
+ *  the call window's target (`call.html`), the last listed when there are several (WebKit lists targets in creation
+ *  order, so a call window that is still closing loses to the one just opened), else null; `radicaUrl` is ignored. */
+export function pickTarget(targets, radicaUrl, { call = false } = {}) {
   const list = Array.isArray(targets) ? targets : [];
-  return (
-    (want && list.find((t) => contractPath(t.url) === want)) ||
-    list.find((t) => !/\/call\.html(?:[?#]|$)/.test(String(t.url ?? ""))) ||
-    null
-  );
+  if (call) return list.filter((t) => isCallUrl(t?.url)).at(-1) ?? null;
+  const want = contractPath(radicaUrl);
+  return (want && list.find((t) => contractPath(t.url) === want)) || list.find((t) => !isCallUrl(t?.url)) || null;
 }
 
 /** A command for page target `targetId`: WebKit's inspector wants every page command wrapped in
@@ -504,10 +541,8 @@ export function pickRadicaContext(contexts, frameTree, radicaKey) {
   return (main && ctxOf(main.id)) || null;
 }
 
-const WINDOW_RE = /^(A|B|A-call|B-call)$/;
 const needWindow = (op, w, pageOnly = false) => {
-  const ok = pageOnly ? PAGE_WINDOWS.includes(w) : WINDOW_RE.test(String(w));
-  if (!ok) throw new Error(`ctl ${op}: window must be ${pageOnly ? "A or B" : "A, B, A-call or B-call"} (got ${w ?? "nothing"})`);
+  if (!(pageOnly ? PAGE_WINDOWS : WINDOWS).includes(w)) throw new Error(`ctl ${op}: window must be A, B, A-call or B-call (got ${w ?? "nothing"})`);
   return w;
 };
 const needInt = (op, what, v, min = 0) => {

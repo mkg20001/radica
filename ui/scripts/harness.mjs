@@ -20,6 +20,7 @@ import {
   HARNESS_ENV_DROP,
   WINDOWS,
   alsaNullConfig,
+  clickPlan,
   displayNumber,
   gstMissingMessage,
   gstPluginLinks,
@@ -27,11 +28,13 @@ import {
   harnessEnv,
   harnessPaths,
   harnessPort,
+  isCallWindow,
   layout,
   matchesTitle,
   missingTools,
   missingToolsMessage,
   parseDisplayFd,
+  parseShellVars,
   platformError,
   runId as makeRunId,
   shotName,
@@ -234,7 +237,7 @@ export async function startHarness({
   let display = null;
   const runners = {}; // "A" | "B" → { child, exit: Promise }
   const windows = {}; // window name → X id
-  const pages = {}; // "A" | "B" → page client
+  const pages = {}; // window name → { client, wid } (call windows: the X window the client was opened for)
   const exitListeners = [];
   let shotSeq = 0;
   let stopping = null;
@@ -252,7 +255,7 @@ export async function startHarness({
         ctlServer = null;
         fs.rmSync(ctlSocket, { force: true });
       }
-      for (const p of Object.values(pages)) p.close();
+      for (const p of Object.values(pages)) p.client.close();
       const stopRunner = async (name, ms) => {
         const r = runners[name];
         if (!r) return;
@@ -399,9 +402,14 @@ export async function startHarness({
   }
 
   async function geometry(wid) {
-    const out = await xtool("xdotool", ["getwindowgeometry", "--shell", wid]);
-    const v = Object.fromEntries(out.split("\n").filter((l) => l.includes("=")).map((l) => l.split("=")));
+    const v = parseShellVars(await xtool("xdotool", ["getwindowgeometry", "--shell", wid]));
     return { x: Number(v.X), y: Number(v.Y), width: Number(v.WIDTH), height: Number(v.HEIGHT) };
+  }
+
+  /** The pointer's position on the screen (root coordinates). */
+  async function pointer() {
+    const v = parseShellVars(await xtool("xdotool", ["getmouselocation", "--shell"]));
+    return { x: Number(v.X), y: Number(v.Y) };
   }
 
   /** Wait until window `name` ("A", "B", "A-call", "B-call") is mapped, lay it out, record its pid; its X id. */
@@ -500,19 +508,24 @@ export async function startHarness({
   async function focus(name) {
     const wid = await windowId(name);
     const g = await geometry(wid);
-    const loc = Object.fromEntries((await xtool("xdotool", ["getmouselocation", "--shell"])).split("\n").filter((l) => l.includes("=")).map((l) => l.split("=")));
-    const px = Number(loc.X);
-    const py = Number(loc.Y);
+    const { x: px, y: py } = await pointer();
     if (!(px >= g.x && px < g.x + g.width && py >= g.y && py < g.y + g.height))
       await xtool("xdotool", ["mousemove", "--sync", "--window", wid, String(g.width - 2), String(g.height - 2)]);
     await xtool("xdotool", ["windowfocus", "--sync", wid]).catch(() => {});
     return wid;
   }
 
-  /** Click at window-relative pixels. */
+  /** Click at window-relative pixels (X pixels, not CSS pixels: the webviews run at a devicePixelRatio ≠ 1, e.g.
+   *  1.04 on Xvfb; `page(name).clickElement(selector)` converts, a hand-made click must multiply by
+   *  `devicePixelRatio`). When the pointer is already on that pixel it first passes through a neighbour (`clickPlan`):
+   *  `mousemove --sync` to the pixel it is on would wait out its 15 s timeout. */
   async function click(name, x, y, { button = 1 } = {}) {
     const wid = await windowId(name);
-    await xtool("xdotool", ["mousemove", "--sync", "--window", wid, String(Math.round(x)), String(Math.round(y)), "click", String(button)]);
+    const plan = clickPlan(await geometry(wid), x, y, await pointer());
+    const move = (p) => xtool("xdotool", ["mousemove", "--sync", "--window", wid, String(p.x), String(p.y)]);
+    if (plan.nudge) await move(plan.nudge);
+    await move(plan.rel);
+    await xtool("xdotool", ["click", String(button)]);
   }
 
   /** Type `text` into window `name` (where its focus is). */
@@ -527,21 +540,33 @@ export async function startHarness({
     await xtool("xdotool", ["key", "--delay", "30", "--", ...keys]);
   }
 
-  /** The page client of window "A" or "B" (connected once, Radica's frame selected), plus `clickElement(selector)`. */
+  /** The page client of window `name`, plus `clickElement(selector)` (a real pointer click on the element's middle).
+   *  "A" / "B": Radica's frame (connected once). "A-call" / "B-call" (TASK-095 core-10): that app's call window
+   *  (`call.html`, the app's inspector target picked with `pickTarget(…, { call: true })`); waits up to 10 s for the
+   *  window and connects again when the call window closed or a new one opened since. */
   async function page(name) {
-    if (name !== "A" && name !== "B") throw new HarnessError(`page: A or B (got ${name})`);
-    if (pages[name]) return pages[name];
-    const inspectorPort = session.instances[name]?.inspectorPort;
-    if (!inspectorPort) throw new HarnessError(`${name} is not running`);
-    const p = await connectInspector(inspectorPort, { radicaUrl: urls()?.radica ?? null });
+    if (!WINDOWS.includes(name)) throw new HarnessError(`page: one of ${WINDOWS.join(", ")} (got ${name})`);
+    const call = isCallWindow(name);
+    const wid = call ? await windowId(name) : null;
+    const cached = pages[name];
+    if (cached && !cached.client.isClosed() && cached.wid === wid) return cached.client;
+    if (cached) cached.client.close();
+    delete pages[name];
+    const instance = instanceOf(name);
+    const inspectorPort = session.instances[instance]?.inspectorPort;
+    if (!inspectorPort) throw new HarnessError(`${instance} is not running`);
+    const p = call
+      ? await connectInspector(inspectorPort, { call: true })
+      : await connectInspector(inspectorPort, { radicaUrl: urls()?.radica ?? null });
     const clickElement = async (selector, o) => {
       const r = await p.rect(selector, o);
       if (!r) throw new HarnessError(`clickElement: nothing matches ${selector} in ${name}`);
       await click(name, r.x + r.width / 2, r.y + r.height / 2);
       return r;
     };
-    pages[name] = { ...p, clickElement };
-    return pages[name];
+    const client = { ...p, clickElement, window: name };
+    pages[name] = { client, wid };
+    return client;
   }
 
   /** Wait until window "A" or "B" shows Radica (its frame has the testnet contract URL and finished loading), then

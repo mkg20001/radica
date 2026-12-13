@@ -49,7 +49,10 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
     wait <A|B> <selector> [ms]    wait until the selector matches (default 30000 ms)
     clicksel <A|B> <selector>     click the middle of the first match
   stop         stop the active run (SIGTERM to its harness), wait until it is gone
-Output: .testnet-harness/runs/<run>/ (session.json, logs, shots/).`;
+Media: the apps never reach your camera, microphone or sound card: ALSA's null device only (runs/<run>/alsa.conf via
+ALSA_CONFIG_PATH), no PipeWire/Pulse/JACK, WebKit's mock capture devices (RADICA_HARNESS=1), XDG_DATA_HOME in
+.testnet-harness/xdg-data (rtc-node is downloaded there once).
+Output: .testnet-harness/runs/<run>/ (session.json, alsa.conf, logs, shots/).`;
 
 const isPortText = (s) => /^[1-9][0-9]{0,4}$/.test(s) && Number(s) <= 65535;
 
@@ -150,9 +153,24 @@ export const HARNESS_ENV_DROP = [
   "WEBKIT_INSPECTOR_SERVER",
   "WEBKIT_INSPECTOR_HTTP_SERVER",
   "BROWSER",
+  // audio servers and sound cards (TASK-093 core-17): the apps get ALSA's null device only (`alsaNullConfig`)
   "PULSE_SERVER",
+  "PULSE_RUNTIME_PATH",
+  "PULSE_COOKIE",
+  "PULSE_SINK",
+  "PULSE_SOURCE",
   "PIPEWIRE_REMOTE",
   "PIPEWIRE_RUNTIME_DIR",
+  "PIPEWIRE_CORE",
+  "JACK_DEFAULT_SERVER",
+  "JACK_PROMISCUOUS_SERVER",
+  "ALSA_CARD",
+  "ALSA_PCM_CARD",
+  "ALSA_CTL_CARD",
+  "ALSA_CONFIG_DIR",
+  "ALSA_CONFIG_UCM",
+  "ALSA_CONFIG_UCM2",
+  "ALSA_PLUGIN_DIR",
   "AT_SPI_BUS_ADDRESS",
   "SESSION_MANAGER",
   "XDG_ACTIVATION_TOKEN",
@@ -162,12 +180,36 @@ export const HARNESS_ENV_DROP = [
 /** The private runtime dir of a run (`XDG_RUNTIME_DIR`, 0700, removed at teardown). */
 export const xdgRuntimeDir = (runDir) => path.join(runDir, "xdg-runtime");
 
+/** A run's ALSA configuration (`ALSA_CONFIG_PATH`, written by the harness before any runner starts). */
+export const alsaConfigPath = (runDir) => path.join(runDir, "alsa.conf");
+
+/** The apps' `XDG_DATA_HOME`: `.testnet-harness/xdg-data`, shared by every run (rtc-node is downloaded into it once,
+ *  never into the user's profile). `runDir` is `.testnet-harness/runs/<run>`. */
+export const xdgDataDir = (runDir) => path.join(path.dirname(path.dirname(runDir)), "xdg-data");
+
+/** The whole ALSA configuration of a harness run (`ALSA_CONFIG_PATH` replaces alsa-lib's `alsa.conf`, so neither the
+ *  system's cards, `hw:`/`plughw:`, the PipeWire/Pulse plugins nor `~/.asoundrc` exist): `default` is the null PCM
+ *  (playback discarded, capture reads silence), the only device there is. There is deliberately no `ctl.!default`:
+ *  alsa-lib (1.2.16) has no null control plugin (`empty`/`remap` need a real child), so a mixer open fails ("Invalid CTL
+ *  default") instead of reaching a card; cpal and GStreamer's `alsasink` open only the PCM. */
+export function alsaNullConfig() {
+  return `# Radica headless harness (TASK-093 core-17): no sound card, no audio server. Only ALSA's null device.
+pcm.!default {
+  type null
+}
+`;
+}
+
 /** The environment of every child of the harness (Xvfb aside: `base` is `process.env`). Our display only, X11 only, no
  *  session bus (a socket path that never exists, so GLib cannot fall back to `$XDG_RUNTIME_DIR/bus`), a private runtime
  *  dir (no PipeWire/Pulse), `xdg-open` replaced by the logging shim, the WebKit inspector on loopback (`inspectorPort`,
- *  omitted when null: a child that opens no webview), the harness testnet's port and state dir. */
-export function harnessEnv(base, { display, runDir, inspectorPort = null, shimDir, port, stateDir }) {
+ *  omitted when null: a child that opens no webview), the harness testnet's port and state dir. Media isolation: ALSA
+ *  sees only `alsaConfig` (default: the run's `alsa.conf`, `alsaNullConfig`), the audio server and card variables are
+ *  dropped, `RADICA_HARNESS=1` (the app turns on WebKit's mock camera and
+ *  microphone) and `XDG_DATA_HOME` is `dataHome` (default `.testnet-harness/xdg-data`). */
+export function harnessEnv(base, { display, runDir, inspectorPort = null, shimDir, port, stateDir, alsaConfig = alsaConfigPath(runDir), dataHome = xdgDataDir(runDir) }) {
   if (!Number.isInteger(display) || display < 0) throw new Error(`harnessEnv: display must be a display number (got ${display})`);
+  if (typeof alsaConfig !== "string" || !path.isAbsolute(alsaConfig)) throw new Error(`harnessEnv: alsaConfig must be an absolute path (got ${alsaConfig})`);
   const runtime = xdgRuntimeDir(runDir);
   const pathKey = Object.keys(base).find((k) => k.toUpperCase() === "PATH");
   const oldPath = pathKey ? base[pathKey] : "";
@@ -185,6 +227,9 @@ export function harnessEnv(base, { display, runDir, inspectorPort = null, shimDi
       WEBKIT_INSPECTOR_HTTP_SERVER: inspectorPort == null ? undefined : `127.0.0.1:${inspectorPort}`,
       RADICA_TESTNET_PORT: String(port),
       RADICA_TESTNET_DIR: stateDir,
+      ALSA_CONFIG_PATH: alsaConfig,
+      RADICA_HARNESS: "1",
+      XDG_DATA_HOME: dataHome,
     },
     HARNESS_ENV_DROP
   );
@@ -211,6 +256,8 @@ export function harnessPaths(root, id = null) {
     run,
     shots: inRun("shots"),
     xdgRuntime: run ? xdgRuntimeDir(run) : null,
+    xdgData: path.join(base, "xdg-data"),
+    alsaConf: run ? alsaConfigPath(run) : null,
     shim: inRun("bin"),
     session: inRun("session.json"),
     logs: { xvfb: inRun("xvfb.log"), a: inRun("runner-a.log"), b: inRun("runner-b.log"), external: inRun("external-urls.log") },

@@ -40,13 +40,71 @@ pub enum Event {
 /// Plays 48 kHz mono PCM.
 pub type Speaker = Box<dyn FnMut(&[i16]) + Send>;
 
-/// The input and output streams [`devices`] opened; they stop when dropped.
-pub type Streams = (cpal::Stream, cpal::Stream);
+/// What [`devices`] opened, held for its `Drop`: the input and output streams stop when dropped.
+pub enum Streams {
+    Cpal(
+        #[allow(dead_code)] cpal::Stream,
+        #[allow(dead_code)] cpal::Stream,
+    ),
+    /// [`fake_devices`]: its microphone thread ends with the session's receiver.
+    #[cfg(debug_assertions)]
+    Fake,
+}
 
 /// The microphone and speaker as the session sees them: 48 kHz mono.
 pub struct Io {
     pub mic: mpsc::Receiver<Vec<i16>>,
     pub speaker: Speaker,
+}
+
+/// A session's audio devices (TASK-095 deferred capture): opened before the session, or only once the call is
+/// answered on this engine's transport. Until then the session reads a microphone that never speaks and plays into
+/// nothing, and no device was touched.
+pub struct Audio<F, G> {
+    open: Option<F>,
+    /// What `open` returned besides the `Io`, held for its `Drop`.
+    _guard: Option<G>,
+    /// Keeps the idle microphone's channel open (a closed one would end its `recv` at once).
+    _idle: Option<mpsc::Sender<Vec<i16>>>,
+}
+
+impl<F: FnOnce() -> Result<(Io, G), String>, G> Audio<F, G> {
+    /// The devices, open now.
+    pub fn now(open: F) -> Result<(Self, Io), String> {
+        let (io, guard) = open()?;
+        let audio = Audio {
+            open: None,
+            _guard: Some(guard),
+            _idle: None,
+        };
+        Ok((audio, io))
+    }
+
+    /// The devices, opened by [`Audio::open`]; an idle `Io` until then.
+    pub fn later(open: F) -> (Self, Io) {
+        let (tx, mic) = mpsc::channel(1);
+        let io = Io {
+            mic,
+            speaker: Box::new(|_: &[i16]| {}),
+        };
+        let audio = Audio {
+            open: Some(open),
+            _guard: None,
+            _idle: Some(tx),
+        };
+        (audio, io)
+    }
+
+    /// Open the devices into `io` if they wait for it; once.
+    pub fn open(&mut self, io: &mut Io) -> Result<(), String> {
+        if let Some(open) = self.open.take() {
+            let (opened, guard) = open()?;
+            *io = opened;
+            self._guard = Some(guard);
+            self._idle = None;
+        }
+        Ok(())
+    }
 }
 
 /// Linear resampling of a stream given in pieces.
@@ -134,8 +192,13 @@ where
     )
 }
 
-/// The default microphone and speaker, running.
+/// The default microphone and speaker, running. A debug build with `RADICA_CALL_FAKE_AUDIO=1` uses
+/// [`fake_devices`] instead (the headless e2e harness has no audio device).
 pub fn devices() -> Result<(Io, Streams), String> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("RADICA_CALL_FAKE_AUDIO").is_some_and(|v| v == "1") {
+        return Ok(fake_devices());
+    }
     let host = cpal::default_host();
     let mic = host
         .default_input_device()
@@ -197,7 +260,24 @@ pub fn devices() -> Result<(Io, Streams), String> {
         mic: mic_rx,
         speaker: Box::new(play),
     };
-    Ok((io, (input, output)))
+    Ok((io, Streams::Cpal(input, output)))
+}
+
+/// A silent 48 kHz microphone (10 ms of zeros every 10 ms) and a speaker that discards: debug builds only, for the
+/// headless e2e (`RADICA_CALL_FAKE_AUDIO=1`). The microphone's thread ends once the session drops its receiver.
+#[cfg(debug_assertions)]
+pub fn fake_devices() -> (Io, Streams) {
+    let (tx, mic) = mpsc::channel(16);
+    std::thread::spawn(move || {
+        while tx.blocking_send(vec![0i16; FRAME / 2]).is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    });
+    let io = Io {
+        mic,
+        speaker: Box::new(|_: &[i16]| {}),
+    };
+    (io, Streams::Fake)
 }
 
 #[cfg(test)]
@@ -212,5 +292,21 @@ mod tests {
         let mut same = Resampler::new(RATE, RATE);
         assert_eq!(same.run(&[0.1, 0.2]), [0.1]);
         assert_eq!(same.run(&[0.3]), [0.2]);
+    }
+
+    #[test]
+    fn the_fake_microphone_is_silent_at_48_khz_and_stops_with_its_receiver() {
+        let (mut io, _streams) = fake_devices();
+        let start = std::time::Instant::now();
+        let mut samples = 0;
+        while samples < RATE as usize / 5 {
+            let chunk = io.mic.blocking_recv().expect("the fake microphone runs");
+            assert!(chunk.iter().all(|&s| s == 0));
+            samples += chunk.len();
+        }
+        // 200 ms of audio takes about 200 ms
+        assert!(start.elapsed() >= std::time::Duration::from_millis(150));
+        (io.speaker)(&[1, 2, 3]);
+        drop(io); // the thread's next send fails and it ends
     }
 }

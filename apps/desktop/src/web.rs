@@ -96,8 +96,8 @@ enum Ui {
     NodeProgress(u64, u64, Option<u64>),
     /// What the monitor session of this id says.
     Monitor(u64, MonitorMsg),
-    /// The host's call engine (`rust` or native libp2p) for this call id.
-    Engine(String, crate::call_audio::Event),
+    /// The host's call engine (`rust` or native libp2p) of this call id and transport.
+    Engine(String, call::Transport, crate::call_audio::Event),
 }
 
 /// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
@@ -162,17 +162,31 @@ fn spawn_builtin(proxy: EventLoopProxy<Ui>, generation: u64, args: Vec<String>, 
     });
 }
 
-/// The call engine running in the host, which holds the microphone: the `rust` backend's or native libp2p's.
-enum HostEngine {
-    Rtc(crate::call_rtc::Engine),
-    Libp2p(crate::call_libp2p::Engine),
+/// The call engines running in the host, which hold the microphone: the `rust` backend's (the WebRTC leg) and native
+/// libp2p's. A dual caller (TASK-095) has both until the answer chooses; each drops on its own.
+#[derive(Default)]
+struct HostEngines {
+    rtc: Option<crate::call_rtc::Engine>,
+    libp2p: Option<crate::call_libp2p::Engine>,
 }
 
-impl HostEngine {
+impl HostEngines {
     fn set_muted(&self, on: bool) {
-        match self {
-            HostEngine::Rtc(e) => e.set_muted(on),
-            HostEngine::Libp2p(e) => e.set_muted(on),
+        if let Some(e) = &self.rtc {
+            e.set_muted(on);
+        }
+        if let Some(e) = &self.libp2p {
+            e.set_muted(on);
+        }
+    }
+
+    /// Stop the engine of `transport`, or both.
+    fn stop(&mut self, transport: Option<call::Transport>) {
+        if transport != Some(call::Transport::Libp2p) {
+            self.rtc = None;
+        }
+        if transport != Some(call::Transport::Webrtc) {
+            self.libp2p = None;
         }
     }
 }
@@ -518,6 +532,9 @@ fn capabilities_json() -> String {
         "backends": call_backends(),
         "audioOnly": call::audio_only(),
         "rtcNode": has_rtc_node(),
+        // TASK-095: this host and its call window take `open.also`, `open.enable`, `drop`, `peer_setup` and
+        // `answer.transport`
+        "dual": true,
     })
     .to_string()
 }
@@ -876,8 +893,8 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     let native_libp2p = call::native_libp2p();
     let mut relay = call::Relay::new(native_libp2p);
     let mut call_window: Option<CallWindow> = None;
-    // held for its Drop: the microphone goes off
-    let mut engine: Option<HostEngine> = None;
+    // held for their Drop: the microphone goes off
+    let mut engines = HostEngines::default();
     // rtc-node: the host owns the built-in node (dropping it kills the process) and the monitor session
     let dirs = paths.node;
     let node_args = dirs
@@ -953,9 +970,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                             }
                         }
                         rtc_host::Readiness::Failed(e) => {
-                            if let Some(msg) = relay.node_failed(&call, &e) {
-                                post_call_to_page(&webview, &msg);
-                            }
+                            calls.extend(relay.node_failed(&call, &e).unwrap_or_default());
                         }
                         rtc_host::Readiness::Pending => {}
                     }
@@ -973,7 +988,9 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 let actions = host.monitor_msg(id, msg);
                 perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
             }
-            Event::UserEvent(Ui::Engine(call, event)) => calls = relay.engine_event(&call, event),
+            Event::UserEvent(Ui::Engine(call, transport, event)) => {
+                calls = relay.engine_event(&call, transport, event)
+            }
             Event::UserEvent(Ui::Status(s)) => status(&s, false),
             Event::UserEvent(Ui::Failed(e)) => status(&e, true),
             Event::UserEvent(Ui::Open) if offline => {}
@@ -1007,7 +1024,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 if window_id == window.id() {
                     // `run` exits the process without running destructors
                     call_window = None;
-                    engine = None;
+                    engines = HostEngines::default();
                     monitor = None;
                     host.shutdown();
                     voice_ctrl_close.cancel();
@@ -1021,6 +1038,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
         // a libp2p call's NeedNode is answered with more actions for the relay: round again
         while !calls.is_empty() {
             let mut need_node: Option<String> = None;
+            // the call, or its libp2p leg, is over: a node stop deferred for it may run
             let mut call_ended = false;
             let failed = relay.perform(std::mem::take(&mut calls), |action| {
                 match action {
@@ -1031,42 +1049,45 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                     }
                     call::Action::Close => {
                         call_window = None;
-                        engine = None;
+                        engines = HostEngines::default();
                         call_ended = true;
                     }
                     call::Action::NeedNode(call) => need_node = Some(call),
-                    call::Action::StartEngine(call, offer) => {
+                    call::Action::StartEngine(call, offer, deferred) => {
                         let events = proxy.clone();
-                        engine = Some(HostEngine::Rtc(crate::call_rtc::Engine::start(offer, move |e| {
-                            let _ = events.send_event(Ui::Engine(call.clone(), e));
-                        })));
+                        engines.rtc = Some(crate::call_rtc::Engine::start(offer, deferred, move |e| {
+                            let _ = events.send_event(Ui::Engine(call.clone(), call::Transport::Webrtc, e));
+                        }));
                     }
-                    call::Action::StartLibp2p(call, access, offer) => {
+                    call::Action::StartLibp2p(call, access, offer, deferred) => {
                         let events = proxy.clone();
-                        engine = Some(HostEngine::Libp2p(crate::call_libp2p::Engine::start(
+                        engines.libp2p = Some(crate::call_libp2p::Engine::start(
                             access,
                             offer,
+                            deferred,
                             move |e| {
-                                let _ = events.send_event(Ui::Engine(call.clone(), e));
+                                let _ = events.send_event(Ui::Engine(call.clone(), call::Transport::Libp2p, e));
                             },
-                        )));
+                        ));
                     }
                     call::Action::EngineAnswer(sdp) => {
-                        if let Some(HostEngine::Rtc(e)) = &engine {
+                        if let Some(e) = &engines.rtc {
                             e.accept(sdp);
                         }
                     }
                     call::Action::EngineAnswerP2p(p2p) => {
-                        if let Some(HostEngine::Libp2p(e)) = &engine {
+                        if let Some(e) = &engines.libp2p {
                             e.accept(p2p);
                         }
                     }
-                    call::Action::EngineMute(on) => {
-                        if let Some(e) = &engine {
-                            e.set_muted(on);
+                    call::Action::EngineMute(on) => engines.set_muted(on),
+                    call::Action::StopEngine(transport) => {
+                        engines.stop(transport);
+                        // a dual caller's dropped libp2p leg
+                        if transport == Some(call::Transport::Libp2p) {
+                            call_ended = true;
                         }
                     }
-                    call::Action::StopEngine => engine = None,
                     call::Action::OpenApproval(ui) => launch_externally(&ui),
                     call::Action::StoreToken(client, token) => {
                         let actions = host.store_grant(client, token);
@@ -1084,7 +1105,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             if let Some(msg) = failed {
                 post_call_to_page(&webview, &msg);
                 call_window = None;
-                engine = None;
+                engines = HostEngines::default();
                 call_ended = true;
             }
             if call_ended && !relay.busy() {
@@ -1102,9 +1123,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         }
                     }
                     rtc_host::Readiness::Failed(e) => {
-                        if let Some(msg) = relay.node_failed(&call, &e) {
-                            post_call_to_page(&webview, &msg);
-                        }
+                        calls.extend(relay.node_failed(&call, &e).unwrap_or_default());
                     }
                     // `Ui::NodeStarted` finishes it
                     rtc_host::Readiness::Pending => {}
@@ -1304,6 +1323,18 @@ mod tests {
         assert_eq!(caps["audioOnly"], serde_json::json!(call::audio_only()));
         assert_eq!(caps["rtcNode"], has_rtc_node());
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
+        // TASK-095: two legs per caller, enable-and-answer
+        assert_eq!(caps["dual"], true);
+    }
+
+    #[test]
+    fn host_engines_stop_per_transport() {
+        // without engines running, `stop` and `set_muted` only have to leave the right slots alone
+        let mut engines = HostEngines::default();
+        engines.stop(Some(call::Transport::Libp2p));
+        engines.stop(None);
+        engines.set_muted(true);
+        assert!(engines.rtc.is_none() && engines.libp2p.is_none());
     }
 
     #[test]

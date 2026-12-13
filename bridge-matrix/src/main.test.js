@@ -12,9 +12,11 @@ import * as ed from "../../attester/node_modules/@noble/ed25519/index.js";
 
 const RID = "privroom_t1";
 const MX = "!m:hs";
+// A real room version 12 id (MSC4291): `!` + 43 URL-safe base64 characters, no server (tasks/101-bridge-room-v12.md).
+const V12 = "!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE";
 
 /** One isolated world: creator, bridge key, room log, fake Matrix. */
-async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false } = {}) {
+async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false, mx = MX } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "br-"));
   const sk = await loadKey(join(dir, "bridge.key"));
   const me = publicKeyOf(sk);
@@ -26,7 +28,7 @@ async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false } = {}) {
   const add = (author, body, ts = Date.now()) => log.push({ author, id: `e${n++}`, ts, body: JSON.stringify(body) });
   add(creator, { type: "private_room", room: { id: RID, creator, members: [creator], encrypted_keys: {} } }, 1);
   const w = {
-    me, creator, roomKey, log, sent: [], syncQ: [], failSend: 0, saves: 0, msgs: [],
+    me, creator, roomKey, log, sent: [], syncQ: [], failSend: 0, saves: 0, msgs: [], joined: [], syncRooms: [],
     bodies: () => log.map((e) => JSON.parse(e.body)),
     addBridge: async () => add(creator, { type: "room_bridge", roomId: RID, on: true, target: me, encrypted_key: await encryptRoomKeyForPeer(cSk, me, roomKey), inviter_enc_pub: creator, net: "matrix" }, 2),
     chat: async (sender, text, ts = Date.now()) => add(sender, { type: "chat", message: { id: `msg_${n}`, room_id: RID, sender, text: await encryptWithSymmetricKey(roomKey, text), timestamp: ts } }, ts),
@@ -34,9 +36,9 @@ async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false } = {}) {
   };
   const matrix = {
     whoami: async () => ({ user_id: "@bot:hs" }),
-    join: async () => MX,
+    join: async (room) => { w.joined.push(room); return mx; },
     isEncrypted: async () => encrypted,
-    sync: async () => w.syncQ.shift() ?? { next_batch: `s${n}` },
+    sync: async (opts = {}) => { w.syncRooms.push(opts.filter); return w.syncQ.shift() ?? { next_batch: `s${n}` }; },
     // A real homeserver dedupes by txnId: model it so a retry returns the same event without a second post.
     sendText: async (room, txn, body, extra) => {
       if (w.failSend > 0) { w.failSend--; throw Object.assign(new Error("boom"), { status: 502 }); }
@@ -59,7 +61,7 @@ async function world({ rooms = { [RID]: "#r:hs" }, encrypted = false } = {}) {
   });
   return w;
 }
-const inbound = (events, next = `z${Math.random()}`, state = []) => ({ next_batch: next, rooms: { join: { [MX]: { timeline: { events }, state: { events: state } } } } });
+const inbound = (events, next = `z${Math.random()}`, state = [], mx = MX) => ({ next_batch: next, rooms: { join: { [mx]: { timeline: { events }, state: { events: state } } } } });
 const mtext = (id, sender, body, extra = {}) => ({ type: "m.room.message", event_id: id, sender, origin_server_ts: Date.now() + 5, content: { msgtype: "m.text", body, ...extra } });
 
 describe("bridge key file", () => {
@@ -184,6 +186,36 @@ describe("createBridge dry run", () => {
     await w.bridge.tick({});
     assert.equal(w.state.queue.length, 0);
     assert.equal(w.mine().length, 0);
+  });
+});
+
+describe("room version 12 ids (TASK-101)", () => {
+  it("a v12 id in config.rooms is joined as is, outbound goes to it, inbound from it reaches Radica", async () => {
+    const w = await world({ rooms: { [RID]: V12 }, mx: V12 });
+    await w.addBridge();
+    await w.bridge.startup({});
+    await w.bridge.tick({});
+    assert.deepEqual(w.joined, [V12], "the configured v12 id is passed to join unchanged");
+    assert.ok(w.msgs.some((m) => m.includes(`joined Matrix room ${V12} for ${RID}`)), w.msgs.join("\n"));
+    assert.equal(w.bridge.ctxs.get(RID).status, "on");
+    assert.equal(w.mine().length, 1);
+    assert.equal(await decryptWithSymmetricKey(w.roomKey, w.mine()[0].text), R.ANNOUNCEMENT);
+
+    await new Promise((r) => setTimeout(r, 2));
+    await w.chat(w.creator, "hello v12");
+    await w.bridge.tick({});
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.sent[0].room, V12, "outbound sent to the v12 room id");
+    assert.match(w.sent[0].body, /^[0-9a-f]{8}: hello v12$/);
+
+    w.syncQ.push(inbound([mtext("$v", "@alice:hs", "from v12")], "zv", [], V12));
+    await new Promise((r) => setTimeout(r, 10));
+    await w.bridge.tick({});
+    const mine = w.mine();
+    assert.equal(mine.length, 2);
+    assert.equal(await decryptWithSymmetricKey(w.roomKey, mine[1].text), "[Matrix] alice: from v12");
+    assert.equal(w.state.rooms[RID].mx2rad.$v, mine[1].id);
+    assert.ok(w.syncRooms.some((f) => f && JSON.stringify(f).includes(V12)), "the sync filter names the v12 room");
   });
 });
 

@@ -87,6 +87,25 @@ describe("createMatrixClient", () => {
   });
 });
 
+describe("room version 12 ids (TASK-101)", () => {
+  const V12 = "!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE";
+  // encodeURIComponent keeps `!` (a legal path character, as in /rooms/!r%3Ahs/ above) and URL-safe base64 needs no
+  // escaping: a v12 id goes into the path verbatim, there is no `:` to escape.
+  const ESC = V12;
+  it("join, isEncrypted and sendText hit /join/!<id> and /rooms/!<id>/… with no escaping", async () => {
+    const j = stub([[200, { room_id: V12 }]]);
+    assert.equal(await j.client.join(V12), V12);
+    assert.equal(j.calls[0].url, `https://hs.org/_matrix/client/v3/join/${ESC}`);
+    const e = stub([[404, { errcode: "M_NOT_FOUND" }]]);
+    assert.equal(await e.client.isEncrypted(V12), false);
+    assert.equal(e.calls[0].url, `https://hs.org/_matrix/client/v3/rooms/${ESC}/state/m.room.encryption`);
+    const s = stub([[200, { event_id: "$e" }]]);
+    assert.equal(await s.client.sendText(V12, "msg_1", "hi"), "$e");
+    assert.equal(s.calls[0].url, `https://hs.org/_matrix/client/v3/rooms/${ESC}/send/m.room.message/msg_1`);
+    assert.equal(encodeURIComponent(V12), ESC);
+  });
+});
+
 describe("sync parsing", () => {
   it("roomEvents collects names, encryption and limited", () => {
     const v = roomEvents({

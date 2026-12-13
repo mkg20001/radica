@@ -15,7 +15,6 @@ import {
   E2E_POLL_MS,
   MATRIX_E2E_USAGE,
   MATRIX_REFUSED_PORTS,
-  MATRIX_ROOM_VERSION,
   MATRIX_SERVER_NAME,
   MATRIX_USERS,
   REDACTED,
@@ -44,7 +43,7 @@ import {
 } from "../scripts/matrix-e2e-lib.mjs";
 import { REDACTED as CI_REDACTED, redact as ciRedact } from "../scripts/ci-e2e-lib.mjs";
 import { relayText, radicaToMatrix, BRIDGE_CONTENT_KEY } from "../../shared/bridge.js";
-import { loadConfig } from "../../bridge-matrix/src/config.js";
+import { loadConfig, MATRIX_ROOM_ID_V12 } from "../../bridge-matrix/src/config.js";
 import { ANNOUNCEMENT } from "../../bridge-matrix/src/relay.js";
 import { log as bridgeLogFn, publicKeyOf } from "../../bridge-matrix/src/main.js";
 
@@ -62,11 +61,10 @@ const WEB = `http://127.0.0.1:7690/v1/contract/web/${"A".repeat(43)}/`;
 
 // ---------- constants, args, paths ----------
 
-test("constants: server name never resolves off-machine, users, room version pin, poll, refused ports", () => {
+test("constants: server name never resolves off-machine, users, poll, refused ports", () => {
   assert.equal(MATRIX_SERVER_NAME, "radica-e2e.localhost");
   assert.ok(MATRIX_SERVER_NAME.endsWith(".localhost"));
   assert.deepEqual(MATRIX_USERS, { tester: "tester", bot: "radicabot", intruder: "intruder" });
-  assert.equal(MATRIX_ROOM_VERSION, "11");
   assert.equal(E2E_POLL_MS, 2000);
   assert.deepEqual(MATRIX_REFUSED_PORTS, [7509, 7510]);
   // the lib re-exports the CI redaction, not a copy
@@ -329,12 +327,19 @@ test("bridgeEnv output: accepted by the bridge's own loadConfig, no warning, tok
   assert.ok(!JSON.stringify(config).includes("ghp_secret"));
 });
 
-test("room version pin: loadConfig still rejects v12 room ids (no :server), so the test creates v11 rooms", () => {
-  // TASK-100 finding: continuwuity's default room version 12 gives `!opaque` ids. When the bridge accepts them, this
-  // test flips and MATRIX_ROOM_VERSION can go.
-  const config = loadConfig(bridgeEnv({}, { ...bridgeOpts, rooms: { [G1]: "!s4BrOpaqueRoomIdV12" } }));
-  assert.deepEqual(config.rooms, {});
-  assert.ok(config.warnings.some((w: string) => /pair ignored/.test(w)), config.warnings.join("; "));
+test("loadConfig accepts v12 room ids (TASK-101): the e2e creates rooms on the homeserver's default version", () => {
+  // A real room version 12 id (continuwuity default, MSC4291): `!` + 43 URL-safe base64 characters, no `:server`.
+  const V12 = "!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE";
+  assert.equal(V12.length, 44);
+  assert.match(V12, MATRIX_ROOM_ID_V12);
+  const config = loadConfig(bridgeEnv({}, { ...bridgeOpts, rooms: { [G1]: V12, [G3]: R3 } }));
+  assert.deepEqual(config.rooms, { [G1]: V12, [G3]: R3 });
+  assert.deepEqual(config.warnings, []);
+  // not a v12 shape (19 characters, no server): still a startup "pair ignored" warning, never a join
+  const bad = loadConfig(bridgeEnv({}, { ...bridgeOpts, rooms: { [G1]: "!s4BrOpaqueRoomIdV12" } }));
+  assert.equal(MATRIX_ROOM_ID_V12.test("!s4BrOpaqueRoomIdV12"), false);
+  assert.deepEqual(bad.rooms, {});
+  assert.ok(bad.warnings.some((w: string) => /pair ignored/.test(w)), bad.warnings.join("; "));
 });
 
 test("freenetWsUrl and appPathOf", () => {

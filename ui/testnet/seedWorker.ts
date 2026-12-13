@@ -31,12 +31,13 @@ const readPohKey = (): PohKeyFile | null => {
   return f ? (JSON.parse(readFileSync(f, "utf8")) as PohKeyFile) : null;
 };
 
-async function connect(): Promise<void> {
+/** Connect to the node RADICA_WEB_URL names (also the persona driver's, TASK-100). */
+export async function connect(): Promise<void> {
   if (!(await freenet.connect())) throw new Error(`cannot reach the testnet node: ${freenet.connectError || "no answer"}`);
 }
 
-/** Send what this process wrote before it ends: feeds' queued changes and every log entry. */
-async function flush(feeds: Set<string>, logs: Set<string>): Promise<void> {
+/** Send what this process wrote before it ends: feeds' queued changes and every log entry (also the persona driver's). */
+export async function flush(feeds: Set<string>, logs: Set<string>): Promise<void> {
   for (const owner of feeds) await freenet.refresh(owner, true); // pushes the queued changes, then takes the merged feed
   const until = Date.now() + FLUSH_MS;
   for (const name of logs) {

@@ -267,13 +267,14 @@ the architect with this plan).
   `encodeDriverRequest(id, op, args)` / `parseDriverReply(line)`, `MATRIX_E2E_USAGE`. Reuse `redact`/`REDACTED` from
   `ci-e2e-lib.mjs`, `relayText`/`radicaToMatrix` from `shared/bridge.js`; no copies.
   > core: `ui/scripts/matrix-e2e-lib.mjs` with the listed exports plus `MATRIX_SERVER_NAME`, `MATRIX_USERS`, `E2E_POLL_MS`, `parseMatrixE2eArgs`, `bridgeRoomsValue`, `BRIDGE_ENV_KEYS`, `freenetWsUrl`, `appPathOf`, `quietWindowMs`, `secretValues`, `DRIVER_OPS`, `parseDriverRequest`/`encodeDriverReply` (driver side); `matrixPort` returns null for unset (caller picks a free port); `findLeaks({file: text}, {name: secret})` → `[{file, secret}]` by name only; `bridgeEnv` output passes `loadConfig` with no warning.
-- [~] builder [core] core-3: persona driver. `ui/testnet/seedWorker.ts` exports `connect` and `flush` (no behaviour change);
+- [x] [core] core-3: persona driver. `ui/testnet/seedWorker.ts` exports `connect` and `flush` (no behaviour change);
   new `ui/testnet/personaDriver.ts` (ops, protocol and rules of the Plan, `--persona <id>`, refuses without
   `RADICA_HOME`/`RADICA_WEB_URL`); `ui/testnet/build.mjs` bundles it to `<dir>/build/persona.mjs` (same plugin and
   banner). Smoke (note results here): on a harness testnet on a free port (`RADICA_HARNESS_PORT=75xx`, never
   7509/7510/`.testnet/`), `createGroup`, `addBridge` with a random key, `send`, `messages`, `room` from a throwaway
   script; then `npm run testnet` seed still passes (`SEED_VERSION` unchanged).
-- [ ] [core] core-4 (after: core-1, core-2, core-3): `ui/scripts/matrix-bridge-e2e.mjs` per Plan (preflight, testnet
+  > core: driver `ui/testnet/personaDriver.ts` → `<testnet>/build/persona.mjs` (protocol from `matrix-e2e-lib.mjs`; `messages` items also carry `join` for room_join pseudo-messages); smoke on a fresh harness testnet on 7690: whoami, unknown op refused, createGroup, addBridge (random key: member + bridge), send, messages, room, quit, all in 1.3 s, exit 0; refuses without RADICA_HOME/RADICA_WEB_URL or with an unknown persona (exit 2); the same fresh run seeded fine ("Testnet seeded", `SEED_VERSION` 1 unchanged).
+- [~] builder [core] core-4 (after: core-1, core-2, core-3): `ui/scripts/matrix-bridge-e2e.mjs` per Plan (preflight, testnet
   runner, continuwuity, Matrix setup via `createMatrixClient`, driver, bridge, checks 1–12, artifacts, leak check +
   scrub, teardown on every way out, exit codes) and root `package.json` `e2e:matrix`. Move `scrubDir` to
   `ui/scripts/scrub.mjs` (ci-e2e.mjs imports it, behaviour unchanged). Run it green inside `nix develop .#e2e` with

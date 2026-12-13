@@ -113,10 +113,9 @@ function videoUnavailable(reason: WindowVideoUnavailable): void {
   showVideoNote(reason === "camera" ? CAMERA_UNAVAILABLE : VIDEO_UNAVAILABLE);
 }
 
-/** Text only. */
+/** `#call-video-note`, read by screen readers (`role="status"`). Text only. */
 function showVideoNote(text: string): void {
-  const note = document.getElementById("call-video-note");
-  if (!note) return;
+  const note = $<HTMLElement>("video-note");
   note.textContent = text;
   note.hidden = false;
 }
@@ -237,6 +236,15 @@ function showDebug(info: CallDebug | null): void {
   set("peer", typeof info.peer === "string" ? info.peer : null);
   $<HTMLElement>("debug-confirmed").hidden = info.confirmed !== true;
   set("path", info.path === "direct" || info.path === "relayed" ? info.path : null);
+  showVideoStats();
+}
+
+/** Debug mode's "Video: N sent, M received" (libp2p video only: the window's own counts, no content). Text only. */
+function showVideoStats(): void {
+  const s = window.radicaCallStats?.() ?? null;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 0);
+  $<HTMLElement>("debug-video-row").hidden = !s;
+  $<HTMLElement>("debug-video").textContent = s ? `${n(s.sent)} sent, ${n(s.decoded)} received` : "";
 }
 
 function blur(label: string): void {
@@ -403,6 +411,11 @@ setInterval(async () => {
 }, FRAME_EVERY_MS);
 
 window.radicaCallStats = () => rtc?.videoStats() ?? wv?.stats() ?? null;
+
+// Debug mode's video counts, while its panel shows
+setInterval(() => {
+  if (!ended && !$<HTMLElement>("debug").hidden) showVideoStats();
+}, 1000);
 
 // last: the host answers with `open`
 post({ ev: "ready" });

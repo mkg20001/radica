@@ -16,6 +16,8 @@
       <p id="call-enable-note" class="call-note" hidden></p>
 
       <p id="call-audio-only" hidden>Audio only</p>
+      <!-- window video (TASK-096, Linux/macOS): our camera failed (receive-only) or video stopped; the call goes on -->
+      <p id="call-video-note" class="call-note" role="status" hidden></p>
 
       <div id="call-stage" class="call-stage" data-media="audio">
         <video id="call-remote" class="call-remote call-blurred" autoplay playsinline aria-label="The other person's video"></video>
@@ -37,13 +39,15 @@
         <button type="button" class="btn-secondary btn-sm" id="call-hide" hidden>Hide Author</button>
       </div>
 
-      <!-- Debug mode only (TASK-095): the transport and both libp2p PeerIds, sent by the page; text only, ids selectable -->
+      <!-- Debug mode only (TASK-095): the transport and both libp2p PeerIds, sent by the page; text only, ids selectable.
+           TASK-096: libp2p video counts, from the window's own media -->
       <section id="call-debug" class="call-debug" aria-label="Call debug info" hidden>
         <dl>
           <div><dt>Transport</dt><dd><code id="call-debug-transport"></code></dd></div>
           <div id="call-debug-me-row"><dt>Me</dt><dd><code id="call-debug-me"></code></dd></div>
           <div id="call-debug-peer-row"><dt>Peer</dt><dd><code id="call-debug-peer"></code> <span id="call-debug-confirmed" hidden>(confirmed)</span></dd></div>
           <div id="call-debug-path-row"><dt>Path</dt><dd><code id="call-debug-path"></code></dd></div>
+          <div id="call-debug-video-row" hidden><dt>Video</dt><dd><code id="call-debug-video"></code></dd></div>
         </dl>
       </section>
     </main>

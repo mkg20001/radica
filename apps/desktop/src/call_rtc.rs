@@ -315,6 +315,12 @@ async fn session<G>(
                 }
                 None => break,
             },
+            // a device went away mid-call (unplugged): its default instead
+            Some(dir) = io.lost.recv() => {
+                if let Some(opened) = audio.lost(&mut io, dir)? {
+                    emit(Event::Devices(opened));
+                }
+            }
             Some(chunk) = io.mic.recv() => {
                 pcm.extend(chunk);
                 while pcm.len() >= FRAME {
@@ -393,11 +399,19 @@ mod tests {
     struct Opens {
         choices: Arc<Mutex<Vec<AudioChoice>>>,
         told: Arc<Mutex<Vec<Opened>>>,
+        /// The newest open's `Io.lost`, to play an unplugged device.
+        lost: Arc<Mutex<Option<mpsc::UnboundedSender<crate::call_audio::Dir>>>>,
     }
 
     impl Opens {
         fn count(&self) -> usize {
             self.choices.lock().unwrap().len()
+        }
+
+        /// Unplug the open device of `dir`.
+        fn unplug(&self, dir: crate::call_audio::Dir) {
+            let lost = self.lost.lock().unwrap();
+            lost.as_ref().expect("no device open").send(dir).unwrap();
         }
 
         fn choices(&self) -> Vec<AudioChoice> {
@@ -459,6 +473,7 @@ mod tests {
         let (played, heard) = channel();
         let opened = Opens::default();
         let choices = opened.choices.clone();
+        let unplug = opened.lost.clone();
         let open = move |choice: &AudioChoice| {
             choices.lock().unwrap().push(choice.clone());
             let played = played.clone();
@@ -483,7 +498,9 @@ mod tests {
             let speaker = Box::new(move |pcm: &[i16]| {
                 let _ = played.send(pcm.to_vec());
             });
-            Ok((Io::new(mic, speaker), (), labels_of(choice)))
+            let (lost, lost_rx) = mpsc::unbounded_channel();
+            *unplug.lock().unwrap() = Some(lost);
+            Ok((Io::with_lost(mic, speaker, lost_rx), (), labels_of(choice)))
         };
         let told = opened.told.clone();
         let engine = Engine::spawn(
@@ -769,5 +786,42 @@ mod tests {
         assert_eq!(next(&b_events), Event::Connected);
         assert_eq!(opened.choices(), [mic("bbbbbbbbbbbbbbbb")]);
         assert_eq!(opened.told(1), [labels_of(&mic("bbbbbbbbbbbbbbbb"))]);
+    }
+
+    #[test]
+    fn a_device_unplugged_mid_call_falls_back_to_the_default_and_says_so() {
+        let (a, a_events, _a_heard, opened) =
+            counted_with(None, true, false, mic("aaaaaaaaaaaaaaaa"));
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
+            panic!("no offer");
+        };
+        let (_b, b_events, b_heard) = engine(Some(offer), false);
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
+            panic!("no answer");
+        };
+        a.accept(answer);
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        loudness(&b_heard, FRAME * 10); // Opus' start-up
+        opened.unplug(crate::call_audio::Dir::In);
+        let told = opened.told(2);
+        assert_eq!(
+            told[1],
+            Opened {
+                fallback_input: true,
+                ..Opened::default()
+            },
+            "the default microphone, and a notice"
+        );
+        assert_eq!(
+            opened.choices(),
+            [mic("aaaaaaaaaaaaaaaa"), AudioChoice::default()]
+        );
+        loudness(&b_heard, FRAME * 25);
+        assert!(loudness(&b_heard, FRAME * 25) > 4000.0, "the call goes on");
+        // the choice is kept: choosing it again tries it again
+        a.set_devices(mic("aaaaaaaaaaaaaaaa"));
+        assert_eq!(opened.told(3)[2], labels_of(&mic("aaaaaaaaaaaaaaaa")));
+        assert_eq!(opened.count(), 3);
     }
 }

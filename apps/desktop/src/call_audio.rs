@@ -91,6 +91,9 @@ pub enum Event {
     Devices(Opened),
 }
 
+/// A device lost again this soon after the last one was replaced ends the call ([`Audio::lost`]).
+pub const LOST_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The longest device name the page and the window are shown (`callDevices.ts`' label limit).
 pub const MAX_LABEL_CHARS: usize = 128;
 
@@ -172,11 +175,22 @@ pub enum Streams {
 pub struct Io {
     pub mic: mpsc::Receiver<Vec<i16>>,
     pub speaker: Speaker,
+    /// A device of this direction went away mid-call (unplugged): the session switches to the default
+    /// ([`Audio::lost`]). Closed, so never firing, unless made by [`Io::with_lost`].
+    pub lost: mpsc::UnboundedReceiver<Dir>,
 }
 
 impl Io {
     pub fn new(mic: mpsc::Receiver<Vec<i16>>, speaker: Speaker) -> Io {
-        Io { mic, speaker }
+        Io::with_lost(mic, speaker, mpsc::unbounded_channel().1)
+    }
+
+    pub fn with_lost(
+        mic: mpsc::Receiver<Vec<i16>>,
+        speaker: Speaker,
+        lost: mpsc::UnboundedReceiver<Dir>,
+    ) -> Io {
+        Io { mic, speaker, lost }
     }
 
     /// A microphone that never speaks (while `tx` lives) and a speaker that plays into nothing.
@@ -197,6 +211,8 @@ pub struct Audio<F, G> {
     waiting: bool,
     /// What the last open got.
     last: Option<Opened>,
+    /// When a lost device was last replaced.
+    lost_at: Option<std::time::Instant>,
     /// What `open` returned besides the `Io`, held for its `Drop`.
     guard: Option<G>,
     /// Keeps the idle microphone's channel open (a closed one would end its `recv` at once).
@@ -211,6 +227,7 @@ impl<F: FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G> Audio<F, G> {
             choice,
             waiting: false,
             last: None,
+            lost_at: None,
             guard: None,
             idle: None,
         };
@@ -229,6 +246,7 @@ impl<F: FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G> Audio<F, G> {
             choice,
             waiting: true,
             last: None,
+            lost_at: None,
             guard: None,
             idle: Some(idle),
         };
@@ -264,6 +282,35 @@ impl<F: FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G> Audio<F, G> {
 
     pub fn choice(&self) -> &AudioChoice {
         &self.choice
+    }
+
+    /// The device of `dir` went away mid-call: reopen with the default for it (a fallback when one was chosen; the
+    /// choice is kept, a later switch or open tries it again). Lost again within [`LOST_AGAIN`] is an error: the
+    /// defaults do not hold either.
+    pub fn lost(&mut self, io: &mut Io, dir: Dir) -> Result<Option<Opened>, String> {
+        if self.waiting {
+            return Ok(None);
+        }
+        let now = std::time::Instant::now();
+        if self
+            .lost_at
+            .is_some_and(|t| now.duration_since(t) < LOST_AGAIN)
+        {
+            return Err("The audio device stopped working".into());
+        }
+        self.lost_at = Some(now);
+        let mut want = self.choice.clone();
+        match dir {
+            Dir::In => want.input = None,
+            Dir::Out => want.output = None,
+        }
+        let mut opened = self.reopen(io, &want)?;
+        match dir {
+            Dir::In => opened.fallback_input |= self.choice.input.is_some(),
+            Dir::Out => opened.fallback_output |= self.choice.output.is_some(),
+        }
+        self.last = Some(opened.clone());
+        Ok(Some(opened))
     }
 
     /// Close what is open, then open `want`; failing that, the defaults (marked as a fallback for what `want`
@@ -330,14 +377,37 @@ impl Resampler {
     }
 }
 
-pub fn stream_error(e: cpal::StreamError) {
-    eprintln!("Radica: call audio stream error: {e}");
+/// Whether a stream error means its device is gone: cpal says so (WASAPI, CoreAudio), or ALSA's `ENODEV`.
+pub fn is_lost(e: &cpal::StreamError) -> bool {
+    match e {
+        cpal::StreamError::DeviceNotAvailable => true,
+        cpal::StreamError::BackendSpecific { err } => err.description.contains("No such device"),
+    }
+}
+
+/// A stream's error callback: logged; a lost device is told on `lost` once (ALSA repeats it in a loop), quietly
+/// after that.
+pub fn stream_error(
+    dir: Dir,
+    lost: mpsc::UnboundedSender<Dir>,
+) -> impl FnMut(cpal::StreamError) + Send + 'static {
+    let mut told = false;
+    move |e| {
+        if !is_lost(&e) {
+            eprintln!("Radica: call audio stream error: {e}");
+        } else if !told {
+            told = true;
+            eprintln!("Radica: call audio device lost: {e}");
+            let _ = lost.send(dir);
+        }
+    }
 }
 
 pub fn capture<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut hear: impl FnMut(Vec<f32>) + Send + 'static,
+    lost: mpsc::UnboundedSender<Dir>,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample,
@@ -353,7 +423,7 @@ where
                     .collect(),
             )
         },
-        stream_error,
+        stream_error(Dir::In, lost),
         None,
     )
 }
@@ -362,6 +432,7 @@ pub fn playback<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     queue: Arc<Mutex<VecDeque<f32>>>,
+    lost: mpsc::UnboundedSender<Dir>,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample + FromSample<f32>,
@@ -376,7 +447,7 @@ where
                 frame.fill(s);
             }
         },
-        stream_error,
+        stream_error(Dir::Out, lost),
         None,
     )
 }
@@ -396,17 +467,19 @@ pub fn devices_for(choice: &AudioChoice) -> Result<(Io, Streams, Opened), String
         return Ok(fake_devices_for(choice));
     }
     let host = cpal::default_host();
+    let (lost, lost_rx) = mpsc::unbounded_channel();
     let ((mic, input), input_label, fallback_input) =
-        open_either(&host, Dir::In, choice, |d| open_input(d))?;
+        open_either(&host, Dir::In, choice, |d| open_input(d, lost.clone()))?;
     let ((speaker, output), output_label, fallback_output) =
-        open_either(&host, Dir::Out, choice, |d| open_output(d))?;
+        open_either(&host, Dir::Out, choice, |d| open_output(d, lost.clone()))?;
     let opened = Opened {
         input: Some(input_label),
         output: Some(output_label),
         fallback_input,
         fallback_output,
     };
-    Ok((Io::new(mic, speaker), Streams::Cpal(input, output), opened))
+    let io = Io::with_lost(mic, speaker, lost_rx);
+    Ok((io, Streams::Cpal(input, output), opened))
 }
 
 /// The device of `dir` the choice names, if it is there.
@@ -448,7 +521,10 @@ fn open_either<T>(
 }
 
 /// A microphone, running: 48 kHz mono chunks.
-fn open_input(mic: &cpal::Device) -> Result<(mpsc::Receiver<Vec<i16>>, cpal::Stream), String> {
+fn open_input(
+    mic: &cpal::Device,
+    lost: mpsc::UnboundedSender<Dir>,
+) -> Result<(mpsc::Receiver<Vec<i16>>, cpal::Stream), String> {
     let no_mic = |e: &dyn std::fmt::Display| format!("Could not open the microphone: {e}");
     let supported = mic.default_input_config().map_err(|e| no_mic(&e))?;
     let format = supported.sample_format();
@@ -461,9 +537,9 @@ fn open_input(mic: &cpal::Device) -> Result<(mpsc::Receiver<Vec<i16>>, cpal::Str
         let _ = heard.try_send(pcm);
     };
     let input = match format {
-        SampleFormat::F32 => capture::<f32>(mic, &config, hear),
-        SampleFormat::I16 => capture::<i16>(mic, &config, hear),
-        SampleFormat::U16 => capture::<u16>(mic, &config, hear),
+        SampleFormat::F32 => capture::<f32>(mic, &config, hear, lost),
+        SampleFormat::I16 => capture::<i16>(mic, &config, hear, lost),
+        SampleFormat::U16 => capture::<u16>(mic, &config, hear, lost),
         other => return Err(no_mic(&format!("unsupported format {other:?}"))),
     }
     .map_err(|e| no_mic(&e))?;
@@ -472,7 +548,10 @@ fn open_input(mic: &cpal::Device) -> Result<(mpsc::Receiver<Vec<i16>>, cpal::Str
 }
 
 /// A speaker, running: plays 48 kHz mono.
-fn open_output(speaker: &cpal::Device) -> Result<(Speaker, cpal::Stream), String> {
+fn open_output(
+    speaker: &cpal::Device,
+    lost: mpsc::UnboundedSender<Dir>,
+) -> Result<(Speaker, cpal::Stream), String> {
     let no_speaker = |e: &dyn std::fmt::Display| format!("Could not open the speaker: {e}");
     let supported = speaker
         .default_output_config()
@@ -481,9 +560,9 @@ fn open_output(speaker: &cpal::Device) -> Result<(Speaker, cpal::Stream), String
     let config: cpal::StreamConfig = supported.into();
     let queue = Arc::new(Mutex::new(VecDeque::new()));
     let output = match format {
-        SampleFormat::F32 => playback::<f32>(speaker, &config, queue.clone()),
-        SampleFormat::I16 => playback::<i16>(speaker, &config, queue.clone()),
-        SampleFormat::U16 => playback::<u16>(speaker, &config, queue.clone()),
+        SampleFormat::F32 => playback::<f32>(speaker, &config, queue.clone(), lost),
+        SampleFormat::I16 => playback::<i16>(speaker, &config, queue.clone(), lost),
+        SampleFormat::U16 => playback::<u16>(speaker, &config, queue.clone(), lost),
         other => return Err(no_speaker(&format!("unsupported format {other:?}"))),
     }
     .map_err(|e| no_speaker(&e))?;
@@ -784,5 +863,82 @@ mod tests {
         assert_eq!(opened.input.as_deref(), Some("bbbbbbbbbbbbbbbb"));
         assert_eq!(audio.open(&mut io).unwrap(), None, "once");
         assert_eq!(*log.lock().unwrap(), [choice("bbbbbbbbbbbbbbbb")]);
+    }
+
+    #[test]
+    fn a_lost_device_is_told_once_and_other_errors_only_logged() {
+        let lost = cpal::StreamError::DeviceNotAvailable;
+        assert!(is_lost(&lost));
+        let enodev = |d: &str| cpal::StreamError::BackendSpecific {
+            err: cpal::BackendSpecificError {
+                description: d.into(),
+            },
+        };
+        assert!(is_lost(&enodev(
+            "ALSA function 'snd_pcm_poll_descriptors_revents' failed with error 'No such device (19)'"
+        )));
+        assert!(!is_lost(&enodev(
+            "ALSA function 'snd_pcm_prepare' failed with error 'Broken pipe (32)'"
+        )));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut on_error = stream_error(Dir::Out, tx);
+        on_error(enodev("Broken pipe"));
+        assert!(rx.try_recv().is_err(), "not a loss");
+        for _ in 0..3 {
+            on_error(cpal::StreamError::DeviceNotAvailable);
+        }
+        assert_eq!(rx.try_recv(), Ok(Dir::Out));
+        assert!(rx.try_recv().is_err(), "once");
+    }
+
+    #[test]
+    fn a_lost_device_reopens_the_default_keeps_the_choice_and_twice_is_an_error() {
+        let (open, log) = recording(&[]);
+        let both = AudioChoice {
+            input: Some("aaaaaaaaaaaaaaaa".into()),
+            output: Some("bbbbbbbbbbbbbbbb".into()),
+        };
+        let (mut audio, mut io, _) = Audio::now(open, both.clone()).unwrap();
+        let opened = audio.lost(&mut io, Dir::In).unwrap().unwrap();
+        assert!(opened.fallback_input && !opened.fallback_output);
+        assert_eq!(opened.input, None);
+        assert_eq!(
+            opened.output.as_deref(),
+            Some("bbbbbbbbbbbbbbbb"),
+            "the speaker stays"
+        );
+        assert_eq!(audio.choice(), &both, "kept for later");
+        assert_eq!(
+            log.lock().unwrap()[1],
+            AudioChoice {
+                input: None,
+                output: Some("bbbbbbbbbbbbbbbb".into())
+            }
+        );
+        assert!(audio.lost(&mut io, Dir::Out).is_err(), "lost again at once");
+        // the same choice again after a fallback: tried again
+        assert!(audio.switch(&mut io, both).unwrap().is_some());
+
+        // nothing chosen: the default again, no notice
+        let (open, _) = recording(&[]);
+        let (mut audio, mut io, _) = Audio::now(open, AudioChoice::default()).unwrap();
+        let opened = audio.lost(&mut io, Dir::Out).unwrap().unwrap();
+        assert!(!opened.fallback_input && !opened.fallback_output);
+        // a deferred one has nothing open to lose
+        let (open, log) = recording(&[]);
+        let (mut audio, mut io) = Audio::later(open, AudioChoice::default());
+        assert_eq!(audio.lost(&mut io, Dir::In), Ok(None));
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_fake_devices_never_report_a_loss() {
+        let (mut io, _streams) = fake_devices();
+        assert_eq!(
+            io.lost.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        );
+        let (mut io, _streams, _) = fake_devices_for(&AudioChoice::default());
+        assert!(io.lost.try_recv().is_err());
     }
 }

@@ -587,7 +587,7 @@ impl Relay {
     }
 
     /// What the device setup window says: `ready`, `devices` (to the page, rebuilt), `list`, `done`; nothing else.
-    fn from_setup(&mut self, msg: &Value) -> Vec<Action> {
+    fn setup_window_says(&mut self, msg: &Value) -> Vec<Action> {
         match msg["ev"].as_str() {
             Some("ready") => {
                 if let Some(s) = &mut self.setup {
@@ -844,7 +844,7 @@ impl Relay {
             return Vec::new();
         };
         if self.setup.is_some() {
-            return self.from_setup(&msg);
+            return self.setup_window_says(&msg);
         }
         match msg["ev"].as_str() {
             Some("ready") => {

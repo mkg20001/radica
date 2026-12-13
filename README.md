@@ -337,6 +337,24 @@ npm run chat   # builds ui/dist-cli/radica-chat.mjs and starts it; data in ~/.ra
 
 In a terminal it runs full screen: conversations on the left (↑ ↓, Enter, Del twice to remove), the open one on the right, input at the bottom (Tab switches, PgUp/PgDn scroll); `RADICA_PLAIN=1` keeps it line by line. `/new` or `/import <seed>` to sign in (local identities only, no Viso), then `/me`, `/list`, `/open <who>`, `/secret <who>`, `/devices` and `/revoke <n> confirm` (stop other people sealing messages to one of your devices, for good; the app has the same in Identity & keys > Devices), `/feed [following|explore|me|<who>]` (posts, text only: ↑ ↓ choose, Enter opens one with its comments, `/more` older), `/post <text>`, `/report [n]`, `/hide [n]`, `/clear`, `/delete`, `/nearby`, `/visible on|off`, `/block`, `/help`. Slow? `~/.radica/chat.log` lists every main-thread stall, and `RADICA_PROFILE=1 npm run chat` prints the busiest functions on `/quit`.
 
+---
+
+### 8. Local testnet (developers)
+
+Try your checkout's Radica against real Freenet data without publishing it: one command starts an isolated `freenet local` node, publishes this checkout's Radica and a **Mock Viso** to it, seeds test data, and opens the desktop app on it. Needs `freenet` and `fdev` on `PATH` (or `FREENET_BIN` / `FDEV_BIN`); missing tools stop the run with an install hint.
+
+```bash
+nix run .#desktop-testnet            # dev shell + the whole thing, app included (args pass through: -- --fresh)
+npm run app:testnet                  # the same without Nix (Rust needed for the app)
+npm run testnet                      # node + publish + seed only, prints the URLs, Ctrl-C stops it
+npm run app:testnet -- --fresh       # wipe .testnet/ first (also RADICA_TESTNET_FRESH=1); --messenger opens radica-messenger
+```
+
+- **Isolation**: the node listens on `127.0.0.1:7510` (`RADICA_TESTNET_PORT`; 7509, the real node, is refused) and all state lives in `<checkout>/.testnet/` (gitignored): node data, fdev keys, the test PoH issuer key, the testnet build, the seed stores and the app profile. The app runs in override mode (`RADICA_WEB_URL`): title "Radica (testnet)", its own profile and storage (`.testnet/desktop`), no **Open without Freenet**, no LAN mesh, and it never installs, starts or updates Freenet. The node stops when the app closes, on Ctrl-C and on any failure; a second run while one is up refuses and names the pid. On Windows fdev can only read website keys from `%APPDATA%\freenet\website-keys\`, so the two testnet keys go there as `radica-testnet-<hash8>` / `radica-viso-mock-<hash8>` (never overwriting another file).
+- **Seed data** (deterministic, idempotent, skipped when already seeded): Alice, Bob, Carol and Dave (fixed keys; Alice and Bob carry a test proof of personhood), 8 posts, 3 comments, 4 likes, 5 follows and the community `r/testnet_lounge`. The build shows a yellow **TESTNET** badge.
+- **Mock Viso**: **Sign in with Viso** on the testnet opens a stand-in that lets you pick a test persona or **Deny**. It answers Radica's real handoff (signed challenge, sealed app key v2/v1). Its PoH comes from a per-testnet RSA issuer that only the testnet build trusts; `node ui/scripts/check-no-testnet.mjs ui/dist` checks that a normal build carries none of it.
+- **Not covered**: the Viso identity contract (Verify with Viso, Viso profile and ghostkey slots, `ante`, delegation proofs; its wasm is not in this repo), Viso's real UI and key derivation, the heavy containers (stock GIFs, translation, the image filter's model), other companion apps (they still point at 7509), calls between two testnet users on one machine, and real network propagation (`freenet local` is a single node).
+
 ## 🔒 Security & Privacy Model
 
 - **No Remote Telemetry**: Zero external tracking, analytics, or third-party cookies.

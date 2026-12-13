@@ -27,7 +27,8 @@
     "chat": "npm --prefix ui run chat",
     "testnet": "node ui/scripts/testnet.mjs --no-app",
     "app:testnet": "node ui/scripts/testnet.mjs",
-    "app:testnet-b": "node ui/scripts/testnet.mjs --attach"
+    "app:testnet-b": "node ui/scripts/testnet.mjs --attach",
+    "app:testnet-headless": "node ui/scripts/testnet-headless.mjs"
   },
   "keywords": [
     "freenet",

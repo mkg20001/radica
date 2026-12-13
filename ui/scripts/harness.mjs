@@ -9,6 +9,7 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_SCREEN,
@@ -217,6 +218,8 @@ export async function startHarness({
   const exitListeners = [];
   let shotSeq = 0;
   let stopping = null;
+  let ctlServer = null;
+  const ctlSocket = ctlSocketPath(P.run, id);
 
   const envFor = (inspectorPort = null) => harnessEnv(env, { display, runDir: P.run, inspectorPort, shimDir: P.shim, port, stateDir: P.state });
 
@@ -224,6 +227,11 @@ export async function startHarness({
   const stop = (code = 0) => {
     if (stopping) return stopping;
     stopping = (async () => {
+      if (ctlServer) {
+        ctlServer.close();
+        ctlServer = null;
+        fs.rmSync(ctlSocket, { force: true });
+      }
       for (const p of Object.values(pages)) p.close();
       const stopRunner = async (name, ms) => {
         const r = runners[name];
@@ -553,7 +561,7 @@ export async function startHarness({
     return out;
   }
 
-  return {
+  const h = {
     runId: id,
     paths: P,
     get display() {
@@ -579,4 +587,100 @@ export async function startHarness({
     onRunnerExit: (fn) => exitListeners.push(fn),
     stop,
   };
+
+  // ---- ctl: other shells / agent steps drive this run through a unix socket in the run (session.json `ctlSocket`), so
+  // they never need a DISPLAY or the inspector themselves ----
+  ctlServer = net.createServer((conn) => {
+    let buf = "";
+    conn.setEncoding("utf8");
+    conn.on("error", () => {});
+    conn.on("data", (d) => {
+      buf += d;
+      const nl = buf.indexOf("\n");
+      if (nl < 0) return;
+      const line = buf.slice(0, nl);
+      buf = "";
+      let cmd;
+      try {
+        cmd = JSON.parse(line);
+      } catch {
+        return void conn.end(JSON.stringify({ ok: false, error: "bad request" }) + "\n");
+      }
+      execCtl(h, cmd).then(
+        (result) => conn.end(JSON.stringify({ ok: true, result: result === undefined ? null : result }) + "\n"),
+        (e) => conn.end(JSON.stringify({ ok: false, error: String(e?.message ?? e) }) + "\n")
+      );
+    });
+  });
+  await new Promise((resolve, reject) => {
+    ctlServer.once("error", reject);
+    fs.rmSync(ctlSocket, { force: true });
+    ctlServer.listen(ctlSocket, () => {
+      fs.chmodSync(ctlSocket, 0o600);
+      resolve();
+    });
+  }).catch(async (e) => {
+    ctlServer = null;
+    await stop(1);
+    throw new HarnessError(`could not open the ctl socket ${ctlSocket}: ${e.message}`);
+  });
+  session.ctlSocket = ctlSocket;
+  saveSession();
+  return h;
+}
+
+/** Where a run's ctl socket goes: `<run>/ctl.sock`, or the temp dir when that path is too long for a unix socket. */
+export function ctlSocketPath(runDir, id) {
+  const p = path.join(runDir, "ctl.sock");
+  return Buffer.byteLength(p) <= 100 ? p : path.join(os.tmpdir(), `radica-harness-${id}-${process.pid}.sock`);
+}
+
+/** Run one checked `ctl` command (harness-lib `ctlCommand`) on harness `h`; its result (JSON-serialisable). */
+export async function execCtl(h, cmd) {
+  switch (cmd?.op) {
+    case "windows":
+      return h.windows();
+    case "shot":
+      return h.screenshot(cmd.window, cmd.name);
+    case "click":
+      return h.click(cmd.window, cmd.x, cmd.y);
+    case "type":
+      return h.type(cmd.window, cmd.text);
+    case "key":
+      return h.key(cmd.window, ...cmd.keys);
+    case "eval":
+      return (await h.page(cmd.window)).eval(cmd.js);
+    case "text":
+      return (await h.page(cmd.window)).text(cmd.selector);
+    case "wait":
+      return (await h.page(cmd.window)).waitFor(cmd.selector, { timeoutMs: cmd.ms });
+    case "clicksel":
+      return (await h.page(cmd.window)).clickElement(cmd.selector);
+    default:
+      throw new HarnessError(`unknown ctl op ${cmd?.op}`);
+  }
+}
+
+/** Send `cmd` to the run whose ctl socket is `socket`; resolves with its result, rejects with its error. */
+export function sendCtl(socket, cmd, timeoutMs = 60_000) {
+  return new Promise((resolve, reject) => {
+    const conn = net.createConnection(socket);
+    let buf = "";
+    const t = setTimeout(() => (conn.destroy(), reject(new HarnessError(`no answer from the harness within ${timeoutMs / 1000} s`))), timeoutMs);
+    conn.setEncoding("utf8");
+    conn.on("connect", () => conn.write(JSON.stringify(cmd) + "\n"));
+    conn.on("data", (d) => (buf += d));
+    conn.on("error", (e) => (clearTimeout(t), reject(new HarnessError(`cannot reach the harness at ${socket}: ${e.message}`))));
+    conn.on("end", () => {
+      clearTimeout(t);
+      let res;
+      try {
+        res = JSON.parse(buf);
+      } catch {
+        return reject(new HarnessError(`bad answer from the harness: ${buf.slice(0, 200)}`));
+      }
+      if (res.ok) resolve(res.result);
+      else reject(new HarnessError(res.error));
+    });
+  });
 }

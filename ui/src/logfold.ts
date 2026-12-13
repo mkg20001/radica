@@ -76,6 +76,15 @@ export function isPostDeletedInCommunity(
   );
 }
 
+export const COMMUNITY_DESC_MAX = 2000;
+
+/** The fold truncates past the limit, which can cut a chat invite link: refuse before writing. */
+export function assertCommunityDesc(desc: string): void {
+  if (desc.length > COMMUNITY_DESC_MAX) {
+    throw new Error(`Description is too long: ${desc.length} of ${COMMUNITY_DESC_MAX} characters. Shorten it first.`);
+  }
+}
+
 /** Communities from the `communities` log, on top of `base` (the built-in ones). */
 export function foldCommunities(entries: LogEntry[], base: Community[]): Community[] {
   const map = new Map<string, Community>(base.map((c) => [c.id, structuredClone(c)]));
@@ -100,7 +109,7 @@ export function foldCommunities(entries: LogEntry[], base: Community[]): Communi
           id: m.id,
           slug: m.id.slice(2),
           name: String(m.name ?? "").slice(0, 100),
-          description: String(m.description ?? "").slice(0, 2000),
+          description: String(m.description ?? "").slice(0, COMMUNITY_DESC_MAX),
           avatar_url: typeof m.avatar_url === "string" ? m.avatar_url : undefined,
           created_at: e.ts,
           creator: a,
@@ -113,7 +122,7 @@ export function foldCommunities(entries: LogEntry[], base: Community[]): Communi
         });
       } else if (canEditCommunity(cur, a)) {
         cur.name = String(m.name ?? cur.name).slice(0, 100);
-        cur.description = String(m.description ?? cur.description).slice(0, 2000);
+        cur.description = String(m.description ?? cur.description).slice(0, COMMUNITY_DESC_MAX);
         if (typeof m.avatar_url === "string") cur.avatar_url = m.avatar_url;
         if (typeof m.require_trusted_to_post === "boolean") cur.require_trusted_to_post = m.require_trusted_to_post;
       }

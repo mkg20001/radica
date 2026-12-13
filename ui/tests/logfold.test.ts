@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AI_REPORTERS, RADICA_MAINTAINER } from "../src/types.ts";
-import { deviceKeyTimes, revokedDeviceKeys, foldHiddenCommunities, directoryWeights, laneSample, foldBlocklist, foldReports, foldReportedMedia, foldReportQueue, foldHandledReports, foldDismissed, foldDismissedNotifs, foldAiHolds, foldChatRead, foldChat, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, roomJoiners, roomJoinProofs, keepNewest, foldChatHides, foldCommentLikes, foldPostDislikes, foldPostEdits, foldEventRsvps, compactLog, stateSlot, stateSlotFor, type LogEntry } from "../src/logfold.ts";
+import { deviceKeyTimes, revokedDeviceKeys, foldHiddenCommunities, directoryWeights, laneSample, foldBlocklist, foldReports, foldReportedMedia, foldReportQueue, foldHandledReports, foldDismissed, foldDismissedNotifs, foldAiHolds, foldChatRead, foldChat, foldCommunities, canEditCommunity, assertCommunityDesc, COMMUNITY_DESC_MAX, foldRoom, hasLeftRoom, isPostDeletedInCommunity, roomJoiners, roomJoinProofs, keepNewest, foldChatHides, foldCommentLikes, foldPostDislikes, foldPostEdits, foldEventRsvps, compactLog, stateSlot, stateSlotFor, type LogEntry } from "../src/logfold.ts";
 
 let n = 0;
 const entry = (author: string, ts: number, body: object): LogEntry => ({ author, id: `e${n++}`, ts, body: JSON.stringify(body), sig: "" });
@@ -911,4 +911,9 @@ test("logfold: foldRoom onStep sees only entries the fold applied (TASK-072)", (
   assert.deepEqual(steps, ["k0", "k1"]);
   assert.equal(r.encrypted_keys[user], "k1");
   assert.deepEqual(foldRoom(log, "privroom_1"), r); // onStep does not change the result
+});
+
+test("logfold: a community description of 2000 characters fits, 2001 is refused", () => {
+  assert.doesNotThrow(() => assertCommunityDesc("x".repeat(COMMUNITY_DESC_MAX)));
+  assert.throws(() => assertCommunityDesc("x".repeat(COMMUNITY_DESC_MAX + 1)), /too long: 2001 of 2000/);
 });

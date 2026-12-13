@@ -273,6 +273,7 @@
               <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               <span>Edit</span>
             </button>
+            <button class="btn-secondary btn-sm" id="comm-chat-btn" style="display: none;" title="Create a private group for this community and link it in the description">Create community chat</button>
             <button class="btn-secondary btn-sm btn-icon-text" id="comm-mod-btn" style="display: none;">
               <svg viewBox="0 0 24 24" class="svg-icon icon-sm"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               <span>Moderation</span>
@@ -1654,7 +1655,7 @@
         </details>
 
         <details><summary>🏛️ Communities and moderators</summary>
-          <p>A community's creator and its moderators can remove a post <b>from that community</b>, ban people from it, and edit its title and description (using the <b>Edit</b> button in the Feed banner or Communities view, including picking one of your Private Groups or Broadcast Channels to link a clickable join pill right in the description). They cannot touch your profile or your own feed: a removed post still exists there. Communities live in the Feed and Communities views.</p>
+          <p>A community's creator and its moderators can remove a post <b>from that community</b>, ban people from it, and edit its title and description (using the <b>Edit</b> button in the Feed banner or Communities view, including picking one of your Private Groups or Broadcast Channels to link a clickable join pill right in the description). On a community you created that has no linked chat, <b>Create community chat</b> in the Feed banner makes a private group named after it and links it: the invite link is in the public description, so <b>anyone who reads it can join</b>. They cannot touch your profile or your own feed: a removed post still exists there. Communities live in the Feed and Communities views.</p>
           <p>Every thread card in a community page has <b>Report</b> and <b>Hide</b> (the author) on someone else's thread: a hidden author's threads leave the list at once.</p>
           <p><b>An offensive community</b> is up to its own moderators, and, when they do nothing, to <b>Radica's moderators</b> (named by the maintainer): they can <b>hide a community</b> (the 🛡️ button in its header, or Moderation → Hidden communities) for everyone who follows Radica's moderation, and ban whoever runs it. A hidden community leaves their lists, their search and their timelines, and so do its posts. Nothing is deleted from the network: someone who stops following the maintainer's list sees it all again. r/radica cannot be hidden.</p>
         </details>
@@ -1777,7 +1778,7 @@
         </details>
 
         <details><summary>🌱 Support Radica</summary>
-          <p>Open it from <b>More → Support</b>, the Updates page, the link under the right panel or Identity. It explains why Radica needs support (no ads, no data sold, no company), where the money goes (development time, the server running a Freenet node and the attester bot, the AI subscription behind 🌱 The Gardener) and how to give: USDC on Base with a zero-knowledge proof, or a coffee.</p>
+          <p>Open it from <b>More → Support</b>, the Updates page, the link under the right panel or Identity. It explains why Radica needs support (no ads, no data sold, no company), where the money goes (development time, the server running a Freenet node and the attester bot, the libp2p-rtc relay we run to help devices communicate in libp2p calls, the AI subscription behind 🌱 The Gardener) and how to give: USDC on Base with a zero-knowledge proof, or a coffee.</p>
           <p>After donating on Base, the <b>Open Identity</b> button takes you to paste your proof: the badge is tied to your key. A donation is a gift, not a purchase, and is not refundable.</p>
         </details>
 
@@ -1842,7 +1843,7 @@
           <p><b>libp2p's rtc-node</b>: with <b>rtc-node: Built-in</b>, Radica downloads <code>rtc-node</code> once (about 43 MB) and keeps it running while the libp2p backend is on, until you quit Radica. With <b>Local</b>, Radica starts nothing and connects to the rtc-node you run on this computer (default <code>ws://127.0.0.1:7700/v3</code>): the first time, your browser opens the node's page and asks you to approve Radica, once. Approve it before your first incoming call (with a first outgoing call, or <b>Connect</b> in the Debug view), so answering does not wait for you.</p>
           <p><b>Turn them on</b>: calls are off until you enable them, on the first call button you press or in <b>Settings → Voice &amp; Video Calls</b>. Both people need calls on and a recent Radica.</p>
           <p><b>Who can ring you</b>: only people you have sent at least one message to, and never someone you hid or blocked. It rings only while Radica is open; with no answer within 60 seconds the call ends. Your camera and microphone turn on only when you press <b>Accept</b>.</p>
-          <p><b>Privacy</b>: unlike voice and video messages, a call connects the two devices directly, so the other person sees your IP address, and Google's STUN server sees it too. There is no relay (TURN) server, so some networks cannot connect. The call is set up through your encrypted direct message; others can still see that a call signal was sent, to whom and when. Nothing is recorded.</p>
+          <p><b>Privacy</b>: unlike voice and video messages, a call connects the two devices directly, so the other person sees your IP address, and Google's STUN server sees it too. There is no TURN server for WebRTC calls, so some networks cannot connect. The call is set up through your encrypted direct message; others can still see that a call signal was sent, to whom and when. Nothing is recorded.</p>
           <p><b>Moderation</b>: the other person's video stays blurred until the on-device filter has checked it, and blurs again if a later picture is flagged or cannot be checked. The call window has <b>Report</b> (goes on your blocklist) and <b>Hide Author</b> (hides them and hangs up).</p>
         </details>
 

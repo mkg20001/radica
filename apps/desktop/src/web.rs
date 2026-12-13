@@ -98,6 +98,8 @@ enum Ui {
     Monitor(u64, MonitorMsg),
     /// The host's call engine (`rust` or native libp2p) of this call id and transport.
     Engine(String, call::Transport, crate::call_audio::Event),
+    /// The native audio devices, listed off the event loop (TASK-099).
+    AudioDevices(crate::call_audio::NativeDeviceList),
 }
 
 /// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
@@ -180,6 +182,16 @@ impl HostEngines {
         }
     }
 
+    /// TASK-099: the audio devices to use, switched in a running engine or kept for a deferred one's open.
+    fn set_devices(&self, choice: &crate::call_audio::AudioChoice) {
+        if let Some(e) = &self.rtc {
+            e.set_devices(choice.clone());
+        }
+        if let Some(e) = &self.libp2p {
+            e.set_devices(choice.clone());
+        }
+    }
+
     /// Stop the engine of `transport`, or both.
     fn stop(&mut self, transport: Option<call::Transport>) {
         if transport != Some(call::Transport::Libp2p) {
@@ -189,6 +201,13 @@ impl HostEngines {
             self.libp2p = None;
         }
     }
+}
+
+/// List the native audio devices on a thread of its own: on ALSA, listing opens every PCM, which may take a while.
+fn spawn_list_audio(proxy: EventLoopProxy<Ui>) {
+    std::thread::spawn(move || {
+        let _ = proxy.send_event(Ui::AudioDevices(crate::call_audio::list_devices()));
+    });
 }
 
 /// Carry out what the rtc-node host asks for.
@@ -538,6 +557,8 @@ fn capabilities_json() -> String {
         // TASK-095: this host and its call window take `open.also`, `open.enable`, `drop`, `peer_setup` and
         // `answer.transport`
         "dual": true,
+        // TASK-099: `open.devices`, `op: "setup"` (the device setup window), the window's Devices menu
+        "devices": true,
     })
     .to_string()
 }
@@ -991,6 +1012,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             Event::UserEvent(Ui::Engine(call, transport, event)) => {
                 calls = relay.engine_event(&call, transport, event)
             }
+            Event::UserEvent(Ui::AudioDevices(list)) => calls = relay.audio_devices(&list),
             Event::UserEvent(Ui::Status(s)) => status(&s, false),
             Event::UserEvent(Ui::Failed(e)) => status(&e, true),
             Event::UserEvent(Ui::Open) if offline => {}
@@ -1053,18 +1075,19 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         call_ended = true;
                     }
                     call::Action::NeedNode(call) => need_node = Some(call),
-                    call::Action::StartEngine(call, offer, deferred) => {
+                    call::Action::StartEngine(call, offer, deferred, choice) => {
                         let events = proxy.clone();
-                        engines.rtc = Some(crate::call_rtc::Engine::start(offer, deferred, move |e| {
+                        engines.rtc = Some(crate::call_rtc::Engine::start(offer, deferred, choice, move |e| {
                             let _ = events.send_event(Ui::Engine(call.clone(), call::Transport::Webrtc, e));
                         }));
                     }
-                    call::Action::StartLibp2p(call, access, offer, deferred) => {
+                    call::Action::StartLibp2p(call, access, offer, deferred, choice) => {
                         let events = proxy.clone();
                         engines.libp2p = Some(crate::call_libp2p::Engine::start(
                             access,
                             offer,
                             deferred,
+                            choice,
                             move |e| {
                                 let _ = events.send_event(Ui::Engine(call.clone(), call::Transport::Libp2p, e));
                             },
@@ -1081,6 +1104,8 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         }
                     }
                     call::Action::EngineMute(on) => engines.set_muted(on),
+                    call::Action::EngineDevices(choice) => engines.set_devices(&choice),
+                    call::Action::ListAudio => spawn_list_audio(proxy.clone()),
                     call::Action::StopEngine(transport) => {
                         engines.stop(transport);
                         // a dual caller's dropped libp2p leg
@@ -1326,6 +1351,8 @@ mod tests {
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
         // TASK-095: two legs per caller, enable-and-answer
         assert_eq!(caps["dual"], true);
+        // TASK-099: device choice and the device setup window
+        assert_eq!(caps["devices"], true);
         // TASK-096: libp2p video in the call window on Linux and macOS, `audioOnly` unchanged for old pages
         assert_eq!(caps["videoInWindow"], serde_json::json!(call::video_in_window()));
         if cfg!(windows) {
@@ -1344,6 +1371,7 @@ mod tests {
         engines.stop(Some(call::Transport::Libp2p));
         engines.stop(None);
         engines.set_muted(true);
+        engines.set_devices(&crate::call_audio::AudioChoice::default());
         assert!(engines.rtc.is_none() && engines.libp2p.is_none());
     }
 

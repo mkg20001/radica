@@ -11,6 +11,10 @@ import { RtcNode, type Framing, type RtcChannel } from "./rtcNode.ts";
 export const VIDEO_PROTOCOL = "/radica/call/video/1";
 export const AUDIO_PROTOCOL = "/radica/call/audio/1";
 const VIDEO = { codec: "vp8", framerate: 20, bitrate: 600_000, keyEvery: 40 };
+/** The largest picture element capture sends; the camera is asked for this size too. */
+export const FRAME_MAX = { width: 640, height: 360 };
+const FRAME_MS = 1000 / VIDEO.framerate;
+const PLAY_TIMEOUT_MS = 5000;
 const AUDIO_BITRATE = 32_000;
 const MAX_CHUNK_BYTES = 512 * 1024;
 const MAX_HELD_CHANNELS = 8;
@@ -64,6 +68,35 @@ export function createPeerGate<C extends { peer: string; reset(): void }>(accept
 
 type Kind = "audio" | "video";
 
+/** The size element capture draws a `w`x`h` camera picture at: fit in 640x360, aspect kept, never enlarged, both sides
+ *  even (VP8 encoders want that) and at least 2; null before the element has a picture. Pure. */
+export function fitFrame(w: number, h: number): { width: number; height: number } | null {
+  if (!(w > 0 && h > 0)) return null;
+  const scale = Math.min(1, FRAME_MAX.width / w, FRAME_MAX.height / h);
+  const even = (x: number) => Math.max(2, 2 * Math.floor((x * scale) / 2));
+  return { width: even(w), height: even(h) };
+}
+
+/** Element capture's pacing: after grab `n` (counted from 1) of a loop that started at `t0`, the next grab's number and
+ *  how long to wait for it (ms). Slots already missed (a throttled timer) are skipped, not caught up. Pure. */
+export function nextGrab(t0: number, n: number, now: number): { n: number; delay: number } {
+  let next = n + 1;
+  if (t0 + next * FRAME_MS < now) next = Math.floor((now - t0) / FRAME_MS) + 1;
+  return { n: next, delay: Math.max(0, t0 + next * FRAME_MS - now) };
+}
+
+/** `p`, or a rejection named `name` after `ms`. */
+function within<T>(p: Promise<T>, ms: number, name: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(`${name} timed out`), { name })), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+/** Whether this webview reads track frames itself (Chromium: WebView2); else element capture (WebKit). */
+const hasTrackProcessor = (): boolean => typeof (globalThis as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor === "function";
+
 /** How to reach rtc-node: the host's `open` fields `node`, `nodeToken` and `nodeLocal`. */
 export type CallNodeAccess = { url: string; token?: string; local?: boolean };
 
@@ -74,7 +107,18 @@ export interface CallLibp2pHooks {
   onToken?(token: string | null): void;
 }
 
-export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStream }: CallMediaDeps, hooks: CallLibp2pHooks = {}): CallMedia {
+export interface CallLibp2pOptions {
+  /** The call window's own preview (`#call-local`, already in the DOM). Without `MediaStreamTrackProcessor` (WebKit) the
+   *  camera plays in it and frames are drawn from it on a timer; the module sets its `srcObject` then. */
+  preview?: HTMLVideoElement;
+}
+
+export function createCallLibp2p(
+  access: CallNodeAccess,
+  { onState, onRemoteStream }: CallMediaDeps,
+  hooks: CallLibp2pHooks = {},
+  opts: CallLibp2pOptions = {},
+): CallMedia {
   let node: RtcNode | null = null;
   let local: MediaStream | null = null;
   let audio: { ctx: AudioContext; out: MediaStreamAudioDestinationNode } | null = null;
@@ -119,6 +163,27 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
     return codec;
   };
 
+  /** Our video encoder (made once, configured for `width`x`height`; a new size reconfigures it and asks a keyframe). */
+  let encodedSize = "";
+  function videoEncoderFor(width: number, height: number): VideoEncoder {
+    if (!videoEncoder)
+      videoEncoder = keep(
+        new VideoEncoder({
+          output: (c) => {
+            if (!sending.video || (needKey && c.type !== "key")) return;
+            needKey = !sending.video.send(packChunk(c)); // no credit: the other side is behind
+          },
+          error: fail,
+        }),
+      );
+    if (encodedSize !== `${width}x${height}`) {
+      if (encodedSize) needKey = true;
+      encodedSize = `${width}x${height}`;
+      videoEncoder.configure({ codec: VIDEO.codec, width, height, bitrate: VIDEO.bitrate, framerate: VIDEO.framerate, latencyMode: "realtime" });
+    }
+    return videoEncoder;
+  }
+
   const applyToggles = () => {
     for (const t of local?.getAudioTracks() ?? []) t.enabled = !muted;
     for (const t of local?.getVideoTracks() ?? []) t.enabled = !cameraOff;
@@ -129,7 +194,7 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
     kind = media;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1 },
-      video: media === "video" ? { width: 640, height: 360, frameRate: VIDEO.framerate } : false,
+      video: media === "video" ? { ...FRAME_MAX, frameRate: VIDEO.framerate } : false,
     });
     if (closed) stream.getTracks().forEach((t) => t.stop()); // hung up while the devices were opening
     alive();
@@ -139,7 +204,61 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
     void ctx.resume();
     audio = { ctx, out: ctx.createMediaStreamDestination() };
     remote.addTrack(audio.out.stream.getAudioTracks()[0]);
-    for (const track of stream.getTracks()) void encode(track).catch(fail);
+    const element = !hasTrackProcessor() && stream.getVideoTracks().length > 0;
+    if (element) await showPreview(stream);
+    for (const track of stream.getTracks()) void (element && track.kind === "video" ? grabFrames(track) : encode(track)).catch(fail);
+  }
+
+  /** Element capture: the camera plays in the preview (it must be in the DOM before `srcObject`, or `play()` hangs). */
+  async function showPreview(stream: MediaStream): Promise<void> {
+    const preview = opts.preview;
+    if (!preview) throw Object.assign(new Error("No preview element to capture the camera from"), { name: "NotReadableError" });
+    preview.muted = true;
+    preview.srcObject = stream;
+    await within(preview.play(), PLAY_TIMEOUT_MS, "PlayTimeout");
+    alive();
+  }
+
+  /** Element capture: draws the preview into a canvas every 50 ms (paced against the start, not a drifting interval) and
+   *  encodes that, until the track ends, video is dropped or the call ends. Camera off: the track is disabled, the
+   *  preview turns black and black frames go out, as on Windows. */
+  async function grabFrames(track: MediaStreamTrack): Promise<void> {
+    const preview = opts.preview!;
+    const canvas = document.createElement("canvas");
+    const paint = canvas.getContext("2d");
+    if (!paint) throw new Error("No 2D canvas for the camera");
+    const t0 = performance.now();
+    let frames = 0;
+    let n = 0;
+    const grab = () => {
+      if (preview.readyState < 2) return; // no picture yet
+      const size = fitFrame(preview.videoWidth, preview.videoHeight);
+      if (!size) return;
+      if (canvas.width !== size.width || canvas.height !== size.height) Object.assign(canvas, size);
+      paint.drawImage(preview, 0, 0, size.width, size.height);
+      const encoder = videoEncoderFor(size.width, size.height);
+      if (encoder.encodeQueueSize > 2) return;
+      const frame = new VideoFrame(canvas, { timestamp: Math.round((performance.now() - t0) * 1000) });
+      try {
+        encoder.encode(frame, { keyFrame: needKey || frames++ % VIDEO.keyEvery === 0 });
+      } finally {
+        frame.close();
+      }
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tick = () => {
+        if (closed || kind !== "video" || track.readyState === "ended") return resolve();
+        try {
+          grab();
+        } catch (e) {
+          return reject(e);
+        }
+        const next = nextGrab(t0, n, performance.now());
+        n = next.n;
+        setTimeout(tick, next.delay);
+      };
+      tick();
+    });
   }
 
   /** Encodes one local track onto the channel we opened for it, until the track stops. */
@@ -159,19 +278,9 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
           }
           audioEncoder.encode(value);
         } else {
-          if (!videoEncoder) {
-            videoEncoder = keep(
-              new VideoEncoder({
-                output: (c) => {
-                  if (!sending.video || (needKey && c.type !== "key")) return;
-                  needKey = !sending.video.send(packChunk(c)); // no credit: the other side is behind
-                },
-                error: fail,
-              }),
-            );
-            videoEncoder.configure({ codec: VIDEO.codec, width: value.displayWidth, height: value.displayHeight, bitrate: VIDEO.bitrate, framerate: VIDEO.framerate, latencyMode: "realtime" });
-          }
-          if (videoEncoder.encodeQueueSize <= 2) videoEncoder.encode(value, { keyFrame: needKey || frames++ % VIDEO.keyEvery === 0 });
+          // configured from the first frame's size, as before element capture (WebView2's camera keeps it)
+          const encoder = videoEncoder ?? videoEncoderFor(value.displayWidth, value.displayHeight);
+          if (encoder.encodeQueueSize <= 2) encoder.encode(value, { keyFrame: needKey || frames++ % VIDEO.keyEvery === 0 });
         }
       } finally {
         value.close();
@@ -302,6 +411,7 @@ export function createCallLibp2p(access: CallNodeAccess, { onState, onRemoteStre
     if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
     if (videoEncoder) codecs.delete(videoEncoder);
     videoEncoder = null;
+    encodedSize = "";
     for (const t of local?.getVideoTracks() ?? []) {
       t.stop();
       local!.removeTrack(t);

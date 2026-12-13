@@ -7,7 +7,7 @@ export default async (h) => {
   log(`Radica ${h.urls.radica}, Mock Viso ${h.urls.mock}`);
   await signInViaMock(h, "A", "Alice (testnet)");
   const name = await signedInName(h, "A");
-  if (name !== "Alice (testnet)") throw new Error(`A is signed in as ${name}`);
+  if (name !== "Alice (broken on purpose)") throw new Error(`A is signed in as ${name}`);
   log(`screenshot: ${await h.screenshot("A", "signed-in-alice")}`);
   const ext = h.externalUrls();
   if (ext.length) log(`links the app tried to open (logged, not opened): ${ext.join(" | ")}`);

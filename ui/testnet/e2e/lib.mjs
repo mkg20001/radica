@@ -75,9 +75,18 @@ export async function signInViaMock(h, w, persona) {
   }, 30_000);
   if (!visoUrl.includes(keyOf(mock))) throw new Error(`${w}: the Viso address is not the Mock Viso (${visoUrl})`);
   await p.clickElement("#viso-signin-btn");
-  const names = await until(`${w}: Mock Viso personas`, () =>
-    p.eval(`location.href.includes(${js(keyOf(mock))}) && [...document.querySelectorAll("#personas .persona-name")].map((e) => e.textContent.trim())`)
-  );
+  // a non-empty list: an empty array is truthy, and the Mock Viso URL loads before its main.js fills #personas
+  const t0 = Date.now();
+  const names = await until(`${w}: Mock Viso personas`, async () => {
+    const n = await p.eval(`location.href.includes(${js(keyOf(mock))}) ? [...document.querySelectorAll("#personas .persona-name")].map((e) => e.textContent.trim()).filter(Boolean) : null`);
+    return n?.length ? n : null;
+  }).catch(async (e) => {
+    const seen = await p
+      .eval(`JSON.stringify({ url: location.href, readyState: document.readyState, personas: (document.getElementById("personas")?.innerText ?? "(no #personas)").replace(/\\s+/g, " ").trim().slice(0, 200), body: (document.body?.innerText ?? "(no body)").replace(/\\s+/g, " ").trim().slice(0, 200) })`)
+      .catch((err) => `(page not readable: ${err.message})`);
+    throw new Error(`${e.message}; page: ${seen}`);
+  });
+  log(`${w}: Mock Viso personas after ${Date.now() - t0} ms (${names.join(", ")})`);
   const i = names.indexOf(persona);
   if (i < 0) throw new Error(`${w}: no persona ${persona} in the Mock Viso (${names.join(", ")})`);
   await h.screenshot(w, `${w}-mock-viso`);

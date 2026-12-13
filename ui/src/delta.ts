@@ -1,10 +1,9 @@
 // A Delta blog (freenet/delta) shown on a Radica profile and embedded in posts. A Delta site is one contract keyed by
 // BLAKE3(code hash || CBOR{prefix}), prefix = the first 10 base58 chars of the owner key. Delta re-keys its site contract
 // on releases and names the current code hash in a signed pointer record (Delta's FREENET.md): it is resolved like River's used to be.
-import * as ed from "@noble/ed25519";
 import type { ContractKey } from "@freenetorg/freenet-stdlib";
 import { keyOf, nextFloor, type Floor } from "./contractKey.ts";
-import { bytesToHex, hexToBytes } from "./crypto.ts";
+import { pointerKey as pointerKeyOf, verifyPointer as verifyPointerOf } from "./pointer.ts";
 import { safeStorage } from "./storage.ts";
 import { escapeHtml as escape } from "./html.ts";
 import { cleanExcerpt } from "./orto.ts";
@@ -13,26 +12,16 @@ import { cleanExcerpt } from "./orto.ts";
 export const DELTA_WEB = "EqJ5YpEEV3XLqEvKWLQHFhGAac2qXzSUoE6k2zbdnXBr";
 /** Delta's author key (river:v1:vk:54RwkjvbrXRzjyg4z2EbNCzw3Qwx5YpWQegpMyCTwibE): the trust anchor of its pointers. */
 const DELTA_AUTHOR = "3c4fb1c726ac4bccc564fea5d1d74100ec5477605bfec868dea60879d9b6d975";
-/** The pointer contract's frozen code hash (8wnAPaSRY1oYZCz723fdwK6BgzL6q8ozP3buVovXnt6v), the same as River's. */
-const POINTER_CODE = "760a3ca41c6309112f1ddbff032fde9b6429c8fb0ad6f5a2bcb7184508ee300b";
 const APP_ID = "delta.site-contract";
 /** The site contract of Delta's pointer record version 1: used only until a record resolves. */
 const BUNDLED_SITE_CODE = "90bc44f4f2e76aeb5aec732920c1d73ffa3d108f6e661ad84474774b246fabe3";
 const FLOOR = "radica_delta_pointer"; // highest record ever verified on this install
 
-const pointerParams = () => new Uint8Array([...hexToBytes(DELTA_AUTHOR), ...new TextEncoder().encode(APP_ID)]);
-export const pointerKey = (): ContractKey => keyOf(POINTER_CODE, pointerParams());
+/** Delta's pointer contract (`pointer.ts`, author = Delta's author key, app id `delta.site-contract`). */
+export const pointerKey = (): ContractKey => pointerKeyOf(DELTA_AUTHOR, APP_ID);
 
-/** A pointer record: version (u32 BE) || code hash || Ed25519 signature by Delta's author over
- *  `freenet-pointer/state-v1 || params || version || code hash`. Null when it is not one signed by Delta. */
-export async function verifyPointer(state: Uint8Array): Promise<Floor | null> {
-  if (state.length !== 100) return null;
-  const version = new DataView(state.buffer, state.byteOffset).getUint32(0);
-  if (version === 0) return null;
-  const msg = new Uint8Array([...new TextEncoder().encode("freenet-pointer/state-v1"), ...pointerParams(), ...state.slice(0, 36)]);
-  const ok = await ed.verifyAsync(state.slice(36), msg, hexToBytes(DELTA_AUTHOR), { zip215: false }).catch(() => false);
-  return ok ? { version, codeHash: bytesToHex(state.slice(4, 36)) } : null;
-}
+/** Delta's pointer record (`pointer.ts`). Null when it is not one signed by Delta. */
+export const verifyPointer = (state: Uint8Array): Promise<Floor | null> => verifyPointerOf(state, DELTA_AUTHOR, APP_ID);
 
 /** The site code hash to read blogs under: resolve the pointer, keep the highest record seen; the built-in one until then. */
 export async function resolveSiteCode(getRaw: (k: ContractKey) => Promise<Uint8Array | null>): Promise<string> {

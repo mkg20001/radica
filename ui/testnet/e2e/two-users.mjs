@@ -1,12 +1,14 @@
-// TASK-093 test-8: two apps on one testnet node. A signs in as Alice, B (instance b, its own delegate instance) as Bob
-// through the Mock Viso; a direct message goes A→B and B→A; optionally a libp2p call A→B; then B is closed and the
-// testnet node must keep running for A (the harness's teardown then stops A and the node).
+// TASK-093 test-8/test-9: two apps on one testnet node. A signs in as Alice, B (instance b, its own delegate instance) as
+// Bob through the Mock Viso; a direct message goes A→B (the first one at least 5 s after B's sign-in, and it must be
+// readable on B) and B→A, each must show live in the running app; optionally a libp2p call A→B; then B is closed and
+// the testnet node must keep running for A (the harness's teardown then stops A and the node).
 //   npm run app:testnet-headless -- --b --script ui/testnet/e2e/two-users.mjs            (add --fresh for a new testnet)
-//   RADICA_E2E_CALL=1 …  also tries the call (built-in rtc-node, downloaded once into .testnet-harness/xdg-data; the
+//   RADICA_E2E_CALL=1 …  also the call (built-in rtc-node, downloaded once into .testnet-harness/xdg-data; the
 //   harness gives the apps ALSA's null device and WebKit's mock camera and microphone, never your real ones).
 import fs from "node:fs";
 import path from "node:path";
 import { log, openDm, sendDm, signInViaMock, signedInName, sleep, until, waitForDm, clickWhere } from "./lib.mjs";
+import { listTargets } from "../../scripts/inspector.mjs";
 
 const alive = (pid) => {
   try {
@@ -16,6 +18,27 @@ const alive = (pid) => {
     return e?.code === "EPERM";
   }
 };
+
+/** Open `w`'s conversation with `peer` unless it is already the open one. (Clicking the same row again would put the
+ *  pointer where it already is: the harness's `xdotool mousemove --sync` then waits out its 15 s timeout.) */
+async function ensureDm(h, w, peer) {
+  const p = await h.page(w);
+  const open = await p.eval(`!!document.getElementById("rm-composer-input")?.offsetParent && document.getElementById("rm-header-title")?.textContent?.trim() === ${JSON.stringify(peer)}`);
+  if (!open) await openDm(h, w, peer);
+}
+
+/** `text` must show in `w`'s running session without reopening anything (live), then read as itself in the open
+ *  conversation: no "[Encrypted message - unable to decrypt]". */
+async function liveDm(h, w, peer, text) {
+  const t0 = Date.now();
+  const how = await waitForDm(h, w, peer, text);
+  if (how !== "live") throw new Error(`${w}: "${text}" did not arrive live (only ${how})`);
+  log(`${w} got "${text}" live in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  await ensureDm(h, w, peer);
+  const p = await h.page(w);
+  await until(`${w}: "${text}" readable in the conversation`, () => p.eval(`document.getElementById("rm-composer-input")?.offsetParent && document.body.innerText.includes(${JSON.stringify(text)})`), 20_000);
+  if (await p.eval(`document.body.innerText.includes("[Encrypted message")`)) throw new Error(`${w}: the conversation shows "[Encrypted message…" next to "${text}"`);
+}
 
 export default async (h) => {
   const wins = await h.windows();
@@ -28,6 +51,7 @@ export default async (h) => {
 
   await signInViaMock(h, "A", "Alice (testnet)");
   await signInViaMock(h, "B", "Bob (testnet)");
+  const bSignedInAt = Date.now();
   const [a, b] = [await signedInName(h, "A"), await signedInName(h, "B")];
   if (a !== "Alice (testnet)" || b !== "Bob (testnet)") throw new Error(`signed in as A=${a}, B=${b}`);
   log(`A = ${a}, B = ${b}`);
@@ -37,12 +61,17 @@ export default async (h) => {
   const toBob = `hello Bob from Alice ${stamp}`;
   const toAlice = `hi Alice from Bob ${stamp}`;
   await openDm(h, "A", "Bob (testnet)");
+  // the first DM after B's new-device sign-in: sealed to the keys A has by then (B's profile and device key must have
+  // reached A live, "Reality check: live DMs" cause 3), so wait until B's sign-in is at least 5 s old
+  const settle = 5000 - (Date.now() - bSignedInAt);
+  if (settle > 0) await sleep(settle);
   await sendDm(h, "A", toBob);
-  log(`A→B arrived ${await waitForDm(h, "B", "Alice (testnet)", toBob)}`);
+  log(`A→B first DM sent ${((Date.now() - bSignedInAt) / 1000).toFixed(1)} s after B's sign-in`);
+  await liveDm(h, "B", "Alice (testnet)", toBob);
   await h.screenshot("B", "b-got-message");
-  await openDm(h, "B", "Alice (testnet)");
+  await ensureDm(h, "B", "Alice (testnet)");
   await sendDm(h, "B", toAlice);
-  log(`B→A arrived ${await waitForDm(h, "A", "Bob (testnet)", toAlice)}`);
+  await liveDm(h, "A", "Bob (testnet)", toAlice);
   await h.screenshot("A", "a-got-message");
 
   // a delegate refusal in the node log means a request went out without its instance params (core-13)
@@ -70,7 +99,65 @@ export default async (h) => {
   await h.screenshot("A", "a-after-b-closed");
 };
 
-async function call(h) {
+// ---- the call (RADICA_E2E_CALL=1). Self-contained on purpose: TASK-097 core-4 moves it to its own call.mjs. ----
+
+/** Evaluate `js` (an expression, JSON result) in window `w`'s call window (`call.html`, not Radica's page client). */
+async function callEval(h, w, js) {
+  const port = h.session.instances[w].inspectorPort;
+  const target = (await listTargets(port)).find((t) => /\/call\.html(?:[?#]|$)/.test(t.url));
+  if (!target) throw new Error(`${w}: no call window target`);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${target.socket}`);
+  try {
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", () => reject(new Error(`${w}: call window inspector did not open`)), { once: true });
+    });
+    let targetId = null;
+    const answers = new Map();
+    ws.addEventListener("message", (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.method === "Target.targetCreated") targetId = m.params.targetInfo.targetId;
+      if (m.method === "Target.dispatchMessageFromTarget") {
+        const inner = JSON.parse(m.params.message);
+        answers.get(inner.id)?.(inner);
+      }
+    });
+    await until(`${w}: call window page target`, () => targetId, 5000, 50);
+    const id = 1;
+    const reply = new Promise((resolve) => answers.set(id, resolve));
+    ws.send(JSON.stringify({ id, method: "Target.sendMessageToTarget", params: { targetId, message: JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: js, returnByValue: true } }) } }));
+    const inner = await Promise.race([reply, sleep(10_000).then(() => ({ error: "timeout" }))]);
+    if (inner.error || inner.result?.wasThrown) throw new Error(`${w}: call window eval failed: ${JSON.stringify(inner.error ?? inner.result)}`);
+    return inner.result?.result?.value;
+  } finally {
+    ws.close();
+  }
+}
+const callStatus = (h, w) => callEval(h, w, `document.getElementById("call-status")?.textContent?.trim() ?? null`);
+/** Click a call window button with the real pointer (its rect from the page: call.html has no frames). */
+async function callClick(h, w, id) {
+  const r = await callEval(h, w, `(() => { const e = document.getElementById(${JSON.stringify(id)}); if (!e || e.hidden) return null; const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+  if (!r) throw new Error(`${w}-call: no visible #${id}`);
+  await h.click(`${w}-call`, r.x, r.y);
+}
+
+/** Press call window button `id` with real input: a pointer click, else (it does not always reach the button on Xvfb
+ *  without a window manager) focus it and press Return. `took()` says whether it worked. */
+async function callPress(h, w, id, took) {
+  const check = () => until(`${w}-call: #${id} took`, took, 3000, 300).then(() => true, () => false);
+  await callClick(h, w, id);
+  if (await check()) return log(`${w}-call: #${id} pressed (pointer)`);
+  await callEval(h, w, `document.getElementById(${JSON.stringify(id)})?.focus()`);
+  await h.key(`${w}-call`, "Return");
+  if (!(await check())) throw new Error(`${w}-call: neither a click nor Return on #${id} took (status "${await callStatus(h, w).catch(() => "?")}")`);
+  log(`${w}-call: #${id} pressed (Return; the pointer click did not reach it)`);
+}
+
+/** A row of the Debug view's rtc-node list (`#debug-rtc-dl`: "State", "URL", …), or null. */
+const rtcRow = (p, label) =>
+  p.eval(`(() => { const dt = [...document.querySelectorAll("#debug-rtc-dl dt")].find((d) => d.textContent.trim() === ${JSON.stringify(label)}); return dt?.nextElementSibling?.textContent?.trim() ?? null; })()`);
+
+export async function call(h) {
   for (const w of ["A", "B"]) {
     const p = await h.page(w);
     await p.clickElement("#settings-open-btn");
@@ -84,33 +171,68 @@ async function call(h) {
     await p.eval(`(() => { const s = document.getElementById("call-backend-select"); s.value = "libp2p"; s.dispatchEvent(new Event("change")); })()`);
     await p.eval(`(() => { const s = document.getElementById("rtc-node-mode-select"); if (s) { s.value = "builtin"; s.dispatchEvent(new Event("change")); } })()`);
   }
-  // the built-in rtc-node is downloaded on first use: wait for it in the Debug view
+  // the built-in rtc-node (downloaded on first use) must run on both: read its state from the Debug view's list. The
+  // Debug rail button may sit behind "More", so it is clicked through the DOM, not the pointer.
+  const nodes = {};
   for (const w of ["A", "B"]) {
     const p = await h.page(w);
     await p.eval(`(() => { const t = document.getElementById("debug-mode-toggle"); if (!t.checked) { t.checked = true; t.dispatchEvent(new Event("change")); } })()`);
-    await p.clickElement("#open-debug-btn");
-    await until(`${w}: rtc-node running`, () => p.eval(`/State\\s*running/.test(document.body.innerText)`), 240_000, 2000);
+    await until(`${w}: Debug view`, async () => {
+      await p.eval(`document.getElementById("open-debug-btn").click()`);
+      return p.eval(`getComputedStyle(document.getElementById("debug-modal")).display !== "none" && !!document.getElementById("debug-rtc-dl")`);
+    }, 20_000, 1000);
+    let last = null;
+    await until(`${w}: rtc-node running`, async () => {
+      const state = await rtcRow(p, "State");
+      if (state !== last) log(`${w} rtc-node: ${state ?? "(no status yet)"}`);
+      last = state;
+      if (state === "error") throw new Error(`${w}: rtc-node error: ${await rtcRow(p, "Error")}`);
+      return state === "running";
+    }, 240_000, 1000).catch((e) => {
+      if (/rtc-node error/.test(e.message)) throw e;
+      throw new Error(`${w}: rtc-node not running in the Debug view (${e.message})`);
+    });
+    nodes[w] = { url: await rtcRow(p, "URL"), peer: await rtcRow(p, "Peer id") };
+    log(`${w} rtc-node running, ${nodes[w].url}, peer ${String(nodes[w].peer).slice(0, 16)}…`);
+    await p.eval(`document.getElementById("debug-close-btn").click()`);
   }
+
+  // A calls B: A's call window opens (no microphone error), B rings, Accept connects both, A hangs up
   const p = await h.page("A");
-  await p.eval(`window.__e2eAdds = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { const t = (n.textContent || "").trim(); if (t) window.__e2eAdds.push(t.slice(0, 200)); } }).observe(document.body, { childList: true, subtree: true })`);
-  await openDm(h, "A", "Bob (testnet)");
+  await ensureDm(h, "A", "Bob (testnet)");
   await p.clickElement("#rm-btn-call-audio");
-  try {
-    await h.waitForWindow("A-call", { timeoutMs: 30_000 });
-  } catch {
-    const said = await p.eval(`window.__e2eAdds.filter((t) => /call|microphone|rtc|backend/i.test(t)).slice(-3)`);
-    throw new Error(`no call window on A after "Voice call"${said.length ? `: ${said.join(" | ")}` : ""}`);
-  }
+  await h.waitForWindow("A-call", { timeoutMs: 30_000 });
+  const aStatus = await until("A-call: status", () => callStatus(h, "A"), 10_000);
+  if (/microphone|camera|failed|error/i.test(aStatus)) throw new Error(`A-call: ${aStatus}`);
+  log(`A-call open: "${aStatus}"`);
+  const rang = Date.now();
   await h.waitForWindow("B-call", { timeoutMs: 90_000 });
+  const bStatus = await until("B-call: incoming", async () => {
+    const s = await callStatus(h, "B");
+    return /^Incoming/.test(s ?? "") && s;
+  }, 20_000);
+  log(`B rings after ${((Date.now() - rang) / 1000).toFixed(1)} s: "${bStatus}"`);
   await h.screenshot("screen", "call-ringing");
-  // ringing: Accept is the first focusable control of the call window
-  await h.key("B-call", "Tab", "Return");
-  await sleep(15_000);
-  await h.screenshot("screen", "call-after-accept");
-  for (const w of ["A", "B"]) {
-    const q = await h.page(w);
-    await q.clickElement("#open-debug-btn").catch(() => {});
-    await sleep(5000);
-    log(`${w} rtc-node: ${await q.eval(`(document.body.innerText.match(/rtc-node[\\s\\S]*?Channels\\s*\\d+/) || [""])[0].replace(/\\s+/g, " ").slice(0, 300)`)}`);
-  }
+  await callPress(h, "B", "call-accept", async () => !/^Incoming/.test((await callStatus(h, "B")) ?? ""));
+  const connected = await until("both call windows Connected", async () => {
+    const [a, b] = [await callStatus(h, "A"), await callStatus(h, "B")];
+    if (/failed|ended|declined|microphone/i.test(`${a} ${b}`)) throw new Error(`call: A "${a}", B "${b}"`);
+    return a === "Connected" && b === "Connected" && { a, b };
+  }, 60_000, 1000);
+  log(`Accept → A "${connected.a}", B "${connected.b}"`);
+  // the harness's WebKit capture devices are the mock ones (RADICA_HARNESS=1), never a real camera or microphone
+  await callEval(h, "B", `(window.__e2eDevs = null, navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => { window.__e2eDevs = s.getTracks().map((t) => t.kind + ":" + t.label); s.getTracks().forEach((t) => t.stop()); }, (e) => { window.__e2eDevs = ["error " + e.name]; }), 0)`);
+  const devs = await until("B-call: capture devices", () => callEval(h, "B", `window.__e2eDevs`), 10_000, 300);
+  if (!devs.length || !devs.every((d) => /^(audio|video):Mock /.test(d))) throw new Error(`B-call capture devices: ${JSON.stringify(devs)}`);
+  log(`B-call capture devices: ${devs.join(", ")}`);
+  await sleep(3000);
+  await h.screenshot("screen", "call-connected");
+  await callPress(h, "A", "call-hangup", async () => !(await h.windows())["A-call"] || /ended/i.test((await callStatus(h, "A").catch(() => "ended")) ?? "ended"));
+  await until("the call ends on both sides", async () => {
+    const wins = await h.windows();
+    const gone = async (w) => !wins[`${w}-call`] || /ended|declined/i.test((await callStatus(h, w).catch(() => "ended")) ?? "ended");
+    return (await gone("A")) && (await gone("B"));
+  }, 30_000, 1000);
+  log(`hung up: both call windows ended or closed`);
+  await h.screenshot("screen", "call-ended");
 }

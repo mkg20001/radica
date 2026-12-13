@@ -50,7 +50,8 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
     clicksel <A|B> <selector>     click the middle of the first match
   stop         stop the active run (SIGTERM to its harness), wait until it is gone
 Media: the apps never reach your camera, microphone or sound card: ALSA's null device only (runs/<run>/alsa.conf via
-ALSA_CONFIG_PATH), no PipeWire/Pulse/JACK, WebKit's mock capture devices (RADICA_HARNESS=1), XDG_DATA_HOME in
+ALSA_CONFIG_PATH), no PipeWire/Pulse/JACK, GStreamer without its camera and audio plugins (runs/<run>/gst-plugins),
+WebKit's mock capture devices (RADICA_HARNESS=1), XDG_DATA_HOME in
 .testnet-harness/xdg-data (rtc-node is downloaded there once).
 Output: .testnet-harness/runs/<run>/ (session.json, alsa.conf, logs, shots/).`;
 
@@ -171,6 +172,12 @@ export const HARNESS_ENV_DROP = [
   "ALSA_CONFIG_UCM",
   "ALSA_CONFIG_UCM2",
   "ALSA_PLUGIN_DIR",
+  // GStreamer finds plugins only in the run's filtered dir (`gstPluginLinks`): no extra paths, and no nixpkgs profile
+  // search (its GStreamer also scans `$NIX_PROFILES/lib/gstreamer-1.0`, e.g. NixOS's PipeWire plugin)
+  "GST_PLUGIN_PATH",
+  "GST_PLUGIN_PATH_1_0",
+  "GST_PLUGIN_FEATURE_RANK",
+  "NIX_PROFILES",
   "AT_SPI_BUS_ADDRESS",
   "SESSION_MANAGER",
   "XDG_ACTIVATION_TOKEN",
@@ -182,6 +189,9 @@ export const xdgRuntimeDir = (runDir) => path.join(runDir, "xdg-runtime");
 
 /** A run's ALSA configuration (`ALSA_CONFIG_PATH`, written by the harness before any runner starts). */
 export const alsaConfigPath = (runDir) => path.join(runDir, "alsa.conf");
+
+/** A run's GStreamer plugin dir (`GST_PLUGIN_SYSTEM_PATH_1_0`): links to every plugin but `GST_BLOCKED_PLUGINS`. */
+export const gstPluginDir = (runDir) => path.join(runDir, "gst-plugins");
 
 /** The apps' `XDG_DATA_HOME`: `.testnet-harness/xdg-data`, shared by every run (rtc-node is downloaded into it once,
  *  never into the user's profile). `runDir` is `.testnet-harness/runs/<run>`. */
@@ -200,16 +210,84 @@ pcm.!default {
 `;
 }
 
+/** GStreamer plugins a harness child never loads: every camera, capture card and sound card or audio server source and
+ *  sink, and their device providers. WebKitGTK's capture device managers (`GstDeviceMonitor`) probe `/dev/video*` and
+ *  ALSA cards even with mock capture devices on (seen in a harness call window: `open("/dev/video0", O_RDWR)`), and
+ *  `GST_PLUGIN_FEATURE_RANK=<provider>:NONE` does not hide a provider from the monitor (GStreamer 1.28), so the plugins
+ *  are left out of the search path instead. Audio output then falls back to `autoaudiosink`'s fake sink. */
+export const GST_BLOCKED_PLUGINS = [
+  "video4linux2",
+  "v4l2codecs",
+  "uvch264",
+  "uvcgadget",
+  "libcamera",
+  "decklink",
+  "aja",
+  "dc1394",
+  "1394",
+  "dvb",
+  "alsa",
+  "pulseaudio",
+  "pipewire",
+  "jack",
+  "ossaudio",
+  "oss4",
+  "openal",
+];
+
+/** The plugin name of a GStreamer plugin file (`libgstalsa.so` → `alsa`), or null for anything that is not one. */
+export function gstPluginName(file) {
+  const m = /^libgst([A-Za-z0-9_-]+)\.(?:so|dylib|dll)$/.exec(String(file));
+  return m ? m[1] : null;
+}
+
+/** Whether GStreamer plugin file `file` is one the harness leaves out (`GST_BLOCKED_PLUGINS`). */
+export const isBlockedGstPlugin = (file) => GST_BLOCKED_PLUGINS.includes(gstPluginName(file));
+
+/** The plugin directories GStreamer would search for `env`: `GST_PLUGIN_PATH_1_0` (else `GST_PLUGIN_PATH`), then
+ *  `GST_PLUGIN_SYSTEM_PATH_1_0` (else `GST_PLUGIN_SYSTEM_PATH`); null when no system path is set (the compiled-in
+ *  default is unknown here, so the harness refuses to start rather than let GStreamer find the real devices). */
+export function gstSearchDirs(env) {
+  const get = (k) => {
+    const key = Object.keys(env).find((x) => x.toUpperCase() === k);
+    return key ? env[key] : undefined;
+  };
+  const split = (v) => String(v ?? "").split(path.delimiter).filter(Boolean);
+  const system = split(get("GST_PLUGIN_SYSTEM_PATH_1_0") ?? get("GST_PLUGIN_SYSTEM_PATH"));
+  if (!system.length) return null;
+  return [...new Set([...split(get("GST_PLUGIN_PATH_1_0") ?? get("GST_PLUGIN_PATH")), ...system])];
+}
+
+export const gstMissingMessage =
+  "GST_PLUGIN_SYSTEM_PATH_1_0 is not set, so the harness cannot keep GStreamer away from your camera and sound card: run inside `nix develop` or `nix run .#desktop-testnet-headless`";
+
+/** The links of the harness's GStreamer plugin dir: `listing` is `[{ dir, files }]` in search order; every plugin file
+ *  not blocked, the first of each name winning → `[{ name, target }]` (`name`: the file name in the harness dir). */
+export function gstPluginLinks(listing) {
+  const seen = new Set();
+  const out = [];
+  for (const { dir, files } of listing)
+    for (const f of [...files].sort()) {
+      const name = gstPluginName(f);
+      if (!name || seen.has(name) || isBlockedGstPlugin(f)) continue;
+      seen.add(name);
+      out.push({ name: f, target: path.join(dir, f) });
+    }
+  return out;
+}
+
 /** The environment of every child of the harness (Xvfb aside: `base` is `process.env`). Our display only, X11 only, no
  *  session bus (a socket path that never exists, so GLib cannot fall back to `$XDG_RUNTIME_DIR/bus`), a private runtime
  *  dir (no PipeWire/Pulse), `xdg-open` replaced by the logging shim, the WebKit inspector on loopback (`inspectorPort`,
  *  omitted when null: a child that opens no webview), the harness testnet's port and state dir. Media isolation: ALSA
  *  sees only `alsaConfig` (default: the run's `alsa.conf`, `alsaNullConfig`), the audio server and card variables are
- *  dropped, `RADICA_HARNESS=1` (the app turns on WebKit's mock camera and
+ *  dropped, GStreamer loads plugins only from `gstPlugins` (default: the run's `gst-plugins`, see `gstPluginLinks`)
+ *  with its registry in the run dir, `RADICA_HARNESS=1` (the app turns on WebKit's mock camera and
  *  microphone) and `XDG_DATA_HOME` is `dataHome` (default `.testnet-harness/xdg-data`). */
-export function harnessEnv(base, { display, runDir, inspectorPort = null, shimDir, port, stateDir, alsaConfig = alsaConfigPath(runDir), dataHome = xdgDataDir(runDir) }) {
+export function harnessEnv(base, { display, runDir, inspectorPort = null, shimDir, port, stateDir, alsaConfig = alsaConfigPath(runDir), dataHome = xdgDataDir(runDir), gstPlugins = gstPluginDir(runDir) }) {
   if (!Number.isInteger(display) || display < 0) throw new Error(`harnessEnv: display must be a display number (got ${display})`);
-  if (typeof alsaConfig !== "string" || !path.isAbsolute(alsaConfig)) throw new Error(`harnessEnv: alsaConfig must be an absolute path (got ${alsaConfig})`);
+  for (const [k, v] of Object.entries({ alsaConfig, dataHome, gstPlugins }))
+    if (typeof v !== "string" || !path.isAbsolute(v)) throw new Error(`harnessEnv: ${k} must be an absolute path (got ${v})`);
   const runtime = xdgRuntimeDir(runDir);
   const pathKey = Object.keys(base).find((k) => k.toUpperCase() === "PATH");
   const oldPath = pathKey ? base[pathKey] : "";
@@ -230,6 +308,10 @@ export function harnessEnv(base, { display, runDir, inspectorPort = null, shimDi
       ALSA_CONFIG_PATH: alsaConfig,
       RADICA_HARNESS: "1",
       XDG_DATA_HOME: dataHome,
+      GST_PLUGIN_SYSTEM_PATH_1_0: gstPlugins,
+      GST_PLUGIN_SYSTEM_PATH: gstPlugins,
+      GST_REGISTRY_1_0: path.join(runDir, "gst-registry.bin"),
+      GST_REGISTRY: path.join(runDir, "gst-registry.bin"),
     },
     HARNESS_ENV_DROP
   );
@@ -258,6 +340,7 @@ export function harnessPaths(root, id = null) {
     xdgRuntime: run ? xdgRuntimeDir(run) : null,
     xdgData: path.join(base, "xdg-data"),
     alsaConf: run ? alsaConfigPath(run) : null,
+    gstPlugins: run ? gstPluginDir(run) : null,
     shim: inRun("bin"),
     session: inRun("session.json"),
     logs: { xvfb: inRun("xvfb.log"), a: inRun("runner-a.log"), b: inRun("runner-b.log"), external: inRun("external-urls.log") },

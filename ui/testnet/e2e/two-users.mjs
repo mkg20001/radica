@@ -2,9 +2,8 @@
 // through the Mock Viso; a direct message goes A→B and B→A; optionally a libp2p call A→B; then B is closed and the
 // testnet node must keep running for A (the harness's teardown then stops A and the node).
 //   npm run app:testnet-headless -- --b --script ui/testnet/e2e/two-users.mjs            (add --fresh for a new testnet)
-//   RADICA_E2E_CALL=1 …  also tries the call (built-in rtc-node, downloaded once into $XDG_DATA_HOME/radica/rtc-node;
-//   point XDG_DATA_HOME at a scratch dir to keep it out of your profile, and give the apps an audio device, e.g.
-//   ALSA_CONFIG_PATH=<file with `pcm.!default { type null }`>: the harness cuts the apps off from your PipeWire).
+//   RADICA_E2E_CALL=1 …  also tries the call (built-in rtc-node, downloaded once into .testnet-harness/xdg-data; the
+//   harness gives the apps ALSA's null device and WebKit's mock camera and microphone, never your real ones).
 import fs from "node:fs";
 import path from "node:path";
 import { log, openDm, sendDm, signInViaMock, signedInName, sleep, until, waitForDm, clickWhere } from "./lib.mjs";

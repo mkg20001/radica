@@ -10,6 +10,9 @@ import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import identityWasm from "./wasm/identity.wasm?url";
 import { offNodeHost } from "./nodeAddress.ts";
+import { delegateKeyFor, identityParams } from "./delegateKey.ts";
+
+export { delegateKeyFor, identityParams };
 
 const TIMEOUT_MS = 8000;
 const asBytes = (b: Uint8Array): number[] => b as unknown as number[];
@@ -74,12 +77,12 @@ function send(req: DelegateRequest, timeoutMs = TIMEOUT_MS): Promise<DelegateRes
   return p;
 }
 
-async function register(url: string, expectHash?: string): Promise<DelegateKeyT> {
+async function register(url: string, expectHash?: string, params: Uint8Array = new Uint8Array(0)): Promise<DelegateKeyT> {
   const code = new Uint8Array(await (await fetch(url)).arrayBuffer());
   const hash = blake3(code);
   if (expectHash && bytesToHex(hash) !== expectHash) throw new Error("unexpected delegate code");
-  const k = new DelegateKeyT(asBytes(blake3(hash)), asBytes(hash));
-  const wasm = new WasmDelegateV1T([], new DelegateCodeT(asBytes(code), asBytes(hash)), k);
+  const k = new DelegateKeyT(asBytes(delegateKeyFor(hash, params)), asBytes(hash));
+  const wasm = new WasmDelegateV1T(asBytes(params), new DelegateCodeT(asBytes(code), asBytes(hash)), k);
   await send(new DelegateRequest(DelegateRequestType.RegisterDelegate,
     new RegisterDelegateT(new DelegateContainerT(DelegateType.WasmDelegateV1, wasm), ZERO_32, ZERO_24))); // node ignores cipher and nonce
   return k;
@@ -134,7 +137,7 @@ export async function ghostkeyDelegateMessage(vault: string, payload: Uint8Array
 }
 
 async function call(payload: object): Promise<Record<string, string>> {
-  const k = await (key ??= register(identityWasm)).catch((e) => {
+  const k = await (key ??= register(identityWasm, undefined, identityParams())).catch((e) => {
     key = undefined; // try again next time instead of keeping the failure
     throw e;
   });

@@ -121,24 +121,80 @@ trunk `8fe377e` (no commits). The decisions stand; nothing below changes the pro
 9. **Production default** (`freenet-fedlink.com`, `DCm9tz…7gSg`) runs today's fedlink: until F1–F6 ship there, Radica must say "this
    bridge does not support Radica yet" (no Radica meta contract) instead of failing. Never used in development.
 
+## Reality check (2026-12-13, second pass: fedlink `feat/radica-follow` at `b30cb92`)
+
+fedlink built the contract on `origin/feat/radica-follow` (`3b8baa1`..`b30cb92`, pushed, not on `trunk` yet). Read: README, `scripts/local-federation.sh`,
+`fedlink-core/src/{lib.rs,portal.rs}`, `fedlink-site/src/js.rs`, `fedlink-bridge/src/{portal.rs,sync.rs,ap.rs,main.rs,extract.rs}`, migration
+`0012_follows_likes.sql`, `fedlink-meta-contract` `check_registration`, clover-extract `c967bb1` `radica.rs`. Production is being deployed with
+`client_apps = ["/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/"]` (= `RADICA_APP_PATH`). Radica side: nothing shipped beyond core-2,
+core-5, ui-1 (no `updates.ts` entry). No product decision changes; the Plan below is reconciled item by item (table F1–F10). What differs from the
+first pass:
+
+1. **Register**: `meta_key(bridge, pointer state, app path)` takes the code hash from the pointer (not a constant), params `meta_params(bridge, app path)`;
+   UPDATE delta `{"config":null,"registrations":[Registration]}` (`registration_delta`); credential `bare_credential` = `{"persona":[32 numbers],
+   "cert":{base,challenge,ts,sig}}`, challenge `connect_challenge` = `wd1.<app key hex>.<nonce>`, signed message `connect_message` =
+   `whoiam-connect-v1 ‖ persona ‖ len32le(base) ‖ base ‖ len32le(challenge) ‖ challenge ‖ ts u64 le` (ts in ms): the same as Radica's own whoiam cert.
+   The contract checks only `path_of(cert.base) == app path` and no freshness (it cannot read a clock), so a stored session cert stays valid.
+   The app path Radica must use is `appPath()` (`whoiam.ts`), so a testnet build registers under its own path.
+2. **Answers**: `Outcome::Failed` carries `error` (not `reason`). An unreadable request (an old bridge given `claim_own_author`) is answered with
+   `request: null` and `failed {error: "unreadable request: …"}`; fedlink's own `read_responses` skips such an answer (`Answer.request` is not optional),
+   so Radica matches answers to its request log **by entry id**, never by the echoed request. `claim_own_author` answers `done {detail: "<handle>, …"}`
+   or `rejected` ("… is claimed already" / "no account of yours is mirrored here yet …").
+3. **Claimed accounts take replies only**: a `post` without `in_reply_to` from a claimed account's outbox is refused ("only replies here"); `delete
+   {post}` retracts a reply. The bridge prefixes my replies' ids (`fedlink-outbox:<app key 8>:<entry id>`). The **bridge adds the mention** of the
+   parent's author to an unpublished reply (`reply_content` → `mention`, skipped when the content already links that profile): Radica must not add
+   its own `h-card`. Follow targets: `user@host`, `@user@host` or an actor URL; like objects: https URLs (http only on a `debug` bridge), not the
+   bridge itself. Invalid targets are marked done and reported once in the account's `error`.
+4. **Limits** per account: 100 follows+unfollows a day, 2000 followed, 500 likes+unlikes a day (`FOLLOWS_PER_DAY`, `MAX_FOLLOWING`, `LIKES_PER_DAY`);
+   over a limit the command waits ("retried later") and the reason lands in `OwnedAccount.error`.
+5. **Responses**: `OwnedAccount.following: [{actor, handle?, accepted}]` (`handle` is null until the bridge fetched the actor) and `error?` (last
+   sync problem, joined with `; `). Old bridges send neither.
+6. **Logs skip unreadable entries** (`Log<T>` deserializer, `3b8baa1`): a reader keeps the entries it knows. Rewriting a log read that way drops the
+   rest, so Radica keeps raw JSON of entries it does not know when it rewrites its own outbox (another device with the same Viso app key may run a
+   newer Radica). Old bridges choke on `like`, but an old bridge has no Radica meta contract, so Radica never reaches its outbox (`unsupported`).
+7. **Inbox notes**: `{type:"note", object, actor:{id, handle, name?, avatar?, url?}, content, reply_to?, url?, in_reply_to?, sensitive?, summary?,
+   attachments?:[{url, media_type?, description?}], published?}`; `like`/`boost`/`followed` unchanged. A note lands in an account's inbox when it
+   answers one of its posts (`reply_to` = the bridge's post id), **mentions it** (no `reply_to`, sender maybe not followed), or comes from an
+   account it follows. `in_reply_to` is set only when `reply_to` is not (a followed account answering someone else). `summary` is tag-free but
+   HTML-escaped; at most 8 attachments; `published` unix s. A remote Update replaces the entry in place (content, cw, sensitive, attachments): the
+   shard version changes, so "parse once per version" re-reads it. Entry ids are random (`new_id`).
+8. **Bridge post ids** in `reply_to` / `like.post` / `boost.post`: `post/<Radica post id>`, `comment/<Radica post id>/<comment key>` (both from
+   clover-extract `item_key`), or `fedlink-outbox:<app key 8>:<entry id>` (a reply I sent from Radica).
+9. **Bridge config** (confirmed names): `debug = true` (own URLs `http://`, loopback peers, domain with port), `client_apps = ["/v1/contract/web/<id>/"]`
+   (validated at start), `portal = <dir with index.html>` still needed for the portal loop; instance actor `/actor` signs fetches; a User-Agent is
+   sent (GTS requires it). Extractor subdomains are `<source>.localhost:<port>`. GTS (from fedlink's script): `allow-ips: ["127.0.0.0/8","::1/128"]`,
+   `letsencrypt-enabled: false`, `db-type: sqlite`, `storage-local-base-path`, and **new GTS accounts are locked**: follows wait for approval unless
+   the account is unlocked (`PATCH /api/v1/accounts/update_credentials {"locked":false}`).
+10. **Testnet feeds / clover-extract pins**: fedlink pins clover-extract `c967bb1`, which reads the app path from the directory log's parameters
+    (`app_path_of_log`) and pins `FEED_CODE_HASH 1de9075b…1bce`, `LOG_CODE_HASH 8fcda219…8458`, `PREVIOUS_FEED e2809fda…3367`, `MEDIA 393faa96…0762`.
+    This worktree's `ui/src/wasm/contract.wasm`, `log.wasm`, `media.wasm` hash (BLAKE3) to exactly those, and `legacy.ts` `CURRENT`/`LEGACY.feed[0]`
+    agree; `master` and `feat/multi-backend-calls` have the same files. The testnet publishes these committed files (it does not rebuild them),
+    so **a testnet bridge finds the testnet feeds today**; nothing else is needed. It breaks the day Radica rebuilds `contract.wasm` or `log.wasm`
+    (new `CURRENT`) until clover-extract and fedlink bump: the runner checks it (core-10).
+11. **Reference tools**: `fedlink portal register|request|status`, `fedlink follow|like|unlike|post --account`, `fedlink inbox --account` (fedlink-cli)
+    do the whole flow from Rust; `scripts/local-federation.sh` runs it against GoToSocial with no root/KVM. Good cross-checks for fixtures and e2e.
+12. **Open risk (testnet e2e)**: GTS is Go; whether its resolver maps `radica.localhost` to loopback (glibc does, Go's pure resolver may not) decides
+    whether gerda's server can fetch Alice's actor. fedlink's script avoids it (its test account has no subdomain). core-11's smoke checks it.
+
 ## Plan
 
-### Assumed fedlink contract (`after: fedlink feat/radica-follow`)
-Radica builds against this; the builder confirms each item against fedlink's branch and updates this list (names may change, the
-shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until confirmed.
+### fedlink contract (confirmed 2026-12-13 at fedlink `feat/radica-follow` `b30cb92`)
+Was "Assumed fedlink contract" (first pass). Every item has shipped on fedlink's branch; no `ASSUMED fedlink` markers are needed in code
+(none were written). Fixtures and the flake pin fedlink at `b30cb92` until the branch is merged to `trunk`, then the merge commit.
 
-| # | fedlink change | wire shape Radica uses |
-|---|---|---|
-| F1 | Bridge publishes and reads the meta contract (same `META_WASM`) also for client app paths from config (`client_apps = ["/v1/contract/web/<Radica>/"]`, testnet: the testnet Radica path); registrations there are personas like the portal's | `meta_params(bridge, RADICA_APP_PATH)`; delta `{"config":null,"registrations":[Registration]}` |
-| F2 | Claimed author accounts: the bridge reads every linked (not unlinked) device's portal outbox `fedlink/outbox/<OwnedAccount.name>` and runs `follow`, `unfollow`, `like`, `unlike`, `post` with `in_reply_to` | `Log<Command>` signed by the app key |
-| F3 | `Command::Like { object }`, `Command::Unlike { object }` (Undo Like); `js.rs` `OutboxCommand` updated | `{"type":"like","object":"<AP id>"}` |
-| F4 | `Request::ClaimOwnAuthor {}`: claims the author account of any extractor source whose author key is the persona; `Done{detail: handle}` or `Rejected` ("not mirrored yet") | `{"op":"claim_own_author"}`; fallback `{"op":"claim_author","handle":…}` |
-| F5 | `Inbound::Note` optional `published` (unix s), `summary` (content warning), `sensitive`, `attachments: [{url, media_type?, description?}]`, `in_reply_to` (remote parent id); `Actor` optional `avatar`, `url` (profile page). Absent = today's entries | all optional, `skip_serializing_if` |
-| F6 | `OwnedAccount` optional `following: [{actor, handle, accepted}]` | Radica falls back to folding its own outbox |
-| F7 | `debug = true`: local URLs use `http://`, domain may carry a port | config only |
-| F8 | Signed fetches (`signed_fetch_actor`, an instance actor) | config only |
-| F9 | Radica extractor derives the app path from the directory log's parameters (`radica/directory|<path>`), clover-extract rev bump | config only |
-| F10 | A reply (`post` with `in_reply_to`) cc's and Mentions the parent's author | none |
+| # | status | what fedlink has | wire shape Radica uses |
+|---|---|---|---|
+| F1 | **done** | `client_apps` config; `portal::metas` keeps a meta contract per app path (same `META_WASM`), registrations recorded with their `app_path`; helpers `meta_key`, `connect_challenge`, `connect_message`, `bare_credential`, `registration_delta` | `meta_key(bridge, pointer state, appPath())`; delta `{"config":null,"registrations":[Registration]}`; credential `{"persona":[32 numbers],"cert":{base,challenge,ts,sig}}` |
+| F2 | **done, changed** | claimed accounts read every linked device's `fedlink/outbox/<OwnedAccount.name>`; `follow`, `unfollow`, `like`, `unlike`, `delete`, `post` **only with `in_reply_to`** (else refused); limits 100 (un)follows/day, 2000 followed, 500 (un)likes/day | `Log<Command>` signed by the app key; Radica writes no top-level `post` |
+| F3 | **done** | `Command::Like {object}`, `Command::Unlike {object}`; `js.rs` `OutboxCommand` updated | `{"type":"like","object":"<AP id>"}` |
+| F4 | **done** | `Request::ClaimOwnAuthor` (unit variant): `done {detail: "<handle>[, …]"}` or `rejected {reason}`; old bridges: `failed {error: "unreadable request: …"}` with `request: null` | `{"op":"claim_own_author"}`; on that `failed`: `{"op":"claim_author","handle":…}` |
+| F5 | **done** | `Inbound::Note` `in_reply_to?`, `sensitive` (omitted when false), `summary?` (tag-free, HTML-escaped), `attachments?` (≤ 8, `{url, media_type?, description?}`), `published?` (unix s); `Actor` `avatar?`, `url?`; Update replaces in place | all optional |
+| F6 | **done, changed** | `OwnedAccount.following: [{actor, handle?, accepted}]` (`handle` null until fetched) **and** `error?` (last sync problem) | old bridges: fold my outbox; show `handle ?? actor` |
+| F7 | **done** | `debug = true`: own URLs `http://`, plain-HTTP loopback peers, domain with port (`ap::scheme`, `set_plain_http`) | config only |
+| F8 | **done** | instance actor `/actor` (`fedlink.bridge`) as `signed_fetch_actor`; User-Agent on every request | config only |
+| F9 | **done** | clover-extract `c967bb1` `app_path_of_log`, `*_in(app_path)`; the bridge stores the path per source (`radica_app_path:<source>`) | config only; pins must equal Radica's `CURRENT` (Reality check 2nd pass, 10) |
+| F10 | **done, changed** | the **bridge** prefixes an unpublished reply with an `h-card` mention of the parent's author (and its Mention tag); skipped if the content links that profile already | Radica sends `<p>` + escaped text only |
+| F11 | **new** | `Log<T>` readers skip entries they cannot read | Radica's parsers skip too; Radica keeps raw unknown entries when rewriting its outbox |
 
 ### 1. Talking to the bridge (`ui/src/fedlinkWire.ts`, `ui/src/fedlink.ts`, `ui/src/pointer.ts`)
 - **Port the protocol to TS** (not the wasm package): `fedlink-site` covers neither the portal protocol nor Radica's socket, and its wasm
@@ -148,10 +204,13 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
 - `fedlinkWire.ts` (pure, DOM-free): signed shard (`params = writer ‖ name`, state `version u64 BE ‖ sig 64 ‖ payload`, sig over
   `params ‖ version BE ‖ payload`, `verify_strict` semantics: zip215 off), `SHARD_CODE_HASH`, instance id via `contractKey.ts`;
   `Log`/`Entry` JSON (flattened); `Sealed` (X25519 from both ed25519 keys as `crypto.ts` does, `HChaCha20(shared, 0¹⁶)`, XChaCha20-Poly1305,
-  random 24-byte nonce; JSON `{nonce:[24], data:[…]}`); `meta_params`, `register_message` (`fedlink-meta/register-v1 ‖ params [‖ counter BE]`),
+  random 24-byte nonce; JSON `{nonce:[24], data:[…]}`); `meta_params`, `metaKey(bridge, pointerState, appPath)` (as fedlink's `meta_key`: code
+  hash from the verified pointer), `register_message` (`fedlink-meta/register-v1 ‖ params [‖ counter BE]`), `registrationDelta`,
   `SignedConfig` verify (`fedlink-meta/config-v1 ‖ params ‖ JSON{version,domain,approvals}` in that key order); credential JSON
-  `{"persona":[32 numbers],"cert":{base,challenge,ts,sig}}`; tolerant parsers for `Answer`, `Outcome`, persona-state entries
-  (`subdomain`, `devices`, `ban`, `account:*`), `Command`, `Inbound` (unknown `type` skipped, unknown fields ignored).
+  `{"persona":[32 numbers],"cert":{base,challenge,ts,sig}}` (`bareCredential`; the cert is Radica's whoiam cert, whose message equals fedlink's
+  `connect_message`: a fixture proves it); tolerant parsers for `Answer` (`request` may be `null`), `Outcome` (`failed` has `error`), persona-state
+  entries (`subdomain`, `devices`, `ban`, `account:*` with `following[{actor, handle?, accepted}]` and `error?`), `Command`, `Inbound` (a log entry
+  that does not parse is skipped, as fedlink's `Log<T>` does; unknown fields ignored).
 - `pointer.ts`: `verifyPointer(state, authorHex, appId)` and `pointerKey(authorHex, appId)` moved out of `delta.ts` (Delta keeps its
   behaviour); fedlink's pointer is `pointerKey(bridge, "fedlink.meta")`.
 - `ui/src/wasm/signed_shard_contract.wasm` (asset, `?url`), PUT only when a shard does not exist yet; its BLAKE3 checked against
@@ -161,19 +220,26 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
   if its challenge names another key than the current app key: a local persona mints a fresh cert (it holds the seed), a Viso persona is
   asked to sign in again. No fedlink delegate, no persona secret leaves where it is.
 - `FedlinkClient` (`fedlink.ts`, over a small net adapter for tests: `get(key, fetchCode)`, `put(key, code, params, state)`,
-  `update(key, delta)`): `connect()` (pointer → verify → meta key for Radica's path → GET with `fetchCode` → verify config, compare
-  domain; no meta contract = `unsupported`), `register()` (PUT empty `fedlink/requests` v1 if absent, then the delta; once per bridge,
-  persona and app key, cached), `send(request)` (append sealed entry, version + 1, read back), `status()` (responses shard
-  `fedlink/responses/<app key>` signed by the bridge → persona state + answers; my unanswered requests from my own log), `claim()`
-  (`ClaimOwnAuthor`, F4 fallback: `ClaimAuthor` with a handle typed by the user), `nameDevice("Radica")` once. **Resend** as the portal
-  does: a request unanswered after 2 min rewrites the request log at version + 1; a registration not seen by the bridge after 2 min is
-  sent again with `counter + 1`.
-- **Outbox** (`fedlink/outbox/<OwnedAccount.name>`): `follow`, `unfollow`, `like`, `unlike`, `reply` (= `post` with `in_reply_to`, content
-  `<p>` + escaped text + an `h-card` mention of the parent author). Read-modify-write right before the PUT and read back (two devices with
-  the same Viso app key write the same shard; a lost append is retried once). Other devices' outboxes (app keys from the `devices` entry)
-  are read for the follow/like/reply state.
+  `update(key, delta)`): `connect()` (pointer → verify → meta key for `appPath()` (published: `RADICA_APP_PATH`, testnet: its own) → GET with
+  `fetchCode` → verify config, compare domain; no meta contract = `unsupported`: an older bridge or one without Radica in `client_apps`),
+  `register()` (PUT empty `fedlink/requests` v1 if absent, then the delta; once per bridge, persona and app key, cached), `send(request)` (append
+  sealed entry, version + 1, read back), `status()` (responses shard `fedlink/responses/<app key>` signed by the bridge → persona state + answers,
+  **answers matched to my request log by entry id**; my unanswered requests from my own log), `claim()` (`ClaimOwnAuthor`; when its answer is
+  `failed` with an `unreadable request` error, the bridge is older: `ClaimAuthor` with a handle typed by the user; `rejected` shows the reason),
+  `nameDevice("Radica")` once. **Resend** as the portal does: a request unanswered after 2 min rewrites the request log at version + 1; a
+  registration not seen by the bridge after 2 min is sent again with `counter + 1`.
+- **Outbox** (`fedlink/outbox/<OwnedAccount.name>`): `follow`, `unfollow`, `like`, `unlike`, `reply` (= `post` with `in_reply_to`, content `<p>` +
+  escaped text, newlines as `<br>`; **no mention**: the bridge adds it, F10), and `delete {post: <my reply's entry id>}` only if a later task adds
+  "delete my reply" (not in v1). Never a `post` without `in_reply_to` (a claimed account refuses it). Read-modify-write right before the PUT and read
+  back (two devices with the same Viso app key write the same shard; a lost append is retried once); entries this version cannot parse are kept
+  as raw JSON and written back unchanged (F11). Other devices' outboxes (app keys from the `devices` entry) are read for the follow/like/reply
+  state. **Limits** checked before writing, from today's entries of all my outboxes: 100 follows+unfollows/day, 2000 followed, 500 likes+unlikes/day
+  (the bridge's numbers, exported as constants); over a limit the UI says so instead of writing. The bridge's `OwnedAccount.error` is shown as is.
+- Writes only happen after `connect()` found the Radica meta contract: that is also what keeps `like` entries away from old bridges whose log
+  readers fail on them (Reality check 2nd pass, 6).
 - **Inbox** (`fedlink/inbox/<OwnedAccount.name>`, writer = bridge key): verified with the bridge key, parsed once per new version
-  (version cached), read every 60 s while signed in, claimed and visible, and on demand (Refresh). 4 MiB worst case.
+  (version cached; a remote edit or delete changes the version and replaces/removes entries, so items are rebuilt from the whole log, never
+  merged into old ones), read every 60 s while signed in, claimed and visible, and on demand (Refresh). 4 MiB worst case.
 - State cached per persona and bridge key in `radica_fedlink_<persona>_<bridge key>` (persona state, last inbox version and entries,
   outbox versions): public data, listed in `storageKeys.ts` as a device cache (not sensitive), dropped on sign-out.
 
@@ -189,12 +255,16 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
   of each testnet config as a forbidden needle.
 
 ### 3. Inbox → feed cards and Activity (`ui/src/fediFeed.ts`, `ui/src/fediCard.ts`)
-- `FediItem` from each `note` without `reply_to`: `{entryId, object, url, actor{id, handle, name, url, avatar}, text, summary, sensitive,
-  attachments, inReplyTo, ts = (published ?? at)·1000}`. `text` from the bridge's sanitized HTML by `fediHtmlToText` (pure: tags dropped,
-  `<br>`/`</p>` → newlines, `<a href>` kept as text links, entities decoded; never inserted as HTML), then rendered like captions
-  (escape + linkify, external links through `openExternalUrl`).
-- **Keys**: remote author key `fediAuthorKey(actorId) = "fedi:" + actorId.toLowerCase()` (lowercase because `foldBlocklist` lowercases);
-  report target `fediTarget(item) = fediAuthorKey(actor.id) + ":" + object` (raw note id). Exported as `FEDI_PREFIX`.
+- `FediItem` from each `note` without `reply_to` **whose actor I follow** (`following[].actor` of the account, accepted or not; old bridges: the
+  follow fold of my outboxes): `{entryId, object, url, actor{id, handle, name, url, avatar}, text, summary, sensitive, attachments (≤ 8),
+  inReplyTo, ts = (published ?? at)·1000}`. A note without `reply_to` from an actor I do not follow is a **mention** (Activity, below), not a card.
+  `text` from the bridge's sanitized HTML by `fediHtmlToText` (pure: tags dropped, `<br>`/`</p>` → newlines, `<a href>` kept as text links,
+  entities decoded; never inserted as HTML), then rendered like captions (escape + linkify, external links through `openExternalUrl`).
+  `summary` (tag-free but HTML-escaped) and attachment `description` (plain) go through the same decode/escape path. `inReplyTo` set: the card
+  says "in reply to" with an external link to it.
+- **Keys** (`ui/src/fediKeys.ts`, tiny and dependency-free so the moderation plumbing does not wait for the feed module): `FEDI_PREFIX = "fedi:"`,
+  `isFediKey`, remote author key `fediAuthorKey(actorId) = "fedi:" + actorId.toLowerCase()` (lowercase because `foldBlocklist` lowercases);
+  report target `fediTarget(actorId, object) = fediAuthorKey(actorId) + ":" + object` (raw note id).
 - **Feed placement**: in Explore and Following scopes, category All or Thought, no community open; search matches text and handle, a
   tag filter matches `#tag` in text; "Top" sort leaves them out; merged by `ts` with Radica posts before paging (`mergeTimeline`, pure).
   Newest 200 kept.
@@ -202,10 +272,12 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
   externally, content warning collapsed behind its summary (Show), attachments as placeholders, actions **Like**, **Reply**, **Report**,
   **Hide Author**, and **Remove** for global moderators; my replies (from my outboxes) listed under it. Never `.like-btn`/`.report-post-btn`
   classes: own `fedi-*` classes and `data-fedi-*` attributes.
-- **Activity**: `note` with `reply_to` → "replied to your post", `like` → "liked your post", `boost` → "boosted your post",
-  `followed` → "followed you on the fediverse"; stored with `recordLocalNotification` as `NotificationItem` (`id: "fedi_" + entry id`,
-  `from: fediAuthorKey`, `linkUrl` = note URL; `linkPostId` when the bridge's `post` id names my Radica post: the builder records the id
-  shape found). Dismiss/clear work as for others.
+- **Activity**: `note` with `reply_to` → "replied to your post", `note` without `reply_to` from an actor I do not follow → "mentioned you",
+  `like` → "liked your post", `boost` → "boosted your post", `followed` → "followed you on the fediverse"; stored with `recordLocalNotification` as
+  `NotificationItem` (`id: "fedi_" + entry id`, `from: fediAuthorKey`, `linkUrl` = note URL or the actor's `url ?? id`). The bridge post id
+  (`reply_to`, `like.post`, `boost.post`) gives `linkPostId` + `linkPostOwner = me` when it is `post/<id>` or `comment/<id>/<key>` (my Radica
+  post `<id>`); `fedlink-outbox:<app key 8>:<entry id>` (my reply sent from Radica) has no Radica post: `linkUrl` only. Mention and reply text
+  pass the same moderation as cards (layer 2 drops hidden/reported authors' items). Dismiss/clear work as for others.
 - **Moderation, all 3 layers** (keyed by actor URL):
   1. On-device: text through `maskProfanity` when the reader's `MASK_BAD_WORDS_KEY` is on; my reply text through `okToPublish`
      (`analyzeTextContent`). Pictures (attachments, avatars) load only on a tap, or always with `radica_fedlink_media`: fetched with
@@ -222,9 +294,10 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
 
 ### 4. Follow UI, like and reply (`ui/index.html`, `ui/src/fediGlue.ts`)
 - **Identity → Fediverse** tab (new, Radica and Messenger): bridge status (connected / unsupported / unreachable), claim button and
-  state (pending, handle, refusal reason; manual handle field only when `ClaimOwnAuthor` is refused as unknown), follow box (`user@host` or
-  actor URL; validation), **Following** (with pending/accepted when F6 gives it; Unfollow), **Followers** (from `followed` entries),
-  Refresh. **Settings → Fediverse bridge** section: domain, key, Reset, "Load fediverse pictures automatically", privacy note, link to the tab.
+  state (pending, handle, refusal reason; manual handle field only when the bridge cannot read `ClaimOwnAuthor`), follow box (`user@host`,
+  `@user@host` or actor URL, validated like fedlink's `follow_target`; the limits in the hint), **Following** (`handle ?? actor`, pending/accepted
+  from `following`, pending also for my not yet answered outbox follows; Unfollow), **Followers** (from `followed` entries), the account's
+  `error` from the bridge (a follow it could not resolve, a limit), Refresh. **Settings → Fediverse bridge** section: domain, key, Reset, "Load fediverse pictures automatically", privacy note, link to the tab.
 - Like toggles `like`/`unlike`; Reply opens a small composer under the card (same limits and checks as a comment), sends `post` with
   `in_reply_to`. Optimistic state, reconciled with the outbox read back.
 - Requires an identity (guest: the tab explains); nothing runs until the user opens the tab or has claimed.
@@ -237,15 +310,25 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
 - Binaries: `FEDLINK_BRIDGE_BIN` (default `fedlink-bridge`), `GOTOSOCIAL_BIN` (default `gotosocial`), GTS web dir derived from the
   binary (`../share/gotosocial/web`) or `GOTOSOCIAL_WEB_DIR`. Missing tools, a failing start or `radica.localhost` not resolving: the runner
   writes `<dir>/fedlink/status.json {ok:false, reason}` and goes on without fedlink (**best-effort**, never fails the testnet).
-- Order with fedlink: node → bridge (`fedlink.toml`: `domain = "localhost:<b>"`, `bind`/`admin_bind` 127.0.0.1, sqlite in the state dir,
-  `node` = the testnet node, `poll_secs = 10`, `portal = <stub dir>`, `debug = true`, `client_apps = [testnet Radica path]` (F1, name
-  ASSUMED)) → `bridge_key` from `GET /api/status` → build with `fedlink: {domain, bridgeKey}` in the build config → publish → seed →
-  `POST /api/sources` `{name:"radica", contract:<testnet directory log id>, kind:"radica-log", enabled:true}` (id printed by the seed bundle's
-  new `--directory-id`) → GTS (`config.yaml` as in Reality check 8, `host: "localhost:<g>"`) → wait for `/api/v1/instance` → user
-  `gerda` (`Gerda (GoToSocial)`, email `gerda@gts.test`, fixed test password, idempotent; sign-in check, one wipe-and-retry) → token
-  cached in `gts/token.json` (0600) → `status.json {ok:true, bridge, gts, gerda}`. Stopped (bridge, then GTS, then node) on every way out.
+- **Pin check first**: BLAKE3 of `ui/src/wasm/contract.wasm` and `log.wasm` must equal the clover-extract pins of the fedlink rev in use, kept in
+  `ui/testnet/fedlink/clover-pins.json` (`{fedlinkRev, cloverRev, feed, log}`, today `b30cb92` / `c967bb1` / `1de9075b…` / `8fcda219…`). A mismatch
+  (Radica rebuilt a contract) → `status.json {ok:false, reason: "Radica's feed/log contract differs from clover-extract <rev>: bump clover-extract in
+  fedlink, then clover-pins.json"}`: without it the bridge would mirror no testnet persona and claims would fail with "not mirrored yet".
+- Order with fedlink: `ensureKeys()` (gives the testnet Radica id, so `client_apps` is known before any build) → node → bridge (`fedlink.toml`:
+  `domain = "localhost:<b>"`, `bind`/`admin_bind` 127.0.0.1, `database = "sqlite://<state>/fedlink.sqlite?mode=rwc"`, `node` = the testnet node's
+  `ws://127.0.0.1:<port>/v1/contract/command?encodingProtocol=native`, `poll_secs = 10`, `portal = <stub dir>`, `debug = true`,
+  `client_apps = ["/v1/contract/web/<keys.radica>/"]`) → `bridge_key` from `GET /api/status` (kept in the sqlite: stable across non-fresh runs) →
+  build with `fedlink: {domain, bridgeKey}` in the build config → publish → seed → `POST /api/sources` `{name:"radica", contract:<testnet directory
+  log id>, kind:"radica-log", enabled:true}` (id printed by the seed bundle's new `--directory-id`) → GTS (`config.yaml` as fedlink's
+  `scripts/local-federation.sh`: `host: "localhost:<g>"`, `protocol: http`, `bind-address: 127.0.0.1`, `port`, `db-type: sqlite`, `db-address`,
+  `storage-local-base-path`, `web-template-base-dir`/`web-asset-base-dir`, `letsencrypt-enabled: false`, `http-client: {allow-ips: ["127.0.0.0/8",
+  "::1/128"], insecure-outgoing: true}`; started with `GIN_MODE=release`) → wait for `/api/v1/instance` → user `gerda` (`admin account create`,
+  `Gerda (GoToSocial)`, email `gerda@gts.test`, fixed test password, idempotent; sign-in check, one wipe-and-retry) → token (OAuth oob as the
+  script) cached in `gts/token.json` (0600) → **`PATCH /api/v1/accounts/update_credentials {"locked":false}`** (new GTS accounts are locked; follows
+  would wait) → `status.json {ok:true, bridge, gts, gerda}`. Stopped (bridge, then GTS, then node) on every way out.
 - Without `--fedlink` the order and the build are as today.
-- Flake: input `fedlink` (`github:free-network/fedlink/<rev>`, pinned in `flake.lock`, no `follows`; local work:
+- Flake: input `fedlink` (`github:free-network/fedlink/b30cb92cf0f3f334952c960fd3233fa997fafdef`, the pushed `feat/radica-follow` head; bump to the
+  `trunk` merge commit once merged, together with `clover-pins.json`; pinned in `flake.lock`, no `follows`; local fedlink work:
   `--override-input fedlink git+file:///…/freenet-activitypub-bridge?ref=feat/radica-follow`), `devShells.e2e-fedlink` = `e2e` +
   `fedlink.packages.<sys>.fedlink-bridge` + `pkgs.gotosocial` (the plain `e2e` shell does not build fedlink); `apps.ci-e2e` honours
   `RADICA_E2E_SHELL` (default `e2e`). Never `fedlink-portal` (dioxus build): the stub dir replaces it.
@@ -253,7 +336,7 @@ shapes are what Radica needs). Marked `// ASSUMED fedlink Fn` in code until conf
 ### 6. Harness e2e and CI (`ui/testnet/e2e/fedlink.mjs`, `ci-e2e-lib.mjs`, `e2e.yml`)
 - `app:testnet-headless -- --fedlink --script ui/testnet/e2e/fedlink.mjs`: `skip(h, reason)` when `status.json` is not ok; sign in as Alice
   (Mock Viso) → Identity → Fediverse → claim → handle `@alice…@radica.localhost:<b>` shown → follow `gerda@localhost:<g>` → Following shows
-  it (accepted when F6) → the script posts as gerda (GTS API, unique text) → a `.fedi-card` with that text appears in Alice's feed (≤ 5 min,
+  it accepted (no account `error`) → the script posts as gerda (GTS API, unique text) → a `.fedi-card` with that text appears in Alice's feed (≤ 5 min,
   Refresh allowed) → Like → GTS `GET /api/v1/notifications` has a `favourite` from Alice's handle → Reply → the GTS status context has a
   descendant from Alice with the text. Screenshots at each step.
 - `ci-e2e-lib.mjs`: step `e2e-fedlink` (best-effort, needs build/tools/desktop-build, harness), skipped with "fedlink-bridge/gotosocial not
@@ -274,45 +357,47 @@ Layer 1: `maskProfanity`, `okToPublish`/`analyzeTextContent` on replies, `analyz
 moderation queue.
 
 ### New CONTEXT.md terms
-Fedlink bridge (Radica side), Bridge settings, Client app meta contract, Fediverse handle, Fedlink outbox, Fediverse inbox, Fediverse card,
-Remote author key, Fediverse report target, Remote picture gate, Testnet fediverse (bridge + GoToSocial), Assumed fedlink contract.
+Fedlink bridge (Radica side), Bridge settings, Client app meta contract, Fediverse handle, Fedlink outbox (replies only, bridge adds the mention,
+limits, raw unknown entries kept), Fediverse inbox (followed posts vs mentions), Fediverse card, Remote author key, Fediverse report target, Remote
+picture gate, Testnet fediverse (bridge + GoToSocial, clover pins), Fedlink contract (F1–F11, confirmed; replaces "Assumed fedlink contract").
 
 ### Open questions (defaults chosen, not blocking)
 - Remote pictures load on tap by default (privacy). Change the default only by maintainer decision.
 - Local personas may claim (the protocol allows it); fedlink may add a policy.
+- Deleting my own reply (`delete {post}`) is possible on fedlink's side but not in v1 scope; a later spec can add it.
 
 ## Tasks
 
-- [ ] [core] core-1: fixture generator `ui/tests/fixtures/fedlink/gen/` (Cargo, git dep on fedlink at a pinned rev, `cargo run` prints JSON) and committed `ui/tests/fixtures/fedlink/*.json`: shard state (key `[1;32]`, name, version, payload), `Sealed` (keys `[1;32]`/`[2;32]`, nonce `[7;24]`, a `Request`), meta params, `Registration` (Bare credential, fixed cert, counter 0 and 3), `SignedConfig`, `Log<Command>`, inbox entries. Re-run after fedlink lands F3–F6 (`after: fedlink feat/radica-follow` for those cases).
+- [ ] [core] core-1: fixture generator `ui/tests/fixtures/fedlink/gen/` (Cargo, git dep `freenet-fedlink-core` (feature `publisher`) and `fedlink-meta-contract` (`default-features = false`: no contract entry points; AGPL via viso-auth, so the generator stays a dev tool, never bundled) from fedlink at rev `b30cb92cf0f3f334952c960fd3233fa997fafdef`; `cargo run` prints JSON; not built by CI) and committed `ui/tests/fixtures/fedlink/*.json`: shard state (key `[1;32]`, name, version, payload); `Sealed` (keys `[1;32]`/`[2;32]`, nonce `[7;24]`, a `Request`); `meta_params` and `meta_key` for a portal path and a client path from `meta_pointer_state(bridge, 1, [9;32])`; `connect_challenge`, `connect_message` bytes, `bare_credential`, `Registration::new` (counter 0 and 3), `registration_delta`, `check_registration` accepting it (and refusing another path); `SignedConfig`; `Log<Command>` with every command incl. `like`/`unlike` and an unknown entry (skipped); requests `claim_own_author`/`claim_author`; answers incl. `failed {error}` with `request: null`; a sealed responses log with persona entries and `following` (handle present and null) / `error`; inbox entries: old note, note with every F5 field, like, boost, followed, an unknown type. Uses fedlink's helpers, never hand-written vectors.
 - [x] [core] core-2: `ui/src/pointer.ts` (`verifyPointer(state, authorHex, appId)`, `pointerKey`) moved out of `delta.ts`; `delta.ts` imports it, no behaviour change.
   > core: `ui/src/pointer.ts` exports `POINTER_CODE`, `pointerParams(authorHex, appId)`, `pointerKey(authorHex, appId)`, `verifyPointer(state, authorHex, appId)` (same bytes and checks as before: 100-byte state, version > 0, `verify_strict`). `delta.ts` keeps its zero-argument `pointerKey()` / one-argument `verifyPointer(state)` as thin wrappers over them (so `tests/delta.test.ts` is unchanged and passes). fedlink: `pointerKey(bytesToHex(bs58.decode(bridgeKey)), "fedlink.meta")`.
-- [ ] [core] core-3 (after: core-1): `ui/src/fedlinkWire.ts` crypto/format half: shard params/state sign+verify, `SHARD_CODE_HASH` + instance id, Log/Entry JSON, `Sealed` seal/open, meta params, register message, `SignedConfig` verify, credential + `Registration` JSON; `@noble/ciphers` as a direct dependency (`ui/package.json`, lock); `ui/src/wasm/signed_shard_contract.wasm` (freenet-shared `0a03cbe`) with the hash check.
-- [ ] [core] core-4 (after: core-3): `fedlinkWire.ts` protocol half: tolerant parsers/builders for `Request` (incl. ASSUMED `claim_own_author`), `Outcome`, `Answer`, persona-state entries, `OwnedAccount` (+ ASSUMED `following`), `Command` (+ ASSUMED `like`/`unlike`), `Inbound` (+ ASSUMED F5 fields).
+- [ ] [core] core-3 (after: core-1): `ui/src/fedlinkWire.ts` crypto/format half: shard params/state sign+verify, `SHARD_CODE_HASH` + instance id, Log/Entry JSON (unparseable entries skipped), `Sealed` seal/open, `metaParams`, `metaKey(bridge, pointerState, appPath)` over `pointer.ts`, register message, `registrationDelta`, `SignedConfig` verify, `bareCredential` + `Registration` JSON (check against the fixture that Radica's whoiam cert message equals `connect_message`); `@noble/ciphers` as a direct dependency (`ui/package.json`, lock); `ui/src/wasm/signed_shard_contract.wasm` (freenet-shared `0a03cbe`) with the hash check.
+- [ ] [core] core-4 (after: core-3): `fedlinkWire.ts` protocol half, shapes as in the confirmed table F1–F11: tolerant parsers/builders for `Request` (incl. `claim_own_author`), `Outcome` (`failed {error}`), `Answer` (`request` nullable), persona-state entries, `OwnedAccount` (`following[{actor, handle?, accepted}]`, `error?`), `Command` (incl. `like`/`unlike`; unknown entries returned as raw JSON so a rewrite keeps them), `Inbound` (F5 fields); exported limits `FOLLOWS_PER_DAY = 100`, `MAX_FOLLOWING = 2000`, `LIKES_PER_DAY = 500`; `isUnreadableRequest(outcome)` for the claim fallback.
 - [x] [core] core-5: `ui/src/fedlinkConfig.ts` (default bridge, `TESTNET.fedlink`, validation, storage) + `storageKeys.ts` keys; `testnetConfig.ts` `fedlink?`; `ui/scripts/testnet-define.mjs` validation; `ui/scripts/check-no-testnet.mjs` bridge-key needle.
   > core: `ui/src/fedlinkConfig.ts`: `FedlinkBridge {domain, key}`, `DEFAULT_FEDLINK_BRIDGE` (`freenet-fedlink.com` / `DCm9tzWRvkxzho3tqFExfCVmjx756P1i1uQuiY9N7gSg`), `defaultFedlinkBridge(testnet = TESTNET)` (maps `TESTNET.fedlink.bridgeKey` → `key`), pure validators `validFedlinkKey` (canonical base58 of 32 bytes), `validFedlinkDomain(input, allowPort = !!TESTNET)` (lower-cased; tolerates an `https://` prefix, `http://` only in a testnet build, and a trailing `/`; published build: ≥ 2 labels, no port), `validateFedlinkBridge` → `{ok, bridge} | {ok:false, error:"domain"|"key"}`, `parseStoredBridge(raw, fallback, allowPort)`, `sameFedlinkBridge`, `fedlinkDomainMismatch(bridge, configDomain)` (null or the bridge's own domain), `fedlinkKeyHex(key)` (for `pointerKey(hex, "fedlink.meta")`); storage helpers `loadFedlinkBridge`, `saveFedlinkBridge(form)` (default stored as absent; a different key drops every cache; returns `changed`), `resetFedlinkBridge`, `isDefaultFedlinkBridge`, `fedlinkMediaAuto` / `setFedlinkMediaAuto` (default off), `fedlinkCacheKey(persona, bridgeKey)`, `isFedlinkCacheKey(k, persona?)` (never the two settings keys), `dropFedlinkCache(persona?)` (for sign-out, core-6/ui-3). Keys `FEDLINK_BRIDGE_KEY` = `radica_fedlink_bridge`, `FEDLINK_MEDIA_KEY` = `radica_fedlink_media`, `FEDLINK_PREFIX` = `radica_fedlink_`, all listed in `storageKeys.ts` with no flags (not sensitive, durable or hash-safe). `testnetConfig.ts`: `fedlink?: {domain, bridgeKey}`. `testnet-define.mjs`: optional `fedlink` (null/absent = left out of the canonical JSON, so existing configs give the same output), `domain` = lower-case `host` or `host:port` (1–65535), `bridgeKey` via exported `isBase58Key32`; errors `fedlink must be an object`, `fedlink.domain must be host or host:port (lower case)`, `fedlink.bridgeKey must be base58 of 32 bytes`. `check-no-testnet.mjs` `forbiddenNeedles` adds `fedlink.bridgeKey`. Checked: a lib bundle of a `loadFedlinkBridge()` consumer built with a fedlink testnet config carries the marker, mock Viso key and local bridge key (all found by `findTestnetTraces`), the same bundle without the config has none of them and only the default key; the full app bundle does not contain the testnet bridge key yet only because nothing imports `fedlinkConfig.ts` until ui-3 (Rollup drops the unused `TESTNET.fedlink`). Note for core-10: the runner must write `fedlink: {domain, bridgeKey}` into `.testnet/build/config.json` (`testnet-lib.mjs` `buildConfig`) and must never use the default bridge key there (it would make every normal build fail the check).
-- [ ] [core] core-6 (after: core-2, core-4, core-5; after: fedlink feat/radica-follow F1, F4): `ui/src/fedlink.ts` `FedlinkClient`: net adapter, `connect` (incl. `unsupported`), `register`, `send`, `status`, `claim`, `nameDevice`, resend rules, cert/app-key check (local persona re-mints), cache.
-- [ ] [core] core-7 (after: core-6; after: fedlink feat/radica-follow F2, F3): `fedlink.ts` outbox (follow/unfollow/like/unlike/reply, read-back retry, other devices' outboxes) and inbox (verify with bridge key, parse once per version), polling start/stop hooks for the UI.
-- [ ] [core] core-8 (after: core-4): `ui/src/fediFeed.ts`: `FediItem`, `fediHtmlToText`, `FEDI_PREFIX`/`fediAuthorKey`/`fediTarget`, `visibleFediItems(items, policy)`, follow/like/reply state folds, Activity items from inbox entries, `mergeTimeline` (scopes, category, search, tag, Top).
-- [ ] [core] core-9 (after: core-8): moderation plumbing: `moderationPolicy.ts` (`submitContentReport` `extra`, no `linkPostOwner` for `fedi:`), `freenet.ts` `reportPost(..., extra)`, `logfold.ts` `foldReportQueue`/`foldHandledReports` accept `fedi:` targets and carry `url`/`handle`, `types.ts` `NotificationItem.linkUrl` and the report item fields.
-- [ ] [core] core-10 (after: core-5; after: fedlink feat/radica-follow F1, F7, F8, F9 for config names): `ui/scripts/testnet-lib.mjs` (`--fedlink`/`RADICA_TESTNET_FEDLINK`, port plan and refusals, paths, `fedlink.toml` and GTS `config.yaml` writers), `ui/testnet/fedlink/{bridge.mjs,gts.mjs,portal-stub/index.html}` (admin API calls, GTS seeding, OAuth token helper, API helpers for e2e), `ui/testnet/seed.ts` `--directory-id`.
-- [ ] [core] core-11 (after: core-10): `ui/scripts/testnet.mjs` fedlink wiring per Plan §5 (order, best-effort `status.json`, cleanup on every way out, `--attach` untouched). Smoke: `RADICA_TESTNET_DIR=<scratch> RADICA_TESTNET_PORT=7530 node ui/scripts/testnet.mjs --fresh --no-app --fedlink`, never 7509/7510/7520 or `.testnet/`; note timings here.
-- [ ] [core] core-12 (after: core-11): `ui/scripts/harness.mjs` + `testnet-headless.mjs` pass `--fedlink`; `ci-e2e-lib.mjs` step `e2e-fedlink`; `flake.nix`/`flake.lock` (`fedlink` input, `devShells.e2e-fedlink`, `apps.ci-e2e` `RADICA_E2E_SHELL`); `.github/workflows/e2e.yml` job `e2e-fedlink`. Do not push.
+- [ ] [core] core-6 (after: core-2, core-4, core-5): `ui/src/fedlink.ts` `FedlinkClient`: net adapter, `connect` (meta key for `appPath()`; `unsupported` when that meta contract is absent), `register`, `send`, `status` (answers matched by entry id), `claim` (`claim_own_author`, `claim_author` fallback only on an unreadable-request `failed`), `nameDevice`, resend rules, cert/app-key check (local persona re-mints), cache.
+- [ ] [core] core-7 (after: core-6): `fedlink.ts` outbox (follow/unfollow/like/unlike/reply; reply content `<p>` + escaped text with `<br>`, no mention; never a top-level `post`; raw unknown entries kept on rewrite; read-back retry; other devices' outboxes; limit prechecks over today's entries of all my outboxes) and inbox (verify with bridge key, parse once per version, items rebuilt from the whole log), writes refused unless `connect()` found the Radica meta contract, polling start/stop hooks for the UI.
+- [ ] [core] core-8 (after: core-4, core-9): `ui/src/fediFeed.ts`: `FediItem` (notes without `reply_to` from followed actors; others are mentions), `fediHtmlToText` (also for `summary`), `visibleFediItems(items, policy)` over `fediKeys.ts`, follow/like/reply state folds (`following` first, my outboxes for old bridges and pending), Activity items from inbox entries (reply, mention, like, boost, followed; `linkPostId` from `post/<id>` / `comment/<id>/<key>`, none for `fedlink-outbox:`), `mergeTimeline` (scopes, category, search, tag, Top).
+- [ ] [core] core-9: `ui/src/fediKeys.ts` (`FEDI_PREFIX`, `isFediKey`, `fediAuthorKey`, `fediTarget`; no imports) and moderation plumbing: `moderationPolicy.ts` (`submitContentReport` `extra`, no `linkPostOwner` for `fedi:`), `freenet.ts` `reportPost(..., extra)`, `logfold.ts` `foldReportQueue`/`foldHandledReports` accept `fedi:` targets and carry `url`/`handle`, `types.ts` `NotificationItem.linkUrl` and the report item fields.
+- [ ] [core] core-10 (after: core-5): `ui/scripts/testnet-lib.mjs` (`--fedlink`/`RADICA_TESTNET_FEDLINK`, port plan and refusals, paths, `fedlink.toml` writer with the confirmed keys incl. `debug = true` and `client_apps` from the testnet Radica id, GTS `config.yaml` writer per fedlink's `scripts/local-federation.sh`, clover pin check returning a reason); `ui/testnet/fedlink/{bridge.mjs,gts.mjs,portal-stub/index.html,clover-pins.json}` (admin API calls, GTS seeding incl. unlocking gerda, OAuth oob token helper, API helpers for e2e); `ui/testnet/seed.ts` `--directory-id`. Note for core-5's warning: `buildConfig` writes `fedlink: {domain, bridgeKey}` only with `--fedlink`, never the default key.
+- [ ] [core] core-11 (after: core-10): `ui/scripts/testnet.mjs` fedlink wiring per Plan §5 (pin check, order `ensureKeys` → node → bridge → key → build → publish → seed → source → GTS, best-effort `status.json`, cleanup on every way out, `--attach` untouched). Smoke: `RADICA_TESTNET_DIR=<scratch> RADICA_TESTNET_PORT=7530 node ui/scripts/testnet.mjs --fresh --no-app --fedlink`, never 7509/7510/7520 or `.testnet/`; confirm the bridge mirrors the seeded personas (`@<name>@radica.localhost:<b>` in `GET /api/accounts` or the public page) and that GTS can WebFinger/fetch an actor on `radica.localhost:<b>` (Reality check 2nd pass, 12; if Go's resolver refuses it, try `GODEBUG=netdns=cgo` or an `/etc/hosts`-free fallback and note what works, else write it as the skip reason); note timings here.
+- [ ] [core] core-12 (after: core-11): `ui/scripts/harness.mjs` + `testnet-headless.mjs` pass `--fedlink`; `ci-e2e-lib.mjs` step `e2e-fedlink`; `flake.nix`/`flake.lock` (`fedlink` input at `b30cb92cf0f3f334952c960fd3233fa997fafdef`, `devShells.e2e-fedlink` with `fedlink.packages.<sys>.fedlink-bridge` + `pkgs.gotosocial`, `apps.ci-e2e` `RADICA_E2E_SHELL`); `.github/workflows/e2e.yml` job `e2e-fedlink`. Do not push.
 - [x] [ui] ui-1: `ui/index.html` Identity tab **Fediverse** (panel per Plan §4) and **Settings → Fediverse bridge** section with the privacy note; `ui/src/identityTabs.ts` (`fediverse` tab); `ui/src/styles/fediverse.css` (+ import), cards included.
   > ui: done 2026-12-13. Tab `fediverse` sits between Devices and Extra; visible signed in (Radica and Messenger) and signed out in Radica (guest note only), hidden in Messenger's signed-out gate. Static markup, no `innerHTML`; everything that needs the client starts disabled/empty for `fediGlue.ts` (ui-3).
   > Identity tab ids: `identity-tab-fediverse`, `identity-panel-fediverse`, `fedi-guest-note` (shown by `identity.ts` when signed out), `fedi-account-box` (shown when signed in), `fedi-bridge-section`, `fedi-bridge-status` (badge, `role="status"`, `data-state` = idle | connecting | connected | unsupported | unreachable), `fedi-bridge-domain`, `fedi-refresh-btn` (disabled), `fedi-open-settings-btn` (wired: opens Settings at the bridge section), `fedi-claim-section`, `fedi-handle-val`, `fedi-copy-handle-btn` (hidden), `fedi-claim-btn` (disabled), `fedi-claim-status` (live, `data-tone="error"` turns it red), `fedi-manual-claim` (hidden), `fedi-manual-handle-input`, `fedi-manual-claim-btn` (disabled), `fedi-follow-section`, `fedi-follow-form` (`novalidate`, submit = Follow), `fedi-follow-input` (disabled), `fedi-follow-btn` (disabled), `fedi-follow-error` (`role="alert"`, hidden), `fedi-follow-hint`, `fedi-following-section`, `fedi-following-count`, `fedi-following-list` (`<ul role="list">`), `fedi-following-empty`, `fedi-followers-section`, `fedi-followers-count`, `fedi-followers-list`, `fedi-followers-empty`. Rows: `<li class="fedi-account-row">` with `.fedi-account-name`, `.fedi-account-state`, a button; the empty text hides itself when the list has children.
   > Settings ids: `settings-fedi-section`, `fedi-bridge-domain-input`, `fedi-bridge-key-input`, `fedi-bridge-error` (`role="alert"`, hidden, `.settings-field-error`), `fedi-bridge-save-btn`, `fedi-bridge-reset-btn`, `fedi-bridge-msg` (live), `fedi-media-toggle` (unchecked), `fedi-privacy-note` (Plan §2 text), `settings-to-fediverse-btn` (wired: opens Identity → Fediverse).
   > CSS: `ui/src/styles/19-fediverse.css` (numbered like the other style files, imported last in `style.css`), includes card classes for ui-2: `.fedi-card` + `.fedi-card-head`, `.fedi-avatar`, `.fedi-author`, `.fedi-author-name`, `.fedi-handle`, `.fedi-time`, `.fedi-badge`, `.fedi-text`, `.fedi-cw`, `.fedi-media` / `.fedi-media-item` (`.is-blurred`, `.is-blocked`, `.is-unverified`), `.fedi-actions` / `.fedi-action` (`aria-pressed`, `.is-danger`), `.fedi-replies` / `.fedi-reply`, `.fedi-reply-composer`.
   > note for [test]: `tests/identityTabs.test.ts` fails 2 cases by design (new `fediverse` tab in `IDENTITY_TABS` and in the arrow-key order); expected now: signed in `profile, access, devices, fediverse, extra`, signed out `access, fediverse, extra`, Messenger `profile, access, devices, fediverse`, Messenger signed out `access`; `extra` → ArrowRight wraps to `profile`, `profile` → ArrowLeft/End is `extra`, `devices` → ArrowRight in Messenger is `fediverse`, End in Messenger is `fediverse`. `tests/identityTabsMarkup.test.ts` `TABS` can add `fediverse` with the ids above (passes today without it).
-- [ ] [ui] ui-2 (after: core-8): `ui/src/fediCard.ts` card markup per Plan §3 (badge, handle, external links, content warning, picture placeholders and states: tap to load, blurred, blocked, unverified, actions, my replies), pure string builder, `fedi-*` classes only.
-- [ ] [ui] ui-3 (after: core-6, core-7, core-9, ui-1, ui-2): `ui/src/fediGlue.ts`: settings form ↔ `fedlinkConfig`, Fediverse tab render and actions (claim, follow/unfollow with the one-time privacy confirm, refresh), client start/stop on sign-in/out, card actions (like, reply composer with `okToPublish`, Report via `submitContentReport` + `extra`, Hide Author, Remove for global mods, picture gate with `analyzeImageFile` fail-closed, content warning, open external), Activity items via `recordLocalNotification`.
+- [ ] [ui] ui-2 (after: core-8): `ui/src/fediCard.ts` card markup per Plan §3 (badge, handle, external links, "in reply to" link when `inReplyTo`, content warning, picture placeholders and states: tap to load, blurred, blocked, unverified, alt text, actions, my replies), pure string builder, `fedi-*` classes only.
+- [ ] [ui] ui-3 (after: core-6, core-7, core-9, ui-1, ui-2): `ui/src/fediGlue.ts`: settings form ↔ `fedlinkConfig`, Fediverse tab render and actions (claim incl. the manual-handle fallback only on an old bridge, follow/unfollow with the one-time privacy confirm, limits in `fedi-follow-hint`, Following rows `handle ?? actor` with pending/accepted, the account's bridge `error` in a new `fedi-account-error` (`role="status"`) added to `index.html`, refresh), client start/stop on sign-in/out, card actions (like, reply composer with `okToPublish`, Report via `submitContentReport` + `extra`, Hide Author, Remove for global mods, picture gate with `analyzeImageFile` fail-closed, content warning, open external), Activity items (incl. mentions) via `recordLocalNotification`.
 - [ ] [ui] ui-4 (after: ui-3, core-9): `ui/src/main.ts`: `renderTimeline` merges fedi cards (`mergeTimeline`), `getAuthorDisplayName`/avatar for `fedi:` keys, Activity rows with `linkUrl` open externally, Blocklists Hidden list for `fedi:` keys (handle, no profile), moderation queue items for `fedi:` targets (external link, Remove, Dismiss), `initFediGlue`.
 - [ ] [ui] ui-5 (after: ui-4): `ui/src/updates.ts` entry (2026-12-13 or the day it ships) and `#guide-modal` `<details>` "Follow Mastodon accounts (fediverse)" (claim, follow, like/reply, privacy, pictures on tap, Report/Hide).
-- [ ] [test] test-1 (after: core-2, core-3, core-4, core-5): `ui/tests/fedlinkWire.test.ts` against the fixtures (shard sign/verify, wrong writer/name rejected, sealed both ways and wrong key, registration bytes, config verify, tolerant parsers incl. unknown types), `ui/tests/pointer.test.ts` (Delta regression + fedlink pointer), `fedlinkConfig` validation, `testnet-define`/`check-no-testnet` bridge key. `npm test`.
-- [ ] [test] test-2 (after: core-6, core-7): `ui/tests/fedlink.test.ts` with a fake net: connect (unsupported, domain mismatch), register once, request round trip, resend after 2 min (fake clock), claim fallback, outbox append + lost-append retry, inbox from a wrong signer rejected, cache per bridge key.
-- [ ] [test] test-3 (after: core-8, core-9): `ui/tests/fediFeed.test.ts`: html→text incl. script/attribute/entity cases, keys (lowercase), visibility (local hide, curator block, my report, moderator Remove, AI hold), content warning/sensitive flags, `mergeTimeline` order/scopes/Top/search, Activity items; `logfold` queue/handled with `fedi:` targets; `submitContentReport` extra and no post link.
-- [ ] [test] test-4 (after: core-10, core-12): `testnet-lib` fedlink options, port plan and refusals (7509/7510/7520), config writers (TOML, GTS YAML fields from the Reality check), `ci-e2e-lib` `e2e-fedlink` planning and skip.
-- [ ] [test] test-5 (after: core-12, ui-4; after: fedlink feat/radica-follow merged or overridden): `ui/testnet/e2e/fedlink.mjs` per Plan §6; run in the harness only (own `RADICA_HARNESS_PORT`, never 7509/7510/7520/`.testnet/`) with `nix develop .#e2e-fedlink` (`--override-input fedlink …` until pinned), then `RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-fedlink`; record results and timings here.
+- [ ] [test] test-1 (after: core-2, core-3, core-4, core-5): `ui/tests/fedlinkWire.test.ts` against the fixtures (shard sign/verify, wrong writer/name rejected, sealed both ways and wrong key, `metaKey` portal vs client path and wrong pointer signer, Radica cert message = `connect_message`, registration bytes and delta, config verify, tolerant parsers incl. unknown log entries skipped, `request: null` answers, `failed.error`, `following` with null handle, `error`, raw unknown commands round-tripped), `ui/tests/pointer.test.ts` (Delta regression + fedlink pointer), `fedlinkConfig` validation, `testnet-define`/`check-no-testnet` bridge key. `npm test`.
+- [ ] [test] test-2 (after: core-6, core-7): `ui/tests/fedlink.test.ts` with a fake net: connect (unsupported, domain mismatch, testnet app path), register once, request round trip, answers matched by entry id, resend after 2 min (fake clock), claim fallback only on unreadable-request `failed` (not on `rejected`), outbox append + lost-append retry, unknown entries kept on rewrite, reply content without mention, no top-level post, limit prechecks (100/2000/500), no writes when unsupported, inbox from a wrong signer rejected, inbox edit/delete between versions, cache per bridge key.
+- [ ] [test] test-3 (after: core-8, core-9): `ui/tests/fediFeed.test.ts`: html→text incl. script/attribute/entity cases and escaped `summary`, keys (lowercase), followed note → card vs unfollowed → mention, visibility (local hide, curator block, my report, moderator Remove, AI hold), content warning/sensitive flags, `mergeTimeline` order/scopes/Top/search, Activity items and `linkPostId` for `post/`, `comment/`, `fedlink-outbox:` ids; `logfold` queue/handled with `fedi:` targets; `submitContentReport` extra and no post link.
+- [ ] [test] test-4 (after: core-10, core-12): `testnet-lib` fedlink options, port plan and refusals (7509/7510/7520), config writers (TOML keys `debug`/`client_apps`/`portal`, GTS YAML fields from fedlink's script), clover pin check (match and mismatch reason), `ci-e2e-lib` `e2e-fedlink` planning and skip.
+- [ ] [test] test-5 (after: core-12, ui-4): `ui/testnet/e2e/fedlink.mjs` per Plan §6; run in the harness only (own `RADICA_HARNESS_PORT`, never 7509/7510/7520/`.testnet/`) with `nix develop .#e2e-fedlink`, then `RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-fedlink`; when it fails, `fedlink portal status` / `fedlink inbox --account` (fedlink-cli) help tell Radica from bridge problems; record results and timings here.
 - [ ] [test] test-6 (after: all): `npm test`, `npm run build`, `check-no-testnet` with a fedlink testnet config present, full `nix run .#ci-e2e`; AGENTS rules (3 moderation layers on fediverse cards, updates/guide), `CHANGELOG.md`, `README.md` Ecosystem (fedlink: follow Mastodon accounts, testnet fediverse), `CONTEXT.md` terms match the code; close the spec and its `ISSUES.md` row.
 
 ## Status
-🟡 IN_PROGRESS (planned 2026-12-13; fedlink side on fedlink branch `feat/radica-follow`, Radica builds against the assumed contract F1–F10)
+🟡 IN_PROGRESS (planned 2026-12-13; fedlink contract F1–F11 confirmed on fedlink `feat/radica-follow` `b30cb92`, no fedlink blockers left; done: core-2, core-5, ui-1)

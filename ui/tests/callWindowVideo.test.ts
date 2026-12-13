@@ -61,11 +61,14 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
   const prepared = deferred<CallDescription>();
   const accepted = deferred<void>();
   const answered = deferred<CallDescription>();
+  // TASK-103: `close()` returns a promise that settles when the test says (the session's socket closed)
+  const closing = deferred<void>();
+  closing.promise.catch(() => {}); // a failed close nobody awaits is no unhandled rejection
   const m = {
-    access, deps, closed: 0, toggles: [] as boolean[], accepts: [] as unknown[], answers: [] as unknown[],
+    access, deps, closed: 0, toggles: [] as boolean[], devices: [] as unknown[], accepts: [] as unknown[], answers: [] as unknown[],
     stream: { id: "camera" } as unknown as MediaStream,
     playing: false,
-    prepared, accepted, answered,
+    prepared, accepted, answered, closing,
     prepare(media: CallMediaKind) {
       log.push(`prepare(${media})`);
       return prepared.promise;
@@ -91,6 +94,11 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
     setCameraOff(on: boolean) {
       m.toggles.push(on);
     },
+    setDevices(d: unknown) {
+      log.push("setDevices");
+      m.devices.push(d);
+      return Promise.resolve();
+    },
     get localStream() {
       return m.playing ? m.stream : null;
     },
@@ -99,6 +107,7 @@ function fakeMedia(access: CallNodeAccess, deps: CallMediaDeps & { onVideoError(
     close() {
       log.push("close");
       m.closed++;
+      return closing.promise;
     },
   };
   return m;
@@ -114,6 +123,7 @@ function rig(t: TestContext, open: WindowOpen) {
   const unavailable: WindowVideoUnavailable[] = [];
   const remotes: unknown[] = [];
   const locals: unknown[] = [];
+  const fallbacks: string[] = [];
   const detects: ReturnType<typeof deferred<boolean>>[] = [];
   const deps: WindowVideoDeps = {
     media(access, d) {
@@ -131,6 +141,7 @@ function rig(t: TestContext, open: WindowOpen) {
     onRemoteStream: (s) => remotes.push(s),
     onLocalStream: (s) => locals.push(s),
     onUnavailable: (r) => unavailable.push(r),
+    onDeviceFallback: (k) => fallbacks.push(k),
   };
   const wv = createWindowVideo(open, deps);
   const m = () => made.at(-1)!;
@@ -141,7 +152,7 @@ function rig(t: TestContext, open: WindowOpen) {
     m().prepared.resolve(ME);
     await settle();
   };
-  return { wv, log, made, posted, unavailable, remotes, locals, detects, m, yes };
+  return { wv, log, made, posted, unavailable, remotes, locals, fallbacks, detects, m, yes };
 }
 
 test("window video: a single caller detects and prepares at once, posts yes, opens the camera only at the answer", async (t) => {
@@ -427,4 +438,120 @@ test("window video: an open without window video never starts", async (t) => {
     assert.deepEqual([r.log, r.posted, r.wv.verdict, r.wv.stats()], [[], [], null, null]);
     t.mock.timers.reset();
   }
+});
+
+// ---- TASK-099: the chosen camera ----
+
+const CAM2 = { label: "Mock video device 2", web: "cam2" };
+const CAM1 = { label: "Mock video device 1", web: "cam1" };
+
+test("window video 099: setDevices is kept until the media exists, applied before prepare, live after, nothing after close", async (t) => {
+  const r = rig(t, callee());
+  await r.wv.setDevices({ videoIn: CAM2 }); // resolves with no media
+  await r.wv.setDevices({ videoIn: CAM1, audioIn: { label: "host mic" } }); // the last one wins
+  assert.equal(r.made.length, 0);
+  r.wv.accept();
+  await r.yes();
+  assert.deepEqual(r.m().devices, [{ videoIn: CAM1, audioIn: { label: "host mic" } }], "applied once, when made");
+  assert.ok(r.log.indexOf("setDevices") < r.log.indexOf("prepare(video)"), "before prepare: the camera opens with it");
+  await r.wv.setDevices({ videoIn: CAM2 });
+  assert.deepEqual(r.m().devices.at(-1), { videoIn: CAM2 }, "live");
+  r.wv.close();
+  await r.wv.setDevices({ videoIn: CAM1 });
+  assert.equal(r.m().devices.length, 2, "after close: the media is gone");
+});
+
+test("window video 099: no choice made in the window: the media gets none (the factory's own applies)", async (t) => {
+  const r = rig(t, single());
+  await r.yes();
+  assert.deepEqual([r.m().devices, r.log.includes("setDevices")], [[], false]);
+  r.wv.close();
+});
+
+test("window video 099: an unplugged camera: fallback told, then with no camera left the call is receive-only, not voice", async (t) => {
+  const r = rig(t, single());
+  await r.wv.setDevices({ videoIn: CAM2 });
+  await r.yes();
+  r.wv.answer("libp2p", { p2p: P2P_B });
+  r.m().accepted.resolve();
+  await settle();
+  // the chosen camera is pulled: the media opened the default and says so
+  r.m().deps.onDeviceFallback?.("videoIn");
+  assert.deepEqual([r.fallbacks, r.unavailable], [["videoIn"], []]);
+  // and that one is pulled too: no camera left, the media goes receive-only
+  r.m().deps.onVideoError("camera");
+  assert.deepEqual(r.unavailable, ["camera"], "receive-only");
+  assert.notEqual(r.wv.stats(), null, "still receiving their video");
+  assert.deepEqual([r.m().closed, r.posted], [0, [{ ev: "video", ok: true }]], "the session stays, no second verdict");
+  r.wv.close();
+  r.m().deps.onDeviceFallback?.("videoIn");
+  assert.deepEqual(r.fallbacks, ["videoIn"], "nothing after close");
+});
+
+// ---- TASK-103: window release ----
+
+const isPromise = (p: unknown): p is Promise<unknown> => !!p && typeof (p as Promise<unknown>).then === "function";
+/** The state of `p`, read after a settle. `p` must be a promise. */
+function watch(p: unknown, what: string) {
+  assert.ok(isPromise(p), `${what} returns a promise`);
+  const s = { v: "pending" as "pending" | "resolved" | "rejected" };
+  p.then(() => (s.v = "resolved"), () => (s.v = "rejected"));
+  return s;
+}
+
+test("window video 103: close() returns the media's close: pending until its session closed, then resolved", async (t) => {
+  const r = rig(t, single());
+  await r.yes();
+  r.wv.answer("libp2p", { p2p: P2P_B });
+  r.m().accepted.resolve();
+  await settle();
+  const s = watch(r.wv.close(), "wv.close()");
+  await settle();
+  assert.deepEqual([r.m().closed, s.v], [1, "pending"], "the media was asked to close; its socket is still closing");
+  r.m().closing.resolve();
+  await settle();
+  assert.equal(s.v, "resolved");
+  const again = watch(r.wv.close(), "wv.close() again");
+  await settle();
+  assert.deepEqual([again.v, r.m().closed], ["resolved", 1], "a second close: at once, the media not closed twice");
+});
+
+test("window video 103: close() during the verdict (session still preparing) waits for the media's close too", async (t) => {
+  const r = rig(t, single());
+  r.detects[0].resolve(true);
+  await settle();
+  assert.deepEqual(r.log, ["detect", "prepare(video)"]);
+  const s = watch(r.wv.close(), "wv.close()");
+  await settle();
+  assert.deepEqual([r.m().closed, s.v], [1, "pending"]);
+  r.m().closing.resolve();
+  await settle();
+  assert.deepEqual([s.v, r.posted], ["resolved", []], "resolved, and no verdict after close");
+});
+
+test("window video 103: close() never rejects; with no media (before detection, never started) it resolves at once", async (t) => {
+  const r = rig(t, single());
+  await r.yes();
+  const s = watch(r.wv.close(), "wv.close()");
+  r.m().closing.reject(new Error("socket error"));
+  await settle();
+  assert.equal(s.v, "resolved", "a failed media close does not reject");
+
+  t.mock.timers.reset();
+  const early = rig(t, single());
+  const e = watch(early.wv.close(), "wv.close() before detection");
+  await settle();
+  assert.deepEqual([e.v, early.made.length], ["resolved", 0]);
+
+  t.mock.timers.reset();
+  const none = rig(t, callee());
+  const n = watch(none.wv.close(), "wv.close() of a callee that never accepted");
+  await settle();
+  assert.equal(n.v, "resolved");
+
+  t.mock.timers.reset();
+  const off = rig(t, single({ windowVideo: undefined }));
+  const o = watch(off.wv.close(), "wv.close() without window video");
+  await settle();
+  assert.equal(o.v, "resolved");
 });

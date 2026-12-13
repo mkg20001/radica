@@ -7,6 +7,7 @@
 // or answer for it and marks it voice (`media: "audio"`) when it is no. A camera that fails later leaves the call
 // receive-only, not voice. Imports only types (and `callLegs.ts`'s pure `nodeAccess`): the media factory and the
 // detection come in through deps, so `ui/tests` drives it with fakes.
+import type { CallDevices, DeviceKind } from "./callDevices.ts";
 import { nodeAccess } from "./callLegs.ts";
 import type { CallNodeAccess, CallVideoError } from "./callLibp2p.ts";
 import type { CallMedia, CallMediaDeps, CallVideoStats } from "./callMedia.ts";
@@ -15,6 +16,8 @@ import type { CallDescription, CallMediaKind, CallTransport, WindowOpen } from "
 /** Without a registered session this long after detection began, the verdict is no (a local node's first approval
  *  takes longer: that call is voice, the next one has the grant). */
 export const VERDICT_TIMEOUT_MS = 4000;
+
+const noop = () => {};
 
 /** The window-video leg of an `open`. `role`: a caller (single or dual) starts at once, a callee at Accept, an enabling
  *  callee at its "Enable libp2p and answer" click. `access`: the window's node access, or null until `op: "node"`. */
@@ -47,6 +50,8 @@ export interface WindowVideoDeps {
   /** Our camera, once it plays (already in `#call-local` on WebKit: do not reassign it). */
   onLocalStream(stream: MediaStream): void;
   onUnavailable(reason: WindowVideoUnavailable): void;
+  /** TASK-099: the chosen camera could not be opened or went away: the default is used (the window's notice). */
+  onDeviceFallback?(kind: DeviceKind): void;
 }
 
 export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
@@ -60,15 +65,27 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
   let started = false;
   let closed = false;
   let cameraOff = false;
+  /** TASK-099: a choice made in the window before the media exists (null: none; the factory's own applies). */
+  let devices: CallDevices | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The caller's answer from the host, if it comes before the verdict. */
   let answered: (CallDescription & { media?: CallMediaKind }) | null = null;
   let going = false;
+  /** TASK-103: the media's close once asked (settled on a failure too), for `close()` to wait on. */
+  let releasing: Promise<void> | null = null;
+
+  /** Closes the media (if any) and keeps its close; the caller clears `media`. */
+  function closeMedia(m: CallMedia | null): void {
+    if (m) releasing = Promise.resolve(m.close()).then(noop, noop);
+  }
 
   const mediaDeps = {
     onState() {}, // the host reports the call's connection
     onRemoteStream(stream: MediaStream) {
       if (!closed) deps.onRemoteStream(stream);
+    },
+    onDeviceFallback(kind: DeviceKind) {
+      if (!closed) deps.onDeviceFallback?.(kind);
     },
     onVideoError(reason: CallVideoError) {
       if (closed || verdict !== true) return; // before the verdict a failure is the verdict's
@@ -90,6 +107,7 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
         if (closed || verdict !== null) return;
         const m = (media = deps.media(at, mediaDeps));
         m.setCameraOff(cameraOff);
+        if (devices) void m.setDevices(devices); // before capture: stored, the camera opens with it
         m.prepare("video").then(
           () => decide(true),
           (e) => {
@@ -109,7 +127,7 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
     clearTimeout(timer);
     deps.post({ ev: "video", ok });
     if (!ok) {
-      media?.close();
+      closeMedia(media);
       media = null;
       return deps.onUnavailable("voice");
     }
@@ -131,18 +149,21 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
       (e) => {
         if (closed || media !== m) return;
         console.warn("[Calls] window video:", e);
-        m.close();
+        closeMedia(m);
         media = null;
         deps.onUnavailable("video");
       },
     );
   }
 
-  function close(): void {
+  /** Hang up: camera and session released. Resolves once the media's close settled (also one asked earlier, a
+   *  failed one included; no media: at once); never rejects. A second call does not close the media again. */
+  function close(): Promise<void> {
     closed = true;
     clearTimeout(timer);
-    media?.close();
+    closeMedia(media);
     media = null;
+    return releasing ?? Promise.resolve();
   }
 
   begin();
@@ -169,18 +190,23 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
     /** The host's `answer` (caller): libp2p taken as video opens the camera; WebRTC chosen or voice only: no window video. */
     answer(t: CallTransport, m: CallDescription & { media?: CallMediaKind }): void {
       if (leg?.role !== "caller" || closed || answered) return;
-      if (t !== "libp2p" || m.media === "audio") return close();
+      if (t !== "libp2p" || m.media === "audio") return void close();
       answered = m;
       go();
     },
     /** The host's `op: "drop"`: the libp2p leg is out. */
     drop(t: CallTransport): void {
-      if (t === "libp2p") close();
+      if (t === "libp2p") void close();
     },
     /** Kept until the media exists, then applied. */
     setCameraOff(on: boolean): void {
       cameraOff = on;
       media?.setCameraOff(on);
+    },
+    /** TASK-099: kept until the media exists, then applied (a live camera switches; the microphone is the host's). */
+    setDevices(d: CallDevices): Promise<void> {
+      devices = d;
+      return media ? media.setDevices(d) : Promise.resolve();
     },
     /** The verdict posted: true, false, or null not yet. */
     get verdict(): boolean | null {
@@ -193,7 +219,7 @@ export function createWindowVideo(open: WindowOpen, deps: WindowVideoDeps) {
     stats(): CallVideoStats | null {
       return media?.videoStats() ?? null;
     },
-    /** Hang up: camera and session released. */
+    /** Hang up: camera and session released; the promise settles when they are (never rejects). */
     close,
   };
 }

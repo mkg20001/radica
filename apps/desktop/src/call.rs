@@ -2,10 +2,18 @@
 //! (`call.html`), which captures and plays, or only shows the controls when the host carries the media (the `rust`
 //! backend, and native libp2p on Linux and macOS). Every message is JSON with `v: 1`. This holds the one call and says
 //! what to do; `web.rs` does it. TASK-096: a native libp2p video call's video is the window's (its own rtc-node session,
-//! **window video**), its audio the native engine's.
+//! **window video**), its audio the native engine's. TASK-099: the page's choice of devices (`open.devices`, rebuilt
+//! here), switched from the window's Devices menu mid-call (`ev: "devices"`), native audio devices listed for the window
+//! (`ev: "list"`, `op: "native_devices"`), what the engines opened (`op: "device_state"`), and the **device setup
+//! window**: the call window opened without a call (`op: "setup"`, `call: "setup"`) to choose devices in Settings.
+//! TASK-103: a call that ends while its window has its `open` is a **window release**: the window hears `op: "end"`,
+//! releases its media and rtc-node sessions, says `ev: "released"`, and only then goes (or after [`CLOSE_GRACE`]).
+
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::call_audio::{AudioChoice, NativeDeviceList, Opened};
 use crate::call_libp2p::P2p;
 use crate::rtc_client::NodeAccess;
 use crate::rtc_host::{Client, is_approval_url, is_token};
@@ -15,6 +23,19 @@ pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
 /// The open message's fields only the host may set: stripped from the page's.
 const HOST_FIELDS: [&str; 5] = ["node", "nodeToken", "nodeLocal", "hostMedia", "windowVideo"];
+
+/// The device setup window's id: never a call's (a page `open` with it is refused).
+pub const SETUP: &str = "setup";
+
+/// How long a releasing call window may take to say `released` before it is destroyed anyway (TASK-103).
+pub const CLOSE_GRACE: Duration = Duration::from_millis(1000);
+
+/// The kinds of a device choice (`callDevices.ts` `DeviceKind`).
+const DEVICE_KINDS: [&str; 3] = ["audioIn", "videoIn", "audioOut"];
+/// A device label's length in characters, after trimming.
+const MAX_DEVICE_LABEL: usize = 128;
+/// A webview `deviceId`'s length in bytes (printable ASCII).
+const MAX_WEB_DEVICE_ID: usize = 256;
 
 /// What the page is told this app can do. Nothing without the call page in the binary. Linux's webview has no WebRTC;
 /// libp2p needs an rtc-node build for this machine.
@@ -101,17 +122,25 @@ pub enum Action {
     Open,
     /// Destroy the call window, which releases the microphone and camera.
     Close,
+    /// The window of this call was told `op: "end"` and is releasing (TASK-103): destroy it on its `released`, or when
+    /// [`Relay::close_due`] for this id comes, which `web.rs` sends after [`CLOSE_GRACE`].
+    CloseSoon(String),
     /// This libp2p call needs rtc-node: `node_ready` or `node_failed` follows, now or once the node is up.
     NeedNode(String),
     /// The `rust` backend's engine (`call_rtc.rs`). With an offer, it answers. Deferred (a dual caller's WebRTC leg):
     /// it offers without opening the microphone, which waits for `EngineAnswer`.
-    StartEngine(String, Option<String>, bool),
+    /// It opens the chosen audio devices (TASK-099).
+    StartEngine(String, Option<String>, bool, AudioChoice),
     EngineAnswer(String),
     /// The native libp2p engine (`call_libp2p.rs`). With an offer, it answers. Deferred as `StartEngine`.
-    StartLibp2p(String, NodeAccess, Option<P2p>, bool),
+    StartLibp2p(String, NodeAccess, Option<P2p>, bool, AudioChoice),
     EngineAnswerP2p(P2p),
     /// Every running engine: before a dual call's answer both legs remember it.
     EngineMute(bool),
+    /// Every running engine: use these audio devices (switched now, or kept for a deferred open).
+    EngineDevices(AudioChoice),
+    /// List the native audio devices off the event loop; the list comes back to [`Relay::audio_devices`].
+    ListAudio,
     /// Stop the engine of that transport, or all (None). A stopped libp2p leg lets a deferred node stop run.
     StopEngine(Option<Transport>),
     /// Open a local rtc-node's approval page in the system browser (checked against the node's address).
@@ -124,8 +153,23 @@ pub enum Action {
 
 pub struct Relay {
     current: Option<Call>,
+    /// The id of the ended call whose window was told `end` and is releasing (never beside `current` or `setup`).
+    closing: Option<String>,
+    /// The device setup window, open without a call (never beside one).
+    setup: Option<Setup>,
+    /// A native device list was asked for and has not come back.
+    listing: bool,
     /// libp2p media runs here, not in the call window (Linux, macOS).
     native_libp2p: bool,
+}
+
+/// The device setup window (TASK-099): its `op: "setup"` waits for the window's `ready` and, when this host carries
+/// audio, for the native device list.
+struct Setup {
+    open: Option<Value>,
+    ready: bool,
+    /// The setup message's `native` is still to come.
+    needs_list: bool,
 }
 
 /// Windows' behaviour: libp2p media in the call window.
@@ -176,6 +220,10 @@ struct Call {
     video: Option<bool>,
     /// The libp2p engine's offer or answer for the page, held until the verdict says whether it is video.
     held: Option<Value>,
+    /// The device choice (TASK-099), rebuilt by [`devices_of`]; Null when the page sent none.
+    devices: Value,
+    /// Its native part, for the engines.
+    audio: AudioChoice,
 }
 
 impl Call {
@@ -306,6 +354,77 @@ fn strip_host_fields(msg: &mut Value) {
     }
 }
 
+/// One chosen device of a page's or window's device choice, rebuilt: `label` 1 to 128 characters after trimming (else
+/// the kind is dropped), `web` 1 to 256 printable ASCII, `native` 16 lowercase hex digits (else the field is dropped).
+fn device_ref(v: &Value) -> Option<Value> {
+    let o = v.as_object()?;
+    let label = o.get("label")?.as_str()?.trim();
+    if label.is_empty() || label.chars().count() > MAX_DEVICE_LABEL {
+        return None;
+    }
+    let mut out = json!({ "label": label });
+    let web = o.get("web").and_then(Value::as_str).filter(|w| {
+        !w.is_empty()
+            && w.len() <= MAX_WEB_DEVICE_ID
+            && w.bytes().all(|b| (0x20..=0x7e).contains(&b))
+    });
+    if let Some(web) = web {
+        out["web"] = web.into();
+    }
+    let native = o
+        .get("native")
+        .and_then(Value::as_str)
+        .filter(|n| n.len() == 16 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    if let Some(native) = native {
+        out["native"] = native.into();
+    }
+    Some(out)
+}
+
+/// A page's or window's `CallDevices`, rebuilt from the three known kinds only (`callDevices.ts`
+/// `parseCallDevices` has the same limits); None when it is not an object.
+pub fn devices_of(v: &Value) -> Option<Value> {
+    let o = v.as_object()?;
+    let kinds = DEVICE_KINDS
+        .iter()
+        .filter_map(|&k| Some((k.to_owned(), device_ref(o.get(k)?)?)));
+    Some(Value::Object(kinds.collect()))
+}
+
+/// The native part of a rebuilt device choice: the engines' audio devices.
+fn audio_choice(devices: &Value) -> AudioChoice {
+    let native = |kind: &str| devices[kind]["native"].as_str().map(str::to_owned);
+    AudioChoice {
+        input: native("audioIn"),
+        output: native("audioOut"),
+    }
+}
+
+/// A native device list as the window reads it (`NativeDeviceList`): ids and names only.
+fn list_json(list: &NativeDeviceList) -> Value {
+    let devices = |l: &[crate::call_audio::NativeDevice]| {
+        l.iter()
+            .map(|d| json!({ "id": d.id, "label": d.label }))
+            .collect::<Vec<_>>()
+    };
+    json!({ "inputs": devices(&list.inputs), "outputs": devices(&list.outputs) })
+}
+
+/// `op: "device_state"`: what the engine opened, and which chosen devices it replaced by the default.
+fn device_state(call: &str, opened: &Opened) -> Value {
+    let fallback: Vec<&str> = [
+        ("audioIn", opened.fallback_input),
+        ("audioOut", opened.fallback_output),
+    ]
+    .into_iter()
+    .filter_map(|(kind, on)| on.then_some(kind))
+    .collect();
+    json!({
+        "v": 1, "op": "device_state", "call": call,
+        "input": opened.input, "output": opened.output, "fallback": fallback,
+    })
+}
+
 /// How a window reaches the node: the host-only fields of an `open` (or its `also`) and of `op: "node"`.
 fn node_fields(target: &mut Value, access: &NodeAccess) {
     target["node"] = access.url.clone().into();
@@ -337,6 +456,9 @@ impl Relay {
     pub fn new(native_libp2p: bool) -> Self {
         Relay {
             current: None,
+            closing: None,
+            setup: None,
+            listing: false,
             native_libp2p,
         }
     }
@@ -363,6 +485,7 @@ impl Relay {
         strip_host_fields(&mut msg);
         match msg["op"].as_str() {
             Some("open") => self.open(msg, backends),
+            Some("setup") => self.open_setup(&msg, backends),
             Some("answer") if self.is_current(&msg) => self.answer(msg),
             Some("drop") if self.is_current(&msg) => {
                 let Some(t) = Transport::parse(&msg["transport"]) else {
@@ -397,10 +520,10 @@ impl Relay {
                 }
                 None => Vec::new(),
             },
-            Some("end") if self.is_current(&msg) => {
-                self.current = None;
-                vec![Action::Close]
-            }
+            Some("end") if self.is_current(&msg) => match self.current.take() {
+                Some(c) => self.release_window(c),
+                None => Vec::new(),
+            },
             // the debug build's hardware spike (`web.rs`) outlives the reset the page sends as it loads
             Some("reset")
                 if cfg!(debug_assertions)
@@ -408,9 +531,178 @@ impl Relay {
             {
                 Vec::new()
             }
-            Some("reset") if self.current.take().is_some() => vec![Action::Close],
+            Some("reset") if self.current.is_some() => match self.current.take() {
+                Some(c) => self.release_window(c),
+                None => Vec::new(),
+            },
+            // a reload while a window releases: it goes now
+            Some("reset") if self.closing.take().is_some() => vec![Action::Close],
+            Some("reset") if self.setup.take().is_some() => vec![Action::Close],
             _ => Vec::new(),
         }
+    }
+
+    /// The page's `op: "setup"` (Settings → Choose…): the call window without a call, to choose devices. Refused
+    /// during a call; its message waits for the window and, when this host carries audio, the native device list.
+    fn open_setup(&mut self, msg: &Value, backends: &[&str]) -> Vec<Action> {
+        if self.current.is_some() {
+            return vec![Action::ToPage(error(SETUP, "busy", "A call is open"))];
+        }
+        if backends.is_empty() {
+            let e = error(SETUP, "unsupported", "This app cannot make calls");
+            return vec![Action::ToPage(e)];
+        }
+        if self.setup.is_some() {
+            return Vec::new(); // its window is open
+        }
+        let has = |b: &str| backends.contains(&b);
+        // the host's own engines: their devices are listed here; the webview's are the window's to list
+        let native_audio = has("rust") || (has("libp2p") && self.native_libp2p);
+        let web_audio = has("webview") || (has("libp2p") && !self.native_libp2p);
+        let web_video = has("webview") || has("libp2p");
+        let devices = msg
+            .get("devices")
+            .and_then(devices_of)
+            .unwrap_or_else(|| json!({}));
+        let open = json!({
+            "v": 1, "op": "setup", "call": SETUP, "devices": devices, "native": null,
+            "web": { "audio": web_audio, "video": web_video },
+        });
+        self.setup = Some(Setup {
+            open: Some(open),
+            ready: false,
+            needs_list: native_audio,
+        });
+        let mut actions = self.close_releasing();
+        actions.push(Action::Open);
+        if native_audio {
+            actions.extend(self.list());
+        }
+        actions
+    }
+
+    /// Close the device setup window, if open (a call's `open` replaces it).
+    fn close_setup(&mut self) -> Vec<Action> {
+        match self.setup.take() {
+            Some(_) => vec![
+                Action::Close,
+                Action::ToPage(json!({ "v": 1, "ev": "closed", "call": SETUP })),
+            ],
+            None => Vec::new(),
+        }
+    }
+
+    /// The window of a call that just ended (taken out of `current`), TASK-103. One that has its `open` may hold media
+    /// and rtc-node sessions (window video, the Windows libp2p leg): it hears `end` and goes on its `released` or at
+    /// [`close_due`](Self::close_due). One that never got its `open` holds none and goes now. The engines stop at once
+    /// either way, so the microphone goes off with no added delay.
+    fn release_window(&mut self, c: Call) -> Vec<Action> {
+        if !(c.ready && c.open.is_none()) {
+            return vec![Action::Close];
+        }
+        let end = json!({ "v": 1, "op": "end", "call": c.id });
+        self.closing = Some(c.id.clone());
+        vec![
+            Action::StopEngine(None),
+            Action::ToWindow(end),
+            Action::CloseSoon(c.id),
+        ]
+    }
+
+    /// A window still releasing goes now: a new window (a call's or the device setup's) replaces it.
+    fn close_releasing(&mut self) -> Vec<Action> {
+        match self.closing.take() {
+            Some(_) => vec![Action::Close],
+            None => Vec::new(),
+        }
+    }
+
+    /// [`CLOSE_GRACE`] after a [`Action::CloseSoon`] for `call`: the window goes if it is still releasing that call
+    /// (a timer for a window already gone, or replaced, does nothing).
+    pub fn close_due(&mut self, call: &str) -> Vec<Action> {
+        if self.closing.as_deref() == Some(call) {
+            self.closing = None;
+            vec![Action::Close]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Ask for the native device list, unless it is already on its way.
+    fn list(&mut self) -> Option<Action> {
+        (!std::mem::replace(&mut self.listing, true)).then_some(Action::ListAudio)
+    }
+
+    /// The setup message, once the window is ready and the native list is in.
+    fn send_setup(&mut self) -> Vec<Action> {
+        let Some(s) = self.setup.as_mut().filter(|s| s.ready && !s.needs_list) else {
+            return Vec::new();
+        };
+        s.open.take().map(Action::ToWindow).into_iter().collect()
+    }
+
+    /// What the device setup window says: `ready`, `devices` (to the page, rebuilt), `list`, `done`; nothing else.
+    fn setup_window_says(&mut self, msg: &Value) -> Vec<Action> {
+        match msg["ev"].as_str() {
+            Some("ready") => {
+                if let Some(s) = &mut self.setup {
+                    s.ready = true;
+                }
+                self.send_setup()
+            }
+            _ if msg["call"] != SETUP => Vec::new(),
+            Some("devices") => match msg.get("devices").and_then(devices_of) {
+                Some(devices) => vec![Action::ToPage(
+                    json!({ "v": 1, "ev": "devices", "call": SETUP, "devices": devices }),
+                )],
+                None => Vec::new(),
+            },
+            Some("list") if self.setup.as_ref().is_some_and(|s| s.open.is_none()) => {
+                self.list().into_iter().collect()
+            }
+            Some("done") => self.close_setup(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The native audio devices, listed off the event loop: into the held setup message, or to the call window
+    /// (`op: "native_devices"`), where the current call's chosen devices stay even when a list taken mid-call misses
+    /// them (on ALSA a device busy in this call is not listed).
+    pub fn audio_devices(&mut self, list: &NativeDeviceList) -> Vec<Action> {
+        self.listing = false;
+        if let Some(s) = self.setup.as_mut() {
+            let json = list_json(list);
+            return match &mut s.open {
+                Some(open) => {
+                    open["native"] = json;
+                    s.needs_list = false;
+                    self.send_setup()
+                }
+                None => vec![Action::ToWindow(
+                    json!({ "v": 1, "op": "native_devices", "call": SETUP, "list": json }),
+                )],
+            };
+        }
+        let Some(c) = self.current.as_mut() else {
+            return Vec::new();
+        };
+        let mut list = list.clone();
+        for (kind, devices) in [
+            ("audioIn", &mut list.inputs),
+            ("audioOut", &mut list.outputs),
+        ] {
+            let chosen = &c.devices[kind];
+            if let (Some(id), Some(label)) = (chosen["native"].as_str(), chosen["label"].as_str())
+                && !devices.iter().any(|d| d.id == id)
+            {
+                devices.push(crate::call_audio::NativeDevice {
+                    id: id.to_owned(),
+                    label: label.to_owned(),
+                });
+            }
+        }
+        let msg = json!({ "v": 1, "op": "native_devices", "call": c.id, "list": list_json(&list) });
+        c.tell_window_latest(msg)
     }
 
     /// The page's `open`: one leg (as before TASK-095), a caller's two (`also: "libp2p"`), or a callee's that waits
@@ -419,6 +711,9 @@ impl Relay {
         let Some(id) = msg["call"].as_str().map(str::to_owned) else {
             return Vec::new();
         };
+        if id == SETUP {
+            return Vec::new(); // the setup window's, never a call's
+        }
         let unsupported = || {
             vec![Action::ToPage(error(
                 &id,
@@ -437,6 +732,20 @@ impl Relay {
             let e = error(&id, "busy", "A call window is already open");
             return vec![Action::ToPage(e)];
         }
+        // the device choice (page-set): rebuilt from the known fields only, never a host field
+        let devices = match msg.get("devices").and_then(devices_of) {
+            Some(d) => {
+                msg["devices"] = d.clone();
+                d
+            }
+            None => {
+                if let Some(o) = msg.as_object_mut() {
+                    o.remove("devices");
+                }
+                Value::Null
+            }
+        };
+        let audio = audio_choice(&devices);
         let callee = msg["role"] == "callee";
         let primary = Transport::of(&backend);
         // a second leg: libp2p beside a WebRTC backend, for a caller, where libp2p runs
@@ -496,11 +805,14 @@ impl Relay {
             .map(str::to_owned);
         let p2p_offer =
             p2p_of(&msg["p2p"]).filter(|_| primary == Transport::Libp2p && native && callee);
-        let mut actions = vec![Action::Open];
+        // a call replaces the device setup window, and a window still releasing goes now
+        let mut actions = self.close_releasing();
+        actions.extend(self.close_setup());
+        actions.push(Action::Open);
         if dual {
             // both offers without a device: the microphone opens on the leg the answer chooses
             if rust {
-                actions.push(Action::StartEngine(id.clone(), None, true));
+                actions.push(Action::StartEngine(id.clone(), None, true, audio.clone()));
             }
             actions.push(Action::NeedNode(id.clone()));
         } else if enable.is_some() {
@@ -509,7 +821,7 @@ impl Relay {
             actions.push(Action::NeedNode(id.clone()));
         } else if rust && !callee {
             // a callee's microphone waits for Accept
-            actions.push(Action::StartEngine(id.clone(), None, false));
+            actions.push(Action::StartEngine(id.clone(), None, false, audio.clone()));
         }
         self.current = Some(Call {
             id,
@@ -529,6 +841,8 @@ impl Relay {
             window_video,
             video: None,
             held: None,
+            devices,
+            audio,
         });
         actions
     }
@@ -585,6 +899,21 @@ impl Relay {
         let Some(msg) = parse(text) else {
             return Vec::new();
         };
+        // a releasing window is done (TASK-103): only for the call it was told `end` of
+        if msg["ev"] == "released" {
+            if self
+                .closing
+                .as_ref()
+                .is_some_and(|id| msg["call"] == id.as_str())
+            {
+                self.closing = None;
+                return vec![Action::Close];
+            }
+            return Vec::new();
+        }
+        if self.setup.is_some() {
+            return self.setup_window_says(&msg);
+        }
         match msg["ev"].as_str() {
             Some("ready") => {
                 if let Some(c) = &mut self.current {
@@ -602,7 +931,12 @@ impl Relay {
                     return Vec::new();
                 }
                 if let Some(offer) = c.offer.take() {
-                    return vec![Action::StartEngine(c.id.clone(), Some(offer), false)];
+                    return vec![Action::StartEngine(
+                        c.id.clone(),
+                        Some(offer),
+                        false,
+                        c.audio.clone(),
+                    )];
                 }
                 match (&c.access, &c.p2p_offer) {
                     (Some(access), Some(_)) => vec![Action::StartLibp2p(
@@ -610,6 +944,7 @@ impl Relay {
                         access.clone(),
                         c.p2p_offer.take(),
                         false,
+                        c.audio.clone(),
                     )],
                     _ => Vec::new(),
                 }
@@ -626,11 +961,9 @@ impl Relay {
                 let mut actions = vec![Action::ToPage(msg)];
                 match t {
                     // `rust` answers now; the webview window answers itself
-                    Transport::Webrtc => actions.extend(
-                        c.offer
-                            .take()
-                            .map(|o| Action::StartEngine(c.id.clone(), Some(o), false)),
-                    ),
+                    Transport::Webrtc => actions.extend(c.offer.take().map(|o| {
+                        Action::StartEngine(c.id.clone(), Some(o), false, c.audio.clone())
+                    })),
                     Transport::Libp2p => {
                         c.needs_node = true;
                         actions.push(Action::NeedNode(c.id.clone()));
@@ -653,6 +986,33 @@ impl Relay {
                     .map(|m| Action::ToPage(with_verdict(m, ok)))
                     .into_iter()
                     .collect()
+            }
+            // the window's Devices menu (TASK-099): the page keeps the choice, the host's engines switch
+            Some("devices") if self.is_current(&msg) => {
+                let Some(devices) = msg.get("devices").and_then(devices_of) else {
+                    return Vec::new();
+                };
+                let Some(c) = self.current.as_mut() else {
+                    return Vec::new();
+                };
+                c.audio = audio_choice(&devices);
+                c.devices = devices.clone();
+                let told = json!({ "v": 1, "ev": "devices", "call": c.id, "devices": devices });
+                let mut actions = vec![Action::ToPage(told)];
+                if c.legs.iter().any(|l| l.host_media) {
+                    actions.push(Action::EngineDevices(c.audio.clone()));
+                }
+                actions
+            }
+            // the native devices, for a call whose audio the host carries
+            Some("list")
+                if self.is_current(&msg)
+                    && self
+                        .current
+                        .as_ref()
+                        .is_some_and(|c| c.legs.iter().any(|l| l.host_media)) =>
+            {
+                self.list().into_iter().collect()
             }
             Some("mute") if self.is_current(&msg) => match msg["on"].as_bool() {
                 Some(on) => vec![Action::EngineMute(on)],
@@ -745,6 +1105,7 @@ impl Relay {
                     access.clone(),
                     None,
                     true,
+                    c.audio.clone(),
                 ));
             } else if c.enable.is_some() {
                 // the user enabled libp2p to answer: that was the Accept
@@ -754,6 +1115,7 @@ impl Relay {
                     access.clone(),
                     offer,
                     false,
+                    c.audio.clone(),
                 ));
             } else if !c.callee {
                 // a caller's microphone starts now, a callee's at Accept
@@ -762,6 +1124,7 @@ impl Relay {
                     access.clone(),
                     None,
                     false,
+                    c.audio.clone(),
                 ));
             }
         }
@@ -824,6 +1187,17 @@ impl Relay {
         transport: Transport,
         event: crate::call_audio::Event,
     ) -> Vec<Action> {
+        // what the engine opened: for the window only, the newest one counts
+        if let crate::call_audio::Event::Devices(opened) = &event {
+            return match self
+                .current
+                .as_mut()
+                .filter(|c| c.id == call && c.leg(transport).is_some())
+            {
+                Some(c) => c.tell_window_latest(device_state(call, opened)),
+                None => Vec::new(),
+            };
+        }
         let actions = self.engine_actions(call, transport, event);
         let Some(c) = self
             .current
@@ -917,16 +1291,26 @@ impl Relay {
                 vec![Action::StoreToken(Client::Native, token)]
             }
             Event::Token(_) => Vec::new(),
+            Event::Devices(_) => Vec::new(), // `engine_event`'s
         }
     }
 
-    /// The user closed the call window: it goes, and the page hangs up.
+    /// The user closed the call window: the page hangs up, and the window goes, after releasing when it has its
+    /// `open` (TASK-103). Closed again while it releases, it goes now.
     pub fn closed_by_user(&mut self) -> Vec<Action> {
-        let mut actions = vec![Action::Close];
-        if let Some(c) = self.current.take() {
-            actions.push(Action::ToPage(
-                json!({ "v": 1, "ev": "closed", "call": c.id }),
-            ));
+        if self.setup.is_some() {
+            return self.close_setup();
+        }
+        let Some(c) = self.current.take() else {
+            self.closing = None;
+            return vec![Action::Close];
+        };
+        let closed = Action::ToPage(json!({ "v": 1, "ev": "closed", "call": c.id }));
+        let mut actions = self.release_window(c);
+        match actions.first() {
+            // the page hears it as the engines stop, before the window's release
+            Some(Action::StopEngine(_)) => actions.insert(1, closed),
+            _ => actions.push(closed),
         }
         actions
     }
@@ -941,7 +1325,12 @@ impl Relay {
     ) -> Option<Value> {
         for action in actions {
             if let Err(why) = act(action) {
-                return self.current.take().map(|c| error(&c.id, "window", &why));
+                // a list asked for in this round never runs
+                self.listing = false;
+                if let Some(c) = self.current.take() {
+                    return Some(error(&c.id, "window", &why));
+                }
+                return self.setup.take().map(|_| error(SETUP, "window", &why));
             }
         }
         None
@@ -1012,6 +1401,7 @@ mod tests {
         assert!(matches!(&offer[..], [Action::ToPage(m)] if m["sdp"] == "x"));
         let answer = relay.from_page(r#"{"v":1,"op":"answer","call":"aa"}"#, &["webview"]);
         assert!(matches!(&answer[..], [Action::ToWindow(_)]));
+        // never `ready`, so it never had its `open` and holds nothing: it goes at once (TASK-103 releases the others)
         assert_eq!(
             relay.from_page(r#"{"v":1,"op":"end","call":"aa"}"#, &[]),
             [Action::Close]
@@ -1021,6 +1411,7 @@ mod tests {
 
     #[test]
     fn closing_the_window_tells_the_page_once() {
+        // a window without its `open` goes at once (a ready one releases first, TASK-103)
         let mut relay = opened();
         let actions = relay.closed_by_user();
         assert!(
@@ -1169,7 +1560,7 @@ mod tests {
             .node_ready("aa", &access(false), Some(&access(false)))
             .unwrap();
         let [
-            Action::StartLibp2p(call, a, None, false),
+            Action::StartLibp2p(call, a, None, false, _),
             Action::ToWindow(open),
         ] = &sent[..]
         else {
@@ -1220,7 +1611,8 @@ mod tests {
                 "bb".into(),
                 access(true),
                 Some(offer),
-                false
+                false,
+                AudioChoice::default()
             )]
         );
         assert!(relay.from_window(accept).is_empty(), "once");
@@ -1357,7 +1749,10 @@ mod tests {
         let mut relay = Relay::default();
         assert_eq!(
             relay.from_page(caller, &["rust"]),
-            [Action::Open, Action::StartEngine("aa".into(), None, false)]
+            [
+                Action::Open,
+                Action::StartEngine("aa".into(), None, false, AudioChoice::default())
+            ]
         );
         let answer = relay.from_page(r#"{"v":1,"op":"answer","call":"aa","sdp":"x"}"#, &["rust"]);
         assert!(matches!(
@@ -1376,7 +1771,12 @@ mod tests {
         let accept = r#"{"v":1,"ev":"accept","call":"bb"}"#;
         assert_eq!(
             relay.from_window(accept),
-            [Action::StartEngine("bb".into(), Some("o".into()), false)]
+            [Action::StartEngine(
+                "bb".into(),
+                Some("o".into()),
+                false,
+                AudioChoice::default()
+            )]
         );
         assert!(relay.from_window(accept).is_empty()); // once
         let hangup = relay.from_window(r#"{"v":1,"ev":"hangup","call":"bb"}"#);
@@ -1508,7 +1908,7 @@ mod tests {
             relay.from_page(&dual("rust"), &["rust", "libp2p"]),
             [
                 Action::Open,
-                Action::StartEngine("aa".into(), None, true),
+                Action::StartEngine("aa".into(), None, true, AudioChoice::default()),
                 Action::NeedNode("aa".into())
             ]
         );
@@ -1516,7 +1916,13 @@ mod tests {
             relay
                 .node_ready("aa", &access(false), Some(&access(false)))
                 .unwrap(),
-            [Action::StartLibp2p("aa".into(), access(false), None, true)]
+            [Action::StartLibp2p(
+                "aa".into(),
+                access(false),
+                None,
+                true,
+                AudioChoice::default()
+            )]
         );
         let sent = ready(&mut relay);
         let [Action::ToWindow(open)] = &sent[..] else {
@@ -1864,7 +2270,8 @@ mod tests {
                 "bb".into(),
                 access(false),
                 Some(p2p("12D3A")),
-                false
+                false,
+                AudioChoice::default()
             )]
         );
         assert!(relay.from_window(accept).is_empty(), "started once");
@@ -1905,7 +2312,7 @@ mod tests {
         assert!(relay.from_window(accept).is_empty());
         let sent = relay.from_window(enable);
         assert!(
-            matches!(&sent[..], [Action::ToPage(_), Action::StartEngine(c, Some(o), false)] if c == "bb" && o == "o")
+            matches!(&sent[..], [Action::ToPage(_), Action::StartEngine(c, Some(o), false, _)] if c == "bb" && o == "o")
         );
         let mut relay = Relay::default();
         relay.from_page(&enable_open("webview", "webrtc"), ALL);
@@ -1939,7 +2346,8 @@ mod tests {
                 "bb".into(),
                 access(false),
                 Some(p2p("12D3A")),
-                false
+                false,
+                AudioChoice::default()
             )]
         );
     }
@@ -2160,7 +2568,7 @@ mod tests {
         assert!(ready(&mut relay).is_empty(), "held for the node");
         let sent = relay.node_ready("aa", &access(true), Some(&win())).unwrap();
         let [
-            Action::StartLibp2p(_, engine, None, false),
+            Action::StartLibp2p(_, engine, None, false, _),
             Action::ToWindow(open),
         ] = &sent[..]
         else {
@@ -2186,7 +2594,8 @@ mod tests {
                 "bb".into(),
                 access(true),
                 Some(p2p("12D3A")),
-                false
+                false,
+                AudioChoice::default()
             )]
         );
 
@@ -2208,7 +2617,13 @@ mod tests {
         assert_eq!(
             relay.node_ready("aa", &access(true), Some(&win())).unwrap(),
             [
-                Action::StartLibp2p("aa".into(), access(true), None, true),
+                Action::StartLibp2p(
+                    "aa".into(),
+                    access(true),
+                    None,
+                    true,
+                    AudioChoice::default()
+                ),
                 Action::ToWindow(json!({
                     "v":1,"op":"node","call":"aa","node":"ws://127.0.0.1:7700/v3","nodeToken":"wtok","nodeLocal":true
                 })),
@@ -2240,7 +2655,7 @@ mod tests {
         relay.from_window(r#"{"v":1,"ev":"enable","call":"bb"}"#);
         let sent = relay.node_ready("bb", &access(true), Some(&win())).unwrap();
         assert!(
-            matches!(&sent[..], [Action::StartLibp2p(_, a, Some(_), false), Action::ToWindow(n)]
+            matches!(&sent[..], [Action::StartLibp2p(_, a, Some(_), false, _), Action::ToWindow(n)]
                 if *a == access(true) && n["op"] == "node" && has_window_fields(n)),
             "{sent:?}"
         );
@@ -2582,5 +2997,772 @@ mod tests {
         assert_eq!(video_in_window_on("macos"), ["libp2p"]);
         assert_eq!(video_in_window(), video_in_window_on(std::env::consts::OS));
         assert_eq!(native_libp2p(), !cfg!(windows));
+    }
+
+    // TASK-099: device choice, native device lists, the device setup window
+
+    const MIC2: &str = "0123456789abcdef";
+    const SPK2: &str = "fedcba9876543210";
+
+    fn native_list() -> NativeDeviceList {
+        use crate::call_audio::NativeDevice;
+        NativeDeviceList {
+            inputs: vec![NativeDevice {
+                id: "1111111111111111".into(),
+                label: "Fake microphone 1".into(),
+            }],
+            outputs: vec![NativeDevice {
+                id: SPK2.into(),
+                label: "Fake speaker 2".into(),
+            }],
+        }
+    }
+
+    fn chosen() -> Value {
+        json!({
+            "audioIn": { "label": "Fake microphone 2", "native": MIC2 },
+            "audioOut": { "label": "Fake speaker 2", "native": SPK2 },
+            "videoIn": { "label": "Mock video device 2", "web": "cam-2" },
+        })
+    }
+
+    fn mic2() -> AudioChoice {
+        AudioChoice {
+            input: Some(MIC2.into()),
+            output: Some(SPK2.into()),
+        }
+    }
+
+    fn with_devices(open: &str, devices: &Value) -> String {
+        let mut msg: Value = serde_json::from_str(open).unwrap();
+        msg["devices"] = devices.clone();
+        msg.to_string()
+    }
+
+    #[test]
+    fn devices_are_rebuilt_from_known_kinds_and_fields_only() {
+        for junk in [json!(null), json!("x"), json!([1]), json!(7)] {
+            assert_eq!(devices_of(&junk), None, "{junk}");
+        }
+        assert_eq!(devices_of(&json!({})), Some(json!({})));
+        let got = devices_of(&json!({
+            "audioIn": { "label": "  Mic 2 ", "web": "abc", "native": MIC2, "extra": 1 },
+            "speakers": { "label": "x" },
+            "node": "ws://evil",
+            "hostMedia": true,
+        }));
+        assert_eq!(
+            got,
+            Some(json!({ "audioIn": { "label": "Mic 2", "web": "abc", "native": MIC2 } }))
+        );
+        let one = |r: Value| devices_of(&json!({ "videoIn": r })).unwrap()["videoIn"].clone();
+        // labels: 1 to 128 characters after trimming, else the kind goes
+        for bad in [
+            json!(""),
+            json!("   "),
+            json!("x".repeat(129)),
+            json!(5),
+            json!(null),
+        ] {
+            assert_eq!(
+                one(json!({ "label": bad, "web": "w" })),
+                Value::Null,
+                "{bad}"
+            );
+        }
+        assert_eq!(one(json!("Cam")), Value::Null, "not an object");
+        let wide = "é".repeat(128);
+        assert_eq!(one(json!({ "label": wide }))["label"], wide.as_str());
+        // web: 1 to 256 printable ASCII; native: 16 lowercase hex; a bad field goes, the kind stays
+        let w256 = "w".repeat(256);
+        assert_eq!(
+            one(json!({ "label": "c", "web": w256 }))["web"],
+            w256.as_str()
+        );
+        for bad in [
+            json!(""),
+            json!("w".repeat(257)),
+            json!("a\nb"),
+            json!("é"),
+            json!(3),
+        ] {
+            assert_eq!(
+                one(json!({ "label": "c", "web": bad })),
+                json!({ "label": "c" })
+            );
+        }
+        for bad in [
+            json!("0123456789ABCDEF"),
+            json!("0123456789abcde"),
+            json!("0123456789abcdef0"),
+            json!("0123456789abcdeg"),
+            json!(1),
+        ] {
+            assert_eq!(
+                one(json!({ "label": "c", "native": bad })),
+                json!({ "label": "c" })
+            );
+        }
+        assert_eq!(audio_choice(&chosen()), mic2());
+        assert_eq!(audio_choice(&Value::Null), AudioChoice::default());
+    }
+
+    #[test]
+    fn open_devices_are_rebuilt_reach_the_window_and_open_the_engine_s_audio() {
+        let caller = r#"{"v":1,"op":"open","call":"aa","backend":"rust","role":"caller"}"#;
+        let mut devices = chosen();
+        devices["audioIn"]["node"] = "ws://evil".into();
+        devices["junk"] = json!({ "label": "x" });
+        let mut relay = Relay::default();
+        assert_eq!(
+            relay.from_page(&with_devices(caller, &devices), &["rust"]),
+            [
+                Action::Open,
+                Action::StartEngine("aa".into(), None, false, mic2())
+            ]
+        );
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(open)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(open["devices"], chosen());
+        // devices cannot carry host fields to the top
+        let sneaky = json!({ "hostMedia": true, "node": "ws://evil", "windowVideo": true });
+        let mut relay = Relay::default();
+        relay.from_page(&with_devices(OPEN, &sneaky), &["webview"]);
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(open)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(open["devices"], json!({}));
+        assert!(open.get("hostMedia").is_none() && open.get("node").is_none());
+        // not an object: no devices at all (an old page's open, the window shows no Devices menu)
+        let mut relay = Relay::default();
+        relay.from_page(&with_devices(OPEN, &json!("x")), &["webview"]);
+        let sent = ready(&mut relay);
+        assert!(matches!(&sent[..], [Action::ToWindow(o)] if o.get("devices").is_none()));
+        // a callee's engine opens the choice at Accept; native libp2p's too
+        let callee =
+            r#"{"v":1,"op":"open","call":"bb","backend":"rust","role":"callee","offer":"o"}"#;
+        let mut relay = Relay::default();
+        relay.from_page(&with_devices(callee, &chosen()), &["rust"]);
+        assert_eq!(
+            relay.from_window(r#"{"v":1,"ev":"accept","call":"bb"}"#),
+            [Action::StartEngine(
+                "bb".into(),
+                Some("o".into()),
+                false,
+                mic2()
+            )]
+        );
+        let caller =
+            r#"{"v":1,"op":"open","call":"aa","backend":"libp2p","role":"caller","media":"audio"}"#;
+        let mut relay = Relay::new(true);
+        relay.from_page(&with_devices(caller, &chosen()), &["libp2p"]);
+        let sent = relay.node_ready("aa", &access(false), None).unwrap();
+        assert!(matches!(&sent[0], Action::StartLibp2p(_, _, None, false, c) if *c == mic2()));
+        // a dual caller's two deferred legs
+        let mut relay = Relay::new(true);
+        let actions = relay.from_page(&with_devices(&dual("rust"), &chosen()), ALL);
+        assert!(matches!(&actions[1], Action::StartEngine(_, None, true, c) if *c == mic2()));
+        let sent = relay.node_ready("aa", &access(false), None).unwrap();
+        assert!(matches!(&sent[0], Action::StartLibp2p(_, _, None, true, c) if *c == mic2()));
+    }
+
+    #[test]
+    fn the_window_s_devices_reach_the_page_rebuilt_and_the_host_s_engines() {
+        let callee =
+            r#"{"v":1,"op":"open","call":"bb","backend":"rust","role":"callee","offer":"o"}"#;
+        let mut relay = Relay::default();
+        relay.from_page(callee, &["rust"]);
+        ready(&mut relay);
+        let mut devices = chosen();
+        devices["audioIn"]["hostMedia"] = true.into();
+        let ev = json!({ "v": 1, "ev": "devices", "call": "bb", "devices": devices }).to_string();
+        let got = relay.from_window(&ev);
+        assert_eq!(
+            got,
+            [
+                Action::ToPage(
+                    json!({ "v": 1, "ev": "devices", "call": "bb", "devices": chosen() })
+                ),
+                Action::EngineDevices(mic2()),
+            ]
+        );
+        // the engine started later opens the window's choice
+        assert_eq!(
+            relay.from_window(r#"{"v":1,"ev":"accept","call":"bb"}"#),
+            [Action::StartEngine(
+                "bb".into(),
+                Some("o".into()),
+                false,
+                mic2()
+            )]
+        );
+        // junk, or another call's: nothing
+        for bad in [
+            r#"{"v":1,"ev":"devices","call":"bb","devices":"x"}"#,
+            r#"{"v":1,"ev":"devices","call":"bb"}"#,
+            r#"{"v":1,"ev":"devices","call":"zz","devices":{}}"#,
+        ] {
+            assert!(relay.from_window(bad).is_empty(), "{bad}");
+        }
+        // a webview call: the page keeps it, no engine
+        let mut relay = opened();
+        let ev = json!({ "v": 1, "ev": "devices", "call": "aa", "devices": chosen() }).to_string();
+        assert!(
+            matches!(&relay.from_window(&ev)[..], [Action::ToPage(m)] if m["devices"] == chosen())
+        );
+    }
+
+    #[test]
+    fn native_devices_are_listed_once_at_a_time_and_keep_the_call_s_choice() {
+        let caller =
+            r#"{"v":1,"op":"open","call":"aa","backend":"libp2p","role":"caller","media":"audio"}"#;
+        let list = r#"{"v":1,"ev":"list","call":"aa"}"#;
+        let mut relay = Relay::new(true);
+        relay.from_page(&with_devices(caller, &chosen()), &["libp2p"]);
+        ready(&mut relay);
+        relay.node_ready("aa", &access(false), None);
+        assert_eq!(relay.from_window(list), [Action::ListAudio]);
+        assert!(relay.from_window(list).is_empty(), "one on its way");
+        assert!(
+            relay
+                .from_window(r#"{"v":1,"ev":"list","call":"zz"}"#)
+                .is_empty()
+        );
+        let sent = relay.audio_devices(&native_list());
+        let [Action::ToWindow(m)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(m["op"], "native_devices");
+        assert_eq!(m["call"], "aa");
+        // the chosen microphone is busy in this call (ALSA lists it no more): it stays an option; the speaker was there
+        assert_eq!(
+            m["list"],
+            json!({
+                "inputs": [
+                    { "id": "1111111111111111", "label": "Fake microphone 1" },
+                    { "id": MIC2, "label": "Fake microphone 2" },
+                ],
+                "outputs": [{ "id": SPK2, "label": "Fake speaker 2" }],
+            })
+        );
+        assert_eq!(
+            relay.from_window(list),
+            [Action::ListAudio],
+            "again once back"
+        );
+        // a webview call's audio is the window's: nothing to list here
+        let mut relay = opened();
+        assert!(
+            relay
+                .from_window(r#"{"v":1,"ev":"list","call":"aa"}"#)
+                .is_empty()
+        );
+        // a list nobody waits for any more
+        assert!(Relay::default().audio_devices(&native_list()).is_empty());
+    }
+
+    #[test]
+    fn what_the_engine_opened_reaches_the_window_after_its_open_newest_only() {
+        use crate::call_audio::Event;
+        let caller = r#"{"v":1,"op":"open","call":"aa","backend":"rust","role":"caller"}"#;
+        let mut relay = Relay::default();
+        relay.from_page(caller, &["rust"]);
+        let opened = |input: &str, fallback_input: bool| Opened {
+            input: Some(input.into()),
+            output: Some("default".into()),
+            fallback_input,
+            fallback_output: false,
+        };
+        // before the window is ready: held, the newest only
+        assert!(
+            relay
+                .engine_event("aa", Transport::Webrtc, Event::Devices(opened("x", false)))
+                .is_empty()
+        );
+        assert!(
+            relay
+                .engine_event(
+                    "aa",
+                    Transport::Webrtc,
+                    Event::Devices(opened("default", true))
+                )
+                .is_empty()
+        );
+        let sent = ready(&mut relay);
+        let [Action::ToWindow(open), Action::ToWindow(state)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(open["op"], "open");
+        assert_eq!(
+            *state,
+            json!({
+                "v": 1, "op": "device_state", "call": "aa",
+                "input": "default", "output": "default", "fallback": ["audioIn"],
+            })
+        );
+        let sent = relay.engine_event("aa", Transport::Webrtc, Event::Devices(Opened::default()));
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["fallback"] == json!([]) && m["input"].is_null())
+        );
+        // another call's, or a transport this call does not have
+        assert!(
+            relay
+                .engine_event("zz", Transport::Webrtc, Event::Devices(Opened::default()))
+                .is_empty()
+        );
+        assert!(
+            relay
+                .engine_event("aa", Transport::Libp2p, Event::Devices(Opened::default()))
+                .is_empty()
+        );
+    }
+
+    const SETUP_MSG: &str = r#"{"v":1,"op":"setup"}"#;
+
+    fn setup_with(devices: &Value) -> String {
+        json!({ "v": 1, "op": "setup", "devices": devices }).to_string()
+    }
+
+    #[test]
+    fn the_setup_window_waits_for_ready_and_the_native_list() {
+        // Linux: native audio (rust, libp2p), video in the window
+        let mut relay = Relay::new(true);
+        let mut devices = chosen();
+        devices["node"] = "ws://evil".into();
+        assert_eq!(
+            relay.from_page(&setup_with(&devices), &["rust", "libp2p"]),
+            [Action::Open, Action::ListAudio]
+        );
+        assert!(!relay.busy(), "setup is not a call");
+        assert_eq!(relay.waiting_for_node(), None);
+        assert!(ready(&mut relay).is_empty(), "the list is not in");
+        let sent = relay.audio_devices(&native_list());
+        let [Action::ToWindow(m)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(
+            *m,
+            json!({
+                "v": 1, "op": "setup", "call": "setup", "devices": chosen(),
+                "native": list_json(&native_list()),
+                "web": { "audio": false, "video": true },
+            })
+        );
+        // the list first, then the window
+        let mut relay = Relay::new(true);
+        relay.from_page(SETUP_MSG, &["rust", "libp2p"]);
+        assert!(relay.audio_devices(&native_list()).is_empty());
+        let sent = ready(&mut relay);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["devices"] == json!({}) && m["native"]["inputs"][0]["label"] == "Fake microphone 1")
+        );
+        // Windows: webview audio and video, rust's native audio
+        let mut relay = Relay::default();
+        assert_eq!(
+            relay.from_page(SETUP_MSG, ALL),
+            [Action::Open, Action::ListAudio]
+        );
+        relay.audio_devices(&native_list());
+        let sent = ready(&mut relay);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["web"] == json!({"audio": true, "video": true}))
+        );
+        // only the webview: no native list
+        let mut relay = Relay::default();
+        assert_eq!(relay.from_page(SETUP_MSG, &["webview"]), [Action::Open]);
+        let sent = ready(&mut relay);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["native"].is_null() && m["web"]["audio"] == true)
+        );
+        // only rust: no video path
+        let mut relay = Relay::new(true);
+        relay.from_page(SETUP_MSG, &["rust"]);
+        relay.audio_devices(&native_list());
+        let sent = ready(&mut relay);
+        assert!(
+            matches!(&sent[..], [Action::ToWindow(m)] if m["web"] == json!({"audio": false, "video": false}))
+        );
+        // open once; no calls here, no setup
+        assert!(relay.from_page(SETUP_MSG, &["rust"]).is_empty());
+        let reply = Relay::default().from_page(SETUP_MSG, &[]);
+        assert!(
+            matches!(&reply[..], [Action::ToPage(m)] if m["code"] == "unsupported" && m["call"] == "setup")
+        );
+    }
+
+    #[test]
+    fn setup_is_refused_during_a_call_and_a_call_replaces_it() {
+        let mut relay = opened();
+        let reply = relay.from_page(SETUP_MSG, &["webview"]);
+        assert!(
+            matches!(&reply[..], [Action::ToPage(m)] if m["ev"] == "error" && m["code"] == "busy" && m["call"] == "setup")
+        );
+        let mut relay = Relay::default();
+        relay.from_page(SETUP_MSG, &["webview"]);
+        let actions = relay.from_page(OPEN, &["webview"]);
+        assert_eq!(
+            actions,
+            [
+                Action::Close,
+                Action::ToPage(json!({ "v": 1, "ev": "closed", "call": "setup" })),
+                Action::Open,
+            ]
+        );
+        // the new window's ready brings the call's open
+        assert!(matches!(&ready(&mut relay)[..], [Action::ToWindow(m)] if m["op"] == "open"));
+        // "setup" is never a call's id
+        let mut relay = Relay::default();
+        let open = OPEN.replace(r#""aa""#, r#""setup""#);
+        assert!(relay.from_page(&open, &["webview"]).is_empty());
+        assert_eq!(relay.from_page(SETUP_MSG, &["webview"]), [Action::Open]);
+    }
+
+    #[test]
+    fn the_setup_window_says_only_ready_devices_list_and_done() {
+        let mut relay = Relay::new(true);
+        relay.from_page(SETUP_MSG, &["rust", "libp2p"]);
+        relay.audio_devices(&native_list());
+        assert!(matches!(&ready(&mut relay)[..], [Action::ToWindow(_)]));
+        let mut devices = chosen();
+        devices["videoIn"]["web"] = "a\u{1}b".into();
+        let ev =
+            json!({ "v": 1, "ev": "devices", "call": "setup", "devices": devices }).to_string();
+        let mut want = chosen();
+        want["videoIn"] = json!({ "label": "Mock video device 2" });
+        assert_eq!(
+            relay.from_window(&ev),
+            [Action::ToPage(
+                json!({ "v": 1, "ev": "devices", "call": "setup", "devices": want })
+            )],
+            "rebuilt, no engine"
+        );
+        for other in [
+            "frame",
+            "report",
+            "hide",
+            "offer",
+            "answer",
+            "accept",
+            "enable",
+            "video",
+            "mute",
+            "hangup",
+            "decline",
+            "error",
+            "connected",
+            "node_approve",
+            "node_token",
+            "closed",
+        ] {
+            let msg = format!(r#"{{"v":1,"ev":"{other}","call":"setup","on":true,"ok":true}}"#);
+            assert!(relay.from_window(&msg).is_empty(), "{other}");
+        }
+        assert!(
+            relay
+                .from_window(r#"{"v":1,"ev":"devices","call":"aa","devices":{}}"#)
+                .is_empty()
+        );
+        assert_eq!(
+            relay.from_window(r#"{"v":1,"ev":"list","call":"setup"}"#),
+            [Action::ListAudio]
+        );
+        assert!(matches!(
+            &relay.audio_devices(&native_list())[..],
+            [Action::ToWindow(m)] if m["op"] == "native_devices" && m["call"] == "setup"
+        ));
+        let closed = || Action::ToPage(json!({ "v": 1, "ev": "closed", "call": "setup" }));
+        assert_eq!(
+            relay.from_window(r#"{"v":1,"ev":"done","call":"setup"}"#),
+            [Action::Close, closed()]
+        );
+        assert!(
+            relay
+                .from_window(r#"{"v":1,"ev":"done","call":"setup"}"#)
+                .is_empty()
+        );
+        // closed by the user, or by the page's reset
+        let mut relay = Relay::default();
+        relay.from_page(SETUP_MSG, &["webview"]);
+        assert_eq!(relay.closed_by_user(), [Action::Close, closed()]);
+        assert_eq!(relay.closed_by_user(), [Action::Close]);
+        let mut relay = Relay::default();
+        relay.from_page(SETUP_MSG, &["webview"]);
+        assert_eq!(
+            relay.from_page(r#"{"v":1,"op":"reset"}"#, &[]),
+            [Action::Close]
+        );
+        assert_eq!(relay.from_page(SETUP_MSG, &["webview"]), [Action::Open]);
+    }
+
+    #[test]
+    fn a_setup_window_that_cannot_open_tells_the_page_and_lists_nothing_more() {
+        let mut relay = Relay::new(true);
+        let actions = relay.from_page(SETUP_MSG, &["rust"]);
+        let told = relay.perform(actions, |_| Err("no window".into()));
+        assert!(told.is_some_and(|m| m["code"] == "window" && m["call"] == "setup"));
+        // nothing on its way: the next setup lists again
+        assert_eq!(
+            relay.from_page(SETUP_MSG, &["rust"]),
+            [Action::Open, Action::ListAudio]
+        );
+    }
+
+    /// TASK-103: a call that ends while its window has its `open` gives the window a moment to release its media and
+    /// rtc-node sessions (window video) before the host destroys it.
+    #[test]
+    fn a_page_end_lets_a_ready_window_release_first() {
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        ready(&mut relay);
+        let sent = relay.node_ready("aa", &access(true), Some(&win())).unwrap();
+        assert!(
+            sent.iter()
+                .any(|a| matches!(a, Action::ToWindow(m) if m["op"] == "open" && m["windowVideo"] == true)),
+            "{sent:?}"
+        );
+        let actions = relay.from_page(r#"{"v":1,"op":"end","call":"aa"}"#, ALL);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::ToWindow(m) if m["op"] == "end" && m["call"] == "aa")),
+            "the window hears the end: {actions:?}"
+        );
+        assert!(
+            !actions.contains(&Action::Close),
+            "not destroyed before it released: {actions:?}"
+        );
+    }
+
+    /// A libp2p video caller on a native relay whose window has its `open` (window video, its own rtc-node session).
+    fn window_video_call() -> Relay {
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        ready(&mut relay);
+        relay.node_ready("aa", &access(true), Some(&win())).unwrap();
+        relay
+    }
+
+    fn end_of(call: &str) -> Action {
+        Action::ToWindow(json!({ "v": 1, "op": "end", "call": call }))
+    }
+
+    fn released(call: &str) -> String {
+        format!(r#"{{"v":1,"ev":"released","call":"{call}"}}"#)
+    }
+
+    const END: &str = r#"{"v":1,"op":"end","call":"aa"}"#;
+
+    #[test]
+    fn a_ready_window_hears_end_and_goes_on_its_released() {
+        let mut relay = window_video_call();
+        // the engines stop with the `end`, not at the `Close`
+        assert_eq!(
+            relay.from_page(END, ALL),
+            [
+                Action::StopEngine(None),
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        assert!(
+            !relay.busy(),
+            "the call is over: a node stop may be decided"
+        );
+        assert!(
+            relay.from_page(END, ALL).is_empty(),
+            "the page's `end` once"
+        );
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+        assert!(relay.from_window(&released("aa")).is_empty(), "once");
+        assert!(relay.close_due("aa").is_empty(), "its timer finds it gone");
+        // a webview window (a Windows libp2p leg in the window) releases the same way
+        let mut relay = opened();
+        ready(&mut relay);
+        assert_eq!(
+            relay.from_page(END, &["webview"]),
+            [
+                Action::StopEngine(None),
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+    }
+
+    #[test]
+    fn close_due_closes_once_and_a_stale_id_does_nothing() {
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        assert!(relay.close_due("bb").is_empty(), "another call's timer");
+        assert_eq!(relay.close_due("aa"), [Action::Close]);
+        assert!(relay.close_due("aa").is_empty());
+        assert!(relay.from_window(&released("aa")).is_empty(), "too late");
+        assert!(Relay::new(true).close_due("aa").is_empty());
+    }
+
+    #[test]
+    fn a_stale_or_foreign_released_is_dropped() {
+        // nothing releasing: a current call's window cannot end it with `released`
+        let mut relay = window_video_call();
+        assert!(relay.from_window(&released("aa")).is_empty());
+        assert!(relay.busy(), "still on");
+        relay.from_page(END, ALL);
+        for other in [
+            released("bb"),
+            released("setup"),
+            r#"{"v":1,"ev":"released"}"#.to_owned(),
+            r#"{"ev":"released","call":"aa"}"#.to_owned(),
+        ] {
+            assert!(relay.from_window(&other).is_empty(), "{other}");
+        }
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+        // the setup window never releases
+        let mut relay = Relay::default();
+        relay.from_page(r#"{"v":1,"op":"setup"}"#, &["webview"]);
+        assert!(relay.from_window(&released("setup")).is_empty());
+    }
+
+    #[test]
+    fn a_window_without_its_open_goes_at_once() {
+        // not ready yet
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert_eq!(relay.from_page(END, ALL), [Action::Close]);
+        // ready, its `open` held for the node
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert!(ready(&mut relay).is_empty());
+        assert_eq!(relay.from_page(END, ALL), [Action::Close]);
+        assert!(relay.close_due("aa").is_empty(), "nothing releasing");
+        // the user's close and the page's reset too
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert!(matches!(
+            &relay.closed_by_user()[..],
+            [Action::Close, Action::ToPage(m)] if m["ev"] == "closed"
+        ));
+        let mut relay = Relay::new(true);
+        relay.from_page(VIDEO_CALLER, ALL);
+        assert_eq!(
+            relay.from_page(r#"{"v":1,"op":"reset"}"#, ALL),
+            [Action::Close]
+        );
+    }
+
+    #[test]
+    fn the_user_s_close_and_the_page_s_reset_let_a_ready_window_release() {
+        let closed = Action::ToPage(json!({ "v": 1, "ev": "closed", "call": "aa" }));
+        let mut relay = window_video_call();
+        assert_eq!(
+            relay.closed_by_user(),
+            [
+                Action::StopEngine(None),
+                closed,
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        // the page's `end` that follows is not current
+        assert!(relay.from_page(END, ALL).is_empty());
+        // closed again while it releases: it goes now, and its timer finds it gone
+        assert_eq!(relay.closed_by_user(), [Action::Close]);
+        assert!(relay.close_due("aa").is_empty());
+        assert!(relay.from_window(&released("aa")).is_empty());
+
+        let reset = r#"{"v":1,"op":"reset"}"#;
+        let mut relay = window_video_call();
+        assert_eq!(
+            relay.from_page(reset, ALL),
+            [
+                Action::StopEngine(None),
+                end_of("aa"),
+                Action::CloseSoon("aa".into())
+            ]
+        );
+        // a second reset (the page loading again) does not wait
+        assert_eq!(relay.from_page(reset, ALL), [Action::Close]);
+        assert!(relay.from_page(reset, ALL).is_empty());
+        assert!(relay.close_due("aa").is_empty());
+    }
+
+    #[test]
+    fn a_new_window_replaces_a_releasing_one_first() {
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        let next = VIDEO_CALLER.replace(r#""aa""#, r#""cc""#);
+        assert_eq!(
+            relay.from_page(&next, ALL),
+            [Action::Close, Action::Open, Action::NeedNode("cc".into())]
+        );
+        assert!(relay.close_due("aa").is_empty(), "the old timer");
+        assert!(relay.from_window(&released("aa")).is_empty());
+        assert!(relay.busy(), "the new call holds the node");
+        // a refused open leaves the releasing window alone
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        let refused = relay.from_page(&next, &["webview"]);
+        assert!(matches!(&refused[..], [Action::ToPage(m)] if m["code"] == "unsupported"));
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+        // the device setup window
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        assert_eq!(
+            relay.from_page(r#"{"v":1,"op":"setup"}"#, &["webview"]),
+            [Action::Close, Action::Open]
+        );
+        assert!(relay.close_due("aa").is_empty());
+    }
+
+    #[test]
+    fn nothing_of_the_ended_call_gets_through_while_its_window_releases() {
+        let mut relay = window_video_call();
+        relay.from_page(END, ALL);
+        use crate::call_audio::Event;
+        for event in [
+            Event::Connected,
+            Event::Failed,
+            Event::Offer(mine()),
+            Event::Devices(Opened::default()),
+        ] {
+            assert!(
+                relay
+                    .engine_event("aa", Transport::Libp2p, event)
+                    .is_empty(),
+                "an engine already stopped"
+            );
+        }
+        for ev in [
+            "hangup", "decline", "offer", "frame", "mute", "accept", "devices", "list", "ready",
+        ] {
+            let msg = format!(r#"{{"v":1,"ev":"{ev}","call":"aa","on":true}}"#);
+            assert!(relay.from_window(&msg).is_empty(), "{ev}");
+        }
+        assert!(relay.audio_devices(&native_list()).is_empty());
+        assert!(
+            relay
+                .node_ready("aa", &access(true), Some(&win()))
+                .is_none()
+        );
+        assert_eq!(relay.from_window(&released("aa")), [Action::Close]);
+    }
+
+    #[test]
+    fn close_soon_is_carried_out_like_any_other_action() {
+        let mut relay = window_video_call();
+        let actions = relay.from_page(END, ALL);
+        let mut done = Vec::new();
+        assert!(
+            relay
+                .perform(actions, |a| {
+                    done.push(a);
+                    Ok(())
+                })
+                .is_none()
+        );
+        assert_eq!(done.last(), Some(&Action::CloseSoon("aa".into())));
+        assert_eq!(relay.close_due("aa"), [Action::Close]);
     }
 }

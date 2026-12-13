@@ -88,7 +88,9 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
 | `TASK-104` | Fediverse tab's disabled buttons look enabled; gerda hint outdated | 🟢 DONE (2026-12-13) | Low | [`tasks/104-fedi-disabled-buttons.md`](tasks/104-fedi-disabled-buttons.md) |
+| `TASK-103` | A callee's video rtc-node session can outlive the call | 🟢 DONE (2026-12-13) | Medium | [`tasks/103-callee-window-cleanup.md`](tasks/103-callee-window-cleanup.md) |
 | `TASK-102` | Testnet Fediverse tab says not supported (testnet uses the production bridge; fedlink off by default) | 🟢 DONE (2026-12-13) | High | [`tasks/102-testnet-fedlink-default.md`](tasks/102-testnet-fedlink-default.md) |
+| `TASK-099` | Choose the camera and microphone for calls | 🟢 DONE (2026-12-13) | Medium | [`tasks/099-call-device-choice.md`](tasks/099-call-device-choice.md) |
 | `TASK-101` | The Matrix bridge rejects room version 12 room ids | 🟢 DONE (2026-12-13) | Medium | [`tasks/101-bridge-room-v12.md`](tasks/101-bridge-room-v12.md) |
 | `TASK-100` | E2E test of the Matrix bridge against a real continuwuity | 🟢 DONE (2026-12-13) | Medium | [`tasks/100-matrix-bridge-e2e.md`](tasks/100-matrix-bridge-e2e.md) |
 | `TASK-098` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟢 DONE (2026-12-13) | High | [`tasks/098-fedlink-mastodon.md`](tasks/098-fedlink-mastodon.md) |

@@ -137,6 +137,35 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-099 test-5: device choice: Settings' device setup window (mock cameras, the fake native microphones and
+    // speakers), a libp2p video call with the chosen devices, switching camera and microphone mid-call, a device that is
+    // gone falling back to the default with the notice, hang up; the native engine needs the debug build's fake audio
+    id: "e2e-call-devices",
+    title: "E2E: call device choice (setup, switch, fallback)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-devices.mjs"],
+    script: "ui/testnet/e2e/call-devices.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 20,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    // TASK-103 test-4: Window release: 10× A hangs up, 3× B hangs up, 2× B declines a libp2p video call; both call
+    // windows closed ≤ 2 s and both sides' rtc-node sessions/channels back ≤ 5 s each round (native audio: fake device)
+    id: "e2e-call-hangup",
+    title: "E2E: call hang-up releases rtc-node sessions (15 rounds)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-hangup.mjs"],
+    script: "ui/testnet/e2e/call-hangup.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 25,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "e2e-matrix",
     title: "E2E: Matrix bridge with continuwuity (no display)",
     cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"],
@@ -235,9 +264,9 @@ export function missingStepTools(step, hasTool = () => true) {
  *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`; a step whose `tools` are not
  *  on PATH (`hasTool(name)` false): skipped, it is best-effort). `only`/`skip` drop steps (dropped steps are not in the plan
  *  and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call steps (`e2e-call`, `e2e-call-matrix`,
- *  `e2e-call-video`) required. */
+ *  `e2e-call-video`, `e2e-call-devices`, `e2e-call-hangup`) required. */
 /** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
-export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video"];
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"];
 
 /** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
 export function stepEnv(step, base) {

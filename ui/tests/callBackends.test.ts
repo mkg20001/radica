@@ -18,6 +18,7 @@ import {
   parseChunk,
   type CallVideoError,
 } from "../src/callLibp2p.ts";
+import type { CallDevices } from "../src/callDevices.ts";
 import { createCallMedia, sdpHasVideo } from "../src/callMedia.ts";
 import { RtcNode, helloParams, type RtcChannel } from "../src/rtcNode.ts";
 import {
@@ -160,8 +161,14 @@ class FakeSocket {
     bytes.set(body, 4);
     this.onmessage?.({ data: bytes.buffer });
   }
+  /** TASK-103: with `holdClose`, `close()` only starts the closing handshake; `finishClose()` is the socket's `close`
+   *  event (also: the node closing the socket on its own). */
+  static holdClose = false;
   close() {
     this.closed = true;
+    if (!FakeSocket.holdClose) this.onclose?.();
+  }
+  finishClose() {
     this.onclose?.();
   }
   resets = () => this.requests.filter((r) => r.op === "reset").map((r) => r.ch);
@@ -983,9 +990,10 @@ function windowVideo(t: TestContext, o: { audio?: boolean; camera?: () => Promis
   const states: string[] = [];
   const errors: CallVideoError[] = [];
   const remotes: FakeStream[] = [];
+  const fallbacks: string[] = [];
   const media = createCallLibp2p(
     { url: V3, token: "t" },
-    { onState: (s) => states.push(s), onRemoteStream: (s) => remotes.push(s as unknown as FakeStream) },
+    { onState: (s) => states.push(s), onRemoteStream: (s) => remotes.push(s as unknown as FakeStream), onDeviceFallback: (k) => fallbacks.push(k) },
     { onVideoError: (r) => errors.push(r) },
     { audio: o.audio ?? false, ...(o.preview === false ? {} : { preview: preview as unknown as HTMLVideoElement }) },
   );
@@ -1004,7 +1012,7 @@ function windowVideo(t: TestContext, o: { audio?: boolean; camera?: () => Promis
     preview.videoWidth = 1280;
     preview.videoHeight = 720;
   };
-  return { media, preview, tracks, asked, states, errors, remotes, advance, ws, opens, sentOn, picture, enc: () => vid.encoders.at(-1)!, dec: () => vid.decoders.at(-1)! };
+  return { media, preview, tracks, asked, states, errors, remotes, fallbacks, advance, ws, opens, sentOn, picture, enc: () => vid.encoders.at(-1)!, dec: () => vid.decoders.at(-1)! };
 }
 const CALLEE = { p2p: { peerId: "callee", hint: "h" } };
 
@@ -1424,4 +1432,755 @@ test("calls 096 detectCallVideo: no answer within 2 s is false", async (t) => {
   t.mock.timers.tick(1);
   await settle();
   assert.equal(result, false);
+});
+
+// ---- TASK-099: the chosen camera and microphone on the webview paths ----
+
+type DevInfo = { kind: string; deviceId: string; label: string };
+const DEVS: DevInfo[] = [
+  { kind: "audioinput", deviceId: "mic1", label: "Mock audio device 1" },
+  { kind: "audioinput", deviceId: "mic2", label: "Mock audio device 2" },
+  { kind: "videoinput", deviceId: "cam1", label: "Mock video device 1" },
+  { kind: "videoinput", deviceId: "cam2", label: "Mock video device 2" },
+];
+const CAM1 = { label: "Mock video device 1", web: "cam1" };
+const CAM2 = { label: "Mock video device 2", web: "cam2" };
+const MIC2 = { label: "Mock audio device 2", web: "mic2" };
+const CAM_C = { width: 640, height: 360, frameRate: 20 };
+const settleAll = async () => {
+  for (let i = 0; i < 10; i++) await settle();
+};
+
+/** One device's capture track: `ended` listeners (`unplug`: the browser ends it, no `stop()`), and the frames a
+ *  MediaStreamTrackProcessor reads (`push`); `read` is done once the track ends. */
+class DevTrack {
+  kind: string;
+  label: string;
+  deviceId: string;
+  enabled = true;
+  readyState = "live";
+  private log: string[];
+  private ended: (() => void)[] = [];
+  private frames: unknown[] = [];
+  private waiting: ((r: { value?: unknown; done: boolean }) => void) | null = null;
+  constructor(kind: string, label: string, deviceId: string, log: string[]) {
+    this.kind = kind;
+    this.label = label;
+    this.deviceId = deviceId;
+    this.log = log;
+  }
+  getSettings() { return { deviceId: this.deviceId }; }
+  addEventListener(ev: string, f: () => void) { if (ev === "ended") this.ended.push(f); }
+  stop() {
+    if (this.readyState === "ended") return;
+    this.readyState = "ended";
+    this.log.push(`stop:${this.label}`);
+    this.finish();
+  }
+  unplug() {
+    this.readyState = "ended";
+    this.finish();
+    for (const f of this.ended) f();
+  }
+  push(value: unknown) {
+    const w = this.waiting;
+    this.waiting = null;
+    if (w) w({ value, done: false });
+    else this.frames.push(value);
+  }
+  read(): Promise<{ value?: unknown; done: boolean }> {
+    if (this.frames.length) return Promise.resolve({ value: this.frames.shift(), done: false });
+    if (this.readyState === "ended") return Promise.resolve({ done: true });
+    return new Promise((r) => (this.waiting = r));
+  }
+  private finish() {
+    const w = this.waiting;
+    this.waiting = null;
+    w?.({ done: true });
+  }
+}
+
+/** `navigator.mediaDevices` as WebKit's mock capture devices behave (TASK-099 probe): an exact unknown id rejects with
+ *  `OverconstrainedError`, no id opens the first device of the kind. `unplug(id)` takes a device away and ends its live
+ *  tracks; `refuse` makes every `getUserMedia` reject. One per test (it restores the previous one after it). */
+function devicesMachine(t: TestContext) {
+  const nav = g.navigator;
+  const saved = nav.mediaDevices;
+  const m = {
+    list: DEVS.map((d) => ({ ...d })),
+    asked: [] as any[],
+    tracks: [] as DevTrack[],
+    log: [] as string[],
+    refuse: null as Error | null,
+    unplug(id: string) {
+      m.list = m.list.filter((d) => d.deviceId !== id);
+      for (const tr of m.tracks) if (tr.deviceId === id && tr.readyState === "live") tr.unplug();
+    },
+    track: (label: string) => m.tracks.filter((x) => x.label === label).at(-1)!,
+  };
+  nav.mediaDevices = {
+    enumerateDevices: async () => m.list.map((d) => ({ ...d })),
+    getUserMedia: async (c: MediaStreamConstraints) => {
+      m.asked.push(structuredClone(c));
+      if (m.refuse) throw m.refuse;
+      const s = new FakeStream();
+      for (const kind of ["audio", "video"] as const) {
+        const want = c[kind];
+        if (!want) continue;
+        const exact = typeof want === "object" ? (want.deviceId as { exact?: string } | undefined)?.exact : undefined;
+        const of = m.list.filter((d) => d.kind === `${kind}input`);
+        const dev = exact ? of.find((d) => d.deviceId === exact) : of[0];
+        if (!dev) throw Object.assign(new Error("no such device"), { name: "OverconstrainedError" });
+        const tr = new DevTrack(kind, dev.label, dev.deviceId, m.log);
+        m.tracks.push(tr);
+        s.addTrack(tr);
+      }
+      return s;
+    },
+  };
+  t.after(() => {
+    nav.mediaDevices = saved;
+  });
+  return m;
+}
+
+/** A peer connection with real-looking senders (`replaceTrack` logged next to the tracks' `stop`). */
+let pcLog: string[] = [];
+class SwitchPC {
+  static last: SwitchPC;
+  iceGatheringState = "complete";
+  localDescription: unknown;
+  senders: any[] = [];
+  transceivers: any[] = [];
+  constructor() {
+    SwitchPC.last = this;
+  }
+  private sender(track: any) {
+    const log = pcLog;
+    const s = { track, async replaceTrack(t: any) { log.push(`replace:${t.label}`); s.track = t; } };
+    this.senders.push(s);
+    return s;
+  }
+  addTrack(track: any) {
+    const s = this.sender(track);
+    this.transceivers.push({ sender: s, receiver: { track: { kind: track.kind } } });
+    return s;
+  }
+  addTransceiver(kind: string) {
+    const s = this.sender(null);
+    this.transceivers.push({ sender: s, receiver: { track: { kind } } });
+    return { sender: s };
+  }
+  getSenders() { return this.senders; }
+  getTransceivers() { return this.transceivers; }
+  async createOffer() { return { type: "offer", sdp: SDP_VIDEO }; }
+  async createAnswer() { return { type: "answer", sdp: SDP_VIDEO }; }
+  async setLocalDescription(d: unknown) { this.localDescription = d; }
+  async setRemoteDescription() {}
+  close() {}
+}
+
+function webrtcSwitch(t: TestContext, devices?: CallDevices) {
+  t.mock.method(console, "warn", () => {});
+  const m = devicesMachine(t);
+  const savedPC = g.RTCPeerConnection;
+  pcLog = m.log;
+  g.RTCPeerConnection = SwitchPC;
+  t.after(() => {
+    g.RTCPeerConnection = savedPC;
+  });
+  const fallbacks: string[] = [];
+  const media = createCallMedia({ onState() {}, onRemoteStream() {}, onDeviceFallback: (k) => fallbacks.push(k) }, devices ? { devices } : {});
+  const live = (kind: string) => media.localStream!.getTracks().find((x) => x.kind === kind) as unknown as DevTrack;
+  const sender = (kind: string) => SwitchPC.last.transceivers.find((x) => x.receiver.track.kind === kind).sender;
+  return { m, media, fallbacks, live, sender };
+}
+
+test("calls 099 callMedia: the chosen devices open exact; a switch replaceTracks the new one, then stops the old, toggles kept", async (t) => {
+  const r = webrtcSwitch(t, { videoIn: CAM1 });
+  await r.media.offer("video");
+  assert.deepEqual(r.m.asked, [{ audio: true, video: { deviceId: { exact: "cam1" } } }]);
+  const stream = r.media.localStream!;
+  r.media.setMuted(true);
+  r.media.setCameraOff(true);
+  const [oldCam, mic] = [r.live("video"), r.live("audio")];
+  r.m.log.length = 0;
+
+  await r.media.setDevices({ videoIn: CAM2 });
+  assert.deepEqual(r.m.asked.at(-1), { video: { deviceId: { exact: "cam2" } } }, "only the changed kind is opened");
+  assert.deepEqual(r.m.log, ["replace:Mock video device 2", "stop:Mock video device 1"], "sent first, then the old camera stops");
+  assert.equal(r.media.localStream, stream, "the same stream object");
+  assert.deepEqual(stream.getTracks().map((x: any) => [x.kind, x.label, x.enabled]), [["audio", "Mock audio device 1", false], ["video", "Mock video device 2", false]], "mute and camera off kept");
+  assert.deepEqual([r.sender("video").track.label, r.sender("audio").track, oldCam.readyState], ["Mock video device 2", mic, "ended"]);
+  assert.equal(SwitchPC.last.senders.length, 2, "no new sender, no renegotiation");
+
+  const n = r.m.asked.length;
+  await r.media.setDevices({ videoIn: { ...CAM2 }, audioOut: { label: "Speakers" } });
+  assert.equal(r.m.asked.length, n, "same inputs (a speaker change only): nothing reopened");
+  await r.media.setDevices({ videoIn: CAM2, audioIn: MIC2 });
+  assert.deepEqual(r.m.asked.at(-1), { audio: { deviceId: { exact: "mic2" } } });
+  assert.deepEqual([r.sender("audio").track.label, r.live("audio").enabled, mic.readyState], ["Mock audio device 2", false, "ended"]);
+  assert.deepEqual(r.fallbacks, []);
+  r.media.close();
+  await r.media.setDevices({ videoIn: CAM1 });
+  assert.equal(r.m.asked.length, n + 1, "after close: nothing opens");
+});
+
+test("calls 099 callMedia: prepared leg: the choice is stored while ringing, opened at accept, switched on the prepared senders", async (t) => {
+  const r = webrtcSwitch(t);
+  await r.media.prepare("video");
+  await r.media.setDevices({ audioIn: MIC2 });
+  assert.deepEqual(r.m.asked, [], "no device while ringing");
+  await r.media.accept({ sdp: SDP_VIDEO });
+  assert.deepEqual(r.m.asked, [{ audio: { deviceId: { exact: "mic2" } }, video: true }]);
+  assert.deepEqual([r.sender("audio").track.label, r.sender("video").track.label], ["Mock audio device 2", "Mock video device 1"]);
+  await r.media.setDevices({ audioIn: MIC2, videoIn: CAM2 });
+  assert.deepEqual([r.sender("video").track.label, r.live("video").label, SwitchPC.last.senders.length], ["Mock video device 2", "Mock video device 2", 2]);
+  r.media.close();
+});
+
+test("calls 099 callMedia: a video call that turned voice-only opens no camera on a switch", async (t) => {
+  const r = webrtcSwitch(t);
+  await r.media.prepare("video");
+  await r.media.accept({ sdp: SDP_AUDIO });
+  assert.equal(r.media.audioOnly, true);
+  await r.media.setDevices({ videoIn: CAM2 });
+  assert.deepEqual(r.m.asked, [{ audio: true, video: false }]);
+  r.media.close();
+});
+
+test("calls 099 callMedia: setDevices never rejects; fallback is told only for a chosen kind (gone at a switch or unplugged)", async (t) => {
+  const r = webrtcSwitch(t, { audioIn: MIC2 });
+  await r.media.offer("video");
+  assert.equal(r.live("video").label, "Mock video device 1");
+  const firstCam = r.live("video");
+
+  // the default camera unplugged: the next default, nothing to tell (no camera was chosen)
+  r.m.unplug("cam1");
+  await settleAll();
+  assert.deepEqual([r.live("video").label, r.sender("video").track.label, r.fallbacks], ["Mock video device 2", "Mock video device 2", []]);
+
+  // refused: resolves, the camera on stays on
+  const cam = r.live("video");
+  r.m.refuse = Object.assign(new Error("denied"), { name: "NotAllowedError" });
+  await r.media.setDevices({ audioIn: MIC2, videoIn: { label: "Mock video device 2", web: "other-id" } });
+  assert.deepEqual([r.live("video"), cam.readyState, r.fallbacks], [cam, "live", []]);
+  r.m.refuse = null;
+
+  // a chosen camera that is gone: its default, said once
+  await r.media.setDevices({ audioIn: MIC2, videoIn: { label: "Mock video device 9", web: "cam9" } });
+  assert.deepEqual(r.fallbacks, ["videoIn"]);
+  assert.deepEqual([r.live("video").label, r.live("video") === cam, cam.readyState], ["Mock video device 2", false, "ended"]);
+
+  // a late ended of a track no longer in use changes nothing
+  const asked = r.m.asked.length;
+  firstCam.unplug();
+  cam.unplug();
+  await settleAll();
+  assert.equal(r.m.asked.length, asked);
+
+  // the chosen microphone unplugged: its default, said
+  r.m.unplug("mic2");
+  await settleAll();
+  assert.deepEqual(r.fallbacks, ["videoIn", "audioIn"]);
+  assert.deepEqual([r.live("audio").label, r.sender("audio").track.label], ["Mock audio device 1", "Mock audio device 1"]);
+
+  r.media.close();
+  r.m.unplug("mic1");
+  await settleAll();
+  assert.deepEqual([r.m.asked.length, r.fallbacks.length], [asked + 1, 2], "after close: nothing");
+});
+
+/** WebCodecs fakes for a whole libp2p call on WebView2 (MediaStreamTrackProcessor reads the `DevTrack`s). */
+class FakeAudioEncoder {
+  static all: FakeAudioEncoder[] = [];
+  state = "unconfigured";
+  config: any;
+  encoded = 0;
+  constructor() { FakeAudioEncoder.all.push(this); }
+  configure(c: any) { this.config = c; this.state = "configured"; }
+  encode() { this.encoded++; }
+  close() { this.state = "closed"; }
+}
+class DevProcessor {
+  readable: any;
+  constructor({ track }: { track: DevTrack }) {
+    this.readable = { getReader: () => ({ read: () => track.read(), cancel: async () => {} }) };
+  }
+}
+
+function mstpCall(t: TestContext, devices?: CallDevices) {
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const m = devicesMachine(t);
+  const saved = { mstp: g.MediaStreamTrackProcessor, enc: g.VideoEncoder, aenc: g.AudioEncoder };
+  Object.assign(g, { MediaStreamTrackProcessor: DevProcessor, VideoEncoder: FakeVideoEncoder, AudioEncoder: FakeAudioEncoder });
+  t.after(() => Object.assign(g, { MediaStreamTrackProcessor: saved.mstp, VideoEncoder: saved.enc, AudioEncoder: saved.aenc }));
+  vid.encoders = [];
+  FakeAudioEncoder.all = [];
+  const fallbacks: string[] = [];
+  const media = createCallLibp2p({ url: V3, token: "t" }, { onState() {}, onRemoteStream() {}, onDeviceFallback: (k) => fallbacks.push(k) }, {}, devices ? { devices } : {});
+  const live = (kind: string) => media.localStream!.getTracks().find((x) => x.kind === kind) as unknown as DevTrack;
+  const frame = (w: number, h: number) => ({ displayWidth: w, displayHeight: h, close() {} });
+  const sound = () => ({ sampleRate: 48_000, numberOfChannels: 1, close() {} });
+  const chOf = (protocol: string) => FakeSocket.last.of("open").findIndex((r) => r.protocol === protocol) + 1;
+  return { m, media, fallbacks, live, frame, sound, chOf, enc: () => vid.encoders.at(-1)! };
+}
+
+test("calls 099 libp2p MSTP: a camera switch restarts its loop on the same encoder with a key next; a microphone switch gets a new encoder", async (t) => {
+  const c = mstpCall(t, { videoIn: CAM1 });
+  await c.media.offer("video");
+  await c.media.accept(CALLEE);
+  await settleAll();
+  assert.deepEqual(c.m.asked, [{ audio: { channelCount: 1 }, video: { ...CAM_C, deviceId: { exact: "cam1" } } }]);
+  FakeSocket.last.say({ ev: "credit", ch: c.chOf(VIDEO_PROTOCOL), messages: 20 });
+  const [cam1, mic1] = [c.live("video"), c.live("audio")];
+  cam1.push(c.frame(1280, 720));
+  mic1.push(c.sound());
+  await settleAll();
+  const enc = c.enc();
+  assert.deepEqual([enc.configs.map((x) => `${x.width}x${x.height}`), enc.keys, FakeAudioEncoder.all.length], [["1280x720"], [true], 1]);
+  enc.emit("key");
+  enc.emit("delta");
+  assert.equal(c.media.videoStats()!.sent, 2);
+
+  c.m.log.length = 0;
+  await c.media.setDevices({ videoIn: CAM2 });
+  assert.deepEqual(c.m.asked.at(-1), { video: { ...CAM_C, deviceId: { exact: "cam2" } } }, "the camera alone, the call's constraints");
+  assert.deepEqual([c.m.log, c.live("video").label, c.live("audio")], [["stop:Mock video device 1"], "Mock video device 2", mic1]);
+  enc.emit("delta");
+  assert.equal(c.media.videoStats()!.sent, 2, "needKey: no delta before the next key");
+  c.live("video").push(c.frame(640, 480));
+  await settleAll();
+  assert.equal(vid.encoders.length, 1, "the same encoder");
+  assert.deepEqual([enc.configs.map((x) => `${x.width}x${x.height}`), enc.keys], [["1280x720", "640x480"], [true, true]], "reconfigured for the new size, a key");
+  enc.emit("key");
+  assert.equal(c.media.videoStats()!.sent, 3);
+  cam1.push(c.frame(1280, 720)); // the old camera's loop has ended
+  await settleAll();
+  assert.equal(enc.keys.length, 2);
+
+  await c.media.setDevices({ videoIn: CAM2, audioIn: MIC2 });
+  assert.deepEqual(c.m.asked.at(-1), { audio: { channelCount: 1, deviceId: { exact: "mic2" } } });
+  await settleAll();
+  assert.equal(FakeAudioEncoder.all[0].state, "closed", "the old loop closed its own encoder");
+  c.live("audio").push(c.sound());
+  await settleAll();
+  assert.deepEqual(FakeAudioEncoder.all.map((e) => [e.state, e.encoded]), [["closed", 1], ["configured", 1]]);
+  assert.deepEqual(c.fallbacks, []);
+  c.media.close();
+});
+
+test("calls 099 libp2p MSTP: a call taken as voice opens no camera on a switch; the microphone still switches", async (t) => {
+  const c = mstpCall(t);
+  await c.media.offer("video");
+  await c.media.accept({ ...CALLEE, media: "audio" });
+  await settleAll();
+  await c.media.setDevices({ videoIn: CAM2 });
+  assert.deepEqual([c.m.asked.length, c.media.localStream!.getVideoTracks().length], [1, 0]);
+  await c.media.setDevices({ videoIn: CAM2, audioIn: MIC2 });
+  assert.deepEqual([c.m.asked.length, c.live("audio").label], [2, "Mock audio device 2"]);
+  c.media.close();
+});
+
+test("calls 099 libp2p element: a camera switch plays the new one in the preview, a key next, timestamps strictly increasing", async (t) => {
+  const v = windowVideo(t);
+  const m = devicesMachine(t);
+  await v.media.setDevices({ videoIn: CAM2 });
+  await v.media.prepare("video");
+  assert.deepEqual(m.asked, [], "stored before capture");
+  v.picture();
+  await v.media.accept(CALLEE);
+  await settleAll();
+  assert.deepEqual(m.asked, [{ video: { ...CAM_C, deviceId: { exact: "cam2" } } }]);
+  assert.equal(v.preview.srcObject, v.media.localStream);
+  const ch = 1;
+  v.ws().say({ ev: "credit", ch, messages: 50 });
+  const enc = v.enc();
+  enc.emit("key");
+  v.advance(200);
+  assert.equal(v.sentOn(ch).length, 1);
+  const before = vid.frames.length;
+  const old = v.media.localStream!.getVideoTracks()[0] as unknown as DevTrack;
+
+  await v.media.setDevices({ videoIn: CAM1 });
+  assert.equal(v.preview.plays, 2, "the new camera plays first");
+  assert.equal((v.preview.srcObject as FakeStream).getVideoTracks()[0].label, "Mock video device 1");
+  assert.deepEqual([old.readyState, (v.media.localStream!.getVideoTracks()[0] as any).label], ["ended", "Mock video device 1"]);
+  enc.emit("delta");
+  assert.equal(v.sentOn(ch).length, 1, "needKey after the switch");
+  v.advance(500);
+  const after = vid.frames.length - before;
+  assert.ok(after >= 10 && after <= 12, `one loop left: ${after} frames in 500 ms`);
+  assert.equal(enc.keys[before], true, "the new loop's first frame is a key");
+  const ts = vid.frames.map((f) => f.ts);
+  assert.ok(ts.every((x, i) => i === 0 || x > ts[i - 1]), `strictly increasing: ${ts.slice(before - 2, before + 3)}`);
+  enc.emit("key");
+  assert.equal(v.sentOn(ch).length, 2);
+  assert.deepEqual([vid.encoders.length, v.fallbacks, v.errors], [1, [], []]);
+  v.media.close();
+});
+
+test("calls 099 libp2p element: after a switch the preview plays localStream itself; no played stream holds a stopped camera, close detaches first", async (t) => {
+  // core-5 fix: WebKitGTK froze the call window on Hang up when the preview played a second stream holding local's track.
+  const v = windowVideo(t);
+  devicesMachine(t);
+  const pv = v.preview as typeof v.preview & { pause(): void; pauses: number };
+  pv.pauses = 0;
+  pv.pause = () => void pv.pauses++;
+  /** Tracks of the stream the preview plays when `tr` stops (null: no stream). */
+  const atStop = new Map<DevTrack, unknown[] | null>();
+  const watch = (tr: DevTrack) => {
+    const stop = tr.stop.bind(tr);
+    tr.stop = () => {
+      atStop.set(tr, pv.srcObject ? [...(pv.srcObject as FakeStream).getTracks()] : null);
+      stop();
+    };
+  };
+  await v.media.prepare("video");
+  v.picture();
+  await v.media.accept(CALLEE);
+  await settleAll();
+  const local = v.media.localStream!;
+  const cam1 = local.getVideoTracks()[0] as unknown as DevTrack;
+  watch(cam1);
+
+  await v.media.setDevices({ videoIn: CAM2 });
+  assert.equal(v.preview.srcObject, v.media.localStream, "one stream: the preview plays localStream after the switch");
+  assert.equal(v.media.localStream, local, "the same MediaStream object");
+  const cam2 = local.getVideoTracks()[0] as unknown as DevTrack;
+  assert.deepEqual([cam1.readyState, cam2.label, local.getVideoTracks().length], ["ended", "Mock video device 2", 1]);
+  assert.ok(atStop.has(cam1) && !atStop.get(cam1)?.includes(cam1), "the old camera stopped while in no stream the preview plays");
+  watch(cam2);
+
+  await v.media.setDevices({ videoIn: CAM1 });
+  assert.equal(v.preview.srcObject, v.media.localStream, "still one stream after a second switch");
+  assert.ok(atStop.has(cam2) && !atStop.get(cam2)?.includes(cam2), "nor the second one");
+  const cam1b = local.getVideoTracks()[0] as unknown as DevTrack;
+  watch(cam1b);
+
+  v.media.close();
+  assert.deepEqual([atStop.get(cam1b), v.preview.srcObject, pv.pauses >= 1], [null, null, true], "close: preview paused and emptied before the camera stops");
+  assert.equal(cam1b.readyState, "ended");
+});
+
+test("calls 099 libp2p element: a new camera that does not play is stopped and the old one stays in the preview", async (t) => {
+  let fail = false;
+  const v = windowVideo(t, { play: () => (fail ? Promise.reject(new Error("no play")) : Promise.resolve()) });
+  const m = devicesMachine(t);
+  await v.media.prepare("video");
+  v.picture();
+  await v.media.accept(CALLEE);
+  await settleAll();
+  const old = v.media.localStream!.getVideoTracks()[0] as unknown as DevTrack;
+  fail = true;
+  await v.media.setDevices({ videoIn: CAM2 }); // resolves
+  assert.equal(m.track("Mock video device 2").readyState, "ended");
+  assert.deepEqual([old.readyState, v.preview.srcObject === v.media.localStream, v.media.localStream!.getVideoTracks()[0] === (old as any)], ["live", true, true]);
+  assert.deepEqual([v.fallbacks, v.errors], [[], []]);
+  v.media.close();
+});
+
+test("calls 099 libp2p video-only: an unplugged chosen camera falls back to the default; with none left it is receive-only", async (t) => {
+  const v = windowVideo(t);
+  const m = devicesMachine(t);
+  await v.media.setDevices({ videoIn: CAM2 });
+  await v.media.prepare("video");
+  v.picture();
+  await v.media.accept(CALLEE);
+  await settleAll();
+  m.unplug("cam2");
+  await settleAll();
+  assert.deepEqual([v.fallbacks, v.errors, (v.media.localStream!.getVideoTracks()[0] as any).label], [["videoIn"], [], "Mock video device 1"]);
+  assert.equal((v.preview.srcObject as FakeStream).getVideoTracks()[0].label, "Mock video device 1");
+  m.unplug("cam1");
+  await settleAll();
+  assert.deepEqual([v.errors, v.media.localStream, v.preview.srcObject, v.fallbacks], [["camera"], null, null, ["videoIn"]], "receive-only, no second notice");
+  const asked = m.asked.length;
+  await v.media.setDevices({ videoIn: CAM1 });
+  assert.equal(m.asked.length, asked, "receive-only stays receive-only");
+  v.media.close();
+});
+
+// ---- TASK-103: window release (close promises; the window releases on the host's op "end") ----
+
+const isPromise = (p: unknown): p is Promise<unknown> => !!p && typeof (p as Promise<unknown>).then === "function";
+/** The state of what `f` returns, read after a settle; a synchronous throw counts as a rejection. */
+function watch(f: () => unknown, what: string) {
+  let p: unknown;
+  try {
+    p = f();
+  } catch (e) {
+    p = Promise.reject(e);
+  }
+  assert.ok(isPromise(p), `${what} returns a promise`);
+  const s = { v: "pending" as "pending" | "resolved" | "rejected" };
+  p.then(() => (s.v = "resolved"), () => (s.v = "rejected"));
+  return s;
+}
+const settled = async () => {
+  for (let i = 0; i < 5; i++) await settle();
+};
+/** Sockets close only when the test says (`finishClose`). */
+function holdClose(t: TestContext) {
+  FakeSocket.holdClose = true;
+  t.after(() => {
+    FakeSocket.holdClose = false;
+    FakeSocket.refuse = false;
+  });
+}
+const noMedia = { onState: () => {}, onRemoteStream: () => {} };
+
+test("calls 103 rtcNode: close() resolves only after the socket's close event, at once when already gone, never rejects", async (t) => {
+  holdClose(t);
+  const node = await RtcNode.connect(V3, { token: "t" });
+  const ws = FakeSocket.last;
+  const first = watch(() => node.close(), "RtcNode.close()");
+  const second = watch(() => node.close(), "RtcNode.close() twice");
+  await settled();
+  assert.deepEqual([ws.closed, node.closed, first.v, second.v], [true, false, "pending", "pending"], "asked to close, the socket not closed yet");
+  ws.finishClose();
+  await settled();
+  assert.deepEqual([node.closed, first.v, second.v], [true, "resolved", "resolved"]);
+  const after = watch(() => node.close(), "RtcNode.close() after the close event");
+  await settled();
+  assert.equal(after.v, "resolved", "already closed: at once");
+
+  // the node closed the socket first
+  const dropped = await RtcNode.connect(V3, { token: "t" });
+  FakeSocket.last.finishClose();
+  const late = watch(() => dropped.close(), "RtcNode.close() of a dropped session");
+  await settled();
+  assert.equal(late.v, "resolved");
+
+  // a socket whose close throws: resolved, not rejected (and not thrown)
+  const odd = await RtcNode.connect(V3, { token: "t" });
+  FakeSocket.last.close = () => {
+    throw new Error("InvalidAccessError");
+  };
+  const thrown = watch(() => odd.close(), "RtcNode.close() on a throwing socket");
+  await settled();
+  assert.equal(thrown.v, "resolved");
+});
+
+test("calls 103 libp2p: close() resolves only after its rtc-node socket closed; without a session at once; never rejects", async (t) => {
+  holdClose(t);
+  t.mock.method(console, "warn", () => {});
+  const media = createCallLibp2p({ url: V3, token: "t" }, noMedia);
+  await media.prepare("audio");
+  const ws = FakeSocket.last;
+  const s = watch(() => media.close(), "createCallLibp2p close()");
+  await settled();
+  assert.deepEqual([ws.closed, s.v], [true, "pending"], "the socket is closing; close waits for it");
+  ws.finishClose();
+  await settled();
+  assert.equal(s.v, "resolved");
+  const again = watch(() => media.close(), "createCallLibp2p close() again");
+  await settled();
+  assert.equal(again.v, "resolved");
+
+  // video-only (window video) the same
+  const video = createCallLibp2p({ url: V3, token: "t" }, noMedia, {}, { audio: false });
+  await video.prepare("video");
+  const vws = FakeSocket.last;
+  const v = watch(() => video.close(), "video-only close()");
+  await settled();
+  assert.equal(v.v, "pending");
+  vws.finishClose();
+  await settled();
+  assert.equal(v.v, "resolved");
+
+  const idle = watch(() => createCallLibp2p({ url: V3, token: "t" }, noMedia).close(), "close() with no session");
+  await settled();
+  assert.equal(idle.v, "resolved", "no session, nothing to wait for");
+});
+
+test("calls 103 libp2p: close() while the session is still connecting waits for that session's close", async (t) => {
+  holdClose(t);
+  t.mock.method(console, "warn", () => {});
+  const media = createCallLibp2p({ url: V3, token: "t" }, noMedia, {}, { audio: false });
+  const preparing = media.prepare("video");
+  preparing.catch(() => {});
+  const ws = FakeSocket.last; // made synchronously by RtcNode.connect
+  const s = watch(() => media.close(), "close() during connect");
+  await settled();
+  assert.deepEqual([ws.closed, s.v], [true, "pending"], "the late session is closed, and close waits for its socket");
+  ws.finishClose();
+  await settled();
+  assert.equal(s.v, "resolved");
+  await assert.rejects(preparing, /ended/);
+
+  // a session that never comes (the node refuses): resolved, not rejected
+  FakeSocket.refuse = true;
+  const refused = createCallLibp2p({ url: V3, token: "t" }, noMedia);
+  refused.prepare("audio").catch(() => {});
+  const r = watch(() => refused.close(), "close() of a refused session");
+  await settled();
+  assert.equal(r.v, "resolved");
+});
+
+test("calls 103 callMedia: the WebRTC close() resolves at once, prepared or never used", async (t) => {
+  const saved = g.RTCPeerConnection;
+  t.after(() => (g.RTCPeerConnection = saved));
+  const pcs: { closed: boolean }[] = [];
+  g.RTCPeerConnection = class {
+    iceGatheringState = "complete";
+    localDescription: unknown;
+    closed = false;
+    constructor() { pcs.push(this); }
+    addTransceiver() { return { sender: { replaceTrack: async () => {} } }; }
+    async createOffer() { return { type: "offer", sdp: SDP_AUDIO }; }
+    async setLocalDescription(d: unknown) { this.localDescription = d; }
+    close() { this.closed = true; }
+  };
+  const m = createCallMedia(noMedia);
+  await m.prepare("audio");
+  const s = watch(() => m.close(), "createCallMedia close()");
+  await settled();
+  assert.deepEqual([pcs[0].closed, s.v], [true, "resolved"], "pc.close() is synchronous");
+  const idle = watch(() => createCallMedia(noMedia).close(), "createCallMedia close() unused");
+  await settled();
+  assert.equal(idle.v, "resolved");
+});
+
+/** WebCodecs, canvas capture and the camera API as `detectCallVideo` asks for them (window video's verdict yes). */
+function videoCapable(t: TestContext) {
+  const keys = ["VideoEncoder", "VideoDecoder", "VideoFrame", "HTMLCanvasElement"] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, g[k]]));
+  const supported = async () => ({ supported: true });
+  g.VideoEncoder = Object.assign(class extends FakeVideoEncoder {}, { isConfigSupported: supported });
+  g.VideoDecoder = Object.assign(class extends FakeVideoDecoder {}, { isConfigSupported: supported });
+  g.VideoFrame = FakeVideoFrame;
+  g.HTMLCanvasElement = class { captureStream() {} };
+  t.after(() => Object.assign(g, saved));
+}
+const PEER_BOB = { key: "k", name: "Bob" };
+/** A Linux/macOS window-video libp2p `open` (audio in the host, video in the window's own rtc-node session). */
+const wvOpen = (call: string, role: "caller" | "callee" = "caller") => ({
+  v: 1, op: "open", call, role, media: "video", backend: "libp2p", hostMedia: true, windowVideo: true, node: V3, nodeToken: "wt", peer: PEER_BOB,
+  ...(role === "callee" ? { p2p: { peerId: "caller", hint: "" } } : {}),
+});
+/** Posts until `ev` shows up (at most a few rounds). */
+async function until(take: () => any[], ev: string): Promise<any[]> {
+  const got: any[] = [];
+  for (let i = 0; i < 20 && !got.some((m) => m.ev === ev); i++) {
+    await settle();
+    got.push(...take());
+  }
+  return got;
+}
+
+test("calls 103 window: op end from the host closes the window-video session, then posts released once (remote hang-up)", async (t) => {
+  holdClose(t);
+  videoCapable(t);
+  t.mock.method(console, "warn", () => {});
+  const { $, take } = await callWindow(t, "release-remote");
+  const call = "a".repeat(32);
+  const before = FakeSocket.last;
+  g.window.radicaCall(wvOpen(call));
+  const verdict = await until(take, "video");
+  assert.deepEqual(verdict.filter((m) => m.ev === "video"), [{ v: 1, call, ev: "video", ok: true }], "window video registered its session");
+  const ws = FakeSocket.last;
+  assert.notEqual(ws, before);
+  assert.deepEqual([ws.url, ws.of("register").map((r) => r.protocol), ws.closed], [V3, [VIDEO_PROTOCOL], false]);
+
+  g.window.radicaCall({ v: 1, op: "end", call: "b".repeat(32) }); // another call's end: ignored
+  await settled();
+  assert.deepEqual([ws.closed, take()], [false, []]);
+
+  g.window.radicaCall({ v: 1, op: "end", call });
+  assert.equal(ws.closed, true, "the window closes its rtc-node session on the host's end");
+  assert.deepEqual([$("status").textContent, $("hangup").hidden, $("mute").hidden], ["Call ended", true, true], "finish ran");
+  await settled();
+  assert.deepEqual(take(), [], "released waits for the socket's close");
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(take(), [{ v: 1, call, ev: "released" }]);
+
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(take(), [], "released once per call");
+});
+
+test("calls 103 window: after a local Hang up the host's op end gets released once, only then", async (t) => {
+  holdClose(t);
+  videoCapable(t);
+  t.mock.method(console, "warn", () => {});
+  const { $, take } = await callWindow(t, "release-local");
+  const call = "c".repeat(32);
+  g.window.radicaCall(wvOpen(call));
+  await until(take, "video");
+  const ws = FakeSocket.last;
+  $("hangup").listeners.click();
+  assert.equal(ws.closed, true, "Hang up closes the session at once (finish)");
+  assert.deepEqual(take(), [{ v: 1, call, ev: "hangup" }]);
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(take(), [], "no released before the host's end");
+
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(take(), [{ v: 1, call, ev: "released" }], "the window already ended: released all the same");
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(take(), [], "once");
+});
+
+test("calls 103 window: a session whose close hangs is released at RELEASE_MAX_MS (600 ms), not before", async (t) => {
+  holdClose(t);
+  videoCapable(t);
+  t.mock.method(console, "warn", () => {});
+  const { take } = await callWindow(t, "release-hung");
+  const call = "d".repeat(32);
+  g.window.radicaCall(wvOpen(call));
+  await until(take, "video");
+  const ws = FakeSocket.last;
+  g.window.radicaCall({ v: 1, op: "end", call });
+  assert.equal(ws.closed, true);
+  await settled();
+  t.mock.timers.tick(599);
+  await settled();
+  assert.deepEqual(take(), [], "before the bound");
+  t.mock.timers.tick(1);
+  await settled();
+  assert.deepEqual(take(), [{ v: 1, call, ev: "released" }], "at the bound, the socket still closing");
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(take(), [], "the late close event posts nothing more");
+});
+
+test("calls 103 window: controls only (rust) or a ringing callee: op end posts released at once; Windows' whole-libp2p window too", async (t) => {
+  holdClose(t);
+  t.mock.method(console, "warn", () => {});
+  const rust = await callWindow(t, "release-rust");
+  const call = "e".repeat(32);
+  g.window.radicaCall({ v: 1, op: "open", call, role: "callee", media: "audio", backend: "rust", peer: PEER_BOB, offer: "o" });
+  g.window.radicaCall({ v: 1, op: "end", call });
+  await settled();
+  assert.deepEqual(rust.take(), [{ v: 1, call, ev: "released" }], "nothing to release");
+  assert.equal(rust.$("status").textContent, "Call ended");
+  assert.deepEqual([rust.$("accept").hidden, rust.$("decline").hidden], [true, true]);
+
+  // Windows: the window carries the whole libp2p call (audio + video) on its own session. Its microphone loop needs a
+  // MediaStreamTrackProcessor (an earlier test's double `windowVideo()` restore can leave it undefined).
+  const mstp = g.MediaStreamTrackProcessor;
+  t.after(() => (g.MediaStreamTrackProcessor = mstp));
+  g.MediaStreamTrackProcessor = class {
+    readable = { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) };
+  };
+  t.mock.timers.reset();
+  const win = await callWindow(t, "release-windows");
+  const wcall = "f".repeat(32);
+  g.window.radicaCall({ v: 1, op: "open", call: wcall, role: "callee", media: "audio", backend: "libp2p", peer: PEER_BOB, node: V3, nodeToken: "t", p2p: { peerId: "caller", hint: "" } });
+  win.$("accept").listeners.click();
+  const answered = await until(win.take, "answer");
+  assert.ok(answered.some((m) => m.ev === "answer"), "answered on the window's session");
+  const ws = FakeSocket.last;
+  g.window.radicaCall({ v: 1, op: "end", call: wcall });
+  assert.equal(ws.closed, true, "the window closes its session on the host's end");
+  await settled();
+  assert.deepEqual(win.take(), []);
+  ws.finishClose();
+  await settled();
+  assert.deepEqual(win.take(), [{ v: 1, call: wcall, ev: "released" }]);
 });

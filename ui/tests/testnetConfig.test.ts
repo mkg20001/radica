@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { TESTNET_MARKER, testnetDefine, validateTestnetConfig } from "../scripts/testnet-define.mjs";
 import { findTestnetTraces, forbiddenNeedles } from "../scripts/check-no-testnet.mjs";
 import { TESTNET, testnetInstance, validTestnetInstance } from "../src/testnetConfig.ts";
-import { delegateKeyFor, identityParams } from "../src/delegateKey.ts";
+import { applicationMessageRequest, delegateInstance, delegateKeyFor, identityParams, registerRequest } from "../src/delegateKey.ts";
+import * as flatbuffers from "flatbuffers"; // freenet-stdlib's own encoder (its dependency, hoisted by npm)
+import { DelegateRequest as DelegateRequestTable, DelegateRequestType } from "@freenetorg/freenet-stdlib/client-request";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { readFileSync } from "node:fs";
 import { VISO_KEY, WHOIAM_KEY } from "../src/whoiam.ts";
@@ -149,4 +151,51 @@ test("delegateKeyFor: empty params give today's blake3(hash), other params anoth
   joined.set(hash, 0);
   joined.set(b, hash.length);
   assert.deepEqual(delegateKeyFor(hash, b), blake3(joined), "blake3(hash || params)");
+});
+
+// TASK-093 core-13 fix: the node recomputes the delegate key from the code hash and the request's params and refuses a
+// mismatch ("Delegate request refused: parameters do not match the delegate key"). Decoded from the packed wire bytes.
+const wire = (req: { pack(b: flatbuffers.Builder): number }) => {
+  const b = new flatbuffers.Builder(1024);
+  b.finish(req.pack(b));
+  return DelegateRequestTable.getRootAsDelegateRequest(new flatbuffers.ByteBuffer(b.asUint8Array())).unpack() as any;
+};
+const nodeAccepts = (codeHash: number[], params: number[], key: number[]) =>
+  hex(delegateKeyFor(Uint8Array.from(codeHash), Uint8Array.from(params))) === hex(Uint8Array.from(key));
+
+test("registerRequest / applicationMessageRequest: the register params are sent with every message (normal build: empty; instance b: its params)", () => {
+  const code = new Uint8Array(readFileSync(new URL("../src/wasm/identity.wasm", import.meta.url)));
+  const hash = blake3(code);
+  for (const [label, params, keyHex] of [
+    ["normal build", identityParams(), "8228aadd1310769797904c11960dca2f89a6dfb776d487465f979dfb8ac0d72b"],
+    ["instance b", identityParams("b"), "a37622a991ed6cd81bccd029c53c41280cc05ad11f6284538d6767132bfb7469"],
+  ] as const) {
+    const inst = delegateInstance(hash, params);
+    assert.equal(inst.params, params, label);
+    const reg = wire(registerRequest(code, inst));
+    assert.equal(reg.delegateRequestType, DelegateRequestType.RegisterDelegate, label);
+    const wasm = reg.delegateRequest.delegate.delegate;
+    assert.deepEqual(wasm.parameters, [...params], `${label}: register params`);
+    assert.equal(hex(Uint8Array.from(wasm.key.key)), keyHex, `${label}: register key`);
+    assert.deepEqual(wasm.key.codeHash, [...hash], label);
+    assert.deepEqual(wasm.data.codeHash, [...hash], label);
+    assert.equal(wasm.data.data.length, code.length, label);
+    for (const payload of [new Uint8Array([1, 2, 3]), new Uint8Array(0)]) {
+      const msg = wire(applicationMessageRequest(inst, payload));
+      assert.equal(msg.delegateRequestType, DelegateRequestType.ApplicationMessages, label);
+      const body = msg.delegateRequest;
+      assert.deepEqual(body.params, [...params], `${label}: message params equal the register params`);
+      assert.deepEqual(body.key.key, wasm.key.key, `${label}: same key as registered`);
+      assert.deepEqual(body.key.codeHash, [...hash], label);
+      assert.ok(nodeAccepts(body.key.codeHash, body.params, body.key.key), `${label}: blake3(hash || params) = key, as the node checks`);
+      assert.equal(body.inbound.length, 1);
+      assert.deepEqual(body.inbound[0].inbound.payload, [...payload]);
+    }
+    assert.ok(nodeAccepts(wasm.key.codeHash, wasm.parameters, wasm.key.key), `${label}: register accepted`);
+  }
+  assert.equal(identityParams().length, 0, "normal build: empty params");
+  // the pre-fix message (instance b's key, empty params) is what the node refused
+  const b = delegateInstance(hash, identityParams("b"));
+  const old = wire(applicationMessageRequest({ key: b.key, params: new Uint8Array(0) }, new Uint8Array([1])));
+  assert.equal(nodeAccepts(old.delegateRequest.key.codeHash, old.delegateRequest.params, old.delegateRequest.key.key), false);
 });

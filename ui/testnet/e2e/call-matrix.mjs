@@ -32,7 +32,9 @@ import {
   debugRows,
   ensureDm,
   hangUp,
+  loadBack,
   log,
+  nodeLoad,
   openDebug,
   openDm,
   rtcRunning,
@@ -59,23 +61,6 @@ export const CASES = [
 ];
 
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
-const num = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
-
-/** rtc-node's sessions and channels of `w` (Debug view), null where it has none (its node is not running). The view
- *  draws before the host's first status answer: wait up to `ms` for a running node's rows. */
-async function nodeLoad(h, w, ms = 12_000) {
-  const p = await openDebug(h, w);
-  let rows = {};
-  try {
-    await until(`${w}: rtc-node rows`, async () => {
-      rows = await debugRows(p, "debug-rtc-dl");
-      return rows.State === "running" && rows.Sessions !== undefined && /^12D3/.test(rows["Peer id"] ?? "");
-    }, ms, 1000);
-  } catch {}
-  await closeDebug(h, w);
-  return rows.State === "running" ? { sessions: num(rows.Sessions), channels: num(rows.Channels), peer: rows["Peer id"] } : null;
-}
-
 /** The Debug view's Current call of `w` (`{}` when hidden: no call) and its Calls rows. */
 async function debugCall(h, w) {
   const p = await openDebug(h, w);
@@ -98,19 +83,6 @@ const callDebug = async (h, w) =>
       peer: row("call-debug-peer") ? t("call-debug-peer").textContent.trim() : null,
       confirmed: !t("call-debug-confirmed").hidden };
   })()`);
-
-/** Wait until rtc-node's load of `w` is back to `before` (sessions and channels), up to `ms`. */
-async function loadBack(h, w, before, ms = 30_000) {
-  if (!before) return null;
-  let now = null;
-  await until(`${w}: rtc-node sessions/channels back to ${before.sessions}/${before.channels}`, async () => {
-    now = await nodeLoad(h, w);
-    return now && now.sessions === before.sessions && now.channels === before.channels;
-  }, ms, 2000).catch((e) => {
-    throw new Error(`${e.message}; now ${JSON.stringify(now)}`);
-  });
-  return now;
-}
 
 async function runCase(h, c) {
   const r = { id: c.id, title: c.title, expect: c.expect, timings: {}, checks: [], problems: [] };

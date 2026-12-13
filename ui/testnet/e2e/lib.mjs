@@ -376,3 +376,96 @@ export async function rtcRunning(h, w, waitMs = Number(process.env.RADICA_E2E_RT
   await closeDebug(h, w);
   return rows;
 }
+
+// ---- rtc-node load, call video counts, capture device scan (call-matrix.mjs, call-video.mjs: TASK-095 / TASK-096) ----
+
+const num = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
+
+/** rtc-node's sessions and channels of `w` (Debug view), null where it has none (its node is not running). The view
+ *  keeps its last rows until the host answers its fresh `status`: they are cleared first, so only a status asked for
+ *  after this call counts; wait up to `ms` for a running node's rows. */
+export async function nodeLoad(h, w, ms = 12_000) {
+  await (await h.page(w)).eval(`document.getElementById("debug-rtc-dl")?.replaceChildren()`);
+  const p = await openDebug(h, w);
+  let rows = {};
+  try {
+    await until(`${w}: rtc-node rows`, async () => {
+      rows = await debugRows(p, "debug-rtc-dl");
+      return rows.State === "running" && rows.Sessions !== undefined && /^12D3/.test(rows["Peer id"] ?? "");
+    }, ms, 1000);
+  } catch {}
+  await closeDebug(h, w);
+  return rows.State === "running" ? { sessions: num(rows.Sessions), channels: num(rows.Channels), peer: rows["Peer id"] } : null;
+}
+
+/** Wait until rtc-node's load of `w` is back to `before` (sessions and channels), up to `ms`. */
+export async function loadBack(h, w, before, ms = 30_000) {
+  if (!before) return null;
+  let now = null;
+  await until(`${w}: rtc-node sessions/channels back to ${before.sessions}/${before.channels}`, async () => {
+    now = await nodeLoad(h, w);
+    return now && now.sessions === before.sessions && now.channels === before.channels;
+  }, ms, 2000).catch((e) => {
+    throw new Error(`${e.message}; now ${JSON.stringify(now)}`);
+  });
+  return now;
+}
+
+/** `w`'s call window video counts (`window.radicaCallStats()`, TASK-096: `{ sent, decoded, keyRequests }`), or null. */
+export const callStats = async (h, w) => (await callPage(h, w)).eval(`window.radicaCallStats?.() ?? null`);
+
+/** Capture and sound devices a process may open: cameras, ALSA cards, media controllers, OSS. */
+const MEDIA_DEVICE = /^\/dev\/(video|snd\/|media|v4l|dsp)/;
+
+/** Scans `/proc/<pid>/fd` of every process of this run (its environment carries the run's `XDG_RUNTIME_DIR`) every
+ *  `everyMs` for a capture or sound device (`/dev/video*`, `/dev/snd/*`, …): the harness must never open real devices
+ *  (TASK-093 core-17/18). `stop()` ends it; `report()` → `{ scans, fdsChecked, processes, hits }`. */
+export function deviceMonitor(h, everyMs = 100) {
+  const runtime = `XDG_RUNTIME_DIR=${h.paths.xdgRuntime}`;
+  const seen = new Map();
+  const other = new Set(); // processes of someone else: read once
+  const hits = [];
+  let scans = 0;
+  let fdsChecked = 0;
+  const read = (f) => {
+    try {
+      return fs.readFileSync(f, "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const timer = setInterval(() => {
+    scans++;
+    for (const d of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(d) || other.has(d)) continue;
+      if (!seen.has(d)) {
+        const env = read(`/proc/${d}/environ`);
+        if (env === null || !env.split("\0").includes(runtime)) {
+          if (env !== null) other.add(d);
+          continue;
+        }
+        seen.set(d, (read(`/proc/${d}/comm`) ?? "?").trim());
+      }
+      let fds = [];
+      try {
+        fds = fs.readdirSync(`/proc/${d}/fd`);
+      } catch {
+        continue;
+      }
+      for (const fd of fds) {
+        let target;
+        try {
+          target = fs.readlinkSync(`/proc/${d}/fd/${fd}`);
+        } catch {
+          continue;
+        }
+        fdsChecked++;
+        if (MEDIA_DEVICE.test(target)) hits.push({ at: new Date().toISOString(), pid: Number(d), comm: seen.get(d), fd, target });
+      }
+    }
+  }, everyMs);
+  return {
+    stop: () => clearInterval(timer),
+    report: () => ({ scans, fdsChecked, processes: [...seen].map(([p, c]) => `${p} ${c}`), hits }),
+  };
+}

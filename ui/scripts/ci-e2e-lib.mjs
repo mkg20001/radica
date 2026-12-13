@@ -105,6 +105,20 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-096 test-5: a libp2p video call A ↔ B, window video (VP8 in each call window, WebKit's mock camera) beside the
+    // native engine's audio (the debug build's fake audio device): frames decoded both ways, unblur, camera off, hang up
+    id: "e2e-call-video",
+    title: "E2E: libp2p video call (window video)",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call-video.mjs"],
+    script: "ui/testnet/e2e/call-video.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 20,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "no-testnet-after",
     title: "No testnet settings in ui/dist (with the harness testnet's keys)",
     cmd: ["node", "ui/scripts/check-no-testnet.mjs", "ui/dist"],
@@ -163,9 +177,9 @@ const harnessPlatformError = (platform) => (platform === "linux" ? null : "harne
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
  *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
  *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
- *  steps (`e2e-call`, `e2e-call-matrix`) required. */
+ *  steps (`e2e-call`, `e2e-call-matrix`, `e2e-call-video`) required. */
 /** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
-export const CALL_STEPS = ["e2e-call", "e2e-call-matrix"];
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video"];
 
 /** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
 export function stepEnv(step, base) {

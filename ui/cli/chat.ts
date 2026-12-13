@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { randomBytes } from "node:crypto";
 import { freenet } from "../src/freenet.ts";
 import { getIdentity, personaName } from "../src/crypto.ts";
+import { offNodeHost } from "../src/nodeAddress.ts";
 import { safeStorage } from "../src/storage.ts";
 import { contactCardText, parseContactCard } from "../src/contactCard.ts";
 import { fromBase58 } from "../src/base58.ts";
@@ -294,7 +295,7 @@ async function signIn(): Promise<void> {
   say(
     online
       ? "Freenet node connected."
-      : `No Freenet node at 127.0.0.1:7509: ${lanMeshUp() ? "chatting over the local network only." : "local network unavailable too."}`
+      : `No Freenet node at ${offNodeHost()}: ${lanMeshUp() ? "chatting over the local network only." : "local network unavailable too."}`
   );
   if (online) {
     // say which key this device reads with, so senders seal to it too; the profile and feed are not touched (the app owns them:

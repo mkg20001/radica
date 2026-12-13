@@ -9,6 +9,7 @@ import {
 import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import identityWasm from "./wasm/identity.wasm?url";
+import { offNodeHost } from "./nodeAddress.ts";
 
 const TIMEOUT_MS = 8000;
 const asBytes = (b: Uint8Array): number[] => b as unknown as number[];
@@ -24,9 +25,9 @@ let key: Promise<DelegateKeyT> | undefined;
 const others = new Map<string, Promise<DelegateKeyT>>(); // other delegates by wasm url (ante)
 
 function wsEndpoint(): { url: URL; token: string } {
-  const loc = globalThis.location; // undefined in Node (the terminal chat): the default local node, as network.ts
+  const loc = globalThis.location; // undefined in Node (the terminal chat, the testnet seed): RADICA_WEB_URL's node or the default, as network.ts
   const onNode = !!loc && (loc.port === "7509" || loc.pathname.includes("/v1/contract/"));
-  const url = new URL(`${loc?.protocol === "https:" ? "wss" : "ws"}://${onNode ? loc.host : "127.0.0.1:7509"}/v1/contract/command`);
+  const url = new URL(`${loc?.protocol === "https:" ? "wss" : "ws"}://${onNode ? loc.host : offNodeHost()}/v1/contract/command`);
   return { url, token: new URLSearchParams(loc?.search ?? "").get("authToken") ?? "" };
 }
 

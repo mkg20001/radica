@@ -21,6 +21,8 @@ const MAX_CHUNK_BYTES: usize = 512 * 1024;
 const MAX_HELD_CHANNELS: usize = 8;
 const RETRY: Duration = Duration::from_secs(2);
 const LOST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a hang-up waits for the close frame to leave (TASK-103).
+const CLOSE_FLUSH: Duration = Duration::from_millis(200);
 /// One Opus frame, in the microseconds WebCodecs timestamps count.
 const FRAME_US: f64 = 20_000.0;
 
@@ -185,15 +187,13 @@ impl Engine {
                 .worker_threads(2)
                 .enable_all()
                 .build();
+            // the session hears the stop itself, so a hang-up ends it with a close frame (TASK-103)
             match runtime {
                 Ok(runtime) => runtime.block_on(async {
-                    tokio::select! {
-                        _ = stopped => {}
-                        r = session(access, offer, audio, io, commands, &emit) => {
-                            if let Err(e) = r {
-                                emit(Event::Error(e));
-                            }
-                        }
+                    if let Err(e) =
+                        session(access, offer, audio, io, commands, stopped, &emit).await
+                    {
+                        emit(Event::Error(e));
                     }
                 }),
                 Err(e) => emit(Event::Error(e.to_string())),
@@ -231,23 +231,43 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// The call, until it fails for good; the caller of `block_on` cancels it to hang up.
+/// Ends the session with a close frame and waits, at most [`CLOSE_FLUSH`], for it to leave (the session's `Gone`, or
+/// its events ending when it is already gone).
+async fn close_session(client: &Client, events: &mut mpsc::UnboundedReceiver<SessionEvent>) {
+    client.close();
+    let gone = async {
+        while let Some(e) = events.recv().await {
+            if matches!(e, SessionEvent::Gone(_)) {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(CLOSE_FLUSH, gone).await;
+}
+
+/// The call, until it fails for good or `stopped` comes (the engine was dropped: a hang-up). Once connected, it always
+/// ends its rtc-node session with a close frame.
 async fn session<G>(
     access: NodeAccess,
     offer: Option<P2p>,
-    mut audio: Audio<impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G>,
-    mut io: Io,
-    mut commands: mpsc::UnboundedReceiver<Cmd>,
+    audio: Audio<impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G>,
+    io: Io,
+    commands: mpsc::UnboundedReceiver<Cmd>,
+    mut stopped: oneshot::Receiver<()>,
     emit: &impl Fn(Event),
 ) -> Result<(), String> {
     let local = access.local;
-    let (session, grant) = rtc_client::connect(&access.url, access.token.as_deref(), true, |c| {
+    let connecting = rtc_client::connect(&access.url, access.token.as_deref(), true, |c| {
         if c.rejected.is_some() && local {
             emit(Event::Token(None));
         }
         emit(Event::Approval(c.ui.clone()));
-    })
-    .await?;
+    });
+    // no session yet: nothing to close
+    let (session, grant) = tokio::select! {
+        _ = &mut stopped => return Ok(()),
+        r = connecting => r?,
+    };
     if local && let Some(token) = grant.new_token {
         emit(Event::Token(Some(token)));
     }
@@ -257,7 +277,40 @@ async fn session<G>(
         peer_id,
         hint,
     } = session;
-    client.register(AUDIO_PROTOCOL).await.map_err(err)?;
+    let mine = P2p { peer_id, hint };
+    let result = call(
+        &client,
+        &mut events,
+        mine,
+        offer,
+        audio,
+        io,
+        commands,
+        &mut stopped,
+        emit,
+    )
+    .await;
+    close_session(&client, &mut events).await;
+    result
+}
+
+/// The call on a connected session, until it fails for good or `stopped` comes.
+#[allow(clippy::too_many_arguments)]
+async fn call<G>(
+    client: &Client,
+    events: &mut mpsc::UnboundedReceiver<SessionEvent>,
+    mine: P2p,
+    offer: Option<P2p>,
+    mut audio: Audio<impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G>,
+    mut io: Io,
+    mut commands: mpsc::UnboundedReceiver<Cmd>,
+    stopped: &mut oneshot::Receiver<()>,
+    emit: &impl Fn(Event),
+) -> Result<(), String> {
+    tokio::select! {
+        _ = &mut *stopped => return Ok(()),
+        r = client.register(AUDIO_PROTOCOL) => r.map_err(err)?,
+    }
 
     let (opened_tx, mut opened) = mpsc::unbounded_channel();
     let mut gate = PeerGate::default();
@@ -278,7 +331,6 @@ async fn session<G>(
     let mut heard = [0i16; FRAME * 6]; // room for Opus' longest frame, 120 ms
     let mut frames: u64 = 0;
 
-    let mine = P2p { peer_id, hint };
     // a callee knows its peer from the offer; a caller learns it from the answer
     let verify = |gate: &mut PeerGate,
                   receiving: &mut Option<u32>,
@@ -288,7 +340,7 @@ async fn session<G>(
         for ch in reset {
             client.reset(ch);
         }
-        accept_channels(&client, accept, receiving, lost, emit);
+        accept_channels(client, accept, receiving, lost, emit);
         open_to(client.clone(), p.clone(), opened_tx.clone());
     };
     match offer {
@@ -308,6 +360,8 @@ async fn session<G>(
 
     loop {
         tokio::select! {
+            // hung up: the session closes with a close frame
+            _ = &mut *stopped => break,
             command = commands.recv() => match command {
                 Some(Cmd::Accept(answer)) => {
                     if peer.is_none() {
@@ -361,7 +415,7 @@ async fn session<G>(
                         continue;
                     }
                     match gate.offer(ch, &from) {
-                        Gate::Accept => accept_channels(&client, vec![ch], &mut receiving, &mut lost, emit),
+                        Gate::Accept => accept_channels(client, vec![ch], &mut receiving, &mut lost, emit),
                         Gate::Hold => {}
                         Gate::Reset => client.reset(ch),
                     }
@@ -426,7 +480,6 @@ async fn session<G>(
             }
         }
     }
-    client.close();
     Ok(())
 }
 
@@ -965,5 +1018,77 @@ mod tests {
         a.set_devices(mic("aaaaaaaaaaaaaaaa"));
         assert_eq!(opened.told(3)[2], labels_of(&mic("aaaaaaaaaaaaaaaa")));
         assert_eq!(opened.count(), 3);
+    }
+
+    /// TASK-103: hanging up ends the engine's rtc-node session with a close frame, not by dropping the socket under it,
+    /// and the engine's thread is done within the flush's bound.
+    #[test]
+    fn a_dropped_engine_ends_its_session_with_a_close_frame() {
+        use crate::rtc_client::fake::Ends;
+        let ends_within = |node: &FakeNode, want: Ends| {
+            let until = std::time::Instant::now() + Duration::from_secs(1);
+            while node.ends() != want && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            node.ends()
+        };
+        let (_rt, node) = fake(Options::default());
+        // a caller ringing
+        let (a, a_events, _) = engine(builtin(&node), None, false);
+        assert!(matches!(next(&a_events), Event::Offer(Desc::P2p { .. })));
+        assert_eq!(node.ends(), Ends::default());
+        drop(a);
+        let one = Ends {
+            closed: 1,
+            ended: 1,
+        };
+        assert_eq!(ends_within(&node, one), one, "a close frame within 1 s");
+        assert!(
+            matches!(
+                a_events.recv_timeout(Duration::from_secs(1)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            ),
+            "its thread ends, and no event after the hang-up"
+        );
+        // both connected, the callee hangs up
+        let (a, a_events, _) = engine(builtin(&node), None, true);
+        let Event::Offer(Desc::P2p {
+            peer_id: pa,
+            hint: ha,
+        }) = next(&a_events)
+        else {
+            panic!("no offer");
+        };
+        let (b, b_events, _) = engine(
+            builtin(&node),
+            Some(P2p {
+                peer_id: pa,
+                hint: ha,
+            }),
+            true,
+        );
+        let Event::Answer(Desc::P2p { peer_id, hint }) = next(&b_events) else {
+            panic!("no answer");
+        };
+        a.accept(P2p { peer_id, hint });
+        assert_eq!(next(&a_events), Event::Connected);
+        assert_eq!(next(&b_events), Event::Connected);
+        drop(b);
+        let two = Ends {
+            closed: 2,
+            ended: 2,
+        };
+        assert_eq!(ends_within(&node, two), two);
+        assert_eq!(
+            next(&a_events),
+            Event::Disconnected,
+            "the caller loses its peer"
+        );
+        drop(a);
+        let three = Ends {
+            closed: 3,
+            ended: 3,
+        };
+        assert_eq!(ends_within(&node, three), three);
     }
 }

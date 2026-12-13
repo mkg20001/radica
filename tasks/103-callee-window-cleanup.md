@@ -161,19 +161,51 @@ today, and the window disappears within 1 s.
 that clean up. `README.md` unchanged.
 
 ## Tasks
-- [ ] [core] core-1: failing test first, `call.rs` tests: `a_page_end_lets_a_ready_window_release_first`. Open a
+- [x] [core] core-1: failing test first, `call.rs` tests: `a_page_end_lets_a_ready_window_release_first`. Open a
   window-video libp2p call, window `ready`. Page `end` must yield a `ToWindow` with `op:"end"` and no `Action::Close`.
   It uses only today's API, so it compiles and fails today (`[Action::Close]`). Run `cargo test -p radica-desktop` in
   the nix dev shell, paste the failure under this task, commit it red.
-- [ ] [core] core-2: `call.rs`: `CLOSE_GRACE`, `Relay.closing`, `Action::CloseSoon`, `release_window` for page `end`,
+  > core (red, 2026-12-13): `call.rs` `a_page_end_lets_a_ready_window_release_first` (libp2p video caller on a native
+  > relay, window `ready`, `node_ready` sends the `open` with `windowVideo`, then page `end`). `nix develop --command
+  > cargo test -p radica-desktop a_page_end_lets`:
+  > ```
+  > test call::tests::a_page_end_lets_a_ready_window_release_first ... FAILED
+  > thread 'call::tests::a_page_end_lets_a_ready_window_release_first' panicked at desktop/src/call.rs:3451:9:
+  > the window hears the end: [Close]
+  > test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 192 filtered out
+  > ```
+  > The host destroys the window with no word to it. Committed red; core-2 turns it green.
+- [x] [core] core-2: `call.rs`: `CLOSE_GRACE`, `Relay.closing`, `Action::CloseSoon`, `release_window` for page `end`,
   page `reset` and `closed_by_user` (window never got its `open` → `[Close]`), `ev:"released"` → `[Close]`, `close_due`,
   `open`/`setup`/`reset`/a second user close while closing → `Close` first. Update the tests that pin the old order
   (`:1330`, `:1340-1347`, `:3333`, `:3403-3419`). New tests: released closes, close_due closes once and a stale id
   does nothing, a stale or foreign `released` is dropped, an unready window closes at once, open during closing closes
   first, engines stop with the `end` (not at `Close`). after: core-1.
-- [ ] [core] core-3: `web.rs`: `Action::CloseSoon(id)` → timer thread (`CLOSE_GRACE`) → `Ui::CallCloseDue(id)` →
+  > core (2026-12-13): `call.rs` `pub const CLOSE_GRACE` (1000 ms), `Relay.closing`, `Action::CloseSoon(String)`,
+  > `release_window` (ready window with its `open` → `[StopEngine(None), ToWindow({v:1,op:"end",call}), CloseSoon(id)]`,
+  > else `[Close]`), `close_releasing` (a page `open` that goes ahead, or `setup`, emits `Close` first; a refused `open`
+  > leaves the releasing window alone), `pub fn close_due(&mut self, call: &str) -> Vec<Action>`. `from_window` checks
+  > `ev:"released"` first: `[Close]` only when `call == closing`, everything else dropped (also a `released` for the
+  > current call, which cannot end it). `closed_by_user` with a ready call → `[StopEngine(None), ToPage(closed),
+  > ToWindow(end), CloseSoon]`; while releasing → `[Close]`. Page `reset` with a ready call releases; a second `reset`
+  > while releasing → `[Close]`. Old-order tests: `:1330` and `:1340-1347` use windows that never sent `ready`, so they
+  > still pin "no `open` → `[Close]` at once" (comments added, assertions unchanged); `:3333` and `:3403-3419` are the
+  > device setup window, unchanged by design (no rtc-node session). New tests:
+  > `a_ready_window_hears_end_and_goes_on_its_released` (engines stop with the `end`; a webview window too),
+  > `close_due_closes_once_and_a_stale_id_does_nothing`, `a_stale_or_foreign_released_is_dropped`,
+  > `a_window_without_its_open_goes_at_once` (not ready; ready but `open` held for the node; user close; reset),
+  > `the_user_s_close_and_the_page_s_reset_let_a_ready_window_release`, `a_new_window_replaces_a_releasing_one_first`
+  > (call, refused call, setup), `nothing_of_the_ended_call_gets_through_while_its_window_releases`,
+  > `close_soon_is_carried_out_like_any_other_action`. core-1's test is green. `cargo test -p radica-desktop`: 201
+  > passed (lib); clippy: the 4 old warnings only. The commit needs core-3's `web.rs` arm to build.
+- [x] [core] core-3: `web.rs`: `Action::CloseSoon(id)` → timer thread (`CLOSE_GRACE`) → `Ui::CallCloseDue(id)` →
   `relay.close_due`; `Close` unchanged. after: core-2.
-- [ ] [core] core-4: `call_libp2p.rs`: stopping the engine ends its session with a close frame (`stopped` inside
+  > core (2026-12-13): `web.rs` `Ui::CallCloseDue(String)`, `spawn_close_due(proxy, call)` (a thread sleeping
+  > `call::CLOSE_GRACE`, then `send_event`), `Action::CloseSoon(id)` → `spawn_close_due`, `Ui::CallCloseDue(id)` →
+  > `calls = relay.close_due(&id)`. `Close` unchanged (window dropped, engines dropped, `call_ended`), so a deferred
+  > node stop runs at the `Close`, at most 1 s after the `end`. `released` comes through the existing `Ui::CallWindow`
+  > route (the releasing window is still `call_window`, still shown). Main window CloseRequested unchanged.
+- [x] [core] core-4: `call_libp2p.rs`: stopping the engine ends its session with a close frame (`stopped` inside
   `session`'s loop → `client.close()` → ≤ 200 ms flush), not by dropping the runtime under it. Test with `FakeNode`:
   a dropped engine's session is seen closed by a close frame within 1 s (add a close counter to the fake in
   `rtc_client.rs`'s test module if needed).

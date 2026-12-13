@@ -732,7 +732,15 @@ pub(crate) mod fake {
         pub requests: Arc<Mutex<Vec<Value>>>,
         /// Upgrade requests' `Sec-WebSocket-Protocol` and whether an Origin came.
         pub handshakes: Arc<Mutex<Vec<(String, bool)>>>,
+        /// Sessions that ended with a close frame from the client, and sessions that ended at all (TASK-103).
+        ends: Arc<Mutex<Ends>>,
         hub: Arc<Mutex<Hub>>,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ends {
+        pub closed: usize,
+        pub ended: usize,
     }
 
     pub struct Options {
@@ -760,8 +768,14 @@ pub(crate) mod fake {
             let requests = Arc::new(Mutex::new(Vec::new()));
             let handshakes = Arc::new(Mutex::new(Vec::new()));
             let hub = Arc::new(Mutex::new(Hub::default()));
+            let ends = Arc::new(Mutex::new(Ends::default()));
             let options = Arc::new(options);
-            let (r, h, hb) = (requests.clone(), handshakes.clone(), hub.clone());
+            let (r, h, e, hb) = (
+                requests.clone(),
+                handshakes.clone(),
+                ends.clone(),
+                hub.clone(),
+            );
             tokio::spawn(async move {
                 while let Ok((tcp, _)) = listener.accept().await {
                     tokio::spawn(serve(
@@ -769,6 +783,7 @@ pub(crate) mod fake {
                         options.clone(),
                         r.clone(),
                         h.clone(),
+                        e.clone(),
                         hb.clone(),
                     ));
                 }
@@ -777,8 +792,14 @@ pub(crate) mod fake {
                 url,
                 requests,
                 handshakes,
+                ends,
                 hub,
             }
+        }
+
+        /// How the sessions ended so far.
+        pub fn ends(&self) -> Ends {
+            *self.ends.lock().unwrap()
         }
 
         /// Sends `ev` (with `ch` set) on every channel of the session with `peer_id`.
@@ -809,6 +830,7 @@ pub(crate) mod fake {
         options: Arc<Options>,
         requests: Arc<Mutex<Vec<Value>>>,
         handshakes: Arc<Mutex<Vec<(String, bool)>>>,
+        ends: Arc<Mutex<Ends>>,
         hub: Arc<Mutex<Hub>>,
     ) {
         let seen = handshakes.clone();
@@ -876,11 +898,16 @@ pub(crate) mod fake {
                             }
                         }
                     }
+                    Some(Ok(Message::Close(_))) => {
+                        ends.lock().unwrap().closed += 1;
+                        break;
+                    }
                     Some(Ok(_)) => {}
                     _ => break,
                 },
             }
         }
+        ends.lock().unwrap().ended += 1;
         // the session's channels go with it
         let mut h = hub.lock().unwrap();
         let mine: Vec<_> = h.links.keys().filter(|(s, _)| *s == me).copied().collect();

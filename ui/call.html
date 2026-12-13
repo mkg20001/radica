@@ -36,6 +36,16 @@
         <button type="button" class="btn-secondary btn-sm" id="call-report" hidden>Report</button>
         <button type="button" class="btn-secondary btn-sm" id="call-hide" hidden>Hide Author</button>
       </div>
+
+      <!-- Debug mode only (TASK-095): the transport and both libp2p PeerIds, sent by the page; text only, ids selectable -->
+      <section id="call-debug" class="call-debug" aria-label="Call debug info" hidden>
+        <dl>
+          <div><dt>Transport</dt><dd><code id="call-debug-transport"></code></dd></div>
+          <div id="call-debug-me-row"><dt>Me</dt><dd><code id="call-debug-me"></code></dd></div>
+          <div id="call-debug-peer-row"><dt>Peer</dt><dd><code id="call-debug-peer"></code> <span id="call-debug-confirmed" hidden>(confirmed)</span></dd></div>
+          <div id="call-debug-path-row"><dt>Path</dt><dd><code id="call-debug-path"></code></dd></div>
+        </dl>
+      </section>
     </main>
     <script type="module" src="/src/callWindow.ts"></script>
   </body>

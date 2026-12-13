@@ -6,7 +6,7 @@ import { createCallLegs, createEnableCallee, type CallLegs, type CallLegsDeps, t
 import { createCallLibp2p, type CallLibp2pHooks } from "./callLibp2p.ts";
 import { createCallMedia, sampleFrame, type CallMedia, type CallMediaDeps } from "./callMedia.ts";
 import { CALL_PRIVACY, ENABLE_AND_ANSWER, TRANSPORT_NAME, callingWithText, peerSetupText, startingText } from "./callPrivacy.ts";
-import type { CallDescription, CallMediaKind, CallTransport, WindowMessage, WindowOpen } from "./calls.ts";
+import type { CallDebug, CallDescription, CallMediaKind, CallTransport, WindowMessage, WindowOpen } from "./calls.ts";
 import { promptDialog } from "./dialogs.ts";
 
 declare global {
@@ -166,6 +166,23 @@ function openEnable(m: WindowOpen): void {
   enableNote.hidden = enableBtn.hidden = decline.hidden = false;
 }
 
+/** Debug mode's line (`op: "debug"` from the page, Debug mode on there): shown on `info`, hidden on null. Text only. */
+function showDebug(info: CallDebug | null): void {
+  const panel = $<HTMLElement>("debug");
+  panel.hidden = !info;
+  if (!info) return;
+  const set = (id: string, value: string | null) => {
+    $<HTMLElement>(`debug-${id}-row`).hidden = !value;
+    $<HTMLElement>(`debug-${id}`).textContent = value ?? "";
+  };
+  const t = info.transport === "webrtc" || info.transport === "libp2p" ? info.transport : null;
+  $<HTMLElement>("debug-transport").textContent = t ? TRANSPORT_NAME[t] : "not chosen yet";
+  set("me", typeof info.me === "string" ? info.me : null);
+  set("peer", typeof info.peer === "string" ? info.peer : null);
+  $<HTMLElement>("debug-confirmed").hidden = info.confirmed !== true;
+  set("path", info.path === "direct" || info.path === "relayed" ? info.path : null);
+}
+
 function blur(label: string): void {
   remote.classList.add("call-blurred");
   checkEl.textContent = label;
@@ -235,6 +252,8 @@ window.radicaCall = (m) => {
     else if (m.state === "approval") {
       if (!enabler || enabling) statusEl.textContent = APPROVAL;
     } else statusEl.textContent = m.state === "connected" ? "Connected" : "Reconnecting…";
+  } else if (m.op === "debug") {
+    showDebug(m.info);
   } else if (m.op === "verdict") {
     clearTimeout(verdictTimer);
     if (m.blocked) return blur(m.label || "Blurred: sensitive content");

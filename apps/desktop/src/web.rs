@@ -531,6 +531,9 @@ fn capabilities_json() -> String {
         "v": 1,
         "backends": call_backends(),
         "audioOnly": call::audio_only(),
+        // TASK-096: of those, the backends whose video the call window carries when its verdict says yes (new pages
+        // only; old ones read `audioOnly` alone and stay voice)
+        "videoInWindow": call::video_in_window(),
         "rtcNode": has_rtc_node(),
         // TASK-095: this host and its call window take `open.also`, `open.enable`, `drop`, `peer_setup` and
         // `answer.transport`
@@ -1323,6 +1326,15 @@ mod tests {
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
         // TASK-095: two legs per caller, enable-and-answer
         assert_eq!(caps["dual"], true);
+        // TASK-096: libp2p video in the call window on Linux and macOS, `audioOnly` unchanged for old pages
+        assert_eq!(caps["videoInWindow"], serde_json::json!(call::video_in_window()));
+        if cfg!(windows) {
+            assert_eq!(caps["videoInWindow"], serde_json::json!([]));
+            assert_eq!(caps["audioOnly"], serde_json::json!(["rust"]));
+        } else {
+            assert_eq!(caps["videoInWindow"], serde_json::json!(["libp2p"]));
+            assert_eq!(caps["audioOnly"], serde_json::json!(["rust", "libp2p"]));
+        }
     }
 
     #[test]

@@ -1,10 +1,12 @@
 //! The desktop app: a window around Radica web, served by the local Freenet node, so the desktop does what the web
 //! does from one codebase. Before the page can load, the node must run: this finds, installs or starts it with the same
-//! code the native app uses ([`DesktopHost`]), showing each step in the window.
+//! code the native app uses ([`DesktopHost`]), showing each step in the window. With `RADICA_WEB_URL` (the local
+//! testnet, [`WebTarget`]) it opens that contract instead, in a profile of its own, and only waits for that node.
 
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, OnceLock,
 };
 use std::time::{Duration, Instant};
 
@@ -16,12 +18,16 @@ use wry::{NewWindowResponse, PermissionKind, PermissionResponse, WebContext, Web
 use crate::call;
 use crate::host::{DesktopHost, InstallStep, MANUAL_INSTALL_URL, NodeProbe};
 use crate::rtc_host::{self, HostAction, Monitor, MonitorMsg, NodeHost, PageRequest, Route};
+use crate::target::{self, Step, WebTarget};
 
-/// Radica web, as the node serves it.
-const RADICA_KEY: &str = "Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw";
-const VISO_KEY: &str = "GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac";
-const RADICA_WEB_URL: &str =
-    "http://127.0.0.1:7509/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/";
+/// Which Radica web this run opens: set once from the environment at the start of [`run_with_mode`].
+static TARGET: OnceLock<WebTarget> = OnceLock::new();
+
+/// This run's target; the published Radica until [`run_with_mode`] has read the environment (and in tests).
+fn web_target() -> &'static WebTarget {
+    TARGET.get_or_init(WebTarget::published)
+}
+
 const MAX_STORAGE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Radica web built into this binary (`build.rs`), opened when the user asks to go on without a node: chat over the
@@ -62,26 +68,12 @@ fn bundled_response(path: &str) -> wry::http::Response<std::borrow::Cow<'static,
     .unwrap()
 }
 
-fn is_contract_prefix(url: &str, key: &str) -> bool {
-    let loopback = format!("http://127.0.0.1:7509/v1/contract/web/{key}");
-    let localhost = format!("http://localhost:7509/v1/contract/web/{key}");
-    [loopback, localhost].iter().any(|base| {
-        url == base
-            || url.starts_with(&format!("{base}/"))
-            || url.starts_with(&format!("{base}?"))
-            || url.starts_with(&format!("{base}#"))
-    })
-}
-
 fn is_radica_url(url: &str) -> bool {
-    is_contract_prefix(url, RADICA_KEY) || url.starts_with(BUNDLED_ORIGIN)
+    web_target().is_radica_url(url, BUNDLED_ORIGIN)
 }
 
 fn is_allowed_nav(url: &str) -> bool {
-    is_radica_url(url)
-        || is_contract_prefix(url, VISO_KEY)
-        || url == "about:blank"
-        || url.starts_with("data:text/html")
+    web_target().is_allowed_nav(url, BUNDLED_ORIGIN)
 }
 
 enum Ui {
@@ -109,25 +101,50 @@ enum Ui {
 }
 
 /// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
+#[derive(Debug, PartialEq, Eq)]
 struct NodeDirs {
-    bin: std::path::PathBuf,
-    state: std::path::PathBuf,
+    bin: PathBuf,
+    state: PathBuf,
 }
 
-fn node_dirs(mode: AppMode) -> Option<NodeDirs> {
-    directories::ProjectDirs::from("", "Freenet", "Radica").map(|d| {
-        let data = d.data_local_dir();
-        NodeDirs {
-            bin: data.join("rtc-node"),
-            state: data.join(format!("{}-p2p", mode.webview_dir_name())),
-        }
-    })
+/// Everything the app keeps on disk for one mode and target. On a testnet each name carries the target's suffix and
+/// sits under its [`data_root`](WebTarget::data_root), so it never shares a profile with the real Radica; the rtc-node
+/// binary stays in the app's data folder, shared.
+#[derive(Debug, PartialEq, Eq)]
+struct ProfilePaths {
+    /// The main window's webview profile (the web app's identity and keys).
+    webview: Option<PathBuf>,
+    /// The call window's webview profile.
+    call: Option<PathBuf>,
+    /// The native storage bridge's blob.
+    storage: Option<PathBuf>,
+    /// Local rtc-nodes' grants (`rtc_host::GrantStore`).
+    grants: Option<PathBuf>,
+    /// The built-in rtc-node's binary and state.
+    node: Option<NodeDirs>,
 }
 
-/// Local rtc-nodes' grants (`rtc_host::GrantStore`), next to the webview's profile.
-fn grants_path() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("", "Freenet", "Radica")
-        .map(|d| d.data_local_dir().join("rtc-node-grants.json"))
+/// [`ProfilePaths`] for `mode` and `target`, with the app's data folder `data` (none if the platform has none).
+fn profile_paths(mode: AppMode, target: &WebTarget, data: Option<&Path>) -> ProfilePaths {
+    let root = target.data_root(data);
+    let suffix = target.suffix();
+    let webview = format!("{}{suffix}", mode.webview_dir_name());
+    let under = |name: String| root.as_ref().map(|r| r.join(name));
+    ProfilePaths {
+        call: under(format!("{webview}-call")),
+        storage: under(format!("storage{suffix}.json")),
+        grants: under(format!("rtc-node-grants{suffix}.json")),
+        node: data.zip(root.as_ref()).map(|(d, r)| NodeDirs {
+            bin: d.join("rtc-node"),
+            state: r.join(format!("{webview}-p2p")),
+        }),
+        webview: under(webview),
+    }
+}
+
+/// The app's data folder, where the profile lives unless a testnet says otherwise.
+fn app_data_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "Freenet", "Radica").map(|d| d.data_local_dir().to_path_buf())
 }
 
 /// The built-in rtc-node, downloaded and started off the event loop. A result nobody wants any more is dropped by
@@ -334,13 +351,26 @@ impl AppMode {
     }
 }
 
-fn loading_html(mode: AppMode) -> String {
-    let offline = if bundled::FILES.is_empty() {
+/// The loading page's first line, and what it says again on "Try again".
+fn looking_text(target: &WebTarget) -> String {
+    if target.testnet {
+        format!("Looking for the testnet node at {}…", target.host_port)
+    } else {
+        "Looking for your Freenet node…".to_string()
+    }
+}
+
+/// The page shown while the node comes up. A testnet has no offline mode: the bundled web is the real network's.
+fn loading_html(mode: AppMode, target: &WebTarget) -> String {
+    let offline = if bundled::FILES.is_empty() || target.testnet {
         ""
     } else {
         r#"<button class="off" onclick="window.ipc.postMessage('offline')">Open without Freenet (chat with people on this Wi-Fi only)</button>"#
     };
-    LOADING.replace("Radica", mode.title()).replace("OFFLINE_BUTTON", offline)
+    LOADING
+        .replace("Looking for your Freenet node…", &looking_text(target))
+        .replace("Radica", &target.title(mode.title()))
+        .replace("OFFLINE_BUTTON", offline)
 }
 
 /// The web opens profiles, docs and other Freenet apps with `window.open`, and navigates itself away when that returns
@@ -361,11 +391,12 @@ const OPEN_IN_BROWSER: &str = r#"window.open = function (url) {
 /// there, and `storage.ts`'s fallback (`window.name` + URL hash) is lost whenever this window is closed and
 /// reopened. `window.__radicaNative` gives it a real, file-backed alternative that survives that; `initial` is
 /// read from disk once at startup and seeded here since the init script runs before the page's own JS does.
-fn native_storage_script(initial_blob: &str, mode: AppMode) -> String {
+fn native_storage_script(initial_blob: &str, mode: AppMode, target: &WebTarget) -> String {
     let calls = capabilities_json();
+    let regex = target.storage_regex();
     format!(
         r#"(function() {{
-  if (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):7509\/v1\/contract\/web\/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw(?:[/?#]|$)|https:\/\/radica\.localhost\/|radica:\/\/localhost\/)/.test(String(location.href || ""))) return;
+  if (!/{regex}/.test(String(location.href || ""))) return;
   function sendIpc(msg) {{
     try {{
       if (window === window.top && window.ipc) {{
@@ -470,11 +501,6 @@ fn post_to_frames(payload: &str) -> String {
     )
 }
 
-/// Where the native storage bridge keeps its blob, next to the webview's own profile directory.
-fn storage_path() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("", "Freenet", "Radica").map(|d| d.data_local_dir().join("storage.json"))
-}
-
 fn write_storage_atomic(path: &std::path::Path, json: &str) -> std::io::Result<()> {
     rtc_host::write_private(path, json.as_bytes())
 }
@@ -537,10 +563,7 @@ fn bring_up(host: &DesktopHost, tell: &dyn Fn(Ui)) -> Result<(), String> {
         match host.probe() {
             NodeProbe::Running { .. } => return Ok(()),
             NodeProbe::Outdated { running, minimum } => {
-                return Err(format!(
-                    "Your Freenet node ({}) is older than Radica needs ({minimum}). Update Freenet and try again.",
-                    running.as_deref().unwrap_or("an old version")
-                ));
+                return Err(target::outdated_message(running.as_deref(), &minimum));
             }
             NodeProbe::NotInstalled if !host.can_install() => {
                 return Err(format!(
@@ -596,12 +619,37 @@ fn not_answering() -> String {
     )
 }
 
-fn spawn_bring_up(proxy: EventLoopProxy<Ui>) {
+/// Wait for a node the app does not manage (the testnet's): it never installs or starts anything, only probes once a
+/// second until the node answers or [`target::UNMANAGED_DEADLINE`] has passed.
+fn bring_up_unmanaged(host: &DesktopHost, target: &WebTarget, tell: &dyn Fn(Ui)) -> Result<(), String> {
+    let t0 = Instant::now();
+    loop {
+        match target.unmanaged_step(&host.probe(), t0.elapsed()) {
+            Step::Open => return Ok(()),
+            Step::Fail(e) => return Err(e),
+            Step::Wait => {
+                tell(Ui::Status(format!(
+                    "Waiting for the testnet node at {}… {} s",
+                    target.host_port,
+                    t0.elapsed().as_secs()
+                )));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+}
+
+fn spawn_bring_up(proxy: EventLoopProxy<Ui>, target: &'static WebTarget) {
     std::thread::spawn(move || {
         let tell = |u: Ui| {
             let _ = proxy.send_event(u);
         };
-        tell(match bring_up(&DesktopHost::new(), &tell) {
+        let result = if target.testnet {
+            bring_up_unmanaged(&DesktopHost::at(&target.version_url()), target, &tell)
+        } else {
+            bring_up(&DesktopHost::new(), &tell)
+        };
+        tell(match result {
             Ok(()) => Ui::Open,
             Err(e) => Ui::Failed(e),
         });
@@ -634,24 +682,33 @@ pub fn run() -> wry::Result<()> {
     run_with_mode(AppMode::Full)
 }
 
+/// Read `RADICA_WEB_URL` and its companions once; a malformed value stops the app (exit 2) rather than opening the
+/// real network's Radica in its place.
+fn init_target() -> &'static WebTarget {
+    match WebTarget::from_env() {
+        Ok(t) => TARGET.get_or_init(|| t),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    }
+}
+
 pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
+    let web = init_target();
+    let title = web.title(mode.title());
+    let paths = profile_paths(mode, web, app_data_dir().as_deref());
     let event_loop = EventLoopBuilder::<Ui>::with_user_event().build();
     let window = with_icon(
         WindowBuilder::new()
-            .with_title(mode.title())
+            .with_title(&title)
             .with_inner_size(mode.window_size()),
     )
     .build(&event_loop)
     .map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
     // The web app keeps identity and keys in its storage: a fixed folder keeps them across runs.
-    let mut context = WebContext::new(
-        directories::ProjectDirs::from("", "Freenet", "Radica")
-            .map(|d| d.data_local_dir().join(mode.webview_dir_name())),
-    );
-    let mut call_context = WebContext::new(
-        directories::ProjectDirs::from("", "Freenet", "Radica")
-            .map(|d| d.data_local_dir().join(format!("{}-call", mode.webview_dir_name()))),
-    );
+    let mut context = WebContext::new(paths.webview.clone());
+    let mut call_context = WebContext::new(paths.call.clone());
     let call_proxy = event_loop.create_proxy();
     let rtc_proxy = event_loop.create_proxy();
     let retry = event_loop.create_proxy();
@@ -662,16 +719,16 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     let voice_ctrl_close = Arc::clone(&voice_ctrl);
     let radica_opened = Arc::new(AtomicBool::new(false));
     let radica_opened_ipc = Arc::clone(&radica_opened);
-    let storage_path = storage_path();
+    let storage_path = paths.storage.clone();
     let mesh_proxy = event_loop.create_proxy();
     let mesh = crate::mesh::Mesh::start(move |packet| {
         let _ = mesh_proxy.send_event(Ui::Mesh(packet));
     });
     let initial_storage_blob = storage_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(loading_html(mode))
+        .with_html(loading_html(mode, web))
         .with_initialization_script_for_main_only(OPEN_IN_BROWSER, false)
-        .with_initialization_script_for_main_only(native_storage_script(&initial_storage_blob, mode), false)
+        .with_initialization_script_for_main_only(native_storage_script(&initial_storage_blob, mode, web), false)
         .with_custom_protocol("radica".into(), |_, req| bundled_response(req.uri().path()))
         .with_navigation_handler(|url| {
             if is_allowed_nav(&url) {
@@ -690,7 +747,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                     }
                 }
                 None if req.body() == "offline" => {
-                    if !radica_opened_ipc.load(Ordering::Relaxed) {
+                    if !radica_opened_ipc.load(Ordering::Relaxed) && !web.testnet {
                         let _ = offline_proxy.send_event(Ui::Offline);
                     }
                 }
@@ -761,7 +818,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
         builder.build_gtk(window.default_vbox().expect("tao makes a vbox on Linux"))?
     };
 
-    spawn_bring_up(event_loop.create_proxy());
+    spawn_bring_up(event_loop.create_proxy(), web);
     let proxy = event_loop.create_proxy();
     // once the user goes on without a node, the node turning up later must not reload the chat under them
     let mut offline = false;
@@ -771,14 +828,14 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     // held for its Drop: the microphone goes off
     let mut engine: Option<HostEngine> = None;
     // rtc-node: the host owns the built-in node (dropping it kills the process) and the monitor session
-    let dirs = node_dirs(mode);
+    let dirs = paths.node;
     let node_args = dirs
         .as_ref()
         .map(|d| crate::rtc_node::node_args(&d.state, BUNDLED_ORIGIN))
         .unwrap_or_default();
     let mut host: NodeHost = NodeHost::new(
         node_args,
-        rtc_host::GrantStore::load(grants_path()),
+        rtc_host::GrantStore::load(paths.grants),
         crate::rtc_node::this_asset().is_some(),
         native_libp2p,
     );
@@ -876,11 +933,11 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             }
             Event::UserEvent(Ui::Open) => {
                 radica_opened.store(true, Ordering::Relaxed);
-                let _ = webview.load_url(RADICA_WEB_URL);
+                let _ = webview.load_url(&web.url);
             }
             Event::UserEvent(Ui::Retry) => {
-                status("Looking for your Freenet node…", false);
-                spawn_bring_up(proxy.clone());
+                status(&looking_text(web), false);
+                spawn_bring_up(proxy.clone(), web);
             }
             Event::UserEvent(Ui::VoiceEvent(ev)) => {
                 if let Ok(payload) = serde_json::to_string(&ev.to_json()) {
@@ -917,7 +974,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             let failed = relay.perform(std::mem::take(&mut calls), |action| {
                 match action {
                     call::Action::Open => {
-                        let opened = open_call_window(target, &mut call_context, proxy.clone(), mode.title())
+                        let opened = open_call_window(target, &mut call_context, proxy.clone(), &title)
                             .inspect_err(|e| eprintln!("Radica: could not open the call window: {e}"))?;
                         call_window = Some(opened);
                     }
@@ -1010,6 +1067,20 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
 mod tests {
     use super::*;
 
+    /// The published Radica's page, as it was a constant here before TASK-093.
+    const RADICA_WEB_URL: &str =
+        "http://127.0.0.1:7509/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/";
+    const MOCK_VISO: &str = "9vXoQh3pG8sKcYd7wLmNaBtRfE2uJzH5qWxC4yUiVkPo";
+
+    fn testnet(profile: Option<&Path>) -> WebTarget {
+        WebTarget::from_vars(
+            Some("http://127.0.0.1:7510/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/"),
+            Some(&format!("http://127.0.0.1:7510/v1/contract/web/{MOCK_VISO}/")),
+            profile.and_then(Path::to_str),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn install_steps_read_as_progress() {
         let d = |received, total| InstallStep::Downloading { received, total };
@@ -1020,6 +1091,8 @@ mod tests {
 
     #[test]
     fn radica_and_allowed_nav_gate_untrusted_contracts() {
+        assert_eq!(web_target(), &WebTarget::published());
+        assert_eq!(web_target().url, RADICA_WEB_URL);
         assert!(is_radica_url(RADICA_WEB_URL));
         assert!(is_radica_url("http://localhost:7509/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/#p=1"));
         assert!(!is_radica_url("http://127.0.0.1:7509/v1/contract/web/GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac/"));
@@ -1029,6 +1102,7 @@ mod tests {
         assert!(is_allowed_nav("http://127.0.0.1:7509/v1/contract/web/GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac/?connect=v1"));
         assert!(is_allowed_nav("about:blank"));
         assert!(!is_allowed_nav("http://127.0.0.1:7509/v1/contract/web/SomeOtherApp/"));
+        assert!(!is_allowed_nav(&format!("http://127.0.0.1:7509/v1/contract/web/{MOCK_VISO}/")));
         assert!(!is_allowed_nav("https://evil.example/"));
         assert!(is_safe_external_url("https://freenet.org"));
         assert!(is_safe_external_url("spore:radio:123"));
@@ -1047,7 +1121,8 @@ mod tests {
         assert!(!bundled::FILES.iter().any(|(p, _)| p.starts_with("moderation/")));
         assert_eq!(bundled_response("/nope.js").status(), 404);
         assert!(is_radica_url(&format!("{BUNDLED_ORIGIN}index.html")));
-        assert!(loading_html(AppMode::Messenger).contains("postMessage('offline')"));
+        assert!(loading_html(AppMode::Messenger, &WebTarget::published()).contains("postMessage('offline')"));
+        assert!(!loading_html(AppMode::Messenger, &testnet(None)).contains("postMessage('offline')"));
     }
 
     #[test]
@@ -1058,9 +1133,11 @@ mod tests {
         assert_eq!(AppMode::Messenger.title(), "Radica Messenger");
         assert_eq!(AppMode::Messenger.js_mode(), "messenger");
         assert_eq!(AppMode::Messenger.webview_dir_name(), "webview-messenger");
-        assert!(loading_html(AppMode::Messenger).contains("<h1>Radica Messenger</h1>"));
-        assert!(loading_html(AppMode::Messenger).contains("<title>Radica Messenger</title>"));
-        let script = native_storage_script("{\"k\":\"v\"}", AppMode::Messenger);
+        let published = WebTarget::published();
+        assert!(loading_html(AppMode::Messenger, &published).contains("<h1>Radica Messenger</h1>"));
+        assert!(loading_html(AppMode::Messenger, &published).contains("<title>Radica Messenger</title>"));
+        assert!(loading_html(AppMode::Messenger, &published).contains("Looking for your Freenet node…"));
+        let script = native_storage_script("{\"k\":\"v\"}", AppMode::Messenger, &published);
         assert!(script.contains("getAppMode: function() { return \"messenger\"; }"));
         assert!(script.contains("openExternal: function(url)"));
         assert!(script.contains("canRecordVoice: function() { return true; }"));
@@ -1068,7 +1145,7 @@ mod tests {
         assert!(script.contains("__radica_ipc__"));
         assert!(script.contains("sendIpc(\"mesh:\" + String(json))"));
         assert!(script.contains("function sendIpc("));
-        let full_script = native_storage_script("{}", AppMode::Full);
+        let full_script = native_storage_script("{}", AppMode::Full, &published);
         assert!(full_script.contains("getAppMode: function() { return \"full\"; }"));
         assert!(full_script.contains(&format!("getAppVersion: function() {{ return \"{}\"; }}", env!("CARGO_PKG_VERSION"))));
         assert!(full_script.contains("callCapabilities: function() { return \"{\\\"audioOnly\\\":["));
@@ -1077,6 +1154,81 @@ mod tests {
         assert!(full_script.contains("sendIpc(\"call:\" + String(json))"));
         assert!(full_script.contains("rtc: function(json)"));
         assert!(full_script.contains("sendIpc(\"rtc:\" + String(json))"));
+    }
+
+    #[test]
+    fn the_bridge_script_guards_today_s_origins_without_an_override() {
+        let script = native_storage_script("{}", AppMode::Full, &WebTarget::published());
+        assert!(script.contains(
+            r#"if (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):7509\/v1\/contract\/web\/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw(?:[/?#]|$)|https:\/\/radica\.localhost\/|radica:\/\/localhost\/)/.test(String(location.href || ""))) return;"#
+        ));
+    }
+
+    #[test]
+    fn the_bridge_script_follows_an_override_target() {
+        let script = native_storage_script("{}", AppMode::Full, &testnet(None));
+        assert!(script.contains(
+            r#"if (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):7510\/v1\/contract\/web\/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw(?:[/?#]|$)|https:\/\/radica\.localhost\/|radica:\/\/localhost\/)/.test(String(location.href || ""))) return;"#
+        ));
+        assert!(!script.contains("7509"));
+    }
+
+    #[test]
+    fn a_testnet_page_says_testnet() {
+        let t = testnet(None);
+        let html = loading_html(AppMode::Full, &t);
+        assert!(html.contains("<title>Radica (testnet)</title>"));
+        assert!(html.contains("<h1>Radica (testnet)</h1>"));
+        assert!(html.contains("Looking for the testnet node at 127.0.0.1:7510…"));
+        assert!(!html.contains("OFFLINE_BUTTON"));
+        assert!(loading_html(AppMode::Messenger, &t).contains("<h1>Radica Messenger (testnet)</h1>"));
+        assert_eq!(looking_text(&WebTarget::published()), "Looking for your Freenet node…");
+    }
+
+    #[test]
+    fn profile_paths_are_today_s_without_an_override() {
+        let data = std::env::temp_dir().join("radica-paths-test");
+        let p = profile_paths(AppMode::Full, &WebTarget::published(), Some(&data));
+        assert_eq!(p.webview, Some(data.join("webview")));
+        assert_eq!(p.call, Some(data.join("webview-call")));
+        assert_eq!(p.storage, Some(data.join("storage.json")));
+        assert_eq!(p.grants, Some(data.join("rtc-node-grants.json")));
+        assert_eq!(p.node, Some(NodeDirs { bin: data.join("rtc-node"), state: data.join("webview-p2p") }));
+        let m = profile_paths(AppMode::Messenger, &WebTarget::published(), Some(&data));
+        assert_eq!(m.webview, Some(data.join("webview-messenger")));
+        assert_eq!(m.call, Some(data.join("webview-messenger-call")));
+        assert_eq!(m.node.map(|n| n.state), Some(data.join("webview-messenger-p2p")));
+        let none = profile_paths(AppMode::Full, &WebTarget::published(), None);
+        assert_eq!(
+            none,
+            ProfilePaths { webview: None, call: None, storage: None, grants: None, node: None }
+        );
+    }
+
+    #[test]
+    fn a_testnet_profile_never_shares_today_s_names() {
+        let data = std::env::temp_dir().join("radica-paths-test");
+        let p = profile_paths(AppMode::Full, &testnet(None), Some(&data));
+        assert_eq!(p.webview, Some(data.join("webview-testnet")));
+        assert_eq!(p.call, Some(data.join("webview-testnet-call")));
+        assert_eq!(p.storage, Some(data.join("storage-testnet.json")));
+        assert_eq!(p.grants, Some(data.join("rtc-node-grants-testnet.json")));
+        assert_eq!(p.node, Some(NodeDirs { bin: data.join("rtc-node"), state: data.join("webview-testnet-p2p") }));
+
+        let profile = std::env::temp_dir().join("radica-testnet-profile");
+        let p = profile_paths(AppMode::Messenger, &testnet(Some(&profile)), Some(&data));
+        assert_eq!(p.webview, Some(profile.join("webview-messenger-testnet")));
+        assert_eq!(p.call, Some(profile.join("webview-messenger-testnet-call")));
+        assert_eq!(p.storage, Some(profile.join("storage-testnet.json")));
+        assert_eq!(p.grants, Some(profile.join("rtc-node-grants-testnet.json")));
+        // the rtc-node binary is shared; its state is the testnet's
+        assert_eq!(
+            p.node,
+            Some(NodeDirs { bin: data.join("rtc-node"), state: profile.join("webview-messenger-testnet-p2p") })
+        );
+        let without_data = profile_paths(AppMode::Full, &testnet(Some(&profile)), None);
+        assert_eq!(without_data.storage, Some(profile.join("storage-testnet.json")));
+        assert_eq!(without_data.node, None);
     }
 
     #[test]

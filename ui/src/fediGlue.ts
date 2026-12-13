@@ -6,6 +6,8 @@
 // Rules kept here:
 // - Remote text reaches the DOM only through `textContent` / DOM properties (never `innerHTML`).
 // - Nothing talks to the bridge until the user opens the Fediverse tab, or has claimed a handle on this device before.
+// - No bridge (a testnet build without one, TASK-102): no client is built; the tab says "No bridge" with
+//   `TESTNET_NO_BRIDGE_TEXT` and its controls stay disabled (described by that text).
 // - Moderation: text masked with `maskProfanity` when the reader's "mask bad words" is on; my replies go through
 //   `analyzeTextContent`; every remote picture through `fetchFediMedia` + `analyzeImageFile` + `fediMediaVerdict`
 //   (fail closed); hidden/blocked authors, reported/removed/AI-held notes dropped (`visibleFediItems` in main.ts,
@@ -13,13 +15,16 @@
 import { FedlinkClient, FedlinkError, appFedlinkDeps, outboxCounts, MAX_REPLY_CHARS, type FedlinkSnapshot } from "./fedlink.ts";
 import { FOLLOWS_PER_DAY, LIKES_PER_DAY, MAX_FOLLOWING, type InboxEntry } from "./fedlinkWire.ts";
 import {
+  TESTNET_NO_BRIDGE_TEXT,
   dropFedlinkCache,
   fedlinkMediaAuto,
+  isProductionFedlinkBridge,
   loadFedlinkBridge,
   resetFedlinkBridge,
   saveFedlinkBridge,
   setFedlinkMediaAuto,
   type FedlinkBridge,
+  type FedlinkBridgeError,
 } from "./fedlinkConfig.ts";
 import {
   buildFediFeed,
@@ -132,11 +137,16 @@ function bridgeId(b: FedlinkBridge, me: string): string {
   return `${me}|${b.domain}|${b.key}`;
 }
 
-/** The client for the signed-in persona and the configured bridge (made on first use; a bridge change makes a new one). */
+/** The client for the signed-in persona and the configured bridge (made on first use; a bridge change makes a new one).
+ *  None without a bridge (a testnet build without one). */
 async function ensureClient(): Promise<FedlinkClient | null> {
   const me = deps.me();
   if (!me) return null;
   const bridge = loadFedlinkBridge();
+  if (!bridge) {
+    stopClient();
+    return null;
+  }
   const id = bridgeId(bridge, me);
   if (client && clientFor === id) return client;
   if (creating) return creating;
@@ -712,17 +722,29 @@ function connectionNote(s: FedlinkSnapshot | null): { text: string; error: boole
 function renderTab(): void {
   if (!deps) return;
   const bridge = loadFedlinkBridge();
-  setText("fedi-bridge-domain", bridge.domain);
+  const noBridge = !bridge;
+  setText("fedi-bridge-domain", bridge ? bridge.domain : "none");
+  if (TESTNET) {
+    const manualInput = $<HTMLInputElement>("fedi-manual-handle-input");
+    if (manualInput) manualInput.placeholder = exampleHandle();
+  }
   const signedIn = !!deps.me();
   const s = snapshot;
   const status = $("fedi-bridge-status");
   if (status) {
-    const state = !signedIn || (!client && !s) ? "idle" : connecting || !s ? "connecting" : (s.connection?.state ?? "unreachable");
+    const state = noBridge
+      ? "none"
+      : !signedIn || (!client && !s)
+        ? "idle"
+        : connecting || !s
+          ? "connecting"
+          : (s.connection?.state ?? "unreachable");
     status.dataset.state = state;
-    status.textContent = { idle: "Not connected", connecting: "Connecting…", connected: "Connected", unsupported: "Not supported", unreachable: "Unreachable" }[state] ?? state;
+    status.textContent =
+      { none: "No bridge", idle: "Not connected", connecting: "Connecting…", connected: "Connected", unsupported: "Not supported", unreachable: "Unreachable" }[state] ?? state;
   }
   const refresh = $<HTMLButtonElement>("fedi-refresh-btn");
-  if (refresh && refresh.getAttribute("aria-busy") !== "true") refresh.disabled = !signedIn;
+  if (refresh && refresh.getAttribute("aria-busy") !== "true") refresh.disabled = !signedIn || noBridge;
 
   const connected = s?.connection?.state === "connected";
   const claim = s?.claim ?? { state: "none" as const };
@@ -734,7 +756,7 @@ function renderTab(): void {
   const claimBtn = $<HTMLButtonElement>("fedi-claim-btn");
   if (claimBtn) {
     claimBtn.hidden = claimed;
-    if (claimBtn.getAttribute("aria-busy") !== "true") claimBtn.disabled = !connected || claim.state !== "none";
+    if (claimBtn.getAttribute("aria-busy") !== "true") claimBtn.disabled = noBridge || !connected || claim.state !== "none";
   }
   const manual = $("fedi-manual-claim");
   if (manual) manual.hidden = claim.state !== "needs-handle";
@@ -742,7 +764,8 @@ function renderTab(): void {
   if (manualBtn && manualBtn.getAttribute("aria-busy") !== "true") manualBtn.disabled = !connected || claim.state !== "needs-handle";
 
   const note = connectionNote(s);
-  if (!signedIn) setText("fedi-claim-status", "");
+  if (noBridge) setText("fedi-claim-status", TESTNET_NO_BRIDGE_TEXT);
+  else if (!signedIn) setText("fedi-claim-status", "");
   else if (note) setText("fedi-claim-status", note.text, note.error ? "error" : undefined);
   else if (s?.errorCode === "signin-needed") setText("fedi-claim-status", fediErrorText(new FedlinkError("signin-needed", "")), "error");
   else if (claim.state === "none" && claim.reason) setText("fedi-claim-status", `The bridge refused the claim: ${claim.reason}`, "error");
@@ -751,11 +774,13 @@ function renderTab(): void {
   else if (claimed) setText("fedi-claim-status", "Claimed: people on the fediverse can follow this handle.");
   else setText("fedi-claim-status", connected ? "" : s ? "" : "Connecting to the bridge…");
 
-  const canFollow = connected && claimed;
+  const canFollow = !noBridge && connected && claimed;
   const input = $<HTMLInputElement>("fedi-follow-input");
   if (input) input.disabled = !canFollow;
   const followBtn = $<HTMLButtonElement>("fedi-follow-btn");
   if (followBtn && followBtn.getAttribute("aria-busy") !== "true") followBtn.disabled = !canFollow;
+  // without a bridge the disabled controls point screen readers at the reason (the status line above)
+  for (const el of [refresh, claimBtn, input, followBtn]) describedByReason(el, noBridge);
   renderLimits();
 
   const accountError = s?.account?.error || (s?.error && connected ? s.error : "");
@@ -766,6 +791,21 @@ function renderTab(): void {
   }
   renderFollowing();
   renderFollowers();
+}
+
+/** Add (or remove) `#fedi-claim-status` to a control's `aria-describedby`, keeping its other ids. */
+function describedByReason(el: HTMLElement | null, on: boolean): void {
+  if (!el) return;
+  const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "fedi-claim-status");
+  if (on) ids.push("fedi-claim-status");
+  if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
+  else el.removeAttribute("aria-describedby");
+}
+
+/** The example handle in the manual claim field and its hint: a testnet names its own bridge, never production's. */
+function exampleHandle(): string {
+  if (!TESTNET) return "@name@radica.freenet-fedlink.com";
+  return `@name@radica.${loadFedlinkBridge()?.domain ?? "localhost:7721"}`;
 }
 
 function renderLimits(): void {
@@ -951,24 +991,34 @@ function fillSettings(): void {
   const b = loadFedlinkBridge();
   const domain = $<HTMLInputElement>("fedi-bridge-domain-input");
   const key = $<HTMLInputElement>("fedi-bridge-key-input");
-  if (domain) domain.value = b.domain;
-  if (key) key.value = b.key;
+  if (domain) domain.value = b?.domain ?? "";
+  if (key) key.value = b?.key ?? "";
+  if (!b) setText("fedi-bridge-msg", TESTNET_NO_BRIDGE_TEXT);
   const media = $<HTMLInputElement>("fedi-media-toggle");
   if (media) media.checked = fedlinkMediaAuto();
 }
 
-function showBridgeError(field: "domain" | "key" | null): void {
+/** The field to mark and focus for a refused bridge: for `production` the one that names the production bridge. */
+function bridgeErrorField(error: FedlinkBridgeError | null, key: string): "domain" | "key" | null {
+  if (error === "production") return isProductionFedlinkBridge({ key }) ? "key" : "domain";
+  return error;
+}
+
+function showBridgeError(error: FedlinkBridgeError | null, keyInput = ""): void {
   const el = $("fedi-bridge-error");
   const domain = $<HTMLInputElement>("fedi-bridge-domain-input");
   const key = $<HTMLInputElement>("fedi-bridge-key-input");
+  const field = bridgeErrorField(error, keyInput);
   const text =
-    field === "domain"
-      ? TESTNET
-        ? "Enter the bridge's domain, like freenet-fedlink.com or localhost:7721."
-        : "Enter the bridge's domain, like freenet-fedlink.com."
-      : field === "key"
-        ? "The bridge key is the bridge's public key in base58 (32 bytes)."
-        : "";
+    error === "production"
+      ? "A testnet build never talks to the production bridge (freenet-fedlink.com)."
+      : error === "domain"
+        ? TESTNET
+          ? "Enter the bridge's domain, like localhost:7721."
+          : "Enter the bridge's domain, like freenet-fedlink.com."
+        : error === "key"
+          ? "The bridge key is the bridge's public key in base58 (32 bytes)."
+          : "";
   if (el) {
     el.textContent = text;
     el.hidden = !text;
@@ -981,15 +1031,20 @@ function showBridgeError(field: "domain" | "key" | null): void {
 }
 
 function initSettings(): void {
+  if (TESTNET) {
+    const domain = $<HTMLInputElement>("fedi-bridge-domain-input");
+    if (domain) domain.placeholder = "localhost:7721"; // a testnet never takes the production bridge
+  }
   fillSettings();
   $("fedi-bridge-save-btn")?.addEventListener("click", () => {
     const domain = $<HTMLInputElement>("fedi-bridge-domain-input")?.value ?? "";
     const key = $<HTMLInputElement>("fedi-bridge-key-input")?.value ?? "";
     const r = saveFedlinkBridge({ domain, key });
     if (!r.ok) {
-      showBridgeError(r.error);
+      showBridgeError(r.error, key);
       setText("fedi-bridge-msg", "");
-      ($(r.error === "domain" ? "fedi-bridge-domain-input" : "fedi-bridge-key-input") as HTMLInputElement | null)?.focus();
+      const field = bridgeErrorField(r.error, key);
+      ($(field === "domain" ? "fedi-bridge-domain-input" : "fedi-bridge-key-input") as HTMLInputElement | null)?.focus();
       return;
     }
     showBridgeError(null);
@@ -1002,8 +1057,11 @@ function initSettings(): void {
     const after = resetFedlinkBridge();
     showBridgeError(null);
     fillSettings();
-    const changed = before.domain !== after.domain || before.key !== after.key;
-    setText("fedi-bridge-msg", changed ? "Back to the default bridge." : "Already the default bridge.");
+    const changed = before?.domain !== after?.domain || before?.key !== after?.key;
+    setText(
+      "fedi-bridge-msg",
+      !after ? `This testnet has no default bridge. ${TESTNET_NO_BRIDGE_TEXT}` : changed ? "Back to the default bridge." : "Already the default bridge.",
+    );
     if (changed) restartClient();
   });
   $<HTMLInputElement>("fedi-media-toggle")?.addEventListener("change", (e) => {
@@ -1041,7 +1099,7 @@ export function initFediGlue(d: FediGlueDeps): void {
   $("fedi-claim-btn")?.addEventListener("click", (e) => void claim(e.currentTarget as HTMLElement));
   $("fedi-manual-claim-btn")?.addEventListener("click", (e) => {
     const v = $<HTMLInputElement>("fedi-manual-handle-input")?.value.trim() ?? "";
-    if (!v) return setText("fedi-claim-status", "Type the handle first, like @name@radica.freenet-fedlink.com.", "error");
+    if (!v) return setText("fedi-claim-status", `Type the handle first, like ${exampleHandle()}.`, "error");
     void claim(e.currentTarget as HTMLElement, v);
   });
   $("fedi-manual-handle-input")?.addEventListener("input", () => {

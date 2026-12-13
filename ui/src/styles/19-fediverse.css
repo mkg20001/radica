@@ -23,11 +23,15 @@
   margin: 0;
 }
 
-/* Bridge status badge: data-state = idle | connecting | connected | unsupported | unreachable */
+/* Bridge status badge: data-state = none | idle | connecting | connected | unsupported | unreachable
+   (none: a testnet build without a bridge, TASK-102; looks like idle, dashed so it does not read as "not yet") */
 .identity-badge.fedi-status {
   background: var(--primary-soft);
   color: var(--text-muted);
   border: 1px solid var(--border);
+}
+.identity-badge.fedi-status[data-state="none"] {
+  border-style: dashed;
 }
 .identity-badge.fedi-status[data-state="connected"] {
   color: var(--primary);
@@ -65,6 +69,7 @@
 .fedi-status-text {
   font-size: 0.8rem;
   color: var(--text-muted);
+  overflow-wrap: anywhere; /* the no-bridge text names a path (TASK-102): wraps on phone width */
 }
 .fedi-status-text[data-tone="error"] {
   color: var(--danger);

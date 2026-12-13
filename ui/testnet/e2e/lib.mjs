@@ -469,3 +469,43 @@ export function deviceMonitor(h, everyMs = 100) {
     report: () => ({ scans, fdsChecked, processes: [...seen].map(([p, c]) => `${p} ${c}`), hits }),
   };
 }
+
+// ---- call devices (call-devices.mjs: TASK-099) ----
+
+/** The call window's selects per device kind (`#call-device-…`). */
+export const DEVICE_SELECTS = { videoIn: "call-device-camera", audioIn: "call-device-mic", audioOut: "call-device-speaker" };
+
+/** `w`'s call (or device setup) window's `window.radicaCallDevices()` (TASK-099: `{ menu, setup, chosen, camera,
+ *  cameraId, microphone, microphoneId, state, fallback, note }`), or null. */
+export const callDevices = async (h, w) => (await callPage(h, w)).eval(`window.radicaCallDevices?.() ?? null`);
+
+/** The option labels of `w`'s call window select for `kind` ("Default" first), and whether its row shows. */
+export const deviceOptions = async (h, w, kind) =>
+  (await callPage(h, w)).eval(`(() => { const s = document.getElementById(${js(DEVICE_SELECTS[kind])}); const row = s?.closest("[id^=call-device-row]");
+    return s ? { shown: !!row && !row.hidden && !!s.offsetParent, disabled: s.disabled, value: s.value, selected: s.selectedOptions[0]?.textContent ?? null, options: [...s.options].map((o) => o.textContent) } : null; })()`);
+
+/** Choose `label` in `w`'s call window select for `kind` as a person would (focus, pick the option, `change`). */
+export async function chooseCallDevice(h, w, kind, label) {
+  const id = DEVICE_SELECTS[kind];
+  const ok = await (await callPage(h, w)).eval(`(() => { const s = document.getElementById(${js(id)});
+    const o = s && [...s.options].find((x) => x.textContent === ${js(label)}); if (!o || s.disabled) return false;
+    s.focus(); s.value = o.value; s.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+  if (!ok) throw new Error(`${w}-call: no "${label}" in #${id} (${JSON.stringify(await deviceOptions(h, w, kind))})`);
+  log(`${w}-call: ${kind} → "${label}"`);
+}
+
+/** Settings' summary of `w`'s saved device choice (`#calls-devices-summary`, "Camera: … · Microphone: … · Speaker: …").
+ *  The page runs in a sandboxed frame (no `localStorage` for the inspector): the stored choice itself shows in the
+ *  `chosen` of the next call or setup window, which the page fills from it. */
+export const devicesSummary = async (h, w) =>
+  (await h.page(w)).eval(`document.getElementById("calls-devices-summary")?.textContent?.trim() ?? null`);
+
+/** Settings → Voice & Video Calls → Choose… in `w`: opens the device setup window (`w`-call); Settings stays open. */
+export async function openDeviceSetupWindow(h, w) {
+  const p = await openSettings(h, w);
+  await until(`${w}: Settings' "Camera and microphone" row`, () => p.eval(`!document.getElementById("calls-devices-block")?.hidden && !!document.getElementById("calls-devices-btn")?.offsetParent`), 10_000);
+  await p.clickElement("#calls-devices-btn");
+  await h.waitForWindow(`${w}-call`, { timeoutMs: 30_000 });
+  await until(`${w}-call: device setup`, async () => (await callDevices(h, w))?.setup === true, 20_000, 300);
+  log(`${w}: device setup window open`);
+}

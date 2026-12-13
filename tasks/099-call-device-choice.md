@@ -238,7 +238,7 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > no camera switch when `audioOnly`; switches run one at a time (`serialQueue`). A live track's `ended` -> that kind's
   > default the same way, `onDeviceFallback(kind)` only when that kind had a choice. Also exported (pure helpers):
   > `withoutDevice(devices, kind)`, `serialQueue(tag)`. `callLibp2p.ts` had a no-op `setDevices` until core-5.
-- [x] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
+- [ ] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
   > core: `callLibp2p.ts`: `CallLibp2pOptions.devices?`; `capture` (`{audio: {channelCount: 1}, video: 640x360@20 | false}`)
   > and `captureVideo` (`{video: 640x360@20}`) through `openCapture` (constraints unchanged without a choice), `fallback`
   > -> `deps.onDeviceFallback`. `setDevices(d): Promise<void>` (never rejects; video-only ignores `audioIn`; stored before
@@ -251,6 +251,15 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > timestamps now count from the first loop and stay strictly increasing across loops (first loop unchanged). No camera
   > when receive-only or voice-only. Unplug (`ended`) -> that kind's default + `onDeviceFallback` (only when chosen);
   > video-only with no camera left -> receive-only (`onVideoError("camera")`).
+  > fail: (test-5, 2026-12-13) Hang up after a mid-call camera switch freezes the call window (Linux, libp2p video call, window
+  > video's element path): `the call ends on both sides: timed out after 30 s` / `A-call: Runtime.evaluate got no answer within
+  > 30000 ms`, B stays "Connected" (reproduced 2/2: `ui/testnet/e2e/call-devices.mjs`, and a camera-only switch then Hang up;
+  > Hang up without a switch closes both windows in ~0.1 s). After `switchKind`'s element path the preview plays the new
+  > `MediaStream` (`showPreview(stream)`) while `local` holds the same track in another stream; `release()` then stops it with
+  > the preview still attached. Probes: `#call-local` `pause()` + `srcObject = null` before Hang up, or stopping the preview's
+  > track 2 s before, and Hang up works (all 34 checks of `call-devices.mjs` pass on a fresh testnet with the detach). Likely fix
+  > here: detach the preview in `release()` (and `goReceiveOnly`) before stopping tracks, or keep `local` itself in the preview
+  > after a switch; then rerun `call-devices.mjs`.
 - [x] [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
   > core: `callLegs.ts`: `legDeps(t)` forwards `onDeviceFallback` for the chosen leg only (to `deps.media`);
   > `CallLegs.setDevices(d): Promise<void>` kept until the accept, then given to the chosen window leg before its `accept`
@@ -375,8 +384,10 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > `callWindowVideo.test.ts` +3: kept until made and applied before `prepare`, live, nothing after close; fallback
   > forwarded until close; unplugged camera -> fallback, then no camera -> `onUnavailable("camera")` (receive-only, session
   > and verdict unchanged). `npm test` 1399/1399 pass (1356 before), `npm run build` ok.
-- [ ] [test] test-3: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets`: core-7..11 tests plus relay cases (sanitizer drops junk and oversize, `devices` cannot carry host fields, setup busy/held/done/closed/replaced, `list` → `native_devices`, `device_state`), caps. after: core-10, core-11.
-- [ ] [test] test-4: `npm test`, `npm run build` (zero errors). after: test-1, test-2, ui-5.
+- [x] [test] test-3: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets`: core-7..11 tests plus relay cases (sanitizer drops junk and oversize, `devices` cannot carry host fields, setup busy/held/done/closed/replaced, `list` → `native_devices`, `device_state`), caps. after: core-10, core-11.
+  > test: (2026-12-13, `nix develop`, target dir in the worktree) `cargo test -p radica-desktop` 192 + 1 passed (core-7..11 and the relay cases: `devices_are_rebuilt_from_known_kinds_and_fields_only`, `the_page_cannot_set_host_fields*`, `the_setup_window_waits_for_ready_and_the_native_list`, `setup_is_refused_during_a_call_and_a_call_replaces_it`, `the_setup_window_says_only_ready_devices_list_and_done`, `native_devices_are_listed_once_at_a_time_and_keep_the_call_s_choice` with `device_state`, `capabilities_follow_contract_1` `devices: true`); `cargo clippy -p radica-desktop --all-targets` 0 errors, 4 warnings, all old (`audio.rs` 117/125, `host.rs` 71, `mesh.rs` 26, none in TASK-099 code).
+- [x] [test] test-4: `npm test`, `npm run build` (zero errors). after: test-1, test-2, ui-5.
+  > test: (2026-12-13, `npm ci` in `ui/` and `attester/`) `npm test` 1399/1399 pass (also after the `e2e-call-devices` step's `ciE2e.test.ts` assertions), `npm run build` 0 errors.
 - [ ] [test] test-5: e2e `ui/testnet/e2e/call-devices.mjs` (+ `lib.mjs` helpers): harness on a port of its own (never 7509/7510/7520/7640/7645/7690/7695/7696/7714/7720–7730), `--b`, `RADICA_CALL_FAKE_AUDIO=1`, mock capture: A's Settings → Choose… lists 2 mock cameras and the fake microphones/speakers (native ids 16 hex only), choose "Mock video device 2" + "Fake microphone 2", Save → `radica_call_devices` saved; libp2p video call A → B: A's `radicaCallDevices()` camera "Mock video device 2", `device_state` input "Fake microphone 2"; mid-call camera → device 1: A `sent` and B `decoded` keep growing; a stored camera with an unknown id and label → fallback note, call goes on; Report/Hide shown; no `/dev/video*` opened (096 scan); best-effort `ci:e2e` step `e2e-call-devices` (`ci-e2e-lib.mjs`, `ciE2e.test.ts`). after: test-3, test-4.
 - [ ] [test] test-6: rules check (moderation unchanged: Report/Hide outside the panel, setup posts no frames), `updates.ts`, guide, `CHANGELOG.md`, `README.md` calls bullet (device choice; Windows and macOS unverified until run there), `CONTEXT.md` terms; close the spec and its `ISSUES.md` row. after: test-5, ui-5.
 

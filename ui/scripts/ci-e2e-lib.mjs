@@ -121,6 +121,21 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-099 test-5: device choice: Settings' device setup window (mock cameras, the fake native microphones and
+    // speakers), a libp2p video call with the chosen devices, switching camera and microphone mid-call, a device that is
+    // gone falling back to the default with the notice, hang up; the native engine needs the debug build's fake audio
+    id: "e2e-call-devices",
+    title: "E2E: call device choice (setup, switch, fallback)",
+    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call-devices.mjs"],
+    script: "ui/testnet/e2e/call-devices.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 20,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "e2e-matrix",
     title: "E2E: Matrix bridge with continuwuity (no display)",
     cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"],
@@ -193,9 +208,9 @@ const harnessPlatformError = (platform) => (platform === "linux" ? null : "harne
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
  *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
  *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
- *  steps (`e2e-call`, `e2e-call-matrix`, `e2e-call-video`) required. */
+ *  steps (`e2e-call`, `e2e-call-matrix`, `e2e-call-video`, `e2e-call-devices`) required. */
 /** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
-export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video"];
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices"];
 
 /** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
 export function stepEnv(step, base) {

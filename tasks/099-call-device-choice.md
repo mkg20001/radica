@@ -212,7 +212,16 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > `listWebDevices(md, kinds, { output }) -> Partial<Record<DeviceKind, DeviceRef[]>>` (one `getUserMedia` of exactly the
   > masked wanted input kinds, tracks stopped; masked and "default"/"communications" entries left out; `audioOut` only
   > when `kinds` has it and `output` is true; never rejects).
-- [~] builder-ts [core] core-2: `calls.ts`: `getCallDevices()`/`setCallDevices()` on `radica_call_devices` (parsed, empty → removed), `hasCallDevices()` (caps `devices === true`); types: `OpenFields.devices`, `HostMessage` `op:"setup"`, `WindowMessage` `op:"setup"`/`native_devices`/`device_state`, `CallWindowEvent` `ev:"devices"`, `CallWindowHostEvent` `ev:"list"`/`done`; controller `open()` adds `devices` from an optional `deps.devices?.()`. after: core-1.
+- [x] [core] core-2: `calls.ts`: `getCallDevices()`/`setCallDevices()` on `radica_call_devices` (parsed, empty → removed), `hasCallDevices()` (caps `devices === true`); types: `OpenFields.devices`, `HostMessage` `op:"setup"`, `WindowMessage` `op:"setup"`/`native_devices`/`device_state`, `CallWindowEvent` `ev:"devices"`, `CallWindowHostEvent` `ev:"list"`/`done`; controller `open()` adds `devices` from an optional `deps.devices?.()`. after: core-1.
+  > core: `calls.ts` exports `getCallDevices()` (corrupt or absent -> `{}`), `setCallDevices(x) -> CallDevices` (parses,
+  > empty choice removes `radica_call_devices`, then calls listeners), `onCallDevicesChange(fn) -> unsubscribe` (the
+  > listener set lives here, so any `setCallDevices` notifies), `hasCallDevices()` (caps `devices === true`),
+  > `SETUP_CALL = "setup"`. Types: `OpenFields.devices?: CallDevices`, `HostMessage` `{op: "setup", devices}`,
+  > `WindowMessage` `op: "setup"` (`call: "setup"`, `devices`, `native: NativeDeviceList | null`, `web: {audio, video}`),
+  > `op: "native_devices"` (`list`), `op: "device_state"` (`input`, `output`: `string | null`, `fallback`),
+  > `CallWindowEvent` `{ev: "devices", devices}`, `CallWindowHostEvent` `{ev: "list"}` / `{ev: "done"}`.
+  > `CallControllerDeps.devices?(): CallDevices | undefined`: `open` carries `devices` (parsed) only when it returns an
+  > object (`{}` included, so the window shows its menu).
 - [~] builder-ts [core] core-3: `callGlue.ts`: `deps.devices` only with `hasCallDevices()`; `ev:"devices"` (any call, setup included) → parse + `setCallDevices` + notify `onCallDevicesChange` listeners; `call:"setup"` events (`error` busy → toast, `closed`) never reach the controller; export `openDeviceSetup()` (toast and no message while a call is current). after: core-2.
 - [~] builder-ts [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
 - [~] builder-ts [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.

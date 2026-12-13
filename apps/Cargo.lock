@@ -2615,6 +2615,7 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "hex",
+ "libc",
  "opus",
  "rtc",
  "serde_json",

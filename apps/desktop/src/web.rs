@@ -111,10 +111,11 @@ fn spawn_node(proxy: EventLoopProxy<Ui>, call: String, mode: AppMode) {
             .ok_or_else(|| "no data folder".to_string())
             .and_then(|d| {
                 let data = d.data_local_dir();
+                let state = data.join(format!("{}-p2p", mode.webview_dir_name()));
                 crate::rtc_node::start(
                     &data.join("rtc-node"),
-                    &data.join(format!("{}-p2p", mode.webview_dir_name())),
-                    BUNDLED_ORIGIN,
+                    &state,
+                    crate::rtc_node::node_args(&state, BUNDLED_ORIGIN),
                     &mut |received, total| {
                         let _ = proxy.send_event(Ui::NodeProgress(call.clone(), received, total));
                     },
@@ -702,7 +703,8 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 }
             }
             Event::UserEvent(Ui::Node(call, Ok(started))) => {
-                if let Some(actions) = relay.node_ready(&call, &started.url) {
+                let url = format!("{}?token={}", started.url, started.token);
+                if let Some(actions) = relay.node_ready(&call, &url) {
                     _node = Some(started);
                     calls = actions;
                 }

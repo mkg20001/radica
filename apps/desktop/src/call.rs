@@ -917,6 +917,7 @@ impl Relay {
                 vec![Action::StoreToken(Client::Native, token)]
             }
             Event::Token(_) => Vec::new(),
+            Event::Devices(_) => Vec::new(),
         }
     }
 

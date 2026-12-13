@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::call_audio::{Audio, Desc, Event, FRAME, Io, MAX_CONCEALED, RATE, devices};
+use crate::call_audio::{Audio, Desc, Event, FRAME, Io, MAX_CONCEALED, RATE, AudioChoice, Opened, devices_for};
 use crate::rtc_client::{self, Client, NodeAccess, SessionEvent};
 
 pub const AUDIO_PROTOCOL: &str = "/radica/call/audio/1";
@@ -134,7 +134,7 @@ impl Engine {
         deferred: bool,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
-        Self::spawn(access, offer, deferred, devices, emit)
+        Self::spawn(access, offer, deferred, devices_for, AudioChoice::default(), emit)
     }
 
     /// The callee's answer reached a caller.
@@ -152,7 +152,8 @@ impl Engine {
         access: NodeAccess,
         offer: Option<P2p>,
         deferred: bool,
-        open: impl FnOnce() -> Result<(Io, G), String> + Send + 'static,
+        open: impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String> + Send + 'static,
+        choice: AudioChoice,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
         let (cmds, commands) = mpsc::unbounded_channel();
@@ -161,10 +162,10 @@ impl Engine {
         let deferred = deferred && offer.is_none();
         std::thread::spawn(move || {
             let (audio, io) = if deferred {
-                Audio::later(open)
+                Audio::later(open, choice)
             } else {
-                match Audio::now(open) {
-                    Ok(x) => x,
+                match Audio::now(open, choice) {
+                    Ok((audio, io, _opened)) => (audio, io),
                     Err(e) => return emit(Event::Error(e)),
                 }
             };
@@ -222,7 +223,7 @@ fn err(e: impl std::fmt::Display) -> String {
 async fn session<G>(
     access: NodeAccess,
     offer: Option<P2p>,
-    mut audio: Audio<impl FnOnce() -> Result<(Io, G), String>, G>,
+    mut audio: Audio<impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G>,
     mut io: Io,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
     emit: &impl Fn(Event),
@@ -299,7 +300,7 @@ async fn session<G>(
                 Some(Cmd::Accept(answer)) => {
                     if peer.is_none() {
                         // a deferred caller's microphone: now that this transport won
-                        audio.open(&mut io)?;
+                        let _opened = audio.open(&mut io)?;
                         verify(&mut gate, &mut receiving, &mut lost, &answer);
                         peer = Some(answer);
                     }
@@ -531,8 +532,9 @@ mod tests {
         let (played, heard) = channel();
         let opened = Arc::new(AtomicUsize::new(0));
         let count = opened.clone();
-        let open = move || {
+        let open = move |_: &AudioChoice| {
             count.fetch_add(1, Ordering::SeqCst);
+            let played = played.clone();
             let (tx, mic) = mpsc::channel(16);
             std::thread::spawn(move || {
                 let mut t = 0u32;
@@ -554,9 +556,9 @@ mod tests {
             let speaker = Box::new(move |pcm: &[i16]| {
                 let _ = played.send(pcm.to_vec());
             });
-            Ok((Io { mic, speaker }, ()))
+            Ok((Io::new(mic, speaker), (), Opened::default()))
         };
-        let engine = Engine::spawn(access, offer, deferred, open, move |e| {
+        let engine = Engine::spawn(access, offer, deferred, open, AudioChoice::default(), move |e| {
             let _ = events.send(e);
         });
         (engine, got, heard, opened)
@@ -755,7 +757,8 @@ mod tests {
             access,
             None,
             false,
-            || Err::<(Io, ()), _>("No microphone was found".into()),
+            |_: &AudioChoice| Err::<(Io, (), Opened), _>("No microphone was found".into()),
+            AudioChoice::default(),
             move |e| {
                 let _ = events.send(e);
             },

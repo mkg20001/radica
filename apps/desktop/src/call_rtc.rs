@@ -15,7 +15,7 @@ use rtc::rtp_transceiver::rtp_sender::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::call_audio::{Audio, FRAME, Io, MAX_CONCEALED, RATE, devices};
+use crate::call_audio::{Audio, FRAME, Io, MAX_CONCEALED, RATE, AudioChoice, Opened, devices_for};
 pub use crate::call_audio::{Desc, Event};
 use webrtc::media_stream::track_local::TrackLocal;
 use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
@@ -56,7 +56,8 @@ impl Engine {
             deferred,
             "0.0.0.0:0",
             vec![STUN.into()],
-            devices,
+            devices_for,
+            AudioChoice::default(),
             emit,
         )
     }
@@ -76,7 +77,8 @@ impl Engine {
         deferred: bool,
         bind: &'static str,
         stun: Vec<String>,
-        open: impl FnOnce() -> Result<(Io, G), String> + Send + 'static,
+        open: impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String> + Send + 'static,
+        choice: AudioChoice,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Engine {
         let (cmds, commands) = mpsc::unbounded_channel();
@@ -85,10 +87,10 @@ impl Engine {
         let deferred = deferred && offer.is_none();
         std::thread::spawn(move || {
             let (audio, io) = if deferred {
-                Audio::later(open)
+                Audio::later(open, choice)
             } else {
-                match Audio::now(open) {
-                    Ok(x) => x,
+                match Audio::now(open, choice) {
+                    Ok((audio, io, _opened)) => (audio, io),
                     Err(e) => return emit(Event::Error(e)),
                 }
             };
@@ -176,7 +178,7 @@ async fn session<G>(
     offer: Option<String>,
     bind: &str,
     stun: Vec<String>,
-    mut audio: Audio<impl FnOnce() -> Result<(Io, G), String>, G>,
+    mut audio: Audio<impl FnMut(&AudioChoice) -> Result<(Io, G, Opened), String>, G>,
     mut io: Io,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
     emit: &impl Fn(Event),
@@ -291,7 +293,7 @@ async fn session<G>(
                     let answer = RTCSessionDescription::answer(sdp).map_err(err)?;
                     pc.set_remote_description(answer).await.map_err(err)?;
                     // a deferred caller's microphone: now that this transport won
-                    audio.open(&mut io)?;
+                    let _opened = audio.open(&mut io)?;
                 }
                 Some(Cmd::Mute(on)) => muted = on,
                 None => break,
@@ -390,8 +392,9 @@ mod tests {
         let (played, heard) = channel();
         let opened = Arc::new(AtomicUsize::new(0));
         let count = opened.clone();
-        let open = move || {
+        let open = move |_: &AudioChoice| {
             count.fetch_add(1, Ordering::SeqCst);
+            let played = played.clone();
             let (tx, mic) = mpsc::channel(16);
             std::thread::spawn(move || {
                 let mut t = 0u32;
@@ -413,9 +416,9 @@ mod tests {
             let speaker = Box::new(move |pcm: &[i16]| {
                 let _ = played.send(pcm.to_vec());
             });
-            Ok((Io { mic, speaker }, ()))
+            Ok((Io::new(mic, speaker), (), Opened::default()))
         };
-        let engine = Engine::spawn(offer, deferred, "127.0.0.1:0", vec![], open, move |e| {
+        let engine = Engine::spawn(offer, deferred, "127.0.0.1:0", vec![], open, AudioChoice::default(), move |e| {
             let _ = events.send(e);
         });
         (engine, got, heard, opened)
@@ -480,7 +483,8 @@ mod tests {
             true,
             "127.0.0.1:0",
             vec![],
-            || Err::<(Io, ()), _>("No microphone was found".into()),
+            |_: &AudioChoice| Err::<(Io, (), Opened), _>("No microphone was found".into()),
+            AudioChoice::default(),
             move |e| {
                 let _ = events.send(e);
             },
@@ -579,12 +583,12 @@ mod tests {
             pc.create_offer(None).await.unwrap().sdp
         });
         assert!(offer.contains("m=video 9"), "{offer}");
-        let open = || {
+        let open = |_: &AudioChoice| {
             let (_tx, mic) = mpsc::channel(1);
             let speaker = Box::new(|_: &[i16]| {});
-            Ok((Io { mic, speaker }, ()))
+            Ok((Io::new(mic, speaker), (), Opened::default()))
         };
-        let _engine = Engine::spawn(Some(offer), false, "127.0.0.1:0", vec![], open, move |e| {
+        let _engine = Engine::spawn(Some(offer), false, "127.0.0.1:0", vec![], open, AudioChoice::default(), move |e| {
             let _ = events.send(e);
         });
         let Event::Answer(Desc::Sdp(answer)) = next(&got) else {
@@ -602,7 +606,8 @@ mod tests {
             false,
             "127.0.0.1:0",
             vec![],
-            || Err::<(Io, ()), _>("No microphone was found".into()),
+            |_: &AudioChoice| Err::<(Io, (), Opened), _>("No microphone was found".into()),
+            AudioChoice::default(),
             move |e| {
                 let _ = events.send(e);
             },

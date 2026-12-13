@@ -302,8 +302,19 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > rewritten only on change, cleared to `""`; choosing that kind again clears it. Inspector `window.radicaCallDevices()`:
   > `{ menu, setup, chosen, camera, cameraId, microphone, microphoneId, state: {input, output, fallback} | null,
   > fallback: DeviceKind[], note }` (labels/ids from live tracks, `state` = last `device_state`).
-- [~] ui [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
-- [ ] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
+- [x] [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
+  > ui: `callWindow.ts` `openSetup` on `op:"setup"` (only in a fresh window; afterwards every other message is ignored):
+  > `call = "setup"`, `body.call-setup`, title "Camera and microphone", `#call-devices` unhidden, `#call-stage`
+  > `data-media="video"` when `web.video`, first visible select focused. Lists: `listWebDevices` for `web.video` ->
+  > `videoIn`, `web.audio` -> `audioIn` + `audioOut` (with `setSinkId`), merged with `native` (`mergeDeviceLists`); rows:
+  > camera = `web.video`, microphone = `web.audio` or `native`, speaker = `native` or (`web.audio` and `setSinkId`). Status
+  > "Looking for your devices…", then cleared, or a privacy hint when a wanted web kind lists nothing. A chosen
+  > microphone/speaker no list names gets the fallback notice. Preview: `openCapture(md, {video: 640x360 ideal,
+  > devices})` in `#call-local`, restarted on a camera change (old camera stopped first, stale starts stop their
+  > stream), `fallback` -> notice. Save -> `{ev:"devices", call:"setup", devices}` then `{ev:"done"}`; Cancel ->
+  > `{ev:"done"}`; both stop the preview, disable the selects/buttons; `pagehide` stops it too. The frame sampler skips
+  > setup (no `frame` ever), Report/Hide stay hidden there.
+- [~] ui [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
 - [ ] [ui] ui-5: docs: `#guide-modal` calls section (Settings → Choose…, the call window's Devices menu, default + notice when a device is gone, speaker choice where supported) and a new top entry in `updates.ts` (2026-12-13 or the merge date). after: ui-2, ui-3, ui-4.
 - [ ] [test] test-1: `ui/tests/callDevices.test.ts` (new): `parseCallDevices` limits, `mergeDeviceLists` by label, `resolveDevice` id → label → null, `chooseDevice`, `deviceSummary`, `openCapture` exact and fallback (both errors) with a fake `mediaDevices`, `listWebDevices` asks only masked wanted kinds and stops the tracks, `audiooutput` gating. after: core-1.
 - [ ] [test] test-2: `calls.test.ts` (storage round trip, corrupt value, `hasCallDevices`, `open.devices` only with the capability); `callBackends.test.ts` (`callMedia` `replaceTrack` prepared and not, toggles kept, unplug fallback; `callLibp2p` switch on MSTP and element paths with `needKey`, receive-only untouched); `callLegs.test.ts` + `callWindowVideo.test.ts` (`setDevices` kept until chosen/made, fallback forwarded for the chosen leg only). after: core-2, core-5, core-6.

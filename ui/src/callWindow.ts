@@ -132,6 +132,8 @@ let nativeFallback: DeviceKind[] = [];
 let deviceState: CallDevicesInfo["state"] = null;
 /** The options each select shows (index = option value), the choice kept even when a list misses it. */
 const shownOptions: Record<DeviceKind, DeviceRef[]> = { videoIn: [], audioIn: [], audioOut: [] };
+/** Kinds whose choice no list named at the last render (kept in its select anyway). */
+const unlisted = new Set<DeviceKind>();
 /** Device setup (`op: "setup"`): no call, Save or Cancel closes the window. */
 let setupMode = false;
 let setupWeb = { audio: false, video: false };
@@ -385,7 +387,9 @@ function renderDevices(): void {
     const opts = merged[k];
     const ref = devices[k];
     let at = ref ? opts.findIndex((o) => isRef(ref, o)) : -1;
+    unlisted.delete(k);
     if (ref && at < 0) {
+      unlisted.add(k);
       opts.push({ ...ref });
       at = opts.length - 1;
     }
@@ -460,7 +464,10 @@ function chooseFrom(kind: DeviceKind): void {
   webFallback.delete(kind);
   nativeFallback = nativeFallback.filter((k) => k !== kind);
   showDeviceNote();
-  if (setupMode) return;
+  if (setupMode) {
+    if (kind === "videoIn") void startPreview();
+    return;
+  }
   void wv?.setDevices(next); // window video's camera
   if (legs) void legs.setDevices(next);
   else if (enabler) void enabler.setDevices(next);
@@ -482,6 +489,84 @@ function setPanel(open: boolean, focusBack = false): void {
   } else if (focusBack) devicesBtn.focus();
 }
 
+/** Device setup's camera preview size (any camera can give it; the call's own constraints apply in calls). */
+const PREVIEW_VIDEO: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 360 } };
+/** Each preview start; a slower earlier one stops its camera when it finally opens. */
+let previewSeq = 0;
+
+const stopStream = (x: unknown) => {
+  if (x instanceof MediaStream) for (const t of x.getTracks()) t.stop();
+};
+
+/** Setup: stop the preview camera (Save, Cancel, the window going away). */
+function stopPreview(): void {
+  previewSeq++;
+  stopStream(local.srcObject);
+  local.srcObject = null;
+}
+
+/** Setup: the chosen camera in `#call-local` (restarted on each camera change, the old one stopped first: some cameras
+ *  cannot be opened twice). A chosen camera that is gone shows the default with the notice. */
+async function startPreview(): Promise<void> {
+  const md = navigator.mediaDevices;
+  if (!setupMode || setupDone || !setupWeb.video || !md) return;
+  const seq = ++previewSeq;
+  stopStream(local.srcObject);
+  local.srcObject = null;
+  try {
+    const { stream, fallback } = await openCapture(md, { video: PREVIEW_VIDEO, devices });
+    if (seq !== previewSeq || setupDone) return stopStream(stream);
+    local.srcObject = stream;
+    void local.play().catch(() => {});
+    if (fallback.includes("videoIn")) webFallback.add("videoIn");
+    else webFallback.delete("videoIn");
+    showDeviceNote();
+  } catch (e) {
+    if (seq !== previewSeq || setupDone) return;
+    const name = (e as { name?: unknown } | null)?.name;
+    statusEl.textContent = (typeof name === "string" && ERRORS[name]) || "The camera preview could not start.";
+  }
+}
+
+/** `op: "setup"` (TASK-099): the window opened from Settings with no call. Lists the webview's devices for the host's
+ *  `web` kinds (one permission prompt) merged with its native ones, previews the camera; Save posts the choice then
+ *  `done`, Cancel only `done` (the host closes the window). Never a call: no frames, no Report/Hide, no engines. */
+function openSetup(m: Extract<WindowMessage, { op: "setup" }>): void {
+  setupMode = true;
+  call = "setup";
+  document.body.classList.add("call-setup");
+  document.title = "Camera and microphone";
+  devices = parseCallDevices(m.devices);
+  setupWeb = { audio: m.web?.audio === true, video: m.web?.video === true };
+  nativeList = m.native ? sanitizeList(m.native) : null;
+  devicesPanel.hidden = false;
+  if (setupWeb.video) $<HTMLElement>("stage").dataset.media = "video";
+  statusEl.textContent = setupWeb.audio || setupWeb.video ? "Looking for your devices…" : "";
+  renderDevices();
+  DEVICE_KINDS.map((k) => DEVICE_UI[k]).find((u) => !u.row.hidden)?.select.focus();
+  void refreshWebDevices().then(() => {
+    if (setupDone) return;
+    const missing = (setupWeb.video && !webList.videoIn?.length) || (setupWeb.audio && !nativeList && !webList.audioIn?.length);
+    statusEl.textContent = missing ? "Some devices were not found, or Radica is not allowed to use them. Check your system privacy settings." : "";
+    // a chosen microphone or speaker that is not connected now: calls would use the default (the camera's preview says it)
+    for (const k of ["audioIn", "audioOut"] as const) if (unlisted.has(k) && rowApplies(k)) webFallback.add(k);
+    showDeviceNote();
+    return startPreview();
+  });
+}
+
+/** Setup: Save (with the choice) or Cancel. The window closes when the host gets `done`. */
+function closeSetup(save: boolean): void {
+  if (!setupMode || setupDone) return;
+  if (save && devices) post({ ev: "devices", devices });
+  setupDone = true;
+  stopPreview();
+  for (const k of DEVICE_KINDS) DEVICE_UI[k].select.disabled = true;
+  $("setup-save").disabled = $("setup-cancel").disabled = true;
+  statusEl.textContent = save ? "Saved" : "Closing…";
+  post({ ev: "done" });
+}
+
 const sanitizeList = (l: unknown): NativeDeviceList => {
   const x = (l ?? {}) as { inputs?: unknown; outputs?: unknown };
   return { inputs: Array.isArray(x.inputs) ? x.inputs : [], outputs: Array.isArray(x.outputs) ? x.outputs : [] };
@@ -494,6 +579,12 @@ function blur(label: string): void {
 
 window.radicaCall = (m) => {
   if (ended) return;
+  if (m.op === "setup") {
+    // device setup only in a fresh window (the host never sends it into a call)
+    if (!call && !setupMode) openSetup(m);
+    return;
+  }
+  if (setupMode) return; // setup hears nothing else
   if (m.op === "open") {
     call = m.call;
     media = m.media;
@@ -648,6 +739,12 @@ toggle(camera, (on) => {
 });
 
 devicesBtn.addEventListener("click", () => setPanel(devicesPanel.hidden));
+$("setup-save").addEventListener("click", () => closeSetup(true));
+$("setup-cancel").addEventListener("click", () => closeSetup(false));
+// setup's preview camera never outlives the window
+window.addEventListener("pagehide", () => {
+  if (setupMode) stopPreview();
+});
 for (const k of DEVICE_KINDS) DEVICE_UI[k].select.addEventListener("change", () => chooseFrom(k));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || setupMode || devicesPanel.hidden) return;
@@ -677,7 +774,7 @@ hide.addEventListener("click", () => {
 });
 
 setInterval(async () => {
-  if (ended || media !== "video") return;
+  if (ended || setupMode || media !== "video") return; // setup has no remote video: no frames
   const jpeg = await sampleFrame(remote);
   if (jpeg) post({ ev: "frame", jpeg });
 }, FRAME_EVERY_MS);

@@ -1,6 +1,17 @@
 // Calls, the page's side (TASK-084): wires the controller (calls.ts) to the DM signals and the native call window, and
 // does what the window cannot: check remote frames with the on-device filter, Report and Hide Author.
-import { callHost, canCall, createCallController, getCallsEnabled, inboxPollMs, readCallEvent, setCallsEnabled, type CallController, type CallMediaKind } from "./calls.ts";
+import {
+  callHost,
+  canCall,
+  createCallController,
+  getCallsEnabled,
+  inboxPollMs,
+  readCallEvent,
+  setCallsEnabled,
+  syncHostConfig,
+  type CallController,
+  type CallMediaKind,
+} from "./calls.ts";
 import { confirmDialog, showToast } from "./dialogs.ts";
 import { freenet } from "./freenet";
 import { isFrameBlocked } from "./mediaStream.ts";
@@ -89,6 +100,7 @@ async function checkFrame(call: string, jpeg: string): Promise<void> {
 export function initCalls(d: CallGlueDeps): void {
   deps = d;
   callHost({ v: 1, op: "reset" }); // a window left from before a reload
+  syncHostConfig(); // the host starts (or stops) the built-in rtc-node per these settings, even with calls off
   if (!canCall()) return;
 
   window.addEventListener("message", (e) => {

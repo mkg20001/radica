@@ -8,8 +8,24 @@ import { setMaskBadWords } from "./caption.ts";
 import { CIRCLE_ONLY_KEY } from "./circleMode.ts";
 import { freenet } from "./freenet";
 import { durable } from "./durable.ts";
-import { callCaps, canCall, getCallBackend, getCallsEnabled, setCallBackend, setCallsEnabled, type CallBackend } from "./calls.ts";
+import {
+  callCaps,
+  canCall,
+  canUseRtcNode,
+  getCallBackend,
+  getCallsEnabled,
+  getLocalNodeUrl,
+  getRtcNodeMode,
+  isValidLocalNodeUrl,
+  setCallBackend,
+  setCallsEnabled,
+  setLocalNodeUrl,
+  setRtcNodeMode,
+  type CallBackend,
+  type RtcNodeMode,
+} from "./calls.ts";
 import { enableCalls } from "./callGlue.ts";
+import { getDebugMode, setDebugMode } from "./debugInfo.ts";
 
 /** What the preferences need from main.ts: its state stays there. */
 export interface PreferencesDeps {
@@ -224,6 +240,69 @@ function initCallSettings() {
   }
   select.value = getCallBackend();
   select.addEventListener("change", () => setCallBackend(select.value as CallBackend));
+
+  initRtcNodeSettings();
+}
+
+/** Built-in or local rtc-node, and the local node's URL: desktop apps with rtc-node only. */
+function initRtcNodeSettings() {
+  const row = document.getElementById("rtc-node-row");
+  if (!row || !canUseRtcNode()) return;
+  row.hidden = false;
+
+  const mode = document.getElementById("rtc-node-mode-select") as HTMLSelectElement;
+  const urlField = document.getElementById("rtc-node-url-field") as HTMLElement;
+  const url = document.getElementById("rtc-node-url-input") as HTMLInputElement;
+  const error = document.getElementById("rtc-node-url-error") as HTMLElement;
+
+  const showError = (on: boolean) => {
+    error.hidden = !on;
+    url.setAttribute("aria-invalid", String(on));
+  };
+  const showMode = (m: RtcNodeMode) => {
+    mode.value = m;
+    urlField.hidden = m !== "local";
+  };
+
+  showMode(getRtcNodeMode());
+  url.value = getLocalNodeUrl();
+  mode.addEventListener("change", () => {
+    const m: RtcNodeMode = mode.value === "local" ? "local" : "builtin";
+    setRtcNodeMode(m);
+    showMode(m);
+  });
+  // `change` fires on blur and on Enter: save then, and say why when the URL is refused
+  url.addEventListener("change", () => {
+    const v = url.value.trim();
+    url.value = v;
+    showError(!setLocalNodeUrl(v));
+  });
+  // a refused URL being fixed: the error goes as soon as it is valid again
+  url.addEventListener("input", () => {
+    if (!error.hidden && isValidLocalNodeUrl(url.value.trim())) showError(false);
+  });
+}
+
+// ---- Debug mode (Settings → Advanced): the Debug page in the rail, every platform ----
+
+function applyDebugMode(on: boolean) {
+  const btn = document.getElementById("open-debug-btn");
+  if (btn) btn.hidden = !on;
+  // turned off while the Debug page is open: close it the way its own button does
+  const page = document.getElementById("debug-modal");
+  if (!on && page && page.style.display !== "none" && page.style.display !== "") document.getElementById("debug-close-btn")?.click();
+}
+
+function initDebugSettings() {
+  const toggle = document.getElementById("debug-mode-toggle") as HTMLInputElement | null;
+  const on = getDebugMode();
+  applyDebugMode(on);
+  if (!toggle) return;
+  toggle.checked = on;
+  toggle.addEventListener("change", () => {
+    setDebugMode(toggle.checked);
+    applyDebugMode(toggle.checked);
+  });
 }
 
 export function initPreferences(d: PreferencesDeps): void {
@@ -323,6 +402,7 @@ export function initPreferences(d: PreferencesDeps): void {
   layoutWidthSelect = document.getElementById("layout-width-select") as HTMLSelectElement | null;
   initFullWidth();
   initCallSettings();
+  initDebugSettings();
 
   if (widthToggleBtn) {
     widthToggleBtn.addEventListener("click", () => {

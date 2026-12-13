@@ -198,8 +198,13 @@ that clean up. `README.md` unchanged.
   > (call, refused call, setup), `nothing_of_the_ended_call_gets_through_while_its_window_releases`,
   > `close_soon_is_carried_out_like_any_other_action`. core-1's test is green. `cargo test -p radica-desktop`: 201
   > passed (lib); clippy: the 4 old warnings only. The commit needs core-3's `web.rs` arm to build.
-- [~] builder-rust [core] core-3: `web.rs`: `Action::CloseSoon(id)` → timer thread (`CLOSE_GRACE`) → `Ui::CallCloseDue(id)` →
+- [x] [core] core-3: `web.rs`: `Action::CloseSoon(id)` → timer thread (`CLOSE_GRACE`) → `Ui::CallCloseDue(id)` →
   `relay.close_due`; `Close` unchanged. after: core-2.
+  > core (2026-12-13): `web.rs` `Ui::CallCloseDue(String)`, `spawn_close_due(proxy, call)` (a thread sleeping
+  > `call::CLOSE_GRACE`, then `send_event`), `Action::CloseSoon(id)` → `spawn_close_due`, `Ui::CallCloseDue(id)` →
+  > `calls = relay.close_due(&id)`. `Close` unchanged (window dropped, engines dropped, `call_ended`), so a deferred
+  > node stop runs at the `Close`, at most 1 s after the `end`. `released` comes through the existing `Ui::CallWindow`
+  > route (the releasing window is still `call_window`, still shown). Main window CloseRequested unchanged.
 - [~] builder-rust [core] core-4: `call_libp2p.rs`: stopping the engine ends its session with a close frame (`stopped` inside
   `session`'s loop → `client.close()` → ≤ 200 ms flush), not by dropping the runtime under it. Test with `FakeNode`:
   a dropped engine's session is seen closed by a close frame within 1 s (add a close counter to the fake in

@@ -100,6 +100,8 @@ enum Ui {
     Engine(String, call::Transport, crate::call_audio::Event),
     /// The native audio devices, listed off the event loop (TASK-099).
     AudioDevices(crate::call_audio::NativeDeviceList),
+    /// [`call::CLOSE_GRACE`] has passed for the releasing window of this call (TASK-103).
+    CallCloseDue(String),
 }
 
 /// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
@@ -207,6 +209,14 @@ impl HostEngines {
 fn spawn_list_audio(proxy: EventLoopProxy<Ui>) {
     std::thread::spawn(move || {
         let _ = proxy.send_event(Ui::AudioDevices(crate::call_audio::list_devices()));
+    });
+}
+
+/// A releasing call window (TASK-103) gets [`call::CLOSE_GRACE`] to say `released`; then the relay hears it is due.
+fn spawn_close_due(proxy: EventLoopProxy<Ui>, call: String) {
+    std::thread::spawn(move || {
+        std::thread::sleep(call::CLOSE_GRACE);
+        let _ = proxy.send_event(Ui::CallCloseDue(call));
     });
 }
 
@@ -1013,6 +1023,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 calls = relay.engine_event(&call, transport, event)
             }
             Event::UserEvent(Ui::AudioDevices(list)) => calls = relay.audio_devices(&list),
+            Event::UserEvent(Ui::CallCloseDue(call)) => calls = relay.close_due(&call),
             Event::UserEvent(Ui::Status(s)) => status(&s, false),
             Event::UserEvent(Ui::Failed(e)) => status(&e, true),
             Event::UserEvent(Ui::Open) if offline => {}
@@ -1074,6 +1085,9 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         engines = HostEngines::default();
                         call_ended = true;
                     }
+                    // the window was told `end`: its `released` comes through `Ui::CallWindow` (it is still
+                    // `call_window`, shown), the deadline through `Ui::CallCloseDue`
+                    call::Action::CloseSoon(call) => spawn_close_due(proxy.clone(), call),
                     call::Action::NeedNode(call) => need_node = Some(call),
                     call::Action::StartEngine(call, offer, deferred, choice) => {
                         let events = proxy.clone();

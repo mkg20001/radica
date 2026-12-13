@@ -34,6 +34,10 @@ pub struct WebTarget {
     pub viso_key: Option<String>,
     /// Root for the profile in testnet mode (`RADICA_PROFILE_DIR`).
     pub profile_dir: Option<PathBuf>,
+    /// A second (third, …) app on the same testnet (`RADICA_TESTNET_INSTANCE`, `[a-z0-9]{1,8}`): marks the title and
+    /// gives the page its own identity delegate instance (`ui/src/delegate.ts`), so two apps on one node sign in as
+    /// two people. Only in testnet mode.
+    pub instance: Option<String>,
 }
 
 /// One step of waiting for a node the app does not manage.
@@ -80,6 +84,11 @@ fn parse(url: &str) -> Option<(String, String)> {
     Some((authority.to_string(), key.to_string()))
 }
 
+/// A testnet instance name: 1 to 8 of `a-z`, `0-9`.
+pub fn is_instance_name(s: &str) -> bool {
+    (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
 fn port_of(host_port: &str) -> u16 {
     host_port
         .rsplit_once(':')
@@ -98,12 +107,18 @@ impl WebTarget {
             testnet: false,
             viso_key: Some(VISO_KEY.to_string()),
             profile_dir: None,
+            instance: None,
         }
     }
 
     /// The target for these variables' values (`None`: unset). Without `web`, the others are ignored and the target is
     /// [`published`](Self::published). A value that is set but malformed is an error, never a fallback to the real node.
-    pub fn from_vars(web: Option<&str>, viso: Option<&str>, profile: Option<&str>) -> Result<Self, String> {
+    pub fn from_vars(
+        web: Option<&str>,
+        viso: Option<&str>,
+        profile: Option<&str>,
+        instance: Option<&str>,
+    ) -> Result<Self, String> {
         let Some(web) = web else {
             return Ok(Self::published());
         };
@@ -120,6 +135,11 @@ impl WebTarget {
             Some(p) if Path::new(p).is_absolute() => Some(PathBuf::from(p)),
             Some(p) => return Err(format!("Radica: RADICA_PROFILE_DIR must be an absolute path (got {p:?})")),
         };
+        let instance = match instance {
+            None => None,
+            Some(i) if is_instance_name(i) => Some(i.to_string()),
+            Some(i) => return Err(format!("Radica: RADICA_TESTNET_INSTANCE must be 1 to 8 of a-z, 0-9 (got {i:?})")),
+        };
         Ok(WebTarget {
             url: format!("http://{host_port}/v1/contract/web/{key}/"),
             port: port_of(&host_port),
@@ -128,10 +148,12 @@ impl WebTarget {
             testnet: true,
             viso_key,
             profile_dir,
+            instance,
         })
     }
 
-    /// [`from_vars`](Self::from_vars) on `RADICA_WEB_URL`, `RADICA_TESTNET_VISO_URL` and `RADICA_PROFILE_DIR`.
+    /// [`from_vars`](Self::from_vars) on `RADICA_WEB_URL`, `RADICA_TESTNET_VISO_URL`, `RADICA_PROFILE_DIR` and
+    /// `RADICA_TESTNET_INSTANCE`.
     pub fn from_env() -> Result<Self, String> {
         let var = |name: &str| match std::env::var(name) {
             Ok(v) => Some(v),
@@ -139,7 +161,8 @@ impl WebTarget {
             Err(std::env::VarError::NotUnicode(v)) => Some(v.to_string_lossy().into_owned()),
         };
         let (web, viso, profile) = (var("RADICA_WEB_URL"), var("RADICA_TESTNET_VISO_URL"), var("RADICA_PROFILE_DIR"));
-        Self::from_vars(web.as_deref(), viso.as_deref(), profile.as_deref())
+        let instance = var("RADICA_TESTNET_INSTANCE");
+        Self::from_vars(web.as_deref(), viso.as_deref(), profile.as_deref(), instance.as_deref())
     }
 
     /// The node's `/v1/version` endpoint.
@@ -190,12 +213,12 @@ impl WebTarget {
         if self.testnet { "-testnet" } else { "" }
     }
 
-    /// A window title: `base`, marked on a testnet.
+    /// A window title: `base`, marked on a testnet, with the instance (upper-cased) if any: "Radica (testnet B)".
     pub fn title(&self, base: &str) -> String {
-        if self.testnet {
-            format!("{base} (testnet)")
-        } else {
-            base.to_string()
+        match (self.testnet, &self.instance) {
+            (false, _) => base.to_string(),
+            (true, None) => format!("{base} (testnet)"),
+            (true, Some(i)) => format!("{base} (testnet {})", i.to_uppercase()),
         }
     }
 
@@ -242,7 +265,7 @@ mod tests {
     const BUNDLED: &str = "radica://localhost/";
 
     fn testnet(viso: Option<&str>) -> WebTarget {
-        WebTarget::from_vars(Some(&format!("http://127.0.0.1:7510/v1/contract/web/{KEY}/")), viso, None).unwrap()
+        WebTarget::from_vars(Some(&format!("http://127.0.0.1:7510/v1/contract/web/{KEY}/")), viso, None, None).unwrap()
     }
 
     #[test]
@@ -292,7 +315,7 @@ mod tests {
 
     #[test]
     fn the_trailing_slash_is_normalised() {
-        let t = WebTarget::from_vars(Some(&format!("http://localhost:7510/v1/contract/web/{KEY}")), None, None).unwrap();
+        let t = WebTarget::from_vars(Some(&format!("http://localhost:7510/v1/contract/web/{KEY}")), None, None, None).unwrap();
         assert_eq!(t.url, format!("http://localhost:7510/v1/contract/web/{KEY}/"));
         assert_eq!(t.host_port, "localhost:7510");
         assert_eq!(t.port, 7510);
@@ -304,7 +327,7 @@ mod tests {
     #[test]
     fn without_the_variable_the_target_is_today_s() {
         let t = WebTarget::published();
-        assert_eq!(WebTarget::from_vars(None, Some("garbage"), Some("relative")), Ok(t.clone()));
+        assert_eq!(WebTarget::from_vars(None, Some("garbage"), Some("relative"), Some("BAD!")), Ok(t.clone()));
         assert_eq!(t.url, "http://127.0.0.1:7509/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/");
         assert_eq!(t.version_url(), "http://127.0.0.1:7509/v1/version");
         assert_eq!(t.key, RADICA_KEY);
@@ -374,6 +397,7 @@ mod tests {
             Some(&format!("http://localhost:7509/v1/contract/web/{KEY}/")),
             None,
             profile.to_str(),
+            None,
         )
         .unwrap();
         assert!(!with_profile.lan_mesh());
@@ -388,7 +412,7 @@ mod tests {
             format!("https://127.0.0.1:7510/v1/contract/web/{MOCK}/"),
             "nope".to_string(),
         ] {
-            let err = WebTarget::from_vars(Some(&web), Some(&bad), None).unwrap_err();
+            let err = WebTarget::from_vars(Some(&web), Some(&bad), None, None).unwrap_err();
             assert!(err.starts_with("Radica: RADICA_TESTNET_VISO_URL must be "), "{bad}: {err}");
         }
     }
@@ -397,13 +421,13 @@ mod tests {
     fn the_profile_dir_must_be_absolute_and_roots_the_profile() {
         let web = format!("http://127.0.0.1:7510/v1/contract/web/{KEY}/");
         let abs = std::env::temp_dir().join("radica-testnet-profile");
-        let t = WebTarget::from_vars(Some(&web), None, abs.to_str()).unwrap();
+        let t = WebTarget::from_vars(Some(&web), None, abs.to_str(), None).unwrap();
         assert_eq!(t.profile_dir.as_deref(), Some(abs.as_path()));
         assert_eq!(t.data_root(Some(Path::new("/data/Radica"))), Some(abs.clone()));
         assert_eq!(t.data_root(None), Some(abs));
-        let err = WebTarget::from_vars(Some(&web), None, Some("relative/dir")).unwrap_err();
+        let err = WebTarget::from_vars(Some(&web), None, Some("relative/dir"), None).unwrap_err();
         assert!(err.starts_with("Radica: RADICA_PROFILE_DIR must be an absolute path"), "{err}");
-        assert!(WebTarget::from_vars(Some(&web), None, Some("")).is_err());
+        assert!(WebTarget::from_vars(Some(&web), None, Some(""), None).is_err());
 
         let no_profile = testnet(None);
         assert_eq!(no_profile.data_root(Some(Path::new("/data/Radica"))), Some(PathBuf::from("/data/Radica")));
@@ -411,8 +435,8 @@ mod tests {
 
     #[test]
     fn a_set_but_bad_variable_is_an_error_not_the_real_node() {
-        assert!(WebTarget::from_vars(Some(""), None, None).is_err());
-        assert!(WebTarget::from_vars(Some("http://127.0.0.1:7509/"), None, None).is_err());
+        assert!(WebTarget::from_vars(Some(""), None, None, None).is_err());
+        assert!(WebTarget::from_vars(Some("http://127.0.0.1:7509/"), None, None, None).is_err());
     }
 
     #[test]
@@ -458,5 +482,35 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn the_instance_is_a_short_lowercase_name_on_a_testnet_only() {
+        let web = format!("http://127.0.0.1:7510/v1/contract/web/{KEY}/");
+        let with = |i: Option<&str>| WebTarget::from_vars(Some(&web), None, None, i);
+        assert_eq!(with(None).unwrap().instance, None);
+        assert_eq!(with(Some("b")).unwrap().instance.as_deref(), Some("b"));
+        assert_eq!(with(Some("c2")).unwrap().instance.as_deref(), Some("c2"));
+        assert_eq!(with(Some("abcdefgh")).unwrap().instance.as_deref(), Some("abcdefgh"));
+        for bad in ["", "B", "Bob", "abcdefghi", "b-1", "b_1", "b.", " b", "b ", "ä", "b/"] {
+            let err = with(Some(bad)).unwrap_err();
+            assert_eq!(err, format!("Radica: RADICA_TESTNET_INSTANCE must be 1 to 8 of a-z, 0-9 (got {bad:?})"));
+        }
+        // ignored, like the other variables, without RADICA_WEB_URL: the real app never gets an instance
+        assert_eq!(WebTarget::from_vars(None, None, None, Some("b")), Ok(WebTarget::published()));
+        assert_eq!(WebTarget::from_vars(None, None, None, Some("BAD!")), Ok(WebTarget::published()));
+        assert_eq!(WebTarget::published().instance, None);
+    }
+
+    #[test]
+    fn the_instance_marks_the_title() {
+        let web = format!("http://127.0.0.1:7510/v1/contract/web/{KEY}/");
+        let b = WebTarget::from_vars(Some(&web), None, None, Some("b")).unwrap();
+        assert_eq!(b.title("Radica"), "Radica (testnet B)");
+        assert_eq!(b.title("Radica Messenger"), "Radica Messenger (testnet B)");
+        let c2 = WebTarget::from_vars(Some(&web), None, None, Some("c2")).unwrap();
+        assert_eq!(c2.title("Radica"), "Radica (testnet C2)");
+        assert_eq!(testnet(None).title("Radica"), "Radica (testnet)");
+        assert_eq!(WebTarget::published().title("Radica"), "Radica");
     }
 }

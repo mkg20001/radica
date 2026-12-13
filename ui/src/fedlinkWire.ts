@@ -385,3 +385,495 @@ export function findRegistration(state: MetaState, personaHex: string, appKeyHex
   }
   return null;
 }
+
+// ================================================================ protocol half (core-4): requests, answers, persona
+// state, outbox commands, inbox entries. Parsers are tolerant the way fedlink's `Log<T>` is: an entry that does not
+// read is skipped (or, in my own outbox, kept as raw JSON so a rewrite does not lose it); unknown fields are ignored;
+// `null` stands for an absent optional field, as serde reads an `Option`.
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+const str = (v: unknown): v is string => typeof v === "string";
+/** An optional string field: absent/null → undefined, a string → itself, anything else → the entry does not read. */
+const BAD = Symbol("bad");
+const optStr = (v: unknown): string | undefined | typeof BAD => (v === undefined || v === null ? undefined : str(v) ? v : BAD);
+const optU64 = (v: unknown): number | undefined | typeof BAD =>
+  v === undefined || v === null ? undefined : Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : BAD;
+
+// ---------------------------------------------------------------- bridge limits (fedlink-bridge `sync.rs`)
+
+/** Follows and unfollows one account may carry out a day (the bridge counts the last 24 h). */
+export const FOLLOWS_PER_DAY = 100;
+/** Most accounts one account may follow. */
+export const MAX_FOLLOWING = 2000;
+/** Likes and unlikes one account may send a day. */
+export const LIKES_PER_DAY = 500;
+/** The bridge keeps at most this many attachments per note. */
+export const MAX_ATTACHMENTS = 8;
+
+// ---------------------------------------------------------------- requests and answers
+
+/** What a signed-in persona asks the bridge (fedlink `portal::Request`, tagged by `op`). Radica sends
+ *  `claim_own_author`, `claim_author` (only to a bridge that cannot read the former) and `name_device`; the others are
+ *  read so a request log written by another client still lists. */
+export type Request =
+  | { op: "claim_own_author" }
+  | { op: "claim_author"; handle: string }
+  | { op: "name_device"; name: string }
+  | { op: "claim_subdomain"; name: string }
+  | { op: "unlink_device"; app_key: string }
+  | { op: "appeal"; request: string; text: string }
+  | { op: "update_profile"; handle: string; display_name: string | null; summary: string | null; enabled: boolean }
+  | { op: "delete_account"; handle: string }
+  | { op: "create_account"; name: string; display_name: string | null; summary: string | null; sources: unknown };
+
+export const claimOwnAuthor = (): Request => ({ op: "claim_own_author" });
+export const claimAuthor = (handle: string): Request => ({ op: "claim_author", handle });
+export const nameDevice = (name: string): Request => ({ op: "name_device", name });
+
+/** A request from its JSON, or null (an op this version does not know, a missing field). */
+export function parseRequest(v: unknown): Request | null {
+  if (!isObj(v) || !str(v.op)) return null;
+  const nul = (x: unknown) => (x === undefined || x === null ? null : str(x) ? x : BAD);
+  switch (v.op) {
+    case "claim_own_author":
+      return { op: "claim_own_author" };
+    case "claim_author":
+    case "delete_account":
+      return str(v.handle) ? { op: v.op, handle: v.handle } : null;
+    case "name_device":
+    case "claim_subdomain":
+      return str(v.name) ? { op: v.op, name: v.name } : null;
+    case "unlink_device":
+      return str(v.app_key) ? { op: "unlink_device", app_key: v.app_key } : null;
+    case "appeal":
+      return str(v.request) && str(v.text) ? { op: "appeal", request: v.request, text: v.text } : null;
+    case "update_profile": {
+      const d = nul(v.display_name), s = nul(v.summary);
+      return str(v.handle) && d !== BAD && s !== BAD && typeof v.enabled === "boolean"
+        ? { op: "update_profile", handle: v.handle, display_name: d, summary: s, enabled: v.enabled }
+        : null;
+    }
+    case "create_account": {
+      const d = nul(v.display_name), s = nul(v.summary);
+      return str(v.name) && d !== BAD && s !== BAD && isObj(v.sources)
+        ? { op: "create_account", name: v.name, display_name: d, summary: s, sources: v.sources }
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** What became of a request (fedlink `portal::Outcome`, tagged by `status`). */
+export type Outcome =
+  | { status: "pending" }
+  | { status: "awaiting_proof"; text: string }
+  | { status: "moderated"; reason: string }
+  | { status: "appealed"; reason: string; appeal: string; by_system: boolean }
+  | { status: "done"; detail: string }
+  | { status: "rejected"; reason: string }
+  | { status: "failed"; error: string };
+
+export function parseOutcome(v: unknown): Outcome | null {
+  if (!isObj(v) || !str(v.status)) return null;
+  switch (v.status) {
+    case "pending":
+      return { status: "pending" };
+    case "awaiting_proof":
+      return str(v.text) ? { status: "awaiting_proof", text: v.text } : null;
+    case "moderated":
+    case "rejected":
+      return str(v.reason) ? { status: v.status, reason: v.reason } : null;
+    case "appealed":
+      return str(v.reason) && str(v.appeal) && (v.by_system === undefined || typeof v.by_system === "boolean")
+        ? { status: "appealed", reason: v.reason, appeal: v.appeal, by_system: v.by_system === true }
+        : null;
+    case "done":
+      return str(v.detail) ? { status: "done", detail: v.detail } : null;
+    case "failed":
+      return str(v.error) ? { status: "failed", error: v.error } : null;
+    default:
+      return null;
+  }
+}
+
+/** Whether the request is finished (fedlink `Outcome::is_final`): not pending, awaiting a proof or appealed. */
+export const isFinal = (o: Outcome): boolean => o.status !== "pending" && o.status !== "awaiting_proof" && o.status !== "appealed";
+
+/** A bridge that could not read the request (an op it does not know): fedlink-bridge answers
+ *  `failed {error: "unreadable request: …"}`. The claim falls back to `claim_author` only on this. (Bridges up to
+ *  `b30cb92` keep such answers out of the responses shard, so in practice the request just stays unanswered.) */
+export const isUnreadableRequest = (o: Outcome | null | undefined): boolean => o?.status === "failed" && /^unreadable request\b/.test(o.error);
+
+/** An answer as the bridge seals it: the request (null when the bridge could not read it, or this version cannot)
+ *  and its outcome. */
+export interface Answer {
+  request: Request | null;
+  outcome: Outcome;
+}
+
+export function parseAnswer(v: unknown): Answer | null {
+  if (!isObj(v)) return null;
+  const outcome = parseOutcome(v.outcome);
+  return outcome ? { request: v.request === null || v.request === undefined ? null : parseRequest(v.request), outcome } : null;
+}
+
+// ---------------------------------------------------------------- persona state
+
+/** A remote account an account follows: `handle` is null until the bridge fetched the actor. */
+export interface Following {
+  actor: string;
+  handle: string | null;
+  accepted: boolean;
+}
+
+/** An account of the persona as the bridge reports it (fedlink `OwnedAccount`; wire field names). `following` and
+ *  `error` are empty/null from bridges before `b30cb92`. */
+export interface OwnedAccount {
+  handle: string;
+  /** Stored name: the account's outbox and inbox shard names. */
+  name: string;
+  display_name: string | null;
+  summary: string | null;
+  contract: string | null;
+  kind: string | null;
+  portal: boolean;
+  enabled: boolean;
+  claimed: boolean;
+  posts: number;
+  followers: number;
+  following: Following[];
+  error: string | null;
+}
+
+export interface Device {
+  /** Base58 app key. */
+  app_key: string;
+  name: string | null;
+}
+
+export interface PersonaState {
+  subdomain: string | null;
+  accounts: OwnedAccount[];
+  devices: Device[];
+  banned: string | null;
+}
+
+/** Response entry ids that carry the persona's state (fedlink `SUBDOMAIN`, `DEVICES`, `BAN`, `account_entry`). */
+export const SUBDOMAIN = "subdomain";
+export const DEVICES = "devices";
+export const BAN = "ban";
+export const ACCOUNT_PREFIX = "account:";
+
+export function parseFollowing(v: unknown): Following | null {
+  if (!isObj(v) || !str(v.actor) || typeof v.accepted !== "boolean") return null;
+  const handle = optStr(v.handle);
+  return handle === BAD ? null : { actor: v.actor, handle: handle ?? null, accepted: v.accepted };
+}
+
+export function parseOwnedAccount(v: unknown): OwnedAccount | null {
+  if (!isObj(v) || !str(v.handle) || typeof v.enabled !== "boolean" || typeof v.claimed !== "boolean") return null;
+  const name = v.name === undefined ? "" : v.name;
+  const opt = [v.display_name, v.summary, v.contract, v.kind, v.error].map(optStr);
+  if (!str(name) || opt.includes(BAD)) return null;
+  const int = (x: unknown) => (Number.isSafeInteger(x) ? (x as number) : null);
+  const posts = int(v.posts), followers = int(v.followers);
+  if (posts === null || followers === null) return null;
+  if (v.portal !== undefined && typeof v.portal !== "boolean") return null;
+  let following: Following[] = [];
+  if (v.following !== undefined && v.following !== null) {
+    if (!Array.isArray(v.following)) return null;
+    const parsed = v.following.map(parseFollowing);
+    if (parsed.includes(null)) return null; // serde reads the Vec or nothing
+    following = parsed as Following[];
+  }
+  const [display_name, summary, contract, kind, error] = opt as (string | undefined)[];
+  return {
+    handle: v.handle, name, display_name: display_name ?? null, summary: summary ?? null, contract: contract ?? null, kind: kind ?? null,
+    portal: v.portal === true, enabled: v.enabled, claimed: v.claimed, posts, followers, following, error: error ?? null,
+  };
+}
+
+const parseDevices = (v: unknown): Device[] =>
+  Array.isArray(v) && v.every((d) => isObj(d) && str(d.app_key) && optStr(d.name) !== BAD)
+    ? v.map((d) => ({ app_key: (d as Obj).app_key as string, name: (optStr((d as Obj).name) as string | undefined) ?? null }))
+    : [];
+
+/** An answer in my responses shard: the entry id is my request's (from any device of the persona). */
+export interface AnswerEntry extends Answer {
+  id: string;
+  at: number;
+}
+
+export interface Responses {
+  /** The persona as the bridge sees it; null until the bridge knows this device. */
+  persona: PersonaState | null;
+  /** Answers, oldest first (by `at`). Unlike fedlink's `read_responses`, answers with `request: null` are kept: Radica
+   *  matches answers to its requests by entry id. */
+  answers: AnswerEntry[];
+}
+
+/** Open a responses log (the bridge's, sealed to my app key) as fedlink's `read_responses` does: entries that do not
+ *  open with my key are left out. */
+export function readResponses(entries: readonly RawEntry[], appSecret: Uint8Array, bridgeHex: string): Responses {
+  let persona: PersonaState | null = null;
+  const p = (): PersonaState => (persona ??= { subdomain: null, accounts: [], devices: [], banned: null });
+  const answers: AnswerEntry[] = [];
+  for (const e of entries) {
+    const v = openSealed({ nonce: e.nonce, data: e.data }, appSecret, bridgeHex);
+    if (v === undefined) continue;
+    if (e.id === SUBDOMAIN) p().subdomain = str(v) ? v : null;
+    else if (e.id === DEVICES) p().devices = parseDevices(v);
+    else if (e.id === BAN) p().banned = str(v) ? v : null;
+    else if (e.id.startsWith(ACCOUNT_PREFIX)) {
+      const a = parseOwnedAccount(v);
+      if (a) p().accounts.push(a);
+    } else {
+      const a = parseAnswer(v);
+      if (a) answers.push({ id: e.id, at: e.at, ...a });
+    }
+  }
+  answers.sort((a, b) => a.at - b.at);
+  return { persona, answers };
+}
+
+// ---------------------------------------------------------------- outbox commands
+
+/** What a device writes to its outbox for an account (fedlink `Command`, tagged by `type`). A claimed account takes
+ *  `post` only with `in_reply_to`: Radica never writes a top-level post. */
+export type Command =
+  | { type: "post"; content: string; in_reply_to?: string }
+  | { type: "follow"; actor: string }
+  | { type: "unfollow"; actor: string }
+  | { type: "delete"; post: string }
+  | { type: "like"; object: string }
+  | { type: "unlike"; object: string };
+
+export function parseCommand(v: unknown): Command | null {
+  if (!isObj(v) || !str(v.type)) return null;
+  switch (v.type) {
+    case "post": {
+      const r = optStr(v.in_reply_to);
+      if (!str(v.content) || r === BAD) return null;
+      return r === undefined ? { type: "post", content: v.content } : { type: "post", content: v.content, in_reply_to: r };
+    }
+    case "follow":
+    case "unfollow":
+      return str(v.actor) ? { type: v.type, actor: v.actor } : null;
+    case "delete":
+      return str(v.post) ? { type: "delete", post: v.post } : null;
+    case "like":
+    case "unlike":
+      return str(v.object) ? { type: v.type, object: v.object } : null;
+    default:
+      return null;
+  }
+}
+
+/** One entry of an outbox as read: `command` null when this version cannot read it; `raw` is the entry's JSON exactly
+ *  as found, written back unchanged on a rewrite (another device may run a newer Radica). */
+export interface OutboxItem {
+  id: string | null;
+  at: number | null;
+  command: Command | null;
+  raw: unknown;
+}
+
+/** An outbox entry's JSON in fedlink's field order (`id`, `at`, `type`, fields; `in_reply_to` only when set). */
+export function commandEntry(id: string, at: number, c: Command): Obj {
+  switch (c.type) {
+    case "post":
+      return c.in_reply_to === undefined ? { id, at, type: "post", content: c.content } : { id, at, type: "post", content: c.content, in_reply_to: c.in_reply_to };
+    case "follow":
+    case "unfollow":
+      return { id, at, type: c.type, actor: c.actor };
+    case "delete":
+      return { id, at, type: "delete", post: c.post };
+    case "like":
+    case "unlike":
+      return { id, at, type: c.type, object: c.object };
+  }
+}
+
+/** A new outbox item. */
+export const outboxItem = (id: string, at: number, command: Command): OutboxItem => ({ id, at, command, raw: commandEntry(id, at, command) });
+
+/** Every entry of an outbox payload, readable or not (null when it is not a log at all; empty payload: no entries). */
+export function parseOutbox(payload: Uint8Array | string): OutboxItem[] | null {
+  if (typeof payload !== "string" && payload.length === 0) return [];
+  let v: unknown;
+  try {
+    v = JSON.parse(typeof payload === "string" ? payload : dec.decode(payload));
+  } catch {
+    return null;
+  }
+  if (!isObj(v) || !Array.isArray(v.entries)) return null;
+  return v.entries.map((raw) => {
+    const ok = isObj(raw) && str(raw.id) && Number.isSafeInteger(raw.at) && (raw.at as number) >= 0;
+    return {
+      id: isObj(raw) && str(raw.id) ? raw.id : null,
+      at: ok ? ((raw as Obj).at as number) : null,
+      command: ok ? parseCommand(raw) : null,
+      raw,
+    };
+  });
+}
+
+/** The outbox payload of `items`, each written from its `raw` JSON (unknown entries unchanged). */
+export const encodeOutbox = (items: readonly OutboxItem[]): Uint8Array => encodeLog(items.map((i) => i.raw as object));
+
+/** HTML text of plain text: `&`, `<`, `>` escaped (fedlink `escape_text`). */
+export const escapeText = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** A reply's content: one paragraph of escaped text, newlines as `<br>`. No mention: the bridge adds the parent
+ *  author's (F10). */
+export const replyContent = (text: string): string => `<p>${escapeText(text.trim()).replace(/\r\n|\r|\n/g, "<br>")}</p>`;
+
+// ---------------------------------------------------------------- targets (fedlink-bridge `ap.rs`)
+
+/** Host part of a URL or handle, as the bridge compares it with its own domain (`host` or `host:port`). */
+const isBridgeHost = (host: string, bridgeDomain: string): boolean => {
+  const h = host.toLowerCase(), d = bridgeDomain.toLowerCase();
+  return h === d || h.endsWith(`.${d}`);
+};
+
+/** An https URL of another server (fedlink `remote_url`): like objects and URL follow targets. `allowHttp`: a testnet
+ *  bridge in `debug` mode. Null when the bridge would refuse it. */
+export function remoteUrl(input: string, bridgeDomain: string, allowHttp = false): string | null {
+  const s = input.trim();
+  if (s.length > 2048) return null;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if (!(u.protocol === "https:" || (allowHttp && u.protocol === "http:"))) return null;
+  if (!u.hostname || u.username || u.password) return null;
+  return isBridgeHost(u.host, bridgeDomain) ? null : s;
+}
+
+/** A follow target as the bridge accepts it (fedlink `follow_target`): `user@host`, `@user@host` or an account URL,
+ *  not an account of this bridge. Returns the target to write (trimmed), or null. */
+export function followTarget(input: string, bridgeDomain: string, allowHttp = false): string | null {
+  const s = input.trim();
+  if (s.startsWith("https://") || s.startsWith("http://")) return remoteUrl(s, bridgeDomain, allowHttp);
+  const m = /^@?([A-Za-z0-9_.-]{1,64})@([A-Za-z0-9.:-]{1,253})$/.exec(s);
+  if (!m) return null;
+  return isBridgeHost(m[2], bridgeDomain) ? null : s;
+}
+
+// ---------------------------------------------------------------- inbox
+
+/** A remote account as the bridge shows it. */
+export interface Actor {
+  id: string;
+  handle: string;
+  name?: string;
+  avatar?: string;
+  url?: string;
+}
+
+export interface Attachment {
+  url: string;
+  media_type?: string;
+  /** Alt text, plain (escape before showing). */
+  description?: string;
+}
+
+/** What the bridge writes to an account's inbox (fedlink `Inbound`, tagged by `type`; wire field names). `content` is
+ *  the bridge's sanitized HTML and `summary` tag-free but HTML-escaped: never insert either as HTML. */
+export type Inbound =
+  | {
+      type: "note";
+      object: string;
+      actor: Actor;
+      content: string;
+      reply_to?: string;
+      url?: string;
+      in_reply_to?: string;
+      sensitive: boolean;
+      summary?: string;
+      attachments: Attachment[];
+      published?: number;
+    }
+  | { type: "like"; actor: Actor; post: string }
+  | { type: "boost"; actor: Actor; post: string }
+  | { type: "followed"; actor: Actor };
+
+export interface InboxEntry {
+  id: string;
+  at: number;
+  item: Inbound;
+}
+
+export function parseActor(v: unknown): Actor | null {
+  if (!isObj(v) || !str(v.id) || !str(v.handle)) return null;
+  const [name, avatar, url] = [v.name, v.avatar, v.url].map(optStr);
+  if (name === BAD || avatar === BAD || url === BAD) return null;
+  const a: Actor = { id: v.id, handle: v.handle };
+  if (name !== undefined) a.name = name;
+  if (avatar !== undefined) a.avatar = avatar;
+  if (url !== undefined) a.url = url;
+  return a;
+}
+
+function parseAttachment(v: unknown): Attachment | null {
+  if (!isObj(v) || !str(v.url)) return null;
+  const mt = optStr(v.media_type), d = optStr(v.description);
+  if (mt === BAD || d === BAD) return null;
+  const a: Attachment = { url: v.url };
+  if (mt !== undefined) a.media_type = mt;
+  if (d !== undefined) a.description = d;
+  return a;
+}
+
+/** An inbox item from its entry JSON, or null (a type this version does not know, a missing or mistyped field). */
+export function parseInbound(v: unknown): Inbound | null {
+  if (!isObj(v) || !str(v.type)) return null;
+  const actor = parseActor(v.actor);
+  if (!actor) return null;
+  switch (v.type) {
+    case "note": {
+      if (!str(v.object) || !str(v.content)) return null;
+      const [reply_to, url, in_reply_to, summary] = [v.reply_to, v.url, v.in_reply_to, v.summary].map(optStr);
+      const published = optU64(v.published);
+      if ([reply_to, url, in_reply_to, summary, published].includes(BAD)) return null;
+      if (v.sensitive !== undefined && typeof v.sensitive !== "boolean") return null;
+      let attachments: Attachment[] = [];
+      if (v.attachments !== undefined) {
+        if (!Array.isArray(v.attachments)) return null;
+        const parsed = v.attachments.map(parseAttachment);
+        if (parsed.includes(null)) return null;
+        attachments = (parsed as Attachment[]).slice(0, MAX_ATTACHMENTS);
+      }
+      const n: Inbound = { type: "note", object: v.object, actor, content: v.content, sensitive: v.sensitive === true, attachments };
+      if (reply_to !== undefined) n.reply_to = reply_to as string;
+      if (url !== undefined) n.url = url as string;
+      if (in_reply_to !== undefined) n.in_reply_to = in_reply_to as string;
+      if (summary !== undefined) n.summary = summary as string;
+      if (published !== undefined) n.published = published as number;
+      return n;
+    }
+    case "like":
+    case "boost":
+      return str(v.post) ? { type: v.type, actor, post: v.post } : null;
+    case "followed":
+      return { type: "followed", actor };
+    default:
+      return null;
+  }
+}
+
+/** The readable entries of an inbox payload, oldest first; null when it is not a log. */
+export function parseInbox(payload: Uint8Array | string): InboxEntry[] | null {
+  const entries = parseLogEntries(payload);
+  if (!entries) return null;
+  const out: InboxEntry[] = [];
+  for (const e of entries) {
+    const item = parseInbound(e);
+    if (item) out.push({ id: e.id, at: e.at, item });
+  }
+  return out;
+}

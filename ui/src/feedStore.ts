@@ -156,9 +156,20 @@ export class FeedStore {
     const unsent = (this.pending.get(owner)?.length ?? 0) > 0;
     if (!shouldFetch({ force, sinceLast: now - last, liveAge: this.deps.net.liveAge(`feed:${owner}`), unsent })) return;
     this.lastRefresh.set(owner, now);
+    let text: string | null;
     try {
       await this.pushPending(owner);
-      const text = await this.deps.net.getText(`feed:${owner}`, urgent || owner === me);
+      text = await this.deps.net.getText(`feed:${owner}`, urgent || owner === me);
+    } catch (e) {
+      // not fetched: the next sync pass asks again (no subscription brings it otherwise), unless a newer fetch or push came in
+      if (this.lastRefresh.get(owner) === now) {
+        if (last) this.lastRefresh.set(owner, last);
+        else this.lastRefresh.delete(owner);
+      }
+      console.warn("[Freenet] Could not fetch feed", owner, e);
+      return;
+    }
+    try {
       if (text !== null) await this.takeFeed(owner, text);
     } catch (e) {
       console.warn("[Freenet] Could not fetch feed", owner, e);

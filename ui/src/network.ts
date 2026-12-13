@@ -36,6 +36,7 @@ import { nextDelay, resubscribeDelayMs, watchdog, STABLE_MS, WATCHDOG_TICK_MS } 
 export { resubscribeDelayMs };
 import { changeOf, isInteractiveContract, type Change } from "./refresh.ts";
 import { isProfileExtraLog } from "./profileExtras.ts";
+import { crossRejected, isMissing } from "./getErrors.ts";
 
 const PROBED = "radica_legacy_probed2"; // contracts carried from every earlier generation (2: the first mark was written too early)
 const TIMEOUT_MS = 45000; // a get/put for a contract the node has not got goes looking on the network
@@ -66,6 +67,62 @@ const legacyGate = limiter(8); // earlier generations of what the user has open 
 
 const withTimeout = <T>(p: Promise<T>, ms = TIMEOUT_MS): Promise<T> =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Freenet request timeout")), ms))]);
+
+type GetResult = Awaited<ReturnType<FreenetWsApi["get"]>>;
+type Gate = <T>(fn: () => Promise<T>) => Promise<T>;
+/** A GET sent on a socket and not answered yet. `sent` settles when the stdlib settles it (its own 30 s timeout at the
+ *  latest), not when a caller gives up: until then a second GET of the same contract would be a duplicate on the wire. */
+interface Outstanding { sent: Promise<GetResult>; subscribe: boolean; fetchCode: boolean }
+/** Per socket: instance id -> its outstanding GET. Invariant: never two outstanding GETs of one contract on one socket
+ *  (two Error replies for one key make freenet-stdlib reject every request in flight, see getErrors.ts). */
+const outstanding = new WeakMap<FreenetWsApi, Map<string, Outstanding>>();
+
+/** Error for a GET that another contract's error rejected twice: names no contract, so it reads as neither missing nor ours. */
+const crossFailure = (e: unknown): Error =>
+  new Error("Freenet request rejected by another contract's error", { cause: e });
+
+/** GET `key` on `api`, at most one outstanding per contract: a GET already on the wire that covers this one (subscribes
+ *  and fetches code at least as much) is shared, any other is waited out first. Each caller keeps its own timeout `ms`
+ *  (from when its turn in `gate` comes). A rejection caused by another contract's error is re-sent once. */
+async function sendGet(
+  api: FreenetWsApi,
+  key: ContractKey,
+  subscribe: boolean,
+  fetchCode: boolean,
+  gate?: Gate,
+  ms = TIMEOUT_MS,
+  retried = false
+): Promise<GetResult> {
+  const inst = key.encode();
+  let mine = outstanding.get(api);
+  if (!mine) outstanding.set(api, (mine = new Map()));
+  const map = mine;
+  const shareOrSend = async (): Promise<{ sent: Promise<GetResult> }> => { // wrapped: an async function would await it
+    for (;;) {
+      const o = map.get(inst);
+      if (!o) break;
+      if ((o.subscribe || !subscribe) && (o.fetchCode || !fetchCode)) return { sent: o.sent };
+      await o.sent.catch(() => {});
+    }
+    const sent = api.get(new GetRequest(key, fetchCode, subscribe));
+    const entry: Outstanding = { sent, subscribe, fetchCode };
+    map.set(inst, entry);
+    const clear = () => {
+      if (map.get(inst) === entry) map.delete(inst);
+    };
+    sent.then(clear, clear);
+    return { sent };
+  };
+  // the slot is held until the answer or the timeout, which starts when this caller's turn comes, not while it queues
+  const run = async () => withTimeout((await shareOrSend()).sent, ms);
+  try {
+    return gate ? await gate(run) : await run();
+  } catch (e) {
+    if (!crossRejected(e, inst)) throw e;
+    if (retried) throw crossFailure(e);
+    return sendGet(api, key, subscribe, fetchCode, gate, ms, true);
+  }
+}
 
 /** A contract on the network: the feed of a persona (`feed:<pubkey>`), a named log (`log:<name>`), a media blob or a
  *  Freenet Mail inbox. */
@@ -194,7 +251,7 @@ export class FreenetNetwork {
         const id = [...this.live.keys()][0]; // nothing subscribed: silence proves nothing
         if (!id) return;
         this.probeAt = now;
-        contractKey(id).then((k) => api.get(new GetRequest(k, false, false))).then(this.seen, this.seen); // an error reply is a reply too
+        contractKey(id).then((k) => sendGet(api, k, false, false)).then(this.seen, this.seen); // an error reply is a reply too
       }
     }
   }
@@ -279,7 +336,7 @@ export class FreenetNetwork {
       this.ids.set(key.encode(), id);
       const gate = urgent || isInteractiveContract(id) ? fgGate : bgGate;
       try {
-        const r = await gate(() => withTimeout(api.get(new GetRequest(key, false, true)), timeoutFor(id))); // the timeout starts when the lookup is sent, not while it waits
+        const r = await sendGet(api, key, true, false, gate, timeoutFor(id)); // the timeout starts when the lookup is sent, not while it waits
         if (r.state.length) this.known.add(id); // an empty answer: the first push still PUTs
         if (r.state.length) this.live.set(id, Date.now()); // nothing published yet: no subscription to rely on
         // someone may have written here under this generation before the older state was carried: the merge is a union,
@@ -288,7 +345,7 @@ export class FreenetNetwork {
         return r.state.length ? dec.decode(toU8(r.state)) : null;
       } catch (e) {
         // a contract nobody has PUT under this build yet often times out instead of "not found": look in earlier builds either way
-        const missing = /not found/i.test(String(e));
+        const missing = isMissing(e);
         if (missing || /timeout/i.test(String(e))) {
           const v = await this.fromLegacy(id);
           if (v !== null) return JSON.stringify(v);
@@ -317,11 +374,11 @@ export class FreenetNetwork {
     if (watch) this.ids.set(key.encode(), watch);
     const gate = urgent ? fgGate : bgGate;
     try {
-      const r = await gate(() => withTimeout(api.get(new GetRequest(key, fetchCode, !!watch))));
+      const r = await sendGet(api, key, !!watch, fetchCode, gate);
       if (watch && r.state.length) this.live.set(watch, Date.now());
       return r.state.length ? { state: toU8(r.state), key: contractKeyFromGetResponse(r, key) } : null;
     } catch (e) {
-      if (/not found/i.test(String(e))) return null;
+      if (isMissing(e)) return null;
       throw e;
     }
   }
@@ -397,7 +454,7 @@ export class FreenetNetwork {
   }
 
   /** What a contract holds under each earlier generation (newest first), without carrying it anywhere. `complete` is
-   *  false when a lookup failed (timeout, socket), so a miss is never mistaken for "not there". */
+   *  false when a lookup failed (timeout, socket, another contract's error), so a miss is never mistaken for "not there". */
   async legacy<T>(id: ContractId, generations = legacyFor(id)): Promise<{ states: T[]; complete: boolean }> {
     const api = await this.connect();
     const { params } = partsOf(id);
@@ -410,10 +467,10 @@ export class FreenetNetwork {
       buf.set(params, hash.length);
       const key = new ContractKey(blake3(buf), hash);
       try {
-        const r = await gate(() => withTimeout(api.get(new GetRequest(key, false, false)), ms));
+        const r = await sendGet(api, key, false, false, gate, ms);
         return r.state.length ? (JSON.parse(dec.decode(toU8(r.state))) as T) : null;
       } catch (e) {
-        if (!/not found/i.test(String(e))) complete = false;
+        if (!isMissing(e)) complete = false; // a missing contract is absent: all missing is complete
         return null;
       }
     }));

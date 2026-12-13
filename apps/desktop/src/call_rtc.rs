@@ -2,12 +2,9 @@
 //! WebRTC (Linux) and for those who choose it. No audio passes through the webview. Ported from spore's `rtc.rs`: one
 //! offer and one answer, each with all candidates (no trickle), same STUN, no TURN.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, Sample as _, SampleFormat, SizedSample};
 use rtc::ice::mdns::MulticastDnsMode;
 use rtc::media::Sample;
 use rtc::media_stream::MediaStreamTrack;
@@ -17,6 +14,9 @@ use rtc::rtp_transceiver::rtp_sender::{
     RtpCodecKind,
 };
 use tokio::sync::{mpsc, oneshot, watch};
+
+pub use crate::call_audio::{Desc, Event};
+use crate::call_audio::{FRAME, Io, MAX_CONCEALED, RATE, devices};
 use webrtc::media_stream::track_local::TrackLocal;
 use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
@@ -27,24 +27,8 @@ use webrtc::peer_connection::{
 };
 
 const STUN: &str = "stun:stun.l.google.com:19302";
-const RATE: u32 = 48_000;
-/// 20 ms of mono audio, what Opus frames carry.
-const FRAME: usize = 960;
 const GATHER_TIMEOUT: Duration = Duration::from_secs(4);
 const LOST_TIMEOUT: Duration = Duration::from_secs(15);
-/// Gaps longer than this many lost packets are not concealed.
-const MAX_CONCEALED: u16 = 5;
-
-/// What the engine tells the page and the call window (`call::Relay::engine_event`).
-#[derive(Debug, PartialEq)]
-pub enum Event {
-    Offer(String),
-    Answer(String),
-    Connected,
-    Disconnected,
-    Failed,
-    Error(String),
-}
 
 enum Cmd {
     Answer(String),
@@ -55,12 +39,6 @@ enum Cmd {
 pub struct Engine {
     cmds: mpsc::UnboundedSender<Cmd>,
     _stop: oneshot::Sender<()>,
-}
-
-/// The microphone and speaker as the session sees them: 48 kHz mono.
-struct Io {
-    mic: mpsc::Receiver<Vec<i16>>,
-    speaker: Box<dyn FnMut(&[i16]) + Send>,
 }
 
 impl Engine {
@@ -269,9 +247,9 @@ async fn session(
     let _ = tokio::time::timeout(GATHER_TIMEOUT, is_gathered.wait_for(|done| *done)).await;
     let sdp = pc.local_description().await.ok_or("no local description")?;
     emit(if answering {
-        Event::Answer(sdp.sdp)
+        Event::Answer(Desc::Sdp(sdp.sdp))
     } else {
-        Event::Offer(sdp.sdp)
+        Event::Offer(Desc::Sdp(sdp.sdp))
     });
 
     let mut encoder =
@@ -361,157 +339,6 @@ async fn session(
     pc.close().await.map_err(err)
 }
 
-/// Linear resampling of a stream given in pieces.
-struct Resampler {
-    /// Input samples per output sample.
-    step: f64,
-    /// The next output's position, counted from `last`.
-    pos: f64,
-    last: f32,
-}
-
-impl Resampler {
-    fn new(from: u32, to: u32) -> Self {
-        Resampler {
-            step: from as f64 / to as f64,
-            pos: 1.0,
-            last: 0.0,
-        }
-    }
-
-    fn run(&mut self, input: &[f32]) -> Vec<f32> {
-        let mut out = Vec::with_capacity((input.len() as f64 / self.step) as usize + 1);
-        while self.pos < input.len() as f64 {
-            let i = self.pos as usize;
-            let a = if i == 0 { self.last } else { input[i - 1] };
-            out.push(a + (input[i] - a) * (self.pos - i as f64) as f32);
-            self.pos += self.step;
-        }
-        self.pos -= input.len() as f64;
-        if let Some(&last) = input.last() {
-            self.last = last;
-        }
-        out
-    }
-}
-
-fn stream_error(e: cpal::StreamError) {
-    eprintln!("Radica: call audio stream error: {e}");
-}
-
-fn capture<T>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    mut hear: impl FnMut(Vec<f32>) + Send + 'static,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
-where
-    T: SizedSample,
-    f32: FromSample<T>,
-{
-    let channels = config.channels.max(1) as usize;
-    device.build_input_stream(
-        config,
-        move |data: &[T], _| {
-            hear(
-                data.chunks(channels)
-                    .map(|f| f.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32)
-                    .collect(),
-            )
-        },
-        stream_error,
-        None,
-    )
-}
-
-fn playback<T>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    queue: Arc<Mutex<VecDeque<f32>>>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
-where
-    T: SizedSample + FromSample<f32>,
-{
-    let channels = config.channels.max(1) as usize;
-    device.build_output_stream(
-        config,
-        move |data: &mut [T], _| {
-            let Ok(mut queue) = queue.lock() else { return };
-            for frame in data.chunks_mut(channels) {
-                let s = T::from_sample(queue.pop_front().unwrap_or(0.0));
-                frame.fill(s);
-            }
-        },
-        stream_error,
-        None,
-    )
-}
-
-/// The default microphone and speaker, running.
-fn devices() -> Result<(Io, (cpal::Stream, cpal::Stream)), String> {
-    let host = cpal::default_host();
-    let mic = host
-        .default_input_device()
-        .ok_or("No microphone was found")?;
-    let speaker = host.default_output_device().ok_or("No speaker was found")?;
-    let no_mic = |e: &dyn std::fmt::Display| format!("Could not open the microphone: {e}");
-    let no_speaker = |e: &dyn std::fmt::Display| format!("Could not open the speaker: {e}");
-
-    let supported = mic.default_input_config().map_err(|e| no_mic(&e))?;
-    let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    // a full queue drops audio: nothing old is sent later
-    let (heard, mic_rx) = mpsc::channel(16);
-    let mut up = Resampler::new(config.sample_rate.0, RATE);
-    let hear = move |mono: Vec<f32>| {
-        let pcm = up.run(&mono).iter().map(|s| s.to_sample::<i16>()).collect();
-        let _ = heard.try_send(pcm);
-    };
-    let input = match format {
-        SampleFormat::F32 => capture::<f32>(&mic, &config, hear),
-        SampleFormat::I16 => capture::<i16>(&mic, &config, hear),
-        SampleFormat::U16 => capture::<u16>(&mic, &config, hear),
-        other => return Err(no_mic(&format!("unsupported format {other:?}"))),
-    }
-    .map_err(|e| no_mic(&e))?;
-
-    let supported = speaker
-        .default_output_config()
-        .map_err(|e| no_speaker(&e))?;
-    let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    let queue = Arc::new(Mutex::new(VecDeque::new()));
-    let output = match format {
-        SampleFormat::F32 => playback::<f32>(&speaker, &config, queue.clone()),
-        SampleFormat::I16 => playback::<i16>(&speaker, &config, queue.clone()),
-        SampleFormat::U16 => playback::<u16>(&speaker, &config, queue.clone()),
-        other => return Err(no_speaker(&format!("unsupported format {other:?}"))),
-    }
-    .map_err(|e| no_speaker(&e))?;
-
-    let rate = config.sample_rate.0 as usize;
-    let mut down = Resampler::new(RATE, config.sample_rate.0);
-    let play = move |pcm: &[i16]| {
-        let mono: Vec<f32> = pcm.iter().map(|s| s.to_sample::<f32>()).collect();
-        let samples = down.run(&mono);
-        if let Ok(mut queue) = queue.lock() {
-            queue.extend(samples);
-            // over 300 ms behind: skip to the last 60 ms
-            if queue.len() > rate * 3 / 10 {
-                let old = queue.len() - rate * 6 / 100;
-                queue.drain(..old);
-            }
-        }
-    };
-
-    input.play().map_err(|e| no_mic(&e))?;
-    output.play().map_err(|e| no_speaker(&e))?;
-    let io = Io {
-        mic: mic_rx,
-        speaker: Box::new(play),
-    };
-    Ok((io, (input, output)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,7 +387,7 @@ mod tests {
     #[test]
     fn two_engines_hear_each_other_and_mute_silences() {
         let (a, a_events, _a_heard) = engine(None, true);
-        let Event::Offer(offer) = next(&a_events) else {
+        let Event::Offer(Desc::Sdp(offer)) = next(&a_events) else {
             panic!("no offer");
         };
         assert!(
@@ -568,7 +395,7 @@ mod tests {
             "the offer carries its candidates"
         );
         let (_b, b_events, b_heard) = engine(Some(offer), false);
-        let Event::Answer(answer) = next(&b_events) else {
+        let Event::Answer(Desc::Sdp(answer)) = next(&b_events) else {
             panic!("no answer");
         };
         a.accept(answer);
@@ -630,7 +457,7 @@ mod tests {
         let _engine = Engine::spawn(Some(offer), "127.0.0.1:0", vec![], open, move |e| {
             let _ = events.send(e);
         });
-        let Event::Answer(answer) = next(&got) else {
+        let Event::Answer(Desc::Sdp(answer)) = next(&got) else {
             panic!("no answer");
         };
         assert!(answer.contains("m=audio 9"), "{answer}");
@@ -650,15 +477,5 @@ mod tests {
             },
         );
         assert_eq!(next(&got), Event::Error("No microphone was found".into()));
-    }
-
-    #[test]
-    fn resampling_in_pieces_keeps_the_rate() {
-        let mut down = Resampler::new(RATE, 44_100);
-        let total: usize = (0..100).map(|_| down.run(&[0.5; 480]).len()).sum();
-        assert!((44_090..=44_110).contains(&total), "{total}");
-        let mut same = Resampler::new(RATE, RATE);
-        assert_eq!(same.run(&[0.1, 0.2]), [0.1]);
-        assert_eq!(same.run(&[0.3]), [0.2]);
     }
 }

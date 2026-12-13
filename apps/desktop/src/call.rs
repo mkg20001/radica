@@ -222,14 +222,19 @@ impl Relay {
     }
 
     /// What the `rust` engine of `call` reports, as the messages the page and the window know.
-    pub fn engine_event(&self, call: &str, event: crate::call_rtc::Event) -> Vec<Action> {
-        use crate::call_rtc::Event;
+    pub fn engine_event(&self, call: &str, event: crate::call_audio::Event) -> Vec<Action> {
+        use crate::call_audio::{Desc, Event};
         if !self.current.as_ref().is_some_and(|c| c.id == call) {
             return Vec::new();
         }
         let page = |ev: &str| Action::ToPage(json!({ "v": 1, "ev": ev, "call": call }));
-        let sdp = |ev: &str, sdp: String| {
-            Action::ToPage(json!({ "v": 1, "ev": ev, "call": call, "sdp": sdp }))
+        let desc = |ev: &str, desc: Desc| {
+            Action::ToPage(match desc {
+                Desc::Sdp(sdp) => json!({ "v": 1, "ev": ev, "call": call, "sdp": sdp }),
+                Desc::P2p { peer_id, hint } => {
+                    json!({ "v": 1, "ev": ev, "call": call, "p2p": { "peerId": peer_id, "hint": hint } })
+                }
+            })
         };
         let state = |state: &str, message: Option<&str>| {
             Action::ToWindow(
@@ -237,8 +242,8 @@ impl Relay {
             )
         };
         match event {
-            Event::Offer(s) => vec![sdp("offer", s)],
-            Event::Answer(s) => vec![sdp("answer", s)],
+            Event::Offer(d) => vec![desc("offer", d)],
+            Event::Answer(d) => vec![desc("answer", d)],
             Event::Connected => vec![state("connected", None), page("connected")],
             Event::Disconnected => vec![state("disconnected", None)],
             Event::Failed => vec![
@@ -249,6 +254,8 @@ impl Relay {
                 state("failed", Some(&why)),
                 Action::ToPage(error(call, "devices", &why)),
             ],
+            // only native libp2p reports these; mapped with its actions (TASK-092 core-6)
+            Event::Approval(_) | Event::Token(_) => Vec::new(),
         }
     }
 
@@ -459,10 +466,10 @@ mod tests {
 
     #[test]
     fn engine_events_reach_only_their_own_call() {
-        use crate::call_rtc::Event;
+        use crate::call_audio::{Desc, Event};
         let relay = opened();
         assert!(relay.engine_event("bb", Event::Connected).is_empty());
-        let offer = relay.engine_event("aa", Event::Offer("s".into()));
+        let offer = relay.engine_event("aa", Event::Offer(Desc::Sdp("s".into())));
         assert!(matches!(&offer[..], [Action::ToPage(m)] if m["ev"] == "offer" && m["sdp"] == "s"));
         let failed = relay.engine_event("aa", Event::Failed);
         assert!(matches!(

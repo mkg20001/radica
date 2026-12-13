@@ -30,6 +30,7 @@ import {
   fediMediaVerdict,
   fediOutboxState,
   fetchFediMedia,
+  safeHttpUrl,
   type FediActor,
   type FediAttachment,
   type FediFeed,
@@ -47,6 +48,8 @@ import { freenet } from "./freenet.ts";
 import { confirmDialog, promptDialog, showToast } from "./dialogs.ts";
 import { withBusy } from "./busy.ts";
 import { TESTNET } from "./testnetConfig.ts";
+import { openExternalUrl } from "./platformBridge.ts";
+import { goTo } from "./whoiam.ts";
 
 /** What the glue needs from main.ts. */
 export interface FediGlueDeps {
@@ -840,6 +843,7 @@ function renderFollowers(): void {
       if (a.url) {
         link = document.createElement("a");
         link.className = "btn-secondary btn-sm";
+        link.dataset.fediSlot = "profile";
         link.href = a.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer nofollow";
@@ -1008,6 +1012,25 @@ function initSettings(): void {
   });
 }
 
+// ---------------------------------------------------------------- external links
+
+/** Every link to a remote server that the fediverse UI draws. */
+const FEDI_LINKS = "a.fedi-link[href], a[data-fedi-slot][href]";
+
+/** Open a fediverse link outside Radica, as post links do: the native shell when there is one, else a new tab
+ *  (inside Freenet's sandboxed frame a popup, or the shell page itself when popups are blocked). http(s) only. */
+export function openFediLink(e: MouseEvent, a: HTMLAnchorElement): void {
+  if (e.defaultPrevented) return; // the native shell took it already (main.ts' document handler)
+  const href = safeHttpUrl(a.getAttribute("href"));
+  if (!href) return void e.preventDefault();
+  if (openExternalUrl(href)) return void e.preventDefault();
+  if (window.parent === window) return; // a normal page: the browser opens the new tab (rel=noopener noreferrer)
+  e.preventDefault();
+  const w = window.open(href, "_blank");
+  if (w) w.opener = null;
+  else goTo(href);
+}
+
 // ---------------------------------------------------------------- init
 
 export function initFediGlue(d: FediGlueDeps): void {
@@ -1053,8 +1076,12 @@ export function initFediGlue(d: FediGlueDeps): void {
       void start();
     }
   }).observe($("identity-modal")!, { attributes: true, attributeFilter: ["style"] });
-  // card actions: one listener for every feed that shows fediverse cards
+  // card actions: one listener for every feed that shows fediverse cards; fediverse links (cards, Followers,
+  // Moderation rows) open through the app's safe opener
   document.addEventListener("click", (e) => {
-    if ((e.target as Element | null)?.closest?.(".fedi-card [data-fedi-act]")) void onCardClick(e);
+    const t = e.target as Element | null;
+    if (t?.closest?.(".fedi-card [data-fedi-act]")) return void onCardClick(e);
+    const a = t?.closest?.<HTMLAnchorElement>(FEDI_LINKS);
+    if (a) openFediLink(e, a);
   });
 }

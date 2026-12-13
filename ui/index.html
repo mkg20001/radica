@@ -1432,31 +1432,43 @@
               <span>Voice &amp; Video Calls</span>
             </span>
           </h4>
-          <p>Calls connect the two devices directly: the other person sees your IP address, and Google's STUN server sees it too. Only people you have written to can ring you, and only while Radica is open. On this device only.</p>
-          <label style="display: flex; gap: 6px; align-items: center; font-size: 0.85rem;">
-            <input type="checkbox" id="calls-toggle" />
-            Enable voice and video calls
-          </label>
-          <div class="identity-field">
-            <label for="call-backend-select">Call backend:</label>
-            <select id="call-backend-select"></select>
+          <p>Calls ring only while Radica is open, and only people you have written to can ring you. Turn on one way of calling or both, on this device only. With both on, your call offers both and the other person's app answers on libp2p when it has it, else on WebRTC.</p>
+          <!-- WebRTC calls (TASK-095): its switch, engine and privacy note -->
+          <div id="calls-webrtc-block" class="settings-call-transport">
+            <label style="display: flex; gap: 6px; align-items: center; font-size: 0.85rem;">
+              <input type="checkbox" id="calls-webrtc-toggle" aria-describedby="calls-webrtc-note" />
+              WebRTC calls
+            </label>
+            <div class="identity-field" id="call-engine-field">
+              <label for="call-engine-select">Engine:</label>
+              <select id="call-engine-select" aria-describedby="calls-engine-help"></select>
+            </div>
+            <p id="calls-webrtc-note">WebRTC calls connect your two devices directly: the other person sees your IP address, and Google's STUN server sees it too.</p>
+            <p id="calls-engine-help"><b>Automatic</b> uses the webview's WebRTC where this app has it, else Rust WebRTC. <b>Rust WebRTC</b> is voice only.</p>
           </div>
-          <p><b>Rust WebRTC</b> is audio only. <b>libp2p</b> runs <code>rtc-node</code> (downloaded once, about 43 MB, from libp2p-rtc's nightly build): audio and video on Windows, voice only on Linux and macOS. The other person needs the same setting, and relays see your IP address.</p>
-          <!-- rtc-node: built-in sidecar or a node you run yourself (desktop apps with rtc-node only) -->
-          <div id="rtc-node-row" hidden>
-            <div class="identity-field">
-              <label for="rtc-node-mode-select">rtc-node:</label>
-              <select id="rtc-node-mode-select" aria-describedby="rtc-node-help">
-                <option value="builtin">Built-in</option>
-                <option value="local">Local</option>
-              </select>
+          <!-- libp2p calls (TASK-095): desktop apps with libp2p only; the rtc-node choice sits under it -->
+          <div id="calls-libp2p-block" class="settings-call-transport" hidden>
+            <label style="display: flex; gap: 6px; align-items: center; font-size: 0.85rem;">
+              <input type="checkbox" id="calls-libp2p-toggle" aria-describedby="calls-libp2p-note" />
+              libp2p calls
+            </label>
+            <p id="calls-libp2p-note">libp2p calls go through rtc-node: the other person sees your IP address, and so do the libp2p relays a call may pass through. The first start downloads rtc-node (about 43 MB). On Linux and macOS libp2p calls are voice only.</p>
+            <!-- rtc-node: built-in sidecar or a node you run yourself (desktop apps with rtc-node only) -->
+            <div id="rtc-node-row" hidden>
+              <div class="identity-field">
+                <label for="rtc-node-mode-select">rtc-node:</label>
+                <select id="rtc-node-mode-select" aria-describedby="rtc-node-help">
+                  <option value="builtin">Built-in</option>
+                  <option value="local">Local</option>
+                </select>
+              </div>
+              <div class="identity-field" id="rtc-node-url-field" hidden>
+                <label for="rtc-node-url-input">Local rtc-node URL:</label>
+                <input type="text" id="rtc-node-url-input" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ws://127.0.0.1:7700/v3" aria-describedby="rtc-node-url-error rtc-node-help" />
+                <p id="rtc-node-url-error" class="settings-field-error" role="alert" hidden>Not saved: use <code>ws://127.0.0.1:&lt;port&gt;/v3</code> (or <code>localhost</code>, <code>[::1]</code>), with no query.</p>
+              </div>
+              <p id="rtc-node-help"><b>Built-in</b> runs rtc-node inside Radica while libp2p calls are on, so a call connects straight away. <b>Local</b> starts nothing and connects to the rtc-node you run on this computer: the first time, your browser opens the node's page to approve Radica, once.</p>
             </div>
-            <div class="identity-field" id="rtc-node-url-field" hidden>
-              <label for="rtc-node-url-input">Local rtc-node URL:</label>
-              <input type="text" id="rtc-node-url-input" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ws://127.0.0.1:7700/v3" aria-describedby="rtc-node-url-error rtc-node-help" />
-              <p id="rtc-node-url-error" class="settings-field-error" role="alert" hidden>Not saved: use <code>ws://127.0.0.1:&lt;port&gt;/v3</code> (or <code>localhost</code>, <code>[::1]</code>), with no query.</p>
-            </div>
-            <p id="rtc-node-help"><b>Built-in</b> runs rtc-node inside Radica while the libp2p backend is on. <b>Local</b> starts nothing and connects to the rtc-node you run on this computer: the first time, your browser opens the node's page to approve Radica, once.</p>
           </div>
         </div>
 
@@ -1468,7 +1480,7 @@
               <span>Advanced</span>
             </span>
           </h4>
-          <p>Debug mode adds a <b>Debug</b> page to the rail (behind <b>More</b>): app and platform, call backend, rtc-node state, peer id, multiaddrs and the libp2p-rtc connection graph. Useful when reporting a problem. On this device only.</p>
+          <p>Debug mode adds a <b>Debug</b> page to the rail (behind <b>More</b>): app and platform, call settings, rtc-node state, peer id, multiaddrs and the libp2p-rtc connection graph. During a call it also shows the transport and both libp2p PeerIds, in the Debug page and in the call window. Useful when reporting a problem. On this device only.</p>
           <label style="display: flex; gap: 6px; align-items: center; font-size: 0.85rem;">
             <input type="checkbox" id="debug-mode-toggle" />
             Debug mode

@@ -103,13 +103,17 @@ export type WindowMessage =
 export type CallWindowHostEvent = { v: 1; call: string } & (
   | { ev: "node_approve"; ui: string }
   | { ev: "node_token"; token: string | null }
+  /** Window video's verdict (TASK-096), once per call: the host holds the native engine's libp2p offer/answer for it
+   *  and passes it on with `media: "audio"` when `ok` is false. */
+  | { ev: "video"; ok: boolean }
 );
 
 /** Call window (or the host) -> page. `frame`, `report` and `hide` are not the controller's: `callGlue.ts` handles them.
  *  In dual calls `offer`, `error` and `hangup` name their leg (`transport`). `enable`: the callee pressed "Enable … and
- *  answer" (window -> host -> page). `path`: how a libp2p call is connected, when rtc-node says. */
+ *  answer" (window -> host -> page). `path`: how a libp2p call is connected, when rtc-node says. `media: "audio"` on an
+ *  `offer`/`answer`: the host's window-video verdict was no, that leg is voice only (TASK-096). */
 export type CallWindowEvent = { v: 1; call: string } & (
-  | ({ ev: "offer" | "answer"; transport?: CallTransport } & CallDescription)
+  | ({ ev: "offer" | "answer"; transport?: CallTransport; media?: "audio" } & CallDescription)
   | { ev: "decline" | "hangup"; reason?: CallReason; transport?: CallTransport }
   | { ev: "connected" | "closed" | "hide" | "enable" }
   | { ev: "frame"; jpeg: string }
@@ -329,10 +333,21 @@ export function callCaps(): HostBackend[] {
   return caps ? HOST_BACKENDS.filter((b) => caps.backends.includes(b)) : [];
 }
 
-/** The backends whose media is voice only on this device (`rust` everywhere, `libp2p` on Linux and macOS). */
+/** The backends whose video runs in the call window and depends on its per-call video verdict (TASK-096: `libp2p` on
+ *  Linux and macOS); empty from an older host (no `videoInWindow`), whose libp2p stays voice only there. */
+export function callVideoInWindow(): HostBackend[] {
+  const list = readCaps()?.videoInWindow;
+  return Array.isArray(list) ? HOST_BACKENDS.filter((b) => list.includes(b)) : [];
+}
+
+/** The backends whose media is voice only on this device (`rust` everywhere; `libp2p` on Linux and macOS with a pre-096
+ *  host). The host keeps `libp2p` in `audioOnly` for older pages; a new page takes out what `videoInWindow` names,
+ *  whose voice-only-ness the verdict tells per call (`media: "audio"` on the window's offer/answer). */
 export function callAudioOnly(): HostBackend[] {
-  const list = readCaps()?.audioOnly;
-  return Array.isArray(list) ? HOST_BACKENDS.filter((b) => list.includes(b)) : ["rust"];
+  const caps = readCaps();
+  const list = caps?.audioOnly;
+  const window = callVideoInWindow();
+  return (Array.isArray(list) ? HOST_BACKENDS.filter((b) => list.includes(b)) : (["rust"] as HostBackend[])).filter((b) => !window.includes(b));
 }
 
 /** Whether this app can run or reach an rtc-node itself (desktop): the node settings and the Debug view's node data. */
@@ -469,6 +484,8 @@ type Current = {
   legs: Partial<Record<CallTransport, HostBackend>>;
   /** A dual caller's own offers so far. */
   descs: Partial<Record<CallTransport, CallDescription>>;
+  /** A caller's legs whose offer came tagged `media: "audio"` (the window-video verdict was no): voice only here. */
+  voice: CallTransport[];
   /** What the invite offers (caller), the transport answered on (callee). */
   offers: CallTransport[];
   /** Offered legs that failed after the invite: an accept on one fails the call. */
@@ -508,6 +525,8 @@ export function createCallController(deps: CallControllerDeps): CallController {
   };
 
   const voiceHere = (b: HostBackend | undefined): boolean => !!b && callAudioOnly().includes(b);
+  /** Leg `t` of this call has no video here: its backend never does, or its window-video verdict said no. */
+  const voiceLeg = (c: Current, t: CallTransport): boolean => voiceHere(c.legs[t]) || c.voice.includes(t);
 
   /** Settles when the signal is written, or after a failure has been told and its call closed. */
   const send = (peer: string, signal: CallSignal): Promise<unknown> => {
@@ -606,7 +625,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
     c.offers = TRANSPORTS.filter((t) => c.descs[t]);
     if (!c.offers.length) return;
     c.transport = c.offers[0]; // WebRTC when offered: what an older callee most likely answers
-    const voice = c.offers.filter((t) => voiceHere(c.legs[t]));
+    const voice = c.offers.filter((t) => voiceLeg(c, t));
     const media: CallMediaKind = c.asked === "video" && c.media === "video" && voice.length < c.offers.length ? "video" : "audio";
     c.invited = true;
     // ringing counts from the invite written, not from gathering, rtc-node's download, sealing or the peer inbox's GET
@@ -641,7 +660,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
     if (!(settings.webrtc || settings.libp2p) || !caps.length || !deps.canRing(s.from)) return;
     const c: Current = {
       call: s.call, peer: s.from, media: s.media, asked: s.media, transport: s.transport, role: "callee", state: "ringing",
-      invited: true, legs: {}, descs: {}, offers: [], lost: [], dual: false, setup: false, dbg: noDebug(),
+      invited: true, legs: {}, descs: {}, voice: [], offers: [], lost: [], dual: false, setup: false, dbg: noDebug(),
     };
     if (cur) return signal(c, "decline", { reason: "busy" });
     const choice = chooseIncoming(offeredTransports(s), settings, caps, hasDualHost());
@@ -685,7 +704,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
       const dual = plan.legs.length > 1;
       const c: Current = {
         call, peer, media: plan.media, asked: media, transport: first.transport, role: "caller", state: "ringing", invited: false,
-        legs: Object.fromEntries(plan.legs.map((l) => [l.transport, l.backend])), descs: {}, offers: plan.legs.map((l) => l.transport),
+        legs: Object.fromEntries(plan.legs.map((l) => [l.transport, l.backend])), descs: {}, voice: [], offers: plan.legs.map((l) => l.transport),
         lost: [], dual, setup: false, dbg: noDebug(),
       };
       open(c, first.backend, undefined, dual ? { also: "libp2p" } : {});
@@ -751,7 +770,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
       c.offers = [s.transport];
       arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
       // the callee can only take our video call as voice, or the chosen leg is voice only here: the window drops the camera
-      const downgrade = c.media === "video" && (s.media === "audio" || voiceHere(c.legs[s.transport]));
+      const downgrade = c.media === "video" && (s.media === "audio" || voiceLeg(c, s.transport));
       if (downgrade) c.media = "audio";
       // the other leg stops at the host on this answer
       c.legs = { [s.transport]: c.legs[s.transport] };
@@ -785,6 +804,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
         const d = descriptionOf(m, t);
         if (!c.legs[t] || c.descs[t] || !(d.sdp || d.p2p)) return;
         c.descs[t] = d;
+        if (m.media === "audio" && !c.voice.includes(t)) c.voice.push(t);
         if (d.p2p) c.dbg.me = d.p2p.peerId;
         if (!missing(c).length) return sendInvite(c);
         // the other leg (rtc-node still downloading?) gets a little longer, then the call goes without it
@@ -797,6 +817,8 @@ export function createCallController(deps: CallControllerDeps): CallController {
         if (!(d.sdp || d.p2p)) return;
         if (c.enable && !c.setup) enabled(c, c.enable); // its `enable` did not come through: the answer says it all
         if (d.p2p) c.dbg.me = d.p2p.peerId;
+        // the window-video verdict was no: the accept says voice
+        if (m.media === "audio") c.media = "audio";
         c.state = "connecting";
         arm(c, CONNECT_TIMEOUT_MS, () => expire(c, "failed"));
         signal(c, "accept", d);

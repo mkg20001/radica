@@ -253,7 +253,8 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > video-only with no camera left -> receive-only (`onVideoError("camera")`).
   > fail: (test-5, 2026-12-13) Hang up after a mid-call camera switch freezes the call window (Linux, libp2p video call, window
   > video's element path): `the call ends on both sides: timed out after 30 s` / `A-call: Runtime.evaluate got no answer within
-  > 30000 ms`, B stays "Connected" (reproduced 2/2: `ui/testnet/e2e/call-devices.mjs`, and a camera-only switch then Hang up;
+  > 30000 ms`, B stays "Connected" (3 of 4 unmodified tries: `ui/testnet/e2e/call-devices.mjs` once, a camera-only switch then Hang up twice;
+  > the 4th, the `ci:e2e` run, hung up fine, so the best-effort step can pass by luck;
   > Hang up without a switch closes both windows in ~0.1 s). After `switchKind`'s element path the preview plays the new
   > `MediaStream` (`showPreview(stream)`) while `local` holds the same track in another stream; `release()` then stops it with
   > the preview still attached. Probes: `#call-local` `pause()` + `srcObject = null` before Hang up, or stopping the preview's
@@ -389,7 +390,31 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
 - [x] [test] test-4: `npm test`, `npm run build` (zero errors). after: test-1, test-2, ui-5.
   > test: (2026-12-13, `npm ci` in `ui/` and `attester/`) `npm test` 1399/1399 pass (also after the `e2e-call-devices` step's `ciE2e.test.ts` assertions), `npm run build` 0 errors.
 - [ ] [test] test-5: e2e `ui/testnet/e2e/call-devices.mjs` (+ `lib.mjs` helpers): harness on a port of its own (never 7509/7510/7520/7640/7645/7690/7695/7696/7714/7720–7730), `--b`, `RADICA_CALL_FAKE_AUDIO=1`, mock capture: A's Settings → Choose… lists 2 mock cameras and the fake microphones/speakers (native ids 16 hex only), choose "Mock video device 2" + "Fake microphone 2", Save → `radica_call_devices` saved; libp2p video call A → B: A's `radicaCallDevices()` camera "Mock video device 2", `device_state` input "Fake microphone 2"; mid-call camera → device 1: A `sent` and B `decoded` keep growing; a stored camera with an unknown id and label → fallback note, call goes on; Report/Hide shown; no `/dev/video*` opened (096 scan); best-effort `ci:e2e` step `e2e-call-devices` (`ci-e2e-lib.mjs`, `ciE2e.test.ts`). after: test-3, test-4.
+  > test: (2026-12-13) `ui/testnet/e2e/call-devices.mjs` (results in `<run>/call-devices.json`) + `lib.mjs` helpers (`callDevices`,
+  > `deviceOptions`, `chooseCallDevice`, `devicesSummary`, `openDeviceSetupWindow`, `DEVICE_SELECTS`); best-effort `ci:e2e` step
+  > `e2e-call-devices` (`RADICA_CALL_FAKE_AUDIO=1`, after `e2e-call-video`, in `CALL_STEPS`; `ciE2e.test.ts` updated, 37/37). Harness
+  > port 7718, `--b`, fake audio, DISPLAY/WAYLAND_DISPLAY unset. The page's frame is sandboxed (no `localStorage` for the
+  > inspector): the saved choice is checked as Settings' summary plus the `chosen` of the next window the page opens. 34 checks:
+  > setup lists 2 mock cameras + "Fake microphone 1/2" + "Fake speaker 1/2" (no webview microphone on Linux), WebKit's mock set
+  > 4 microphones / 2 cameras once granted, preview restarts on a camera change, no `frame`/`report`/`hide` posted, Report/Hide
+  > hidden in setup; Cancel saves nothing; Save -> camera by webview id, microphone/speaker by 16-hex native ids; the call opens
+  > with them (`camera` "Mock video device 2", `device_state` "Fake microphone 2"/"Fake speaker 2"), B on the defaults; Choose…
+  > during the call refused with its notice; Devices panel (Report/Hide shown, not covered), camera -> device 1 (video keeps
+  > flowing, 9-15 fps per second right after), microphone -> fake 1 (`device_state` follows), each change saved; Escape closes the
+  > panel; unknown camera + microphone -> defaults, both notices, `device_state.fallback` `["audioIn"]`, call goes on, choice kept;
+  > hang-ups leave rtc-node at 1/0. **Fails at the first Hang up after the camera switch (core-5's `> fail:`)**: 3 of 4 tries.
+  > Fresh-testnet run with `#call-local` detached before Hang up (scratch copy, not committed): 34/34 pass. Full
+  > `RADICA_HARNESS_PORT=7718 nix run .#ci-e2e`: exit 0, 15/15 passed (`e2e-call-devices` passed that time, 1 min 27 s). Device scan
+  > (`/proc/*/fd` every 100 ms over every harness process of the session, script's `deviceMonitor` plus a standalone copy of
+  > media-check's monitor): 0 `/dev/video*`, `/dev/snd/*`, `/dev/media*` (18,114 scans, 6.1 M fds, 2,463 processes; all with the
+  > run's `alsa.conf`, filtered `gst-plugins`, the harness Xvfb). Rerun `call-devices.mjs` (a few times) after core-5's fix.
 - [ ] [test] test-6: rules check (moderation unchanged: Report/Hide outside the panel, setup posts no frames), `updates.ts`, guide, `CHANGELOG.md`, `README.md` calls bullet (device choice; Windows and macOS unverified until run there), `CONTEXT.md` terms; close the spec and its `ISSUES.md` row. after: test-5, ui-5.
+  > test: (2026-12-13) rules checked against the diff: moderation unchanged (Report/Hide stay in `.call-moderation`, outside
+  > `#call-devices`, shown and on top with the panel open in the e2e; the setup window hides them and posts no frames, the relay
+  > drops `frame`/`report`/`hide` from it; device names are local, never published), `updates.ts` top entry 2026-12-13, guide
+  > "Camera and microphone" paragraph, `CONTEXT.md` terms present. Added: `CHANGELOG.md` NEW entry (5.8.0 block), `README.md`
+  > calls bullet sentence (device choice; Windows and macOS unverified until run there) and the e2e/ci developer lists,
+  > `CONTEXT.md` CI-sequence line. Spec not closed: waits for core-5 and test-5.
 
 Parallel: TS `[core]` (core-1..6) and Rust `[core]` (core-7..11) share no file and can run as two builders in separate
 worktrees, both following the Wire section; `radica-ui` can start ui-1 at once and ui-4 after core-3, ui-2/ui-3 after

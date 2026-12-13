@@ -18,6 +18,7 @@ import {
   SECRET_ENV,
   SKIP_FILE,
   STEPS,
+  CALL_STEPS,
   blockedBy,
   checkTools,
   classify,
@@ -32,6 +33,7 @@ import {
   renderSummary,
   secretsFrom,
   statusText,
+  stepEnv,
 } from "../scripts/ci-e2e-lib.mjs";
 import { SKIP_FILE as LIB_SKIP_FILE, skip } from "../testnet/e2e/lib.mjs";
 
@@ -58,6 +60,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     "e2e-two-users",
     "e2e-close-b",
     "e2e-call",
+    "e2e-call-matrix",
     "no-testnet-after",
   ]);
   assert.equal(new Set(IDS).size, IDS.length);
@@ -66,8 +69,9 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     assert.ok(s.timeoutMin > 0 && s.timeoutMin <= 30, s.id);
     for (const n of s.needs) assert.ok(IDS.indexOf(n) < IDS.indexOf(s.id), `${s.id} needs ${n}, which runs later`);
   }
-  // only the call is best-effort
-  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call"]);
+  // only the calls are best-effort
+  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call", "e2e-call-matrix"]);
+  assert.deepEqual(CALL_STEPS, ["e2e-call", "e2e-call-matrix"]);
   assert.equal(STEPS.find((s) => s.id === "tools").cmd, null);
   assert.equal(GRACE_MS, 60_000);
   assert.equal(CI_DIR, ".testnet-harness/ci");
@@ -75,7 +79,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
 
 test("STEPS: harness steps run the headless harness on existing e2e scripts, the first one fresh", () => {
   const harness = STEPS.filter((s) => s.harness);
-  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-call"]);
+  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-call", "e2e-call-matrix"]);
   for (const s of harness) {
     assert.deepEqual(s.cmd.slice(0, 3), ["node", "ui/scripts/testnet-headless.mjs", "run"]);
     assert.equal(s.cmd.at(-1), s.script);
@@ -88,6 +92,11 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
     assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
   }
   assert.equal(STEPS.find((s) => s.id === "e2e-call").script, "ui/testnet/e2e/call.mjs");
+  // TASK-095: the call matrix needs the debug build's fake audio device (no sound card on the harness)
+  const matrix = STEPS.find((s) => s.id === "e2e-call-matrix");
+  assert.equal(matrix.script, "ui/testnet/e2e/call-matrix.mjs");
+  assert.deepEqual(matrix.env, { RADICA_CALL_FAKE_AUDIO: "1" });
+  assert.deepEqual(STEPS.filter((s) => s.env).map((s) => s.id), ["e2e-call-matrix"], "no other step changes the environment");
   // desktop-test needs ui/dist (build.rs embeds it); the --locked cargo commands
   for (const id of ["desktop-test", "desktop-build"]) {
     const s = STEPS.find((x) => x.id === id);
@@ -176,16 +185,29 @@ test("planSteps: non-Linux harness steps skipped locally, failed in CI", () => {
   assert.ok(planSteps(STEPS, { platform: "linux", ci: true }).every((s) => s.preset === null));
 });
 
-test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes the call required", () => {
-  const kind = (env) => planSteps(STEPS, { env }).find((s) => s.id === "e2e-call").kind;
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "1" }), "required");
-  assert.equal(kind({}), "best-effort");
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "0" }), "best-effort");
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "" }), "best-effort");
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "true" }), "best-effort");
+test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes both call steps required", () => {
+  for (const id of ["e2e-call", "e2e-call-matrix"]) {
+    const kind = (env) => planSteps(STEPS, { env }).find((s) => s.id === id).kind;
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "1" }), "required", id);
+    assert.equal(kind({}), "best-effort", id);
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "0" }), "best-effort", id);
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "" }), "best-effort", id);
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "true" }), "best-effort", id);
+  }
   // nothing else changes kind
   const req = planSteps(STEPS, { env: { RADICA_E2E_CALL_REQUIRED: "1" } });
   assert.ok(req.every((s) => s.kind === "required"));
+});
+
+test("stepEnv: the runner's environment plus the step's own, which wins; untouched without one", () => {
+  const base = { PATH: "/bin", RADICA_CALL_FAKE_AUDIO: "0", HOME: "/h" };
+  const matrix = STEPS.find((s) => s.id === "e2e-call-matrix");
+  assert.deepEqual(stepEnv(matrix, base), { PATH: "/bin", RADICA_CALL_FAKE_AUDIO: "1", HOME: "/h" });
+  assert.deepEqual(base.RADICA_CALL_FAKE_AUDIO, "0", "the base is not changed");
+  const call = STEPS.find((s) => s.id === "e2e-call");
+  assert.deepEqual(stepEnv(call, base), base);
+  assert.notEqual(stepEnv(call, base), base, "a copy");
+  assert.deepEqual(stepEnv(null, base), base);
 });
 
 // ---------- needs ----------

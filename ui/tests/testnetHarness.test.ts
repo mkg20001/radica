@@ -17,9 +17,11 @@ import {
   HARNESS_REFUSED_PORTS,
   HARNESS_TOOLS,
   LAYOUT_CELL,
+  PAGE_WINDOWS,
   WINDOWS,
   alsaConfigPath,
   alsaNullConfig,
+  clickPlan,
   ctlCommand,
   displayNumber,
   flattenFrames,
@@ -32,6 +34,8 @@ import {
   harnessPaths,
   harnessPort,
   isBlockedGstPlugin,
+  isCallUrl,
+  isCallWindow,
   layout,
   matchesTitle,
   missingTools,
@@ -40,6 +44,7 @@ import {
   parseHarnessArgs,
   parseInspectorIndex,
   parseScreen,
+  parseShellVars,
   pickRadicaContext,
   pickTarget,
   platformError,
@@ -217,7 +222,13 @@ test("ctlCommand: every op, its window rules and argument checks", () => {
   assert.throws(() => ctlCommand("key", ["A"]), /at least one keysym/);
   assert.throws(() => ctlCommand("key", ["A", "Return;rm"]), /bad keysym/);
   assert.deepEqual(ctlCommand("eval", ["A", "document", ".title"]), { op: "eval", window: "A", js: "document .title" });
-  assert.throws(() => ctlCommand("eval", ["A-call", "1"]), /A or B/, "call windows have no page client");
+  // TASK-095 core-10: call windows have a page client too (`h.page("A-call")`)
+  assert.deepEqual(ctlCommand("eval", ["A-call", "1"]), { op: "eval", window: "A-call", js: "1" });
+  assert.deepEqual(ctlCommand("text", ["B-call", "#call-status"]), { op: "text", window: "B-call", selector: "#call-status" });
+  assert.deepEqual(ctlCommand("clicksel", ["B-call", "#call-accept"]), { op: "clicksel", window: "B-call", selector: "#call-accept" });
+  assert.deepEqual(ctlCommand("wait", ["A-call", "#call-hangup", "100"]), { op: "wait", window: "A-call", selector: "#call-hangup", ms: 100 });
+  assert.throws(() => ctlCommand("eval", ["C-call", "1"]), /A, B, A-call or B-call/);
+  assert.throws(() => ctlCommand("eval", ["screen", "1"]), /window must be/);
   assert.deepEqual(ctlCommand("text", ["B", "#me"]), { op: "text", window: "B", selector: "#me" });
   assert.throws(() => ctlCommand("text", ["B"]), /selector is missing/);
   assert.throws(() => ctlCommand("text", ["B", "a", "b"]), /too many/);
@@ -338,6 +349,38 @@ test("pickTarget: the Radica contract (any loopback spelling), else the first no
   assert.equal(pickTarget(null, RADICA_URL), null);
   const blank = { name: "Radica (testnet)", url: "about:blank", socket: "/socket/1/1/WebPage" };
   assert.equal(pickTarget([call, blank], undefined), blank);
+});
+
+test("pickTarget { call: true }: the last call.html target, else null; isCallUrl / isCallWindow / PAGE_WINDOWS", () => {
+  const call1 = { name: "c1", url: "http://127.0.0.1:7520/call.html", socket: "/socket/1/2/WebPage" };
+  const call2 = { name: "c2", url: "http://radica.localhost/call.html#x", socket: "/socket/1/5/WebPage" };
+  const radica = { name: "r", url: RADICA_URL, socket: "/socket/1/4/WebPage" };
+  assert.equal(pickTarget([call1, radica, call2], RADICA_URL, { call: true }), call2, "the newest call window");
+  assert.equal(pickTarget([radica, call1], RADICA_URL, { call: true }), call1);
+  assert.equal(pickTarget([radica], RADICA_URL, { call: true }), null, "never the page instead");
+  assert.equal(pickTarget(null, RADICA_URL, { call: true }), null);
+  assert.equal(pickTarget([call1, radica], RADICA_URL, {}), radica, "default unchanged");
+  for (const u of ["http://127.0.0.1:1/call.html", "https://x/call.html?a=1", "app://call.html#f"]) assert.equal(isCallUrl(u), true, u);
+  for (const u of ["http://x/call.htmlx", "http://x/recall.html.bak", "http://x/v1/contract/web/K/", "", null, undefined]) assert.equal(isCallUrl(u), false, String(u));
+  assert.deepEqual(PAGE_WINDOWS, WINDOWS);
+  assert.deepEqual(["A-call", "B-call", "A", "B", "C-call", "a-call", "A-call "].map(isCallWindow), [true, true, false, false, false, false, false]);
+});
+
+test("clickPlan: window pixels to the screen, a nudge when the pointer is already there, outside throws", () => {
+  const win = { x: 100, y: 50, width: 360, height: 640 };
+  assert.deepEqual(clickPlan(win, 10.4, 20.6), { x: 110, y: 71, rel: { x: 10, y: 21 }, move: true, nudge: null });
+  assert.deepEqual(clickPlan(win, 10, 21, { x: 0, y: 0 }), { x: 110, y: 71, rel: { x: 10, y: 21 }, move: true, nudge: null });
+  assert.deepEqual(clickPlan(win, 10, 21, { x: 110, y: 71 }), { x: 110, y: 71, rel: { x: 10, y: 21 }, move: false, nudge: { x: 9, y: 21 } });
+  assert.deepEqual(clickPlan(win, 0, 0, { x: 100, y: 50 }).nudge, { x: 1, y: 0 }, "at the left edge it nudges right");
+  assert.deepEqual(clickPlan(win, 359, 639), { x: 459, y: 689, rel: { x: 359, y: 639 }, move: true, nudge: null });
+  for (const [x, y] of [[-1, 0], [0, -1], [360, 0], [0, 640], [NaN, 0]]) assert.throws(() => clickPlan(win, x, y), /outside/, `${x},${y}`);
+});
+
+test("parseShellVars: KEY=value lines (xdotool --shell), numbers as numbers", () => {
+  assert.deepEqual(parseShellVars("WINDOW=4194307\nX=12\nY=-3\nSCREEN=0\n"), { WINDOW: 4194307, X: 12, Y: -3, SCREEN: 0 });
+  assert.deepEqual(parseShellVars("NAME=Radica (testnet)\n=bad\nnoequals\n K = 1.5 "), { NAME: "Radica (testnet)", K: "1.5" });
+  assert.deepEqual(parseShellVars(""), {});
+  assert.deepEqual(parseShellVars(null), {});
 });
 
 test("wrapForTarget / unwrapFromTarget round trip", () => {

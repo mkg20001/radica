@@ -22,6 +22,15 @@ const LOST_TIMEOUT_MS = 15_000;
 const RETRY_MS = 2000;
 /** A video-only session whose protocol is still held (the previous call window's session not gone yet) tries again once. */
 const TAKEN_RETRY_MS = 1000;
+/** A **key request** (TASK-096): one byte `3` sent back on a video channel we receive, after the peer's node dropped
+ *  messages (`gap`): the sender's next chunk is a keyframe. Old peers never read their sending channel and still send a
+ *  key every 40 frames. Never a chunk (`parseChunk` wants more than 9 bytes). */
+export const KEY_REQUEST = 3;
+const KEY_REQUEST_MS = 1000;
+const DETECT_TIMEOUT_MS = 2000;
+/** What window video encodes: `detectCallVideo` asks for exactly this. */
+const VIDEO_ENCODER_CONFIG = { codec: VIDEO.codec, ...FRAME_MAX, bitrate: VIDEO.bitrate, framerate: VIDEO.framerate, latencyMode: "realtime" } as const;
+const VIDEO_DECODER_CONFIG = { codec: VIDEO.codec, optimizeForLatency: true } as const;
 /** Every call channel, both ways (contract 7 of TASK-092). */
 export const CALL_FRAMING: Framing = "live";
 
@@ -94,6 +103,28 @@ function within<T>(p: Promise<T>, ms: number, name: string): Promise<T> {
     timer = setTimeout(() => reject(Object.assign(new Error(`${name} timed out`), { name })), ms);
   });
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+/** Whether this webview can do window video (TASK-096): WebCodecs VP8 encode (640x360, 600 kbps, 20 fps, realtime)
+ *  and decode supported, `VideoFrame`, `canvas.captureStream()` and `getUserMedia` there. False on any doubt, and after
+ *  2 s without an answer. The camera itself is checked only at capture (receive-only when it fails). */
+export async function detectCallVideo(env: any = globalThis): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const fn = (x: unknown) => typeof x === "function";
+    if (!fn(env.VideoEncoder?.isConfigSupported) || !fn(env.VideoDecoder?.isConfigSupported) || !fn(env.VideoFrame)) return false;
+    if (!fn(env.HTMLCanvasElement?.prototype?.captureStream) || !fn(env.navigator?.mediaDevices?.getUserMedia)) return false;
+    const check = Promise.all([env.VideoEncoder.isConfigSupported(VIDEO_ENCODER_CONFIG), env.VideoDecoder.isConfigSupported(VIDEO_DECODER_CONFIG)]).then(
+      ([e, d]) => e?.supported === true && d?.supported === true,
+      () => false,
+    );
+    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), DETECT_TIMEOUT_MS)));
+    return await Promise.race([check, late]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Whether this webview reads track frames itself (Chromium: WebView2); else element capture (WebKit). */
@@ -205,7 +236,7 @@ export function createCallLibp2p(
     if (encodedSize !== `${width}x${height}`) {
       if (encodedSize) needKey = true;
       encodedSize = `${width}x${height}`;
-      videoEncoder.configure({ codec: VIDEO.codec, width, height, bitrate: VIDEO.bitrate, framerate: VIDEO.framerate, latencyMode: "realtime" });
+      videoEncoder.configure({ ...VIDEO_ENCODER_CONFIG, width, height });
     }
     return videoEncoder;
   }
@@ -392,8 +423,16 @@ export function createCallLibp2p(
     };
   }
 
-  /** The other side's video, drawn on a canvas that feeds `remote`. */
-  function videoSink(): (chunk: Chunk) => void {
+  /** Asks the sender of `channel` (the video we receive) for a keyframe, at most once a second. */
+  let keyAsked: ReturnType<typeof setTimeout> | undefined;
+  function askKey(channel: RtcChannel): void {
+    if (keyAsked || closed || receiving.video !== channel || !channel.send(new Uint8Array([KEY_REQUEST]))) return;
+    stats.keyRequests++;
+    keyAsked = setTimeout(() => (keyAsked = undefined), KEY_REQUEST_MS);
+  }
+
+  /** The other side's video, drawn on a canvas that feeds `remote`. `skip()`: frames were lost, wait for a keyframe. */
+  function videoSink(askKey: () => void): { play(chunk: Chunk): void; skip(): void } {
     const canvas = document.createElement("canvas");
     const paint = canvas.getContext("2d")!;
     let shown = false;
@@ -420,14 +459,15 @@ export function createCallLibp2p(
           error: (e) => console.warn("[Calls] video decoder:", e),
         }),
       );
-      d.configure({ codec: VIDEO.codec, optimizeForLatency: true });
+      d.configure(VIDEO_DECODER_CONFIG);
       return d;
     };
     let decoder = fresh();
-    return (c) => {
+    const play = (c: Chunk) => {
       if (decoder.state === "closed") {
         decoder = fresh(); // after an error: start over at the next keyframe
         wantKey = true;
+        askKey();
       }
       // falling behind: skip to the next keyframe rather than show old video
       if (c.type !== "key" && (wantKey || decoder.decodeQueueSize > 10)) {
@@ -441,6 +481,13 @@ export function createCallLibp2p(
         wantKey = true;
       }
     };
+    return {
+      play,
+      skip() {
+        wantKey = true;
+        askKey();
+      },
+    };
   }
 
   const gate = createPeerGate<RtcChannel>((channel) => {
@@ -449,11 +496,13 @@ export function createCallLibp2p(
     if (closed || channel.closed || unwanted) return channel.reset();
     receiving[k]?.reset();
     receiving[k] = channel;
-    const play = k === "video" ? videoSink() : audioSink();
+    const sink = k === "video" ? videoSink(() => askKey(channel)) : { play: audioSink(), skip() {} };
     channel.addEventListener("message", (e) => {
       const chunk = receiving[k] === channel && !closed ? parseChunk((e as CustomEvent<Uint8Array>).detail) : null;
-      if (chunk) play(chunk);
+      if (chunk) sink.play(chunk);
     });
+    // the peer's node dropped some of its video (we were behind): deltas until the next key are useless
+    if (k === "video") channel.addEventListener("gap", () => receiving.video === channel && !closed && sink.skip());
     watch(channel, () => receiving[k] === channel);
     // video-only: `remote` has no track before the first picture (the video sink tells it then)
     if (videoOnly) return;
@@ -526,7 +575,14 @@ export function createCallLibp2p(
             const channel = await node!.open(peerId, k === "video" ? VIDEO_PROTOCOL : AUDIO_PROTOCOL, { hint: h, framing: CALL_FRAMING });
             if (closed || !sends(k)) return channel.reset();
             sending[k] = channel;
-            if (k === "video") needKey = true;
+            if (k === "video") {
+              needKey = true;
+              // the receiver lost frames and asks for a key (old receivers never do)
+              channel.addEventListener("message", (e) => {
+                const b = (e as CustomEvent<Uint8Array>).detail;
+                if (sending.video === channel && b.length === 1 && b[0] === KEY_REQUEST) needKey = true;
+              });
+            }
             return watch(channel, () => sending[k] === channel);
           } catch (e) {
             console.warn("[Calls] libp2p open:", e);
@@ -542,6 +598,7 @@ export function createCallLibp2p(
   function release(): void {
     closed = true;
     clearTimeout(lostTimer);
+    clearTimeout(keyAsked);
     local?.getTracks().forEach((t) => t.stop());
     local = null;
     for (const c of codecs) if (c.state !== "closed") c.close();

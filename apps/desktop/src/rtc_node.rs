@@ -116,7 +116,14 @@ fn spawn_tied(mut command: Command) -> std::io::Result<Child> {
     // SAFETY: only async-signal-safe calls (prctl, getppid) run between fork and exec.
     unsafe {
         command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) != 0 {
+            if libc::prctl(
+                libc::PR_SET_PDEATHSIG,
+                libc::SIGKILL as libc::c_ulong,
+                0,
+                0,
+                0,
+            ) != 0
+            {
                 return Err(std::io::Error::last_os_error());
             }
             // the app died between fork and prctl: nobody would kill us
@@ -407,7 +414,11 @@ pub fn parse_admin(admin: &Value) -> (Option<Vec<String>>, Option<u64>, Option<u
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect()
     });
-    (addrs, admin["sessions"].as_u64(), admin["channels"].as_u64())
+    (
+        addrs,
+        admin["sessions"].as_u64(),
+        admin["channels"].as_u64(),
+    )
 }
 
 #[cfg(test)]
@@ -473,7 +484,11 @@ mod tests {
             );
             assert!(parse_release(&json!({ "assets": [] }), asset).is_err());
             // another platform's build is not ours
-            let other = if asset == ASSETS[0] { ASSETS[1] } else { ASSETS[0] };
+            let other = if asset == ASSETS[0] {
+                ASSETS[1]
+            } else {
+                ASSETS[0]
+            };
             assert!(parse_release(&release(other, &digest, &url), asset).is_err());
         }
     }
@@ -587,7 +602,10 @@ mod tests {
         .join()
         .unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        assert!(child.try_wait().unwrap().is_none(), "killed with its thread");
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "killed with its thread"
+        );
         child.kill().unwrap();
         child.wait().unwrap();
     }

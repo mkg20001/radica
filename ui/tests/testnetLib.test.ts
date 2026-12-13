@@ -25,6 +25,7 @@ import {
   parsePublishOutput,
   seedIsCurrent,
   tailLines,
+  testnetDirOption,
   testnetPaths,
   webUrl,
 } from "../scripts/testnet-lib.mjs";
@@ -278,4 +279,50 @@ test("attachPlan: refuses without published.json, with a name missing or a bad k
 test("noTestnetMessage: names the port and says to start desktop-testnet first", () => {
   assert.equal(noTestnetMessage(7510), "No testnet runs on 127.0.0.1:7510: start `nix run .#desktop-testnet` (or `npm run testnet`) first.");
   assert.match(noTestnetMessage(7600), /127\.0\.0\.1:7600/);
+});
+
+test("TASK-094: RADICA_TESTNET_DIR (absolute, checkout-relative, empty = default), paths follow it", () => {
+  const root = path.join(path.sep, "work", "radica");
+  // unset / empty: no `dir` key at all, the default options are unchanged
+  assert.equal("dir" in parseOptions([], {}, root), false);
+  assert.equal("dir" in parseOptions([], { RADICA_TESTNET_DIR: "" }, root), false);
+  assert.equal(testnetDirOption(undefined, root), undefined);
+  assert.equal(testnetDirOption("", root), undefined);
+  // absolute
+  const abs = path.join(path.sep, "scratch", "tn");
+  assert.equal(parseOptions([], { RADICA_TESTNET_DIR: abs }, root).dir, abs);
+  // relative to the checkout, not to the cwd
+  const rel = parseOptions([], { RADICA_TESTNET_DIR: ".testnet-harness/testnet" }, root).dir;
+  assert.equal(rel, path.join(root, ".testnet-harness", "testnet"));
+  assert.equal(testnetDirOption("x/../y", root), path.join(root, "y"));
+  // combined with flags and the port
+  const o = parseOptions(["--attach"], { RADICA_TESTNET_DIR: abs, RADICA_TESTNET_PORT: "7520" }, root);
+  assert.equal(o.attach, true);
+  assert.equal(o.port, 7520);
+  assert.equal(o.dir, abs);
+  // the checkout itself or anything containing it is refused (--fresh wipes the state dir)
+  for (const bad of [".", root, "..", path.sep, "ui/.."])
+    assert.throws(() => parseOptions([], { RADICA_TESTNET_DIR: bad }, root), /RADICA_TESTNET_DIR must not be the checkout/, bad);
+  // a sibling whose name starts like the checkout is fine
+  assert.equal(testnetDirOption(root + "-tn", root), root + "-tn");
+  // paths follow the dir; the default stays <root>/.testnet
+  const dflt = testnetPaths(root);
+  assert.equal(dflt.T, path.join(root, ".testnet"));
+  assert.deepEqual(testnetPaths(root, path.join(root, ".testnet")), dflt);
+  const p = testnetPaths(root, rel);
+  assert.equal(p.T, rel);
+  assert.equal(p.root, root);
+  assert.equal(p.ui, path.join(root, "ui"), "the ui dir stays in the checkout");
+  for (const k of ["nodeData", "nodePid", "radicaKey", "buildConfig", "published", "seedMarker", "desktop", "desktopB"] as const)
+    assert.ok((p[k] as string).startsWith(rel + path.sep), k);
+  assert.equal(p.nodePid, path.join(rel, "node.pid"));
+  assert.equal(p.desktopB, path.join(rel, "desktop-b"));
+  // fdev keys live in the chosen dir on Linux/macOS; on Windows a non-default dir gets names of its own
+  assert.equal(fdevKeyTargets("linux", p.T, {}, root).dir, path.join(rel, "fdev", "freenet", "website-keys"));
+  const env = { APPDATA: "C:\\AppData" };
+  const wDefault = fdevKeyTargets("win32", dflt.T, env, root).names;
+  const wOther = fdevKeyTargets("win32", p.T, env, root).names;
+  assert.notEqual(wDefault.radica, wOther.radica);
+  assert.notEqual(wDefault.mock, wOther.mock);
+  assert.deepEqual(fdevKeyTargets("win32", testnetPaths(root, rel).T, env, root).names, wOther, "stable per dir");
 });

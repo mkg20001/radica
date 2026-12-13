@@ -15,6 +15,7 @@ use wry::{NewWindowResponse, PermissionKind, PermissionResponse, WebContext, Web
 
 use crate::call;
 use crate::host::{DesktopHost, InstallStep, MANUAL_INSTALL_URL, NodeProbe};
+use crate::rtc_host::{self, HostAction, Monitor, MonitorMsg, NodeHost, PageRequest, Route};
 
 /// Radica web, as the node serves it.
 const RADICA_KEY: &str = "Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw";
@@ -95,34 +96,109 @@ enum Ui {
     CallPage(String),
     /// A call message from the call window of this id (`cw:` IPC).
     CallWindow(WindowId, String),
-    /// `rtc-node` for this call id is up, or could not be.
-    Node(String, Result<crate::rtc_node::Node, String>),
-    /// `rtc-node` is downloading: call id, bytes received, total.
-    NodeProgress(String, u64, Option<u64>),
-    /// The `rust` backend's engine for this call id.
+    /// An rtc-node message from the page (`rtc:` IPC).
+    RtcPage(String),
+    /// The built-in rtc-node's start of this generation is done.
+    NodeStarted(u64, Result<crate::rtc_node::Node, String>),
+    /// The built-in rtc-node is downloading: generation, bytes received, total.
+    NodeProgress(u64, u64, Option<u64>),
+    /// What the monitor session of this id says.
+    Monitor(u64, MonitorMsg),
+    /// The host's call engine (`rust` or native libp2p) for this call id.
     Engine(String, crate::call_audio::Event),
 }
 
-/// `rtc-node` for `call`, downloaded and started off the event loop. A result nobody wants any more is dropped there,
-/// which kills the process.
-fn spawn_node(proxy: EventLoopProxy<Ui>, call: String, mode: AppMode) {
+/// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
+struct NodeDirs {
+    bin: std::path::PathBuf,
+    state: std::path::PathBuf,
+}
+
+fn node_dirs(mode: AppMode) -> Option<NodeDirs> {
+    directories::ProjectDirs::from("", "Freenet", "Radica").map(|d| {
+        let data = d.data_local_dir();
+        NodeDirs {
+            bin: data.join("rtc-node"),
+            state: data.join(format!("{}-p2p", mode.webview_dir_name())),
+        }
+    })
+}
+
+/// Local rtc-nodes' grants (`rtc_host::GrantStore`), next to the webview's profile.
+fn grants_path() -> Option<std::path::PathBuf> {
+    directories::ProjectDirs::from("", "Freenet", "Radica")
+        .map(|d| d.data_local_dir().join("rtc-node-grants.json"))
+}
+
+/// The built-in rtc-node, downloaded and started off the event loop. A result nobody wants any more is dropped by
+/// `NodeHost::started`, which kills the process.
+fn spawn_builtin(proxy: EventLoopProxy<Ui>, generation: u64, args: Vec<String>, dirs: Option<&NodeDirs>) {
+    let dirs = dirs.map(|d| (d.bin.clone(), d.state.clone()));
     std::thread::spawn(move || {
-        let result = directories::ProjectDirs::from("", "Freenet", "Radica")
-            .ok_or_else(|| "no data folder".to_string())
-            .and_then(|d| {
-                let data = d.data_local_dir();
-                let state = data.join(format!("{}-p2p", mode.webview_dir_name()));
-                crate::rtc_node::start(
-                    &data.join("rtc-node"),
-                    &state,
-                    crate::rtc_node::node_args(&state, BUNDLED_ORIGIN),
-                    &mut |received, total| {
-                        let _ = proxy.send_event(Ui::NodeProgress(call.clone(), received, total));
-                    },
-                )
-            });
-        let _ = proxy.send_event(Ui::Node(call, result));
+        let result = match dirs {
+            Some((bin, state)) => crate::rtc_node::start(&bin, &state, args, &mut |received, total| {
+                let _ = proxy.send_event(Ui::NodeProgress(generation, received, total));
+            }),
+            None => Err("no data folder for rtc-node".to_string()),
+        };
+        let _ = proxy.send_event(Ui::NodeStarted(generation, result));
     });
+}
+
+/// The call engine running in the host, which holds the microphone: the `rust` backend's or native libp2p's.
+enum HostEngine {
+    Rtc(crate::call_rtc::Engine),
+    Libp2p(crate::call_libp2p::Engine),
+}
+
+impl HostEngine {
+    fn set_muted(&self, on: bool) {
+        match self {
+            HostEngine::Rtc(e) => e.set_muted(on),
+            HostEngine::Libp2p(e) => e.set_muted(on),
+        }
+    }
+}
+
+/// Carry out what the rtc-node host asks for.
+fn perform_host(
+    actions: Vec<HostAction>,
+    proxy: &EventLoopProxy<Ui>,
+    monitor: &mut Option<Monitor>,
+    dirs: Option<&NodeDirs>,
+    webview: &WebView,
+) {
+    for action in actions {
+        match action {
+            HostAction::StartBuiltin { generation, args } => {
+                spawn_builtin(proxy.clone(), generation, args, dirs)
+            }
+            HostAction::StartMonitor {
+                id,
+                access,
+                admin,
+                interactive,
+            } => {
+                let proxy = std::sync::Mutex::new(proxy.clone());
+                *monitor = Some(Monitor::start(access, admin, interactive, move |msg| {
+                    if let Ok(p) = proxy.lock() {
+                        let _ = p.send_event(Ui::Monitor(id, msg));
+                    }
+                }));
+            }
+            HostAction::StopMonitor => *monitor = None,
+            HostAction::OpenApproval(ui) => launch_externally(&ui),
+            HostAction::ToPage(msg) => post_rtc_to_page(webview, &msg),
+        }
+    }
+}
+
+/// Hand an rtc-node message (contract 3) to the page, only while the main window shows Radica.
+fn post_rtc_to_page(webview: &WebView, msg: &serde_json::Value) {
+    if webview.url().is_ok_and(|u| is_radica_url(&u)) {
+        let d = serde_json::json!({ "type": "radica_rtc", "msg": msg });
+        let _ = webview.evaluate_script(&post_to_frames(&d.to_string()));
+    }
 }
 
 /// The second window, for a call's camera, microphone and controls. Fields drop in order: the webview first.
@@ -171,12 +247,11 @@ fn open_call_window(
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_permission_handler(call_permission)
         .with_ipc_handler(move |req| {
-            if req.uri().to_string().starts_with(BUNDLED_ORIGIN) {
-                if let Some(json) = req.body().strip_prefix("cw:") {
-                    if json.len() <= call::MAX_MESSAGE_BYTES {
-                        let _ = proxy.send_event(Ui::CallWindow(id, json.to_string()));
-                    }
-                }
+            if req.uri().to_string().starts_with(BUNDLED_ORIGIN)
+                && let Some(json) = req.body().strip_prefix("cw:")
+                && json.len() <= call::MAX_MESSAGE_BYTES
+            {
+                let _ = proxy.send_event(Ui::CallWindow(id, json.to_string()));
             }
         });
     #[cfg(target_os = "windows")]
@@ -287,7 +362,7 @@ const OPEN_IN_BROWSER: &str = r#"window.open = function (url) {
 /// reopened. `window.__radicaNative` gives it a real, file-backed alternative that survives that; `initial` is
 /// read from disk once at startup and seeded here since the init script runs before the page's own JS does.
 fn native_storage_script(initial_blob: &str, mode: AppMode) -> String {
-    let calls = serde_json::json!({ "v": 1, "backends": call_backends() }).to_string();
+    let calls = capabilities_json();
     format!(
         r#"(function() {{
   if (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):7509\/v1\/contract\/web\/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw(?:[/?#]|$)|https:\/\/radica\.localhost\/|radica:\/\/localhost\/)/.test(String(location.href || ""))) return;
@@ -349,6 +424,9 @@ fn native_storage_script(initial_blob: &str, mode: AppMode) -> String {
     callCapabilities: function() {{ return {}; }},
     call: function(json) {{
       sendIpc("call:" + String(json));
+    }},
+    rtc: function(json) {{
+      sendIpc("rtc:" + String(json));
     }}
   }};
 }})();"#,
@@ -361,6 +439,28 @@ fn native_storage_script(initial_blob: &str, mode: AppMode) -> String {
 
 fn call_backends() -> &'static [&'static str] {
     call::backends(bundled::FILES.iter().any(|(p, _)| *p == "call.html"))
+}
+
+/// What `__radicaNative.callCapabilities()` tells the page (contract 1).
+fn capabilities_json() -> String {
+    serde_json::json!({
+        "v": 1,
+        "backends": call_backends(),
+        "audioOnly": call::audio_only(),
+        "rtcNode": has_rtc_node(),
+    })
+    .to_string()
+}
+
+/// An `rtc:` IPC message's JSON, if Radica's page sent it and it is small enough.
+fn rtc_ipc<'a>(origin: &str, body: &'a str) -> Option<&'a str> {
+    let msg = body.strip_prefix("rtc:")?;
+    (is_radica_url(origin) && msg.len() <= rtc_host::MAX_RTC_MESSAGE_BYTES).then_some(msg)
+}
+
+/// The page may drive rtc-node through the host (`rtc:` IPC): an rtc-node build exists here and calls are bundled.
+fn has_rtc_node() -> bool {
+    call_backends().contains(&"libp2p")
 }
 
 /// Script that posts the JSON value `payload` to the window and each of its frames (Radica runs in the node's iframe).
@@ -376,24 +476,7 @@ fn storage_path() -> Option<std::path::PathBuf> {
 }
 
 fn write_storage_atomic(path: &std::path::Path, json: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    {
-        use std::io::Write;
-        let mut opts = std::fs::OpenOptions::new();
-        opts.create(true).write(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp)?;
-        f.write_all(json.as_bytes())?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
+    rtc_host::write_private(path, json.as_bytes())
 }
 
 /// Only web pages, and the one app-handler link Radica itself renders (Spore Radio's hand-off to the Spore desktop
@@ -570,6 +653,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             .map(|d| d.data_local_dir().join(format!("{}-call", mode.webview_dir_name()))),
     );
     let call_proxy = event_loop.create_proxy();
+    let rtc_proxy = event_loop.create_proxy();
     let retry = event_loop.create_proxy();
     let offline_proxy = event_loop.create_proxy();
     let voice_proxy = event_loop.create_proxy();
@@ -587,7 +671,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_html(loading_html(mode))
         .with_initialization_script_for_main_only(OPEN_IN_BROWSER, false)
-        .with_initialization_script_for_main_only(&native_storage_script(&initial_storage_blob, mode), false)
+        .with_initialization_script_for_main_only(native_storage_script(&initial_storage_blob, mode), false)
         .with_custom_protocol("radica".into(), |_, req| bundled_response(req.uri().path()))
         .with_navigation_handler(|url| {
             if is_allowed_nav(&url) {
@@ -617,20 +701,25 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 }
                 None => {
                     if let Some(json) = req.body().strip_prefix("storage:") {
-                        if is_radica_url(&origin_uri) && json.len() <= MAX_STORAGE_BYTES {
-                            if let Some(p) = &storage_path {
-                                let _ = write_storage_atomic(p, json);
-                            }
+                        if is_radica_url(&origin_uri)
+                            && json.len() <= MAX_STORAGE_BYTES
+                            && let Some(p) = &storage_path
+                        {
+                            let _ = write_storage_atomic(p, json);
                         }
                     } else if let Some(packet) = req.body().strip_prefix("mesh:") {
-                        if is_radica_url(&origin_uri) {
-                            if let Some(m) = &mesh {
-                                m.send(packet);
-                            }
+                        if is_radica_url(&origin_uri)
+                            && let Some(m) = &mesh
+                        {
+                            m.send(packet);
                         }
                     } else if let Some(msg) = req.body().strip_prefix("call:") {
                         if is_radica_url(&origin_uri) && msg.len() <= call::MAX_MESSAGE_BYTES {
                             let _ = call_proxy.send_event(Ui::CallPage(msg.to_string()));
+                        }
+                    } else if req.body().starts_with("rtc:") {
+                        if let Some(msg) = rtc_ipc(&origin_uri, req.body()) {
+                            let _ = rtc_proxy.send_event(Ui::RtcPage(msg.to_string()));
                         }
                     } else if req.body() == "voice:stop" {
                         if is_radica_url(&origin_uri) {
@@ -640,14 +729,14 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         if is_radica_url(&origin_uri) {
                             voice_ctrl_ipc.cancel();
                         }
-                    } else if let Some(sec_str) = req.body().strip_prefix("voice:start:") {
-                        if is_radica_url(&origin_uri) {
-                            let max_sec = sec_str.trim().parse::<u32>().unwrap_or(10).clamp(1, 60);
-                            let vp = voice_proxy.clone();
-                            voice_ctrl_ipc.start(max_sec, move |ev| {
-                                let _ = vp.send_event(Ui::VoiceEvent(ev));
-                            });
-                        }
+                    } else if let Some(sec_str) = req.body().strip_prefix("voice:start:")
+                        && is_radica_url(&origin_uri)
+                    {
+                        let max_sec = sec_str.trim().parse::<u32>().unwrap_or(10).clamp(1, 60);
+                        let vp = voice_proxy.clone();
+                        voice_ctrl_ipc.start(max_sec, move |ev| {
+                            let _ = vp.send_event(Ui::VoiceEvent(ev));
+                        });
                     }
                 }
             }
@@ -676,11 +765,30 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
     // once the user goes on without a node, the node turning up later must not reload the chat under them
     let mut offline = false;
-    let mut relay = call::Relay::default();
+    let native_libp2p = call::native_libp2p();
+    let mut relay = call::Relay::new(native_libp2p);
     let mut call_window: Option<CallWindow> = None;
-    // held for their Drop: the microphone goes off, rtc-node is killed
-    let mut _engine: Option<crate::call_rtc::Engine> = None;
-    let mut _node: Option<crate::rtc_node::Node> = None;
+    // held for its Drop: the microphone goes off
+    let mut engine: Option<HostEngine> = None;
+    // rtc-node: the host owns the built-in node (dropping it kills the process) and the monitor session
+    let dirs = node_dirs(mode);
+    let node_args = dirs
+        .as_ref()
+        .map(|d| crate::rtc_node::node_args(&d.state, BUNDLED_ORIGIN))
+        .unwrap_or_default();
+    let mut host: NodeHost = NodeHost::new(
+        node_args,
+        rtc_host::GrantStore::load(grants_path()),
+        crate::rtc_node::this_asset().is_some(),
+        native_libp2p,
+    );
+    let mut monitor: Option<Monitor> = None;
+    // the libp2p call engine reaches the node as the host does; the call window (Windows) as itself
+    let node_client = if native_libp2p {
+        rtc_host::Client::Native
+    } else {
+        rtc_host::Client::Window
+    };
     // core-1 spike (TASK-084), until the camera check on hardware has passed: `RADICA_CALL_SPIKE=1 cargo run` opens
     // the call window at start
     #[cfg(debug_assertions)]
@@ -702,21 +810,60 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                     calls = relay.from_window(&msg);
                 }
             }
-            Event::UserEvent(Ui::Node(call, Ok(started))) => {
-                let access = crate::rtc_client::NodeAccess { url: started.url.clone(), token: Some(started.token.clone()), local: false };
-                if let Some(actions) = relay.node_ready(&call, &access) {
-                    _node = Some(started);
-                    calls = actions;
+            Event::UserEvent(Ui::RtcPage(msg)) => match rtc_host::parse_request(&msg) {
+                Some(PageRequest::Config(cfg)) => {
+                    let actions = host.configure(cfg, call_backends(), relay.busy());
+                    perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                }
+                Some(PageRequest::Status) => match (host.request_status(), &monitor) {
+                    (Route::AskMonitor, Some(m)) => m.status(),
+                    (Route::Now(v), _) => post_rtc_to_page(&webview, &v),
+                    (Route::AskMonitor, None) => post_rtc_to_page(&webview, &host.status_json(None)),
+                },
+                Some(PageRequest::Graph) => match (host.request_graph(), &monitor) {
+                    (Route::AskMonitor, Some(m)) => m.graph(),
+                    (Route::Now(v), _) => post_rtc_to_page(&webview, &v),
+                    (Route::AskMonitor, None) => post_rtc_to_page(
+                        &webview,
+                        &rtc_host::graph_json(Err("rtc-node is not connected".into())),
+                    ),
+                },
+                Some(PageRequest::Connect) => {
+                    let actions = host.connect();
+                    perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                }
+                None => {}
+            },
+            Event::UserEvent(Ui::NodeStarted(generation, result)) => {
+                let actions = host.started(generation, result);
+                perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                if let Some(call) = relay.waiting_for_node().map(str::to_owned) {
+                    match host.readiness() {
+                        rtc_host::Readiness::Ready => {
+                            if let Some(access) = host.access(node_client) {
+                                calls.extend(relay.node_ready(&call, &access).unwrap_or_default());
+                            }
+                        }
+                        rtc_host::Readiness::Failed(e) => {
+                            if let Some(msg) = relay.node_failed(&call, &e) {
+                                post_call_to_page(&webview, &msg);
+                            }
+                        }
+                        rtc_host::Readiness::Pending => {}
+                    }
                 }
             }
-            Event::UserEvent(Ui::Node(call, Err(e))) => {
-                eprintln!("Radica: {e}");
-                if let Some(msg) = relay.node_failed(&call, &e) {
-                    post_call_to_page(&webview, &msg);
+            Event::UserEvent(Ui::NodeProgress(generation, received, total)) => {
+                host.progress(generation, received, total);
+                if host.readiness() == rtc_host::Readiness::Pending
+                    && let Some(call) = relay.waiting_for_node().map(str::to_owned)
+                {
+                    calls.extend(relay.node_progress(&call, received, total));
                 }
             }
-            Event::UserEvent(Ui::NodeProgress(call, received, total)) => {
-                calls.extend(relay.node_progress(&call, received, total));
+            Event::UserEvent(Ui::Monitor(id, msg)) => {
+                let actions = host.monitor_msg(id, msg);
+                perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
             }
             Event::UserEvent(Ui::Engine(call, event)) => calls = relay.engine_event(&call, event),
             Event::UserEvent(Ui::Status(s)) => status(&s, false),
@@ -752,8 +899,9 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 if window_id == window.id() {
                     // `run` exits the process without running destructors
                     call_window = None;
-                    _node = None;
-                    _engine = None;
+                    engine = None;
+                    monitor = None;
+                    host.shutdown();
                     voice_ctrl_close.cancel();
                     *flow = ControlFlow::Exit;
                 } else if call_window.as_ref().is_some_and(|c| c.window.id() == window_id) {
@@ -762,52 +910,98 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             }
             _ => {}
         }
-        let failed = relay.perform(calls, |action| {
-            match action {
-                call::Action::Open => {
-                    let opened = open_call_window(target, &mut call_context, proxy.clone(), mode.title())
-                        .inspect_err(|e| eprintln!("Radica: could not open the call window: {e}"))?;
-                    call_window = Some(opened);
-                }
-                call::Action::Close => {
-                    call_window = None;
-                    _node = None;
-                    _engine = None;
-                }
-                call::Action::StartEngine(call, offer) => {
-                    let events = proxy.clone();
-                    _engine = Some(crate::call_rtc::Engine::start(offer, move |e| {
-                        let _ = events.send_event(Ui::Engine(call.clone(), e));
-                    }));
-                }
-                call::Action::EngineAnswer(sdp) => {
-                    if let Some(e) = &_engine {
-                        e.accept(sdp);
+        // a libp2p call's NeedNode is answered with more actions for the relay: round again
+        while !calls.is_empty() {
+            let mut need_node: Option<String> = None;
+            let mut call_ended = false;
+            let failed = relay.perform(std::mem::take(&mut calls), |action| {
+                match action {
+                    call::Action::Open => {
+                        let opened = open_call_window(target, &mut call_context, proxy.clone(), mode.title())
+                            .inspect_err(|e| eprintln!("Radica: could not open the call window: {e}"))?;
+                        call_window = Some(opened);
                     }
-                }
-                call::Action::EngineMute(on) => {
-                    if let Some(e) = &_engine {
-                        e.set_muted(on);
+                    call::Action::Close => {
+                        call_window = None;
+                        engine = None;
+                        call_ended = true;
                     }
-                }
-                call::Action::StopEngine => _engine = None,
-                call::Action::NeedNode(call) => spawn_node(proxy.clone(), call, mode),
-                // carried out by the host's node and engine handling (TASK-092 core-7)
-                call::Action::StartLibp2p(..)
-                | call::Action::EngineAnswerP2p(_)
-                | call::Action::OpenApproval(_)
-                | call::Action::StoreToken(..) => {}
-                call::Action::ToWindow(msg) => {
-                    if let Some(c) = &call_window {
-                        let _ = c.webview.evaluate_script(&format!("window.radicaCall&&window.radicaCall({msg})"));
+                    call::Action::NeedNode(call) => need_node = Some(call),
+                    call::Action::StartEngine(call, offer) => {
+                        let events = proxy.clone();
+                        engine = Some(HostEngine::Rtc(crate::call_rtc::Engine::start(offer, move |e| {
+                            let _ = events.send_event(Ui::Engine(call.clone(), e));
+                        })));
                     }
+                    call::Action::StartLibp2p(call, access, offer) => {
+                        let events = proxy.clone();
+                        engine = Some(HostEngine::Libp2p(crate::call_libp2p::Engine::start(
+                            access,
+                            offer,
+                            move |e| {
+                                let _ = events.send_event(Ui::Engine(call.clone(), e));
+                            },
+                        )));
+                    }
+                    call::Action::EngineAnswer(sdp) => {
+                        if let Some(HostEngine::Rtc(e)) = &engine {
+                            e.accept(sdp);
+                        }
+                    }
+                    call::Action::EngineAnswerP2p(p2p) => {
+                        if let Some(HostEngine::Libp2p(e)) = &engine {
+                            e.accept(p2p);
+                        }
+                    }
+                    call::Action::EngineMute(on) => {
+                        if let Some(e) = &engine {
+                            e.set_muted(on);
+                        }
+                    }
+                    call::Action::StopEngine => engine = None,
+                    call::Action::OpenApproval(ui) => launch_externally(&ui),
+                    call::Action::StoreToken(client, token) => {
+                        let actions = host.store_grant(client, token);
+                        perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                    }
+                    call::Action::ToWindow(msg) => {
+                        if let Some(c) = &call_window {
+                            let _ = c.webview.evaluate_script(&format!("window.radicaCall&&window.radicaCall({msg})"));
+                        }
+                    }
+                    call::Action::ToPage(msg) => post_call_to_page(&webview, &msg),
                 }
-                call::Action::ToPage(msg) => post_call_to_page(&webview, &msg),
+                Ok(())
+            });
+            if let Some(msg) = failed {
+                post_call_to_page(&webview, &msg);
+                call_window = None;
+                engine = None;
+                call_ended = true;
             }
-            Ok(())
-        });
-        if let Some(msg) = failed {
-            post_call_to_page(&webview, &msg);
+            if call_ended && !relay.busy() {
+                // a stop of the built-in node deferred for this call happens now
+                let actions = host.call_ended(call_backends());
+                perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+            }
+            if let Some(call) = need_node {
+                let (actions, ready) = host.call_needs_node();
+                perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                match ready {
+                    rtc_host::Readiness::Ready => {
+                        if let Some(access) = host.access(node_client) {
+                            calls.extend(relay.node_ready(&call, &access).unwrap_or_default());
+                        }
+                    }
+                    rtc_host::Readiness::Failed(e) => {
+                        if let Some(msg) = relay.node_failed(&call, &e) {
+                            post_call_to_page(&webview, &msg);
+                        }
+                    }
+                    // `Ui::NodeStarted` finishes it
+                    rtc_host::Readiness::Pending => {}
+                }
+            }
         }
     });
 }
@@ -877,8 +1071,34 @@ mod tests {
         let full_script = native_storage_script("{}", AppMode::Full);
         assert!(full_script.contains("getAppMode: function() { return \"full\"; }"));
         assert!(full_script.contains(&format!("getAppVersion: function() {{ return \"{}\"; }}", env!("CARGO_PKG_VERSION"))));
-        assert!(full_script.contains("callCapabilities: function() { return \"{\\\"backends\\\":["));
+        assert!(full_script.contains("callCapabilities: function() { return \"{\\\"audioOnly\\\":["));
+        assert!(full_script.contains("\\\"backends\\\":["));
+        assert!(full_script.contains(&format!("\\\"rtcNode\\\":{}", has_rtc_node())));
         assert!(full_script.contains("sendIpc(\"call:\" + String(json))"));
+        assert!(full_script.contains("rtc: function(json)"));
+        assert!(full_script.contains("sendIpc(\"rtc:\" + String(json))"));
+    }
+
+    #[test]
+    fn capabilities_follow_contract_1() {
+        let caps: serde_json::Value = serde_json::from_str(&capabilities_json()).unwrap();
+        assert_eq!(caps["v"], 1);
+        assert_eq!(caps["backends"], serde_json::json!(call_backends()));
+        assert_eq!(caps["audioOnly"], serde_json::json!(call::audio_only()));
+        assert_eq!(caps["rtcNode"], has_rtc_node());
+        assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
+    }
+
+    #[test]
+    fn only_radica_s_page_reaches_rtc_node() {
+        let config = r#"rtc:{"v":1,"op":"status"}"#;
+        assert_eq!(rtc_ipc(RADICA_WEB_URL, config), Some(r#"{"v":1,"op":"status"}"#));
+        assert_eq!(rtc_ipc(&format!("{BUNDLED_ORIGIN}index.html"), config), Some(r#"{"v":1,"op":"status"}"#));
+        assert_eq!(rtc_ipc("http://127.0.0.1:7509/v1/contract/web/GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac/", config), None);
+        assert_eq!(rtc_ipc("https://evil.example/", config), None);
+        assert_eq!(rtc_ipc(RADICA_WEB_URL, r#"call:{"v":1}"#), None);
+        let big = format!("rtc:{}", "a".repeat(rtc_host::MAX_RTC_MESSAGE_BYTES + 1));
+        assert_eq!(rtc_ipc(RADICA_WEB_URL, &big), None);
     }
 
     #[test]

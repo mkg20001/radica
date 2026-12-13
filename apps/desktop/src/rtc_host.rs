@@ -731,6 +731,14 @@ impl<N: Process> NodeHost<N> {
         actions
     }
 
+    /// The app is closing: the built-in node goes now (the event loop exits without running destructors).
+    pub fn shutdown(&mut self) {
+        self.generation += 1;
+        self.builtin = Builtin::Off;
+        self.monitor = MonitorState::Off;
+        self.monitor_url = None;
+    }
+
     /// The page's `status`.
     pub fn request_status(&self) -> Route {
         if self.monitor == MonitorState::Connected {
@@ -1465,6 +1473,14 @@ mod tests {
         assert_eq!(host.grants.get(DEFAULT_LOCAL_URL, Client::Native), None);
         assert_eq!(host.status_json(None)["state"], "approval");
         assert_eq!(host.status_json(None)["grant"], "none");
+    }
+
+    #[test]
+    fn shutting_down_drops_the_node() {
+        let (mut host, _alive) = running();
+        host.shutdown();
+        assert!(host.access(Client::Native).is_none());
+        assert_eq!(host.status_json(None)["state"], "off");
     }
 
     #[test]

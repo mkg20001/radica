@@ -2,12 +2,26 @@ name: E2E (testnet + headless harness)
 
 # TASK-097: the CI end-to-end sequence (`npm run ci:e2e`, ui/scripts/ci-e2e.mjs) in the flake's e2e shell: pinned
 # freenet/fdev (ui/testnet/freenet-tools.json), UI unit tests and build, check-no-testnet, desktop tests and build, the
-# headless harness e2e scripts on a fresh local testnet (own Xvfb, no secrets), check-no-testnet again. Locally the same:
-# `nix run .#ci-e2e`. The call step is best-effort (rtc-node comes from a networked nightly download): its failure shows
-# in the job summary but does not fail the job (RADICA_E2E_CALL_REQUIRED=1 makes it required).
+# headless harness e2e scripts on a fresh local testnet (own Xvfb, no secrets), the Matrix bridge e2e (TASK-100,
+# `e2e-matrix`: bridge-matrix/ against a throwaway continuwuity from the e2e shell on the same testnet, no display, its
+# throwaway tokens redacted), check-no-testnet again. Locally the same: `nix run .#ci-e2e`. The call step is best-effort
+# (rtc-node comes from a networked nightly download): its failure shows in the job summary but does not fail the job
+# (RADICA_E2E_CALL_REQUIRED=1 makes it required).
 on:
   pull_request:
-    paths: ["ui/**", "apps/**", "flake.nix", "flake.lock", "package.json", ".github/workflows/e2e.yml"]
+    # bridge-matrix/ and what it imports (shared/, attester/src, donate-app/src) for the Matrix bridge e2e
+    paths:
+      - "ui/**"
+      - "apps/**"
+      - "bridge-matrix/**"
+      - "shared/**"
+      - "attester/src/**"
+      - "attester/package*.json"
+      - "donate-app/src/**"
+      - "flake.nix"
+      - "flake.lock"
+      - "package.json"
+      - ".github/workflows/e2e.yml"
   workflow_dispatch:
 
 # the only scope of the workflow's GITHUB_TOKEN (passed to the e2e step as RADICA_GITHUB_TOKEN); nothing else
@@ -82,6 +96,7 @@ jobs:
           name: e2e-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .testnet-harness/runs/
+            .testnet-harness/matrix/runs/
             .testnet-harness/ci/
           retention-days: 14
           if-no-files-found: warn

@@ -73,9 +73,13 @@
           # TASK-097: the shell CI and `npm run ci:e2e` run in: the default shell plus the pinned freenet/fdev (ahead of
           # the user's own on PATH) and, on Linux, software GL and fixed fonts so screenshots look the same everywhere.
           # The default shell keeps the user's own freenet (real-node mode, desktop-testnet).
+          # TASK-100: plus continuwuity (binary `conduwuit`), the throwaway local Matrix homeserver of the Matrix bridge
+          # e2e step (`npm run e2e:matrix`); only where nixpkgs builds it.
           e2e = pkgs.mkShell {
             packages = devPackages ++ [ freenetBin fdevBin ]
-              ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ];
+              ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ]
+              ++ lib.optionals (lib.meta.availableOn stdenv.hostPlatform pkgs.matrix-continuwuity)
+                [ pkgs.matrix-continuwuity ];
             shellHook = devShellHook + lib.optionalString stdenv.hostPlatform.isLinux e2eGlHook;
           };
         };
@@ -125,8 +129,8 @@
           '');
         };
         # TASK-097: the CI end-to-end sequence (unit tests, UI build, check-no-testnet, desktop tests, the harness e2e
-        # scripts on a fresh testnet) in the e2e shell; the same thing .github/workflows/e2e.yml runs. attester/'s
-        # dependencies too: two UI tests import attester/src.
+        # scripts on a fresh testnet, the Matrix bridge e2e of TASK-100) in the e2e shell; the same thing
+        # .github/workflows/e2e.yml runs. attester/'s dependencies too: two UI tests and the bridge import attester/src.
         # nix run .#ci-e2e -- --only tools,unit   (--skip id,…, --list)
         apps.ci-e2e = {
           type = "app";

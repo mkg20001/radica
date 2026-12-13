@@ -1,5 +1,6 @@
 // Builds the testnet's own pieces (TASK-093) into a `.testnet` directory:
 //   <dir>/build/seed.mjs        the seed (seed.ts + Radica's client code), one Node file, as cli/build.mjs bundles the chat
+//   <dir>/build/persona.mjs     the persona driver (personaDriver.ts, TASK-100), bundled the same way
 //   <dir>/web/viso-mock/        the mock Viso web container: main.js (browser ESM), index.html, style.css
 // Usage: node ui/testnet/build.mjs <testnetDir>
 import { build } from "esbuild";
@@ -33,17 +34,21 @@ if (absent.length) {
   process.exit(1);
 }
 
-await build({
-  entryPoints: [join(here, "seed.ts")],
-  bundle: true,
-  platform: "node",
-  format: "esm",
-  target: "node22",
-  outfile: join(dir, "build", "seed.mjs"),
-  plugins: [wasmAsDataUrl],
-  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
-  logLevel: "warning",
-});
+// the seed, and the persona driver (TASK-100: one long-lived persona over JSON lines, for the Matrix bridge e2e)
+const nodeEntries = { "seed.mjs": "seed.ts", "persona.mjs": "personaDriver.ts" };
+for (const [out, entry] of Object.entries(nodeEntries)) {
+  await build({
+    entryPoints: [join(here, entry)],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    outfile: join(dir, "build", out),
+    plugins: [wasmAsDataUrl],
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+    logLevel: "warning",
+  });
+}
 
 const mockOut = join(dir, "web", "viso-mock");
 rmSync(mockOut, { recursive: true, force: true });
@@ -58,4 +63,4 @@ await build({
   logLevel: "warning",
 });
 for (const f of statics) copyFileSync(join(mockSrc, f), join(mockOut, f));
-console.log(`testnet build: ${join(dir, "build", "seed.mjs")} and ${mockOut}`);
+console.log(`testnet build: ${join(dir, "build", "seed.mjs")}, ${join(dir, "build", "persona.mjs")} and ${mockOut}`);

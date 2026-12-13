@@ -18,7 +18,9 @@ const HEADLESS = ["node", "ui/scripts/testnet-headless.mjs", "run"];
  *  `timeoutMin`: per step; `kind`: "required" (a failure fails the run) or "best-effort" (reported, never fails it);
  *  `needs`: steps that must have passed (when they are part of the run) for this one to run; `harness`: a run of the
  *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs; `env`: variables added to the
- *  step's environment (`stepEnv`). */
+ *  step's environment (`stepEnv`); `testnet`: uses the harness testnet without the harness (node kill after the grace,
+ *  node log copy); `runs`: where its run dirs appear (checkout-relative: recorded in the summary, skip file read,
+ *  scrubbed). `harness: true` implies both, with the harness's own runs dir. */
 export const STEPS = [
   { id: "tools", title: "Pinned freenet and fdev", cmd: null, timeoutMin: 1, kind: "required", needs: [] },
   { id: "unit", title: "UI unit tests", cmd: ["npm", "run", "test:ui"], timeoutMin: 10, kind: "required", needs: [] },
@@ -105,6 +107,18 @@ export const STEPS = [
     harness: true,
   },
   {
+    id: "e2e-matrix",
+    title: "E2E: Matrix bridge with continuwuity (no display)",
+    cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"],
+    script: "ui/scripts/matrix-bridge-e2e.mjs",
+    timeoutMin: 15,
+    // TASK-100: nothing networked at run time (continuwuity from the Nix store, federation off, the local testnet)
+    kind: "required",
+    needs: ["build", "tools"],
+    testnet: true,
+    runs: ".testnet-harness/matrix/runs",
+  },
+  {
     id: "no-testnet-after",
     title: "No testnet settings in ui/dist (with the harness testnet's keys)",
     cmd: ["node", "ui/scripts/check-no-testnet.mjs", "ui/dist"],
@@ -117,13 +131,15 @@ export const STEPS = [
 export const CI_USAGE = `Usage: node ui/scripts/ci-e2e.mjs [--only id,…] [--skip id,…] [--list]
   (also: npm run ci:e2e -- …, nix run .#ci-e2e -- …)
 Runs the CI end-to-end sequence: pinned tools, UI unit tests and build, check-no-testnet, desktop tests and build, the
-headless harness e2e scripts on a fresh testnet (.testnet-harness/), check-no-testnet again. Same as the GitHub workflow.
+headless harness e2e scripts on a fresh testnet (.testnet-harness/), the Matrix bridge e2e against a throwaway
+continuwuity on the same testnet (no display), check-no-testnet again. Same as the GitHub workflow.
   --only id,…  run only these steps (their needs outside the selection count as done)
   --skip id,…  leave these steps out
   --list       print the plan and exit
 Steps: ${STEPS.map((s) => s.id).join(", ")}
 Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call steps fail the run), RADICA_E2E_* (scripts).
-Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/.
+Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/
+and .testnet-harness/matrix/runs/.
 Exit: 0 every required step passed, 1 a required step failed or did not run, 2 bad arguments, 130/143 interrupted.`;
 
 /** CLI arguments → `{ only: string[] | null, skip: string[], list, help }`. `--only`/`--skip` take a comma list (also

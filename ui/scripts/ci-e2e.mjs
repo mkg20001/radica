@@ -3,7 +3,8 @@
 //   (npm run ci:e2e -- …, nix run .#ci-e2e -- …: the latter inside the e2e shell with the pinned freenet/fdev)
 // Each step runs as its own process group with a timeout (SIGTERM, 60 s for the harness to tear down, then SIGKILL to
 // the group and the harness testnet's node), output shown live and tee'd to .testnet-harness/ci/<step>.log. Harness
-// steps get their run dir recorded and the node log copied. Summary: .testnet-harness/ci/summary.{json,md}, appended to
+// steps (and testnet steps with their own `runs` dir, the Matrix bridge e2e) get their run dir recorded and the node
+// log copied. Summary: .testnet-harness/ci/summary.{json,md}, appended to
 // $GITHUB_STEP_SUMMARY when set. The decisions (steps, plan, classification, summary) are in ci-e2e-lib.mjs.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -14,7 +15,6 @@ import {
   GRACE_MS,
   PIN_FILE,
   SKIP_FILE,
-  REDACTED,
   STEPS,
   blockedBy,
   checkTools,
@@ -32,6 +32,7 @@ import {
   stepEnv,
 } from "./ci-e2e-lib.mjs";
 import { harnessPaths } from "./harness-lib.mjs";
+import { scrubDir } from "./scrub.mjs";
 import { CHECKOUT_ROOT, testnetPaths } from "./testnet-lib.mjs";
 
 const root = CHECKOUT_ROOT;
@@ -154,7 +155,7 @@ function runStep(step, cmd, logFile) {
       graceTimer = setTimeout(() => {
         say(`${step.id}: still running after ${GRACE_MS / 1000} s: SIGKILL`);
         killGroup(child.pid, "SIGKILL");
-        if (step.harness) killHarnessNode();
+        if (step.harness || step.testnet) killHarnessNode();
       }, GRACE_MS);
     };
     const timer = setTimeout(() => {
@@ -220,13 +221,15 @@ async function toolsStep(step, logFile) {
   return r.ok ? { status: "passed", reason: "" } : { status: step.kind === "best-effort" ? "failed (best-effort)" : "failed", reason: r.problems.join("; ") };
 }
 
-const listRuns = () => {
+const listRuns = (dir) => {
   try {
-    return fs.readdirSync(H.runs);
+    return fs.readdirSync(dir);
   } catch {
     return [];
   }
 };
+/** Where a step's run dirs appear (absolute), or null: the harness's for harness steps, `step.runs` for the others. */
+const runsDirOf = (step) => (step.harness ? H.runs : step.runs ? path.join(root, step.runs) : null);
 
 /** The harness testnet's node log (freenet.out, logs/) → `<ci>/<id>/node/`; it lives in the state dir, which the next
  *  `--fresh` wipes. */
@@ -243,41 +246,8 @@ function copyNodeLogs(id) {
   }
 }
 
-/** Replace any secret in the files under `dir` (the harness run dir, the node log copies): they become the artifact.
- *  Files over 64 MiB are left alone (no secret is expected anywhere; this is the safety net). */
-function scrubDir(dir) {
-  if (!secrets.length || !dir || !fs.existsSync(dir)) return;
-  const needles = secrets.map((x) => Buffer.from(x, "utf8"));
-  const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile()) {
-        try {
-          if (fs.statSync(p).size > 64 * 1024 * 1024) continue;
-          const b = fs.readFileSync(p);
-          if (!needles.some((n) => b.includes(n))) continue;
-          let out = b;
-          for (const n of needles) {
-            const parts = [];
-            let at = 0;
-            for (let i = out.indexOf(n); i !== -1; i = out.indexOf(n, at)) {
-              parts.push(out.subarray(at, i), Buffer.from(REDACTED));
-              at = i + n.length;
-            }
-            parts.push(out.subarray(at));
-            out = Buffer.concat(parts);
-          }
-          fs.writeFileSync(p, out);
-          say(`redacted a secret in ${path.relative(root, p)}`);
-        } catch (err) {
-          say(`cannot scrub ${path.relative(root, p)}: ${err.message}`);
-        }
-      }
-    }
-  };
-  walk(dir);
-}
+/** Replace any secret in the files under `dir` (the harness run dir, the node log copies): they become the artifact. */
+const scrub = (dir) => scrubDir(dir, secrets, say);
 
 function writeSummary() {
   const md = renderSummary(results, { interrupted });
@@ -320,7 +290,7 @@ process.on("SIGINT", () => onSignal("SIGINT"));
 process.on("SIGTERM", () => onSignal("SIGTERM"));
 
 function finish() {
-  scrubDir(ciDir);
+  scrub(ciDir);
   for (const s of plan) if (!results.some((r) => r.id === s.id)) record(s, { status: "not run", reason: interrupted ? `interrupted (${interrupted})` : "" });
   writeSummary();
   process.exit(interrupted === "SIGINT" ? 130 : interrupted === "SIGTERM" ? 143 : exitCodeOf(results));
@@ -356,20 +326,23 @@ for (const step of plan) {
     r = classify({ kind: step.kind, code: 1, skipReason: why });
   } else {
     fs.writeFileSync(logFile, `$ ${step.cmd.join(" ")}\n`);
-    const before = step.harness ? listRuns() : [];
+    const runsDir = runsDirOf(step);
+    const before = runsDir ? listRuns(runsDir) : [];
     const res = await runStep(step, step.cmd, logFile);
     let skipReason = null;
-    if (step.harness) {
-      const name = newRunDir(before, listRuns());
+    if (runsDir) {
+      const name = newRunDir(before, listRuns(runsDir));
       if (name) {
-        run = path.relative(root, path.join(H.runs, name));
+        run = path.relative(root, path.join(runsDir, name));
         try {
-          skipReason = fs.readFileSync(path.join(H.runs, name, SKIP_FILE), "utf8").trim() || "skipped (no reason given)";
+          skipReason = fs.readFileSync(path.join(runsDir, name, SKIP_FILE), "utf8").trim() || "skipped (no reason given)";
         } catch {}
+        scrub(path.join(runsDir, name));
       }
+    }
+    if (step.harness || step.testnet) {
       copyNodeLogs(step.id);
-      if (name) scrubDir(path.join(H.runs, name));
-      scrubDir(path.join(ciDir, step.id));
+      scrub(path.join(ciDir, step.id));
     }
     r = interrupted && !res.timedOut
       ? { status: step.kind === "best-effort" ? "failed (best-effort)" : "failed", reason: `interrupted (${interrupted})` }

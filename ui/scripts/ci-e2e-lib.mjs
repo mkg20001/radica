@@ -242,6 +242,31 @@ export function newRunDir(before, after) {
   return fresh.length ? fresh.at(-1) : null;
 }
 
+/** Environment variables whose values never reach a log, the summary or an artifact (TASK-097 core-6: CI's read-only
+ *  GitHub token for the rtc-node release lookup). */
+export const SECRET_ENV = ["RADICA_GITHUB_TOKEN"];
+/** What a secret is replaced with. */
+export const REDACTED = "***";
+
+/** The secret values set in `env` (non-empty after trimming; the raw and the trimmed value), longest first. */
+export function secretsFrom(env) {
+  const out = new Set();
+  for (const k of SECRET_ENV) {
+    const v = env?.[k];
+    if (typeof v !== "string" || !v.trim()) continue;
+    out.add(v);
+    out.add(v.trim());
+  }
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+/** `text` with every occurrence of each of `secrets` replaced by `REDACTED`. */
+export function redact(text, secrets) {
+  let t = String(text ?? "");
+  for (const s of secrets) if (s) t = t.split(s).join(REDACTED);
+  return t;
+}
+
 /** "passed", "skipped: why", "failed (best-effort): why", … */
 export const statusText = (r) => (r.reason ? `${r.status}: ${r.reason}` : r.status);
 

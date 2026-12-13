@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import path from "node:path";
 import {
+  ATTACH_INSTANCE,
   DEFAULT_PORT,
   KEY_NAMES,
   NODE_ENV_DROP,
   REAL_NODE_PORT,
+  attachPlan,
   buildConfig,
   childEnv,
   fdevEnv,
@@ -17,6 +19,7 @@ import {
   fdevKeyToml,
   isVersionRace,
   newFdevKey,
+  noTestnetMessage,
   parseFdevList,
   parseOptions,
   parsePublishOutput,
@@ -32,10 +35,10 @@ const KEY = "Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw";
 const MOCK_KEY = "7cYd5CwW8RyY5t9GfMk1Q3pTq9oQh2dE4uJpX1sKz8Np";
 
 test("parseOptions: defaults, flags, help", () => {
-  assert.deepEqual(parseOptions([], {}), { fresh: false, noApp: false, messenger: false, help: false, port: 7510 });
+  assert.deepEqual(parseOptions([], {}), { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: 7510 });
   assert.equal(DEFAULT_PORT, 7510);
   assert.equal(REAL_NODE_PORT, 7509);
-  assert.deepEqual(parseOptions(["--fresh", "--no-app", "--messenger"], {}), { fresh: true, noApp: true, messenger: true, help: false, port: 7510 });
+  assert.deepEqual(parseOptions(["--fresh", "--no-app", "--messenger"], {}), { fresh: true, noApp: true, messenger: true, attach: false, help: false, port: 7510 });
   assert.equal(parseOptions(["--help"], {}).help, true);
   assert.equal(parseOptions(["-h"], {}).help, true);
 });
@@ -83,6 +86,8 @@ test("testnetPaths: everything under <root>/.testnet, per the Plan's layout", ()
   assert.equal(p.published, path.join(T, "published.json"));
   assert.equal(p.seedMarker, path.join(T, "seed", "seeded.json"));
   assert.equal(p.desktop, path.join(T, "desktop"));
+  assert.equal(p.desktopB, path.join(T, "desktop-b"));
+  assert.notEqual(p.desktopB, p.desktop);
   for (const [k, v] of Object.entries(p)) if (!["root", "ui"].includes(k)) assert.ok((v as string).startsWith(T), `${k} stays in .testnet`);
   // the testnet build is never ui/dist (which the desktop embeds and freenet:publish ships)
   assert.ok(!p.radicaDist.startsWith(path.join(root, "ui")));
@@ -218,4 +223,59 @@ test("tailLines and buildConfig", () => {
   const c = buildConfig(MOCK_KEY, issuer);
   assert.deepEqual(c, { marker: "radica-testnet-build", visoKey: MOCK_KEY, pohIssuers: [issuer] });
   assert.deepEqual(validateTestnetConfig(c), c, "what the runner writes passes the build's validation");
+});
+
+// TASK-093 test-8: --attach (npm run app:testnet-b / nix run .#desktop-testnet-b)
+test("parseOptions --attach: allowed alone and with --messenger, refused with --fresh / --no-app, ignores RADICA_TESTNET_FRESH", () => {
+  assert.deepEqual(parseOptions(["--attach"], {}), { fresh: false, noApp: false, messenger: false, attach: true, help: false, port: 7510 });
+  assert.equal(parseOptions(["--attach", "--messenger"], {}).messenger, true);
+  assert.throws(() => parseOptions(["--attach", "--fresh"], {}), /--attach cannot be combined with --fresh[\s\S]*Usage:/);
+  assert.throws(() => parseOptions(["--fresh", "--attach"], {}), /--attach cannot be combined with --fresh/);
+  assert.throws(() => parseOptions(["--attach", "--no-app"], {}), /--attach cannot be combined with --no-app/);
+  assert.equal(parseOptions(["--attach"], { RADICA_TESTNET_FRESH: "1" }).fresh, false, "attach never wipes");
+  assert.equal(parseOptions(["--attach"], { RADICA_TESTNET_PORT: "7600" }).port, 7600);
+  assert.throws(() => parseOptions(["--attach"], { RADICA_TESTNET_PORT: "7509" }), /7509/);
+});
+
+test("attachPlan: URLs from published.json, B's profile and instance", () => {
+  const p = testnetPaths(path.join(path.sep, "work", "radica"));
+  const published = { [KEY_NAMES.radica]: { key: KEY, version: 1 }, [KEY_NAMES.mock]: { key: MOCK_KEY, version: 1 } };
+  assert.deepEqual(attachPlan(p, published, 7510), {
+    ok: true,
+    radicaUrl: `http://127.0.0.1:7510/v1/contract/web/${KEY}/`,
+    mockUrl: `http://127.0.0.1:7510/v1/contract/web/${MOCK_KEY}/`,
+    profileDir: p.desktopB,
+    instance: "b",
+  });
+  assert.equal(ATTACH_INSTANCE, "b");
+  assert.equal(attachPlan(p, published, 7600).ok && attachPlan(p, published, 7600).radicaUrl, webUrl(7600, KEY));
+  // Windows: names with the per-checkout suffix
+  const names = { radica: "radica-testnet-abcd1234", mock: "radica-viso-mock-abcd1234" };
+  const win = { [names.radica]: { key: KEY }, [names.mock]: { key: MOCK_KEY } };
+  assert.equal(attachPlan(p, win, 7510, names).ok, true);
+  assert.equal(attachPlan(p, published, 7510, names).ok, false, "the default names are not the suffixed ones");
+});
+
+test("attachPlan: refuses without published.json, with a name missing or a bad key", () => {
+  const p = testnetPaths(path.join(path.sep, "work", "radica"));
+  for (const bad of [null, undefined, [], "x", 3]) {
+    const r = attachPlan(p, bad, 7510);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /published\.json is missing or unreadable/);
+  }
+  const onlyRadica = attachPlan(p, { [KEY_NAMES.radica]: { key: KEY } }, 7510);
+  assert.equal(onlyRadica.ok, false);
+  assert.match(onlyRadica.reason, new RegExp(`has no ${KEY_NAMES.mock} entry`));
+  const onlyMock = attachPlan(p, { [KEY_NAMES.mock]: { key: MOCK_KEY } }, 7510);
+  assert.match(onlyMock.reason, new RegExp(`has no ${KEY_NAMES.radica} entry`));
+  for (const key of ["", "0OIl" + KEY.slice(4), "short", 42, null]) {
+    const r = attachPlan(p, { [KEY_NAMES.radica]: { key }, [KEY_NAMES.mock]: { key: MOCK_KEY } }, 7510);
+    assert.equal(r.ok, false, String(key));
+  }
+  assert.equal(attachPlan(p, { [KEY_NAMES.radica]: KEY, [KEY_NAMES.mock]: { key: MOCK_KEY } }, 7510).ok, false, "entry must be an object");
+});
+
+test("noTestnetMessage: names the port and says to start desktop-testnet first", () => {
+  assert.equal(noTestnetMessage(7510), "No testnet runs on 127.0.0.1:7510: start `nix run .#desktop-testnet` (or `npm run testnet`) first.");
+  assert.match(noTestnetMessage(7600), /127\.0\.0\.1:7600/);
 });

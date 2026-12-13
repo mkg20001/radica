@@ -1,0 +1,396 @@
+# TASK-095: WebRTC and libp2p calls side by side
+
+## Context & Goal
+Today one call backend is selected per device (`radica_call_backend`: auto / webview / rust / libp2p, `ui/src/calls.ts`
+`getCallBackend`, Settings → Voice & Video Calls). An invite carries one `transport` (`webrtc` with an SDP, or `libp2p`
+with `p2p: {peerId, hint}`); a callee whose setting doesn't match declines with `unsupported`, so both people must pick
+the same backend (TASK-084, TASK-092). How calls work end to end: page signals over sealed `call_signal` inbox entries
+(`calls.ts`, `callGlue.ts`), the native host relays (`apps/desktop/src/call.rs`, `web.rs`), the call window or a native
+engine carries media (`callWindow.ts`, `callMedia.ts`, `callLibp2p.ts`, `call_rtc.rs`, `call_libp2p.rs`).
+
+Goal (maintainer decisions, 2026-12-13):
+1. **Two independent switches** in Settings → Voice & Video Calls: **WebRTC calls** on/off plus its engine
+   (Automatic / Webview / Rust WebRTC, as offered by the device), and **libp2p calls** on/off (with rtc-node Built-in /
+   Local as in TASK-092). Either, both or neither (= calls off).
+2. **Outgoing: the invite offers both.** With both on, one invite carries the WebRTC offer (`sdp`) *and* the libp2p
+   `p2p` info; the callee answers on one of them: **libp2p preferred** when both sides have it, else WebRTC. The accept
+   says which transport was chosen. With only one on, the invite carries only that one (as today).
+3. **Enabled backends keep running**: an enabled libp2p backend keeps rtc-node up (TASK-092 behaviour, now driven by
+   the libp2p switch instead of the single selection), so an incoming call connects straight away; the prompt is the
+   usual Accept / Decline.
+4. **Incoming on a transport the user has not enabled**: the prompt says which transport the caller uses and offers
+   **"Enable <transport> and answer"** (with the same privacy note as Settings: IP visible to the peer / relays; first
+   libp2p start downloads rtc-node) or **Decline**. Enabling sticks (it turns the Settings switch on). Only when the
+   device cannot run that transport at all (e.g. libp2p on Android, no backend) does it decline as `unsupported`.
+5. **Compatibility**: old clients keep working both ways. An old caller's single-transport invite is answered as today.
+   An old callee receiving a both-offers invite must still be able to answer on what it supports (it reads `transport`
+   and its own field), so the wire change has to be additive (e.g. `transport` stays the old-client-compatible primary,
+   plus a new optional field for the second offer); the architect defines it and how the accept names the chosen one.
+   Old stored setting `radica_call_backend` migrates: `libp2p` → libp2p on + WebRTC off; `auto`/`webview`/`rust` →
+   WebRTC on with that engine + libp2p off.
+
+## Requirements
+- Settings UI for the two switches + engine + rtc-node mode; the old single select goes away. Keep `canUseRtcNode` /
+  debug view working.
+- Call flow in `calls.ts` (state machine, offer/answer building, choosing the transport on accept), host relay changes
+  if the call window must prepare both offers, the incoming prompt (call window or page) with the enable-and-answer path.
+- Media for the caller with both offers: whichever transport the callee picks connects; the other is torn down cleanly
+  (no camera/mic held twice, no stray rtc-node channels or peer connections).
+- Moderation unchanged (frames still checked, Report / Hide Author still there).
+- Docs: `updates.ts`, `#guide-modal` calls section, `CHANGELOG.md`, `README.md` calls section, `CONTEXT.md`.
+- Tests: `ui/tests/calls.test.ts` / `callBackends.test.ts` for the signal format (both offers, old-client compat both
+  ways), transport choice, setting migration, enable-and-answer; Rust tests if the relay changes; e2e A↔B on the
+  testnet through the headless harness (TASK-094): both-on ↔ both-on (libp2p chosen), WebRTC-only ↔ both-on, and
+  libp2p-off callee enabling it from the prompt, where the hardware/network allows.
+- **Debug mode shows the libp2p PeerIds** (maintainer, 2026-12-13): with Debug mode on (`debugInfo.ts`
+  `getDebugMode`), the call window shows a small debug line "Me: 12D3…  Peer: 12D3…", the transport actually chosen
+  (libp2p / WebRTC) and, if cheap, the connection path (direct / relayed, from rtc-node). The Debug view gets a
+  **Current call** section with the same ids and transport while a call is up (this instance's node peer id is already
+  shown there). My PeerId comes from the node hello (native engine or call window), the peer's from the sealed
+  signal's `p2p.peerId`, confirmed by the channel's `peer`. Text only via `textContent`, full ids selectable /
+  copyable, nothing shown with Debug mode off.
+
+Branch: `feat/testnet` (no PR for now, maintainer).
+
+## Status
+🟡 IN_PROGRESS
+
+## Reality check (2026-12-13)
+Nothing of this task has shipped (`git log -- ui/src/calls.ts`: last change TASK-092 core-10; no `updates.ts` entry).
+What the code does today, and what the plan has to work around:
+- **One backend per device**: `getCallBackend()` (`radica_call_backend`) + `radica_calls_enabled`; `offerTransport` picks
+  the one transport; `localBackend(setting, transport, caps)` makes a callee decline `unsupported` when the invite's
+  transport is not its setting (libp2p only with the libp2p setting, so a caller never makes a callee download).
+- **Signal**: `parseCallSignal` already copies *both* `sdp` and `p2p` when present and only requires the field of
+  `transport` for invite/accept; unknown fields and unknown `kind`s are dropped / rejected (→ ignored). So an
+  additive change is possible with no new field for "both offers": the presence of `sdp` and `p2p` is the offer set.
+  An old callee hands both descriptions to its host `open`; its relay uses only the one its backend needs (checked
+  `call.rs` `p2p_of(...).filter(native && callee)`, `callWindow.ts` `offer`/`p2p`), so the extra field is harmless.
+- **The callee's prompt is in the call window**, not the page: on an invite the page decides the backend and sends
+  `open` (role callee); `call.html` shows Accept / Decline; devices turn on only at Accept. The page shows nothing.
+- **Node lifetime**: `syncHostConfig` sends `{op:"config", calls, backend, node, localUrl}`; `rtc_host.rs`
+  `RtcConfig::uses_node` = `calls && backend == "libp2p"`. Also `NodeHost::call_needs_node` starts the built-in node
+  for any libp2p `open`, config or not, and the relay emits `NeedNode` at `open` and holds the window's `open` until
+  the node is ready. So an "enable" prompt must not send a libp2p `open` the old way: it would download rtc-node
+  before the user agreed.
+- **Devices open at engine start**: `call_rtc::Engine::start` and `call_libp2p::Engine::start` open cpal in `spawn`
+  before the session; `callMedia.offer` / `callLibp2p.offer` call `getUserMedia` first. Preparing two offers the
+  current way would open the microphone twice (Linux: rust + native libp2p, both in the host; macOS: webview in the
+  window + native libp2p in the host). Hence *deferred capture* below.
+- **Versions**: the page is the published web app (Freenet) and can be newer or older than the desktop binary; but
+  `call.html` / `callWindow.ts` is bundled in the binary (desktop `bundled::FILES`, Android APK), so host↔window
+  messages always match, only page↔host needs compatibility. Android shares `callWindow.ts` (its `CallRelay.java`
+  is webview-only, passes unknown fields, ignores unknown ops, caps `{"v":1,"backends":["webview"]}`): single-leg
+  window behaviour must stay byte-for-byte the same; Android needs no Java change.
+- **Platform backends** (`call::backends_on`): Windows `webview, rust, libp2p` (libp2p media in the window,
+  WebCodecs, video); macOS `webview, rust, libp2p` (libp2p native, audio only); Linux `rust, libp2p` (no webview
+  WebRTC; libp2p native, audio only); Android `webview`.
+- **First-run download vs ring timeout**: a callee enabling libp2p may download ~43 MB; the caller's ring timeout is
+  60 s from the invite. Needs a callee → caller "setting up" signal (new optional `kind`, ignored by old clients).
+- **Entry size**: an invite with both an SDP (≤ 32 KiB, typically 3–8 KiB) and a hint (≤ 8 KiB) still fits the 64 KiB
+  entry; `sendCallSignal` already drops device copies that do not fit.
+- **Headless e2e (TASK-094)**: Linux only, so WebRTC there is the `rust` engine and libp2p the native engine (audio
+  only). The harness drops `PULSE_SERVER` / `PIPEWIRE_*`: no audio device, cpal fails → a debug-only fake audio
+  device is needed. `h.page(name)` only targets the main windows (`pickTarget` skips `call.html`): the call window's
+  DOM needs a harness addition. rtc-node downloads need network.
+- **Debug PeerIds (added requirement)**: the Debug view already shows this instance's node peer id (`debugPage.ts`
+  "Peer id", from the host's `status.peerId`; built-in and Windows window sessions use the same node, so the same id).
+  Nothing shows call ids today. The page already receives both ids in every libp2p call: mine in the `offer` /
+  `answer` event (window `RtcNode.peerId` or the native engine's `Desc::P2p`), the peer's in the sealed invite /
+  accept `p2p.peerId`; and libp2p `connected` is only reached through channels of that PeerId (`createPeerGate`,
+  `call_libp2p::PeerGate`), so "connected" = confirmed. No host status change is needed for the ids. Direct vs
+  relayed: neither `rtcNode.ts` nor `rtc_client.rs` reads any connection address today; it depends on whether
+  rtc-node's v3 channel / connection events carry the remote multiaddr (`/p2p-circuit` = relayed): optional, to be
+  checked against libp2p-rtc's PROTOCOL.md, omitted if not available. The call window has no page storage, so the
+  page sends the debug data.
+- **Flag for the maintainer (not blocking, plan follows the decision literally)**: "libp2p preferred" turns a video
+  call into a voice call whenever the libp2p side is audio only (callee or caller on macOS/Linux) even if WebRTC
+  could carry video (e.g. Windows ↔ macOS with the webview engine). If wanted instead: "prefer libp2p unless the call
+  is video and libp2p is voice only on either side while WebRTC is not" is a one-function change (`chooseTransport`).
+
+## Plan
+
+### Reuse
+- `calls.ts`: `parseCallSignal`, `createCallController` (state machine, `arm`/`expire`, `signal`), `callCaps` /
+  `callAudioOnly` / `readCaps`, `syncHostConfig`, `isValidLocalNodeUrl`. `localBackend`'s WebRTC branch becomes
+  `webrtcBackend`.
+- `callMedia.ts` / `callLibp2p.ts` (`CallMedia` interface, `createPeerGate`, `downgrade`), `callWindow.ts`
+  (`voiceOnly`, `showControls`, `fail`, progress/approval statuses), `callGlue.ts` (`enableCalls` confirm, moderation).
+- `call.rs` `Relay` (`HOST_FIELDS` stripping, `send_open`, `node_ready` / `node_progress` / `node_failed`,
+  `engine_event`, `perform`), `web.rs` event loop, `rtc_host.rs` `NodeHost` (`configure`, `call_needs_node`,
+  `call_ended`, `readiness`, unchanged), `call_audio.rs` (`devices`, `Io`), engines' injectable `open` (tests).
+- `debugInfo.ts` / `debugPage.ts`, `preferences.ts` `initRtcNodeSettings` (kept as is, moved under the libp2p switch).
+- No contract change, nothing stored on Freenet changes shape: `legacy.ts` not involved. Old signals and old
+  settings stay readable as described below.
+
+### Settings and migration (`calls.ts`, per device, `safeStorage`)
+```ts
+export type CallEngine = "auto" | "webview" | "rust";
+export type CallSettings = { webrtc: boolean; libp2p: boolean; engine: CallEngine };
+// keys: radica_call_webrtc "1"|"0", radica_call_libp2p "1"|"0", radica_call_engine; node keys unchanged
+export function migrateCallSettings(get: (k: string) => string | null): CallSettings; // pure
+export function getCallSettings(): CallSettings;          // runs the migration on first read, writes the new keys
+export function setCallTransportEnabled(t: CallTransport, on: boolean): void;  // + legacy mirror + syncHostConfig
+export function setCallEngine(e: CallEngine): void;
+export const getCallsEnabled = () => webrtc || libp2p;    // "calls on" everywhere it is used today (poll, canRingMe)
+export function webrtcBackend(engine: CallEngine, caps: HostBackend[]): "webview" | "rust" | null;
+export function transportsHere(caps): CallTransport[];   // webrtc if webview|rust in caps, libp2p if libp2p in caps
+export const hasDualHost = () => readCaps()?.dual === true;
+export function hostConfig(s: CallSettings, node, localUrl): RtcHostMessage; // pure, see below
+```
+- Migration, only when neither `radica_call_webrtc` nor `radica_call_libp2p` is stored: `on = radica_calls_enabled
+  === "1"`, `b = radica_call_backend`; `webrtc = on && b !== "libp2p"`, `libp2p = on && b === "libp2p"`, `engine = b`
+  if `webview`/`rust` else `auto`. Calls off before → both off (engine kept).
+- **Legacy mirror** on every write: `radica_calls_enabled = webrtc||libp2p ? "1" : "0"`, `radica_call_backend =
+  libp2p ? "libp2p" : engine`, so an older binary sharing `storage.json` (Radica + Messenger) or a downgrade behaves.
+- Removed exports: `getCallBackend`, `setCallBackend`, `setCallsEnabled`, `offerTransport`, `localBackend`,
+  `CallBackend` (the `rtcHost.ts` local `Backend` type stays, it is the wire value).
+- **`config` on the wire is unchanged** (contract 2 of TASK-092): `hostConfig` sends `calls: webrtc||libp2p`,
+  `backend: libp2p ? "libp2p" : engine`. Old and new hosts then keep the built-in node up exactly while the libp2p
+  switch is on (`uses_node`), with no Rust change in `rtc_host.rs`. `status.wanted` stays right.
+- `enableCalls(t?)` (`callGlue.ts`): confirm with the privacy text of `t` (`callPrivacy.ts`), then
+  `setCallTransportEnabled(t, true)`. A call button with calls off turns on WebRTC if this device has a WebRTC
+  backend, else libp2p.
+
+### Capability JSON (desktop `capabilities_json`)
+`{"v":1,"backends":[…],"audioOnly":[…],"rtcNode":true,"dual":true}`. `dual: true` = this host and its call window
+speak TASK-095 (`open.also`, `open.enable`, `drop`, `peer_setup`, `answer.transport`, window `enable`). Absent
+(Android, older desktops): the page never sends those; it offers one transport (WebRTC if on, else libp2p) and an
+incoming call on a transport that is off is declined `unsupported` as today.
+
+### Signal (wire, `CallSignal` v1, additive)
+```ts
+interface CallSignal {
+  v: 1; call; from; to; media; reason?;
+  kind: "invite" | "accept" | "decline" | "hangup" | "setup";   // "setup" new
+  transport: CallTransport;      // invite: the primary (old-client-compatible); accept: the one chosen
+  sdp?: string; p2p?: P2pInfo;   // invite: one or both = the offers; accept: only the chosen one's
+  audioOnly?: CallTransport[];   // new, invite only: offered transports voice only on the caller's device
+}
+```
+- **Offers** of an invite = `offeredTransports(s)`: `webrtc` if `sdp`, `libp2p` if `p2p`. Parse rule unchanged
+  (the field of `transport` must be present for invite/accept); `audioOnly` filtered to known values, deduped, kept
+  only on invites; `setup` needs no description.
+- **New caller, both on** (and `dual` host): one invite with `sdp` + `p2p`, `transport: "webrtc"` (old callees are
+  mostly WebRTC: `auto` was the default), `media` = requested unless every leg is voice only here, `audioOnly` = the
+  voice-only legs when `media` is video (omitted when empty). One on: as today (one field, that transport).
+- **New callee** chooses `chooseTransport(offers, usable)`: libp2p if offered and usable here, else webrtc. Accept:
+  `transport` = chosen, only its description; `media: "audio"` if its backend here is voice only *or* the chosen
+  transport is in the invite's `audioOnly` (then no video either way).
+- **New caller reading an accept**: valid if `transport` ∈ its offers and that field is present; the chosen leg wins,
+  the other is dropped. Downgrade to audio if `media: "audio"` or the chosen leg is voice only here.
+- **`setup`**: callee → caller (and to the callee's own inbox, like accept/decline: `freenet.sendCallSignal`
+  `answered`), sent when the callee pressed "Enable libp2p and answer". New caller: extends its ring timer to
+  `SETUP_TIMEOUT_MS` and tells the window (`peer_setup`). The callee's other devices stop ringing. Old clients reject
+  the kind in `parseCallSignal` → ignored.
+- Compatibility, each way:
+
+| Caller → callee | Invite sent | Callee reads | Accept sent | Caller reads |
+|---|---|---|---|---|
+| new (both) → old (webrtc setting) | `transport:webrtc`, sdp+p2p | webrtc, its sdp | `transport:webrtc`, sdp | webrtc ∈ offers → WebRTC |
+| new (both) → old (libp2p setting) | same | `localBackend` null → decline `unsupported` | — | "cannot take this call" (known limitation, as today) |
+| new (one) → old | as today | as today | as today | as today |
+| old (webrtc / libp2p) → new | one field | offers = {that one} → answer, enable prompt, or `unsupported` | `transport` = the invite's | `s.transport === c.transport` holds |
+| old (libp2p) → new, enable | one field | enable prompt, `setup` sent | later accept | `setup` ignored: rings out at 60 s if rtc-node's first download is slower (limitation) |
+| new → new | one or both | `chooseTransport` | chosen | chosen leg |
+
+### Outgoing with both offers: legs and deferred capture
+- A **leg** = one transport's half of an outgoing call: WebRTC (`webview` in the window or `rust` in the host) and
+  libp2p (window on Windows, native engine on macOS/Linux). Only callers have two legs; a callee has one.
+- **Deferred capture** (dual calls only; single-leg calls keep today's behaviour, caller preview while ringing
+  included): each leg produces its offer **without opening any device**; devices open once, on the chosen leg, when
+  the accept arrives. No camera/microphone permission prompt or capture while ringing in dual calls.
+  - `callMedia.ts` `prepare(media)`: `RTCPeerConnection` with `addTransceiver("audio"|"video", {direction:
+    "sendrecv", streams: [emptyStream]})` (one shared msid, so the remote side gets one stream), `createOffer`,
+    gather. `accept(answer)` when prepared: `setRemoteDescription` first, then `getUserMedia` (audio only if the
+    answer has no video), `sender.replaceTrack` per kind. `close()` before capture holds no device.
+  - `callLibp2p.ts` `prepare()`: `connect()` (node, register both protocols) without `capture`; `accept(answer)`
+    when prepared: `capture(answer.media === "audio" ? "audio" : kind)` then `gate.verify` + `openTo`.
+  - `call_rtc.rs` / `call_libp2p.rs`: `Engine::start(..., deferred: bool)` (or `prepare`): the session builds the PC /
+    rtc-node session and emits `Offer` first; `devices()` (the injected `open`) runs only on `accept`; `Mute` before
+    that is remembered. Dropping the engine before accept never touched cpal.
+- **Where**: the window prepares window legs, the host prepares host legs; the page collects the offers and writes one
+  invite (keeps the relay dumb, same as today's single `offer` event).
+- **Page → host** (`HostMessage`, only with `dual` caps):
+  - `open` (caller): `{…today, backend: <webrtc backend>, also: "libp2p"}`. Host validates both in `backends`,
+    `also` only `"libp2p"`, only `role: "caller"`, `backend !== "libp2p"`.
+  - `drop`: `{op:"drop", call, transport}`: stop that leg (engine, node wait, window engine).
+  - `answer` gains `transport` (dual calls only, so Android and single calls send exactly today's message).
+  - `peer_setup`: `{op:"peer_setup", call}` → forwarded to the window.
+  - `open` (callee): `enable: CallTransport` (see enable-and-answer).
+- **Host → window** (bundled, same version): `open` keeps today's top-level fields for the WebRTC leg and adds
+  `also: {backend: "libp2p", hostMedia?: true, node?, nodeToken?, nodeLocal?}`; in dual calls the window `open` is
+  **not** held for the node. `{op:"node", call, node, nodeToken?, nodeLocal?}`: node access for a libp2p window leg
+  that arrives after `open` (dual caller, or enable on Windows). `{op:"drop", call, transport}`. `{op:"peer_setup",
+  call}`. `answer` with `transport`. Node fields stay host-only (`HOST_FIELDS` also stripped inside `also`).
+- **Window/host → page** in dual calls: `offer`, `error`, `hangup` events carry `transport` (window: its leg; relay:
+  the engine's). Single calls unchanged.
+- **Relay** (`call.rs`): `Call` gets the legs (transport, backend, host_media), `chosen`, `enable`, `enabled`.
+  Actions: `StartEngine(call, offer, deferred)`, `StartLibp2p(call, access, offer, deferred)`, `StopEngine(Option<
+  Transport>)` (None = all), engine events `Ui::Engine(call, Transport, Event)`. Dual open: `Open`, rust leg →
+  `StartEngine(deferred)`, libp2p leg → `NeedNode`; `node_ready`: host leg → `StartLibp2p(deferred)`, window leg →
+  patch the held `open.also` or send `op:"node"`; `node_failed` / engine `Failed`/`Error` before the choice → `error`
+  with `transport` to the page, `StopEngine(that)`, no window `state: failed` (the other leg lives). `answer` with
+  `transport`: `StopEngine(other)`, chosen host leg gets `EngineAnswer`/`EngineAnswerP2p`, window gets the answer.
+  `busy()` true while a libp2p leg exists; after a dropped libp2p leg `web.rs` runs `host.call_ended` like at a call's
+  end (a deferred node stop).
+- **Page controller** (dual caller): `Current` gets `offers: CallTransport[]`, `descs`, `legs: Record<CallTransport,
+  HostBackend>`, `chosen?`. Offers arrive per leg; when all legs have one → invite. After the first offer,
+  `DUAL_WAIT_MS = 10_000` for the rest: then `drop` the missing legs and invite with what is there (a libp2p leg
+  still downloading rtc-node does not delay a WebRTC call). A leg's `error` before the invite drops it (`drop`), the
+  call fails only when no leg is left; after the invite a leg error is ignored unless it is the chosen one. Setup
+  timer `SETUP_TIMEOUT_MS` while a libp2p leg is pending (as today), ring timer from the invite written (TASK-088).
+- **Window** (`callLegs.ts`, used by `callWindow.ts`): holds `Record<CallTransport, CallMedia | "host">`; prepares
+  window legs and posts `offer` with `transport`; on `node` prepares the libp2p window leg; on `drop` closes it; on
+  `answer(transport)` closes the others and makes the chosen one `rtc` (or `null` + `voiceOnly()` when the host
+  carries it). Mute/camera toggles before the choice are stored and applied after.
+- Teardown guarantees: the losing window leg's `close()` ends its `RTCPeerConnection` or rtc-node WebSocket (its
+  channels are reset); the losing host engine is dropped (session cancelled; no cpal ever opened); a dropped libp2p
+  leg lets a deferred built-in node stop run.
+
+### Incoming: choice and enable-and-answer (`chooseIncoming`, pure)
+```ts
+chooseIncoming(offers, s: CallSettings, caps, dual): 
+  | { kind: "answer"; transport; backend }   // offers ∩ enabled ∩ here, libp2p preferred
+  | { kind: "enable"; transport; backend }   // none enabled; offers ∩ here (libp2p preferred); needs dual
+  | { kind: "unsupported" }                  // nothing offered runs on this device (or no dual host to enable)
+```
+Calls off (both switches off) or `canRing` false → dropped silently, as today, before any choice.
+- `answer`: `open` with the chosen backend and only the chosen description (the other stripped). Usual Accept / Decline.
+- `enable`: `open` (callee) with `enable: transport`; the relay does **not** `NeedNode` and sends the window `open`
+  at once. The window shows "<name> is calling you with libp2p" (or WebRTC), the privacy note of that transport
+  (`callPrivacy.ts`: IP visible to the peer, and to relays for libp2p; libp2p's first start downloads rtc-node, about
+  43 MB), **Enable libp2p and answer** and **Decline** (Report / Hide Author shown as always).
+  - Click → window posts `cw: {ev:"enable"}`, shows controls and "Starting libp2p…". Relay: forwards `{ev:"enable"}`
+    to the page; webrtc + rust → `StartEngine(callee offer)`; webrtc + webview → nothing (the window answers itself,
+    like Accept); libp2p → `NeedNode`, then on `node_ready`: native → `StartLibp2p(callee offer)`, window →
+    `op:"node"` and the window runs `createCallLibp2p(...).answer`.
+  - Page on `enable`: `setCallTransportEnabled(t, true)` (sticks; `syncHostConfig` keeps the node per settings),
+    libp2p → sends `setup` and arms `SETUP_TIMEOUT_MS`; then the usual `answer` → `accept`.
+  - Download progress: existing `node_progress` → window `progress` ("Downloading rtc-node… N%"); local node approval:
+    existing `approval` state. Failure: `node_failed` → page `error` → toast "libp2p is not available: …", call ends
+    with `decline` reason `failed`; the switch stays on (the user turns it off in Settings).
+
+### State machine changes (`createCallController`)
+- `Current`: `transport` (primary, then chosen), `offers`, `legs`, `descs`, `chosen`, `setup` (callee pressed enable /
+  caller got `setup`). States unchanged (`ringing` → `connecting` → `connected`).
+- Caller `ringing`, not invited: collects per-leg `offer`s (above). Caller `ringing`, invited: `accept` (chosen ∈
+  offers) → `connecting`, host `answer` (+`transport` in dual); `setup` → ring timer = `SETUP_TIMEOUT_MS`, host
+  `peer_setup`; `decline` / `hangup` as today.
+- Callee: invite → `chooseIncoming` (busy / unsupported / drop as today); window `enable` → `setup` flag, settings on,
+  `setup` signal (libp2p), timer `SETUP_TIMEOUT_MS`; `answer` → `accept` with `transport` = chosen.
+- My own `setup` from another device: like my `accept` (stop ringing here, `handled`).
+- `hangup`/`decline` always carry `transport` = current (`chosen` once known).
+
+### Interop matrix (W = Windows, M = macOS, L = Linux, A = Android; "both" = both switches on)
+| Caller | Callee | Transport | Media of a video call |
+|---|---|---|---|
+| W both | W both | libp2p | video |
+| W both | M both / L both | libp2p | voice (callee native libp2p audio only → accept `media:"audio"`) ⚑ |
+| L both | any both | libp2p | voice (caller: every leg voice only → invite `media:"audio"`) |
+| M both, engine webview | W both | libp2p | voice (invite `audioOnly:["libp2p"]`) ⚑ |
+| M/W both, engine rust | W both | libp2p (W) | video on W↔W libp2p only when caller W; M: voice |
+| any both | WebRTC-only (new) | webrtc | per SDP: webview↔webview video, `rust` either side voice |
+| any both | libp2p-only (new) | libp2p | as libp2p rows |
+| WebRTC-only | both | webrtc | per SDP |
+| libp2p-only | both | libp2p | as libp2p rows |
+| WebRTC-only | libp2p-only desktop (new) | enable prompt → webrtc | per SDP |
+| libp2p-only | WebRTC-only desktop (new) | enable prompt (+`setup`, download) → libp2p | as libp2p rows |
+| both / WebRTC-only | A | webrtc (A has no libp2p) | video unless the caller's engine is rust |
+| libp2p-only | A | `unsupported` | — |
+| new both | old, webrtc setting | webrtc | per SDP |
+| new both | old, libp2p setting | `unsupported` (limitation) | — |
+| new page, old host (no `dual`) | any | one leg: WebRTC if on, else libp2p | as today |
+⚑ = the maintainer flag in the Reality check (libp2p preferred costs video).
+Audio-only engines: `rust` (everywhere) and native libp2p (M, L) never capture video; deferred capture on a voice-only
+chosen leg opens only the microphone.
+
+### Debug: PeerIds in the call window and the Debug view (added requirement)
+- **Controller** (`calls.ts`) keeps `CallDebug = { transport: CallTransport | null; me: string | null; peer: string |
+  null; confirmed: boolean; path: "direct" | "relayed" | null }` per current call: `me` from my own libp2p `offer` /
+  `answer` event's `p2p.peerId` (the libp2p leg's in dual calls), `peer` from the invite's (callee) or the accept's
+  (caller) `p2p.peerId`, `transport` = chosen (callee: at the choice; caller: at the accept), `confirmed` = libp2p
+  `connected`, `path` from the optional `path` event. Exposed as `CallController.debug(): (CallDebug & { call;
+  peerKey; role; state }) | null`.
+- **Page → host** `{op:"debug", call, info: CallDebug | null}` (page-set, not a host field), sent by the controller
+  **only while `getDebugMode()`** (a dep `debug(): boolean`, wired in `callGlue.ts` from `debugInfo.ts`), after
+  `open` and on every change of `CallDebug`; `info: null` when Debug mode is turned off mid-call (`callGlue.ts`
+  listens to the toggle via a small `onDebugModeChange` in `debugInfo.ts`). Relay: forwarded `ToWindow` for the
+  current call only, strings length-checked (PeerId ≤ 128). Android `CallRelay.java` ignores unknown ops: no change
+  (its calls are WebRTC; it simply shows no panel).
+- **Window**: `#call-debug` panel, hidden until a `debug` message with `info` arrives, hidden again on `info: null`:
+  "Transport: libp2p", "Me: <full id>", "Peer: <full id> (confirmed)", "Path: relayed". Every value via `textContent`
+  into `<code>` elements with `user-select: all` (selectable, copyable); no `innerHTML`.
+- **Debug view**: `collectDebugInfo(rtc, call)` takes the current call (`callGlue.ts` exports `currentCallDebug()`,
+  read by `debugPage.ts`); `DebugInfo.call` adds a **Current call** section (peer name masked as shown, role, state,
+  transport, my id, peer id, confirmed, path) shown only while a call is up; the existing "Peer id" row stays as this
+  instance's node id. `debugReportText` adds the section (PeerIds are not secret; the token filter still runs).
+- **Path (optional, core-12)**: if rtc-node v3 reports the remote address of a channel's connection, `callLibp2p.ts`
+  posts `{ev:"path", call, path}` and `call_libp2p.rs` emits `Event::Path(relayed)` → relay `ToPage` path event;
+  otherwise `path` stays null and the row is not shown.
+
+### Files
+- `[core]` `ui/src/calls.ts` (settings, migration, signal, choice helpers, controller, message types),
+  `ui/src/callPrivacy.ts` (new: the two privacy notes and the enable labels; imports nothing, bundled in both the page
+  and `call.html`), `ui/src/callLegs.ts` (new: window-side leg manager, imports only types and `callMedia` /
+  `callLibp2p` factories through deps), `ui/src/callMedia.ts`, `ui/src/callLibp2p.ts`, `ui/src/callGlue.ts`
+  (`enableCalls(t)`, `startCall`), `ui/src/freenet.ts` (`setup` also to my inbox), `ui/src/debugInfo.ts`
+  (`DebugInfo`: `webrtc`, `engine`, `libp2p` instead of `backend`; report line), `ui/src/rtcHost.ts` (comment only).
+  Rust: `apps/desktop/src/call.rs` (+ its tests), `web.rs`, `call_rtc.rs`, `call_libp2p.rs`, `call_audio.rs` (+ tests).
+  Harness: `ui/scripts/harness.mjs` / `harness-lib.mjs` (call-window page, after TASK-094 is closed).
+- `[ui]` `ui/index.html` (Settings calls section, `#guide-modal` calls), `ui/call.html`, `ui/src/callWindow.css`,
+  `ui/src/callWindow.ts`, `ui/src/preferences.ts`, `ui/src/debugPage.ts`, `ui/src/updates.ts`.
+- `[test]` `ui/tests/calls.test.ts`, `ui/tests/callBackends.test.ts`, `ui/tests/callLegs.test.ts` (new),
+  `ui/tests/debugInfo.test.ts`, `ui/tests/e2e/095-calls-*.mjs` (new, harness scripts, not in `npm test`),
+  `CHANGELOG.md`, `README.md`.
+- Unchanged: `rtc_host.rs` (config wire unchanged), Android Java, contracts.
+
+### Settings UI (`[ui]`)
+Settings → Voice & Video Calls: intro note; **WebRTC calls** checkbox (`#calls-webrtc-toggle`) with **Engine**
+select (`#call-engine-select`: Automatic + the device's WebRTC backends; hidden with a single one) and its privacy
+note; **libp2p calls** checkbox (`#calls-libp2p-toggle`, hidden without `libp2p` in caps, e.g. Android) with its note
+(relays, rtc-node download, voice only on Linux/macOS) and the existing `#rtc-node-row` under it. Turning a switch on
+asks `enableCalls(t)` (that transport's text); off needs no confirm. `#calls-toggle` and `#call-backend-select` go.
+Debug view: "Calls: WebRTC on (Automatic) · libp2p on" instead of "Backend".
+
+### Moderation (AGENTS.md, 3 layers)
+Unchanged and applied to every new path: (1) remote video frames are sampled by the window from whichever leg won and
+checked with `analyzeImageFile` in `callGlue.ts` (blurred until checked); (2) hidden/blocked/never-written authors
+never ring (`canRing` before `chooseIncoming`, so a stranger never gets an enable prompt nor learns anything), a
+peer hidden or blocked mid-call ends it; `setup` from anyone but the current peer is ignored; (3) **Report** and
+**Hide Author** stay in the call window for single, dual and enable-prompt calls. The debug panel shows only PeerIds
+and the transport (no user content), as text.
+
+### Docs
+`updates.ts`, `#guide-modal` calls `<details>` (two switches, invite offers both, libp2p preferred, enable-and-answer,
+compat with older versions), Settings notes (`[ui]`); `CHANGELOG.md`, `README.md` calls section (`[test]`);
+`CONTEXT.md` (architect, done).
+
+## Tasks
+- [ ] [core] core-1: `calls.ts` settings: `CallEngine`, `CallSettings`, `migrateCallSettings` (pure), `getCallSettings`, `setCallTransportEnabled`, `setCallEngine`, legacy mirror, `getCallsEnabled` = any switch, `webrtcBackend`, `transportsHere`, `hasDualHost`, `hostConfig` + `syncHostConfig` (wire unchanged: `backend: libp2p ? "libp2p" : engine`); remove `getCallBackend`/`setCallBackend`/`setCallsEnabled`/`offerTransport`/`localBackend`/`CallBackend`; `debugInfo.ts` `DebugInfo` (`webrtc`, `engine`, `libp2p`) + report line. Note for ui: `preferences.ts`/`debugPage.ts` stop compiling until ui-1/ui-4.
+- [ ] [core] core-2: `ui/src/callPrivacy.ts` (no imports: WebRTC and libp2p privacy notes, enable button labels); `callGlue.ts` `enableCalls(t)` with those texts, `startCall` default transport (WebRTC if a WebRTC backend, else libp2p). after: core-1.
+- [ ] [core] core-3: `calls.ts` signal: `kind: "setup"`, `audioOnly` (parse/filter, invite only), `offeredTransports`, `chooseTransport` (libp2p preferred), `outgoingLegs(settings, caps, audioOnly, dual, media)` → `{legs, media, audioOnly}` (no `dual`: one leg, WebRTC first), `chooseIncoming` (answer / enable / unsupported). after: core-1.
+- [ ] [core] core-4: `calls.ts` message types (`open.also`, `open.enable`, `drop`, `peer_setup`, `answer.transport`, window ops `node`/`drop`/`peer_setup`, events with `transport`, `ev: "enable"`) and the controller: dual caller (per-leg offers, `DUAL_WAIT_MS`, leg errors → `drop`, one invite with primary webrtc, accept → chosen + downgrade + host `answer` with `transport`), callee (`chooseIncoming`, strip the other description, `enable` → setting on + `setup` signal + `SETUP_TIMEOUT_MS`), caller on `setup` (timer + `peer_setup`), my own `setup` stops ringing; `freenet.ts` sends `setup` to my inbox too. after: core-3.
+- [ ] [core] core-5: `callMedia.ts` `prepare(media)` (transceivers on one empty stream, no `getUserMedia`; `accept` captures after `setRemoteDescription`, audio only when the answer has no video, `replaceTrack`) and `callLibp2p.ts` `prepare()` (connect + register only; `accept` captures then verifies/opens). `offer`/`answer` paths unchanged.
+- [ ] [core] core-6: `ui/src/callLegs.ts`: window leg manager over `CallMedia` factories (prepare window legs → `offer` with `transport`; `node` → libp2p leg; `drop`; `answer(transport)` → close the others, return the chosen `CallMedia` or `"host"`; stored mute/camera; `closeAll`), plus the enable-callee helper (webview answers now, libp2p window waits for `node`). after: core-4 (types), core-5.
+- [ ] [core] core-7: Rust deferred capture: `call_rtc::Engine` and `call_libp2p::Engine` start with `deferred` (offer first, injected `open`/`devices()` only on accept, mute remembered); debug-build-only `RADICA_CALL_FAKE_AUDIO=1` in `call_audio.rs` (silent 48 kHz mic, discarding speaker) for the headless e2e; unit tests with the injected `open` (not called before accept, called once after).
+- [ ] [core] core-8: `call.rs` Relay: dual `open` (`also` validated, host fields stripped inside `also`), legs, `drop`, `peer_setup` forwarding, `answer.transport` (stop the other leg, route to the chosen engine), engine events tagged by transport, `node_ready`/`node_failed` per leg (`op:"node"` to the window), `enable` (no `NeedNode` until the window's `enable`; then per backend as in Plan), `busy()`; Actions with transport/deferred; Rust tests for each. after: core-7.
+- [ ] [core] core-9: `web.rs`: two engine slots (`rtc`, `libp2p`), `Ui::Engine(call, transport, event)`, the new Actions, `host.call_ended` after a dropped libp2p leg, `capabilities_json` `"dual": true`; `cargo build` + `cargo test`. after: core-8.
+- [ ] [core] core-10: harness call windows: `h.page("A-call" | "B-call")` (and `ctl eval/text/wait/clicksel A-call …`) picking the `call.html` inspector target (`pickTarget(targets, url, { call: true })`). Only after TASK-094 is closed (its agent owns these files now).
+- [ ] [core] core-11: debug PeerIds: `CallDebug` in the controller (`me`/`peer`/`transport`/`confirmed`/`path`), `CallController.debug()`, host `{op:"debug", call, info}` only while Debug mode is on (dep `debug()`), `info: null` on Debug mode off mid-call (`debugInfo.ts` `onDebugModeChange`); `callGlue.ts` wiring + `currentCallDebug()`; `debugInfo.ts` `collectDebugInfo(rtc, call)` + `DebugInfo.call` + report section; `call.rs` forwards `debug` to the window for the current call (length checks, Rust test). after: core-4, core-8.
+- [ ] [core] core-12 (optional): connection path: check libp2p-rtc PROTOCOL.md v3 for a channel's / connection's remote address; if present, `callLibp2p.ts` posts `{ev:"path"}` and `call_libp2p.rs` emits `Event::Path` (relay → page `path` event); if not, write "not available" here and stop. after: core-11.
+- [ ] [ui] ui-1: Settings calls section in `index.html` (two switches, `#call-engine-select`, per-switch notes from `callPrivacy.ts` wording, rtc-node row under libp2p, libp2p block hidden without caps; remove `#calls-toggle`/`#call-backend-select`) and `preferences.ts` wiring (`getCallSettings`, `enableCalls(t)` on switch-on, `setCallTransportEnabled(t, false)` off, `setCallEngine`). after: core-1, core-2.
+- [ ] [ui] ui-2: `call.html` + `callWindow.css`: enable prompt (`#call-enable` button, `#call-enable-note`), room for the new statuses ("Starting libp2p…", "Waiting for <name> to set up libp2p…").
+- [ ] [ui] ui-3: `callWindow.ts`: dual caller through `callLegs` (no local preview until chosen; `answer.transport`, `drop`, `node`, `peer_setup`), enable prompt flow (`open.enable` → prompt + note, click → post `enable`, then answer per backend / wait `node` / controls only for host media); single-leg behaviour unchanged (Android shares this file). after: core-6, ui-2.
+- [ ] [ui] ui-4: `debugPage.ts`: WebRTC on/off + engine, libp2p on/off rows from the new `DebugInfo`; "Wanted: no (libp2p calls off)". after: core-1.
+- [ ] [ui] ui-6: call window debug panel: `call.html` `#call-debug` (`<code>` values, `user-select: all`), `callWindow.css`, `callWindow.ts` handles `op:"debug"` (show on `info`, hide on `info: null`, values via `textContent` only, "(confirmed)" once confirmed, path row only when known). after: core-11, ui-3.
+- [ ] [ui] ui-7: Debug view **Current call** section in `debugPage.ts` (+ markup in `index.html` `#debug-modal` if needed): from `DebugInfo.call`, hidden without a call, ids selectable, `textContent` only. after: core-11, ui-4.
+- [ ] [ui] ui-5: `#guide-modal` calls `<details>` (two switches, both offers, libp2p preferred and its video cost, enable-and-answer, older versions, Android) and `updates.ts` entry (date of the merge). after: ui-1, ui-3.
+- [ ] [test] test-1: `calls.test.ts` signal: dual invite parse (both kept, primary webrtc), `setup`, `audioOnly` filtering; an old-client fixture (pre-095 `parseCallSignal` + `localBackend` copied into the test) answers a dual invite on webrtc and declines it `unsupported` with the libp2p setting; new callee answers old single invites; accept names the chosen transport and passes the old caller's `s.transport === c.transport` check. after: core-3.
+- [ ] [test] test-2: `callBackends.test.ts`: migration table (every old `radica_calls_enabled` × `radica_call_backend`, new keys win), legacy mirror, `hostConfig` (backend `libp2p` iff the libp2p switch), `outgoingLegs` for W/M/L/A caps and without `dual`, `chooseIncoming` (libp2p preferred, enable, `unsupported` on Android / no `dual`), the media column of the interop matrix; `debugInfo.test.ts` updated. after: core-3.
+- [ ] [test] test-3: controller tests in `calls.test.ts` with fake host/send/timers: dual caller waits both offers, `DUAL_WAIT_MS` → `drop` + webrtc-only invite, leg error → `drop`, accept libp2p → host `answer` with `transport` and downgrade, single calls unchanged (no `transport` in `answer`); callee enable → `open.enable`, `enable` event → setting on + `setup` + 6 min timer; caller `setup` → timer + `peer_setup`; my own `setup` elsewhere stops ringing. after: core-4.
+- [ ] [test] test-4: `callLegs.test.ts` with fake `CallMedia` and a fake `getUserMedia`: no capture before the answer, loser closed, stored mute applied, host-carried chosen leg → controls only, `node` after `open`; `callMedia` `prepare` offer without capture. after: core-6.
+- [ ] [test] test-8: debug PeerIds: controller tests (no `debug` host message with Debug mode off; `me` from my offer/answer, `peer` from invite/accept, transport at the choice, `confirmed` at libp2p `connected`, `info: null` when Debug mode goes off mid-call); `debugInfo.test.ts` (`collectDebugInfo` with/without a call, report section); relay test for `debug` forwarding (in core-11's Rust tests, run here). In the e2e case (a) with Debug mode on both sides: A's call window panel shows A's id as "Me" and B's as "Peer" and vice versa, matching each Debug view's "Peer id". after: core-11, ui-6, ui-7.
+- [ ] [test] test-5: `cargo test` (relay + engine tests from core-7/8), `npm test`, `npm run build`, `cargo build`. after: core-9, ui-3, ui-1, ui-4.
+- [ ] [test] test-6: e2e A↔B on the testnet through the harness, `RADICA_CALL_FAKE_AUDIO=1 npm run app:testnet-headless -- run --fresh --b --script ui/tests/e2e/095-calls-<case>.mjs` (Linux: WebRTC = `rust`, libp2p = native, voice; rtc-node download needs network, else record "skipped: no network"): setup = A and B signed in, a DM written both ways; cases (a) both ↔ both: accept carries `libp2p`, both call windows "Connected" (`h.page("A-call")`), Debug view shows channels; (b) WebRTC-only A → both B and both A → WebRTC-only B: `webrtc`, connected; (c) libp2p-only A → WebRTC-only B: B's window shows "Enable libp2p and answer", click, progress/connected, B's `#calls-libp2p-toggle` now checked; screenshots of each prompt under the run's `shots/`. after: core-10, test-5.
+- [ ] [test] test-7 (after: test-8 too): rules check: moderation unchanged (frame verdicts, Report / Hide Author in dual and enable windows), `updates.ts`, guide, `CHANGELOG.md`, `README.md` calls section (two switches, both offers, enable-and-answer), `CONTEXT.md`; close the spec and its `ISSUES.md` row. after: test-6, ui-5.

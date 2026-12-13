@@ -39,15 +39,16 @@ g.addEventListener = bus.addEventListener.bind(bus);
 g.removeEventListener = bus.removeEventListener.bind(bus);
 
 let meshUp = false;
-const udp = createSocket({ type: "udp4", reuseAddr: true });
-udp.on("error", () => {
+// RADICA_NO_MESH=1 (the testnet seed): no UDP socket at all, nothing is broadcast on the LAN
+const udp = process.env.RADICA_NO_MESH === "1" ? null : createSocket({ type: "udp4", reuseAddr: true });
+udp?.on("error", () => {
   meshUp = false; // port taken or no network: chat over Freenet still works
 });
-udp.on("message", (buf) => {
+udp?.on("message", (buf) => {
   if (buf.length <= MESH_MAX_BYTES) bus.dispatchEvent(new MessageEvent("message", { data: { type: "radica_mesh", data: buf.toString("utf8") } }));
 });
-udp.bind(MESH_PORT, () => {
-  udp.setBroadcast(true);
+udp?.bind(MESH_PORT, () => {
+  udp!.setBroadcast(true);
   meshUp = true;
 });
 
@@ -66,7 +67,7 @@ const bridge: RadicaNativeBridge = {
     renameSync(`${STORE}.tmp`, STORE);
   },
   meshSend: (json: string) => {
-    if (meshUp && Buffer.byteLength(json) <= MESH_MAX_BYTES) udp.send(json, MESH_PORT, "255.255.255.255");
+    if (udp && meshUp && Buffer.byteLength(json) <= MESH_MAX_BYTES) udp.send(json, MESH_PORT, "255.255.255.255");
   },
 };
 g.__radicaNative = bridge;
@@ -104,7 +105,7 @@ async function profileSummary(): Promise<string> {
 export async function shutdown(): Promise<string> {
   bus.dispatchEvent(new Event("pagehide"));
   try {
-    udp.close();
+    udp?.close();
   } catch {}
   return profileSummary().catch(() => "");
 }

@@ -1,0 +1,215 @@
+/* Mock Viso (TASK-093): a standalone page on the testnet node, so it carries its own tokens (Radica's paper/soil palette)
+   and follows the system light/dark setting. Amber marks everything as test-only. */
+:root {
+  color-scheme: light dark;
+  --bg: #f6f1e7;
+  --card: #fbf8f2;
+  --border: #ddd3c2;
+  --text: #1e1a14;
+  --muted: #5f5648;
+  --primary: #366c1b;
+  --on-primary: #ffffff;
+  --warn-bg: #fdf3d8;
+  --warn-border: #a16207;
+  --warn-text: #5c3a04;
+  --tag-bg: #a16207;
+  --tag-text: #ffffff;
+  --danger: #c2410c;
+  --focus-ring: 0 0 0 1px var(--bg), 0 0 0 3px var(--primary);
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #100e0b;
+    --card: #19160f;
+    --border: #3a3326;
+    --text: #ede6da;
+    --muted: #aaa191;
+    --primary: #9bd06f;
+    --on-primary: #13200b;
+    --warn-bg: #2a2010;
+    --warn-border: #eab308;
+    --warn-text: #f6dfa0;
+    --tag-bg: #eab308;
+    --tag-text: #1e1a14;
+    --danger: #f87171;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 var(--font);
+}
+
+.mock {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 24px 16px 40px;
+}
+
+.mock-head h1 {
+  margin: 0 0 16px;
+  font-size: 1.6rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mock-tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--tag-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+h2 {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+}
+
+.mock-notice {
+  margin-bottom: 20px;
+  padding: 12px 14px;
+  border: 2px solid var(--warn-border);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.mock-notice h2 {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.9rem;
+}
+
+.mock-notice p {
+  margin: 0;
+}
+
+.mock-error {
+  margin: 0 0 20px;
+  padding: 10px 14px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  color: var(--danger);
+  background: var(--card);
+}
+
+.mock-error[hidden] {
+  display: none;
+}
+
+.mock-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.mock-personas {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+/* main.ts renders one button per persona; any inner spans (name, short key, PoH mark) lay out on one wrapping row */
+.mock-personas button {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s;
+}
+
+.mock-personas button:hover {
+  border-color: var(--primary);
+}
+
+.mock-personas .persona-name {
+  font-weight: 600;
+}
+
+.mock-personas .persona-key {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.mock-personas .persona-poh {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  color: var(--primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.mock-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.mock-deny {
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (forced-colors: active) {
+  button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .mock-tag,
+  .mock-personas .persona-poh {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

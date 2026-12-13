@@ -24,7 +24,12 @@
     "freenet:filter:update": "npm run freenet:build && node ui/scripts/split-freenet-dist.mjs filter && fdev website update ui/dist-filter --key radica-filter",
     "freenet:litert:publish": "npm run freenet:build && node ui/scripts/split-freenet-dist.mjs litert && fdev website publish ui/dist-litert --key radica-litert",
     "freenet:litert:update": "npm run freenet:build && node ui/scripts/split-freenet-dist.mjs litert && fdev website update ui/dist-litert --key radica-litert",
-    "chat": "npm --prefix ui run chat"
+    "chat": "npm --prefix ui run chat",
+    "testnet": "node ui/scripts/testnet.mjs --no-app",
+    "app:testnet": "node ui/scripts/testnet.mjs",
+    "app:testnet-b": "node ui/scripts/testnet.mjs --attach",
+    "app:testnet-headless": "node ui/scripts/testnet-headless.mjs",
+    "ci:e2e": "node ui/scripts/ci-e2e.mjs"
   },
   "keywords": [
     "freenet",

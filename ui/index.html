@@ -20,6 +20,8 @@
       <div id="toast-status" class="toast-region" role="status" aria-atomic="false"></div>
       <div id="toast-alert" class="toast-region" role="alert" aria-atomic="false"></div>
     </div>
+    <!-- Testnet build only (TASK-093): main.ts sets body.is-testnet when testnetConfig.ts TESTNET is set; CSS shows it -->
+    <div id="testnet-badge" title="This build runs on a local test network, not on Freenet" hidden>Testnet</div>
     <!-- Shown until the first posts are drawn and the startup burst of feeds has settled (main.ts hides it) -->
     <div id="boot-screen" role="status" aria-live="polite">
       <svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 4v12"/><path d="M17 16c0-5 4-8 9-8-1 5-4 8-9 8z"/><path d="M17 16c-4 0-7-3-8-7 4 0 8 3 8 7z"/><path d="M17 16v4M17 20c-3 3-7 4-10 4M17 20c3 3 7 4 10 4M17 20v10"/></svg>

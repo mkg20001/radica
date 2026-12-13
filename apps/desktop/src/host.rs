@@ -63,17 +63,25 @@ enum Answer {
 
 pub struct DesktopHost {
     agent: ureq::Agent,
+    version_url: String,
 }
 
 impl DesktopHost {
+    /// The user's node, on its default port.
     pub fn new() -> Self {
+        Self::at(VERSION_URL)
+    }
+
+    /// A node whose `/v1/version` is `version_url` (the local testnet's, see `target.rs`).
+    pub fn at(version_url: &str) -> Self {
         DesktopHost {
             agent: probe_agent(),
+            version_url: version_url.to_string(),
         }
     }
 
     fn ask_node(&self) -> Answer {
-        ask(&self.agent, VERSION_URL)
+        ask(&self.agent, &self.version_url)
     }
 }
 
@@ -1012,5 +1020,13 @@ mod tests {
         let err = run_with_deadline(Command::new("sleep").arg("30"), Duration::from_millis(300))
             .unwrap_err();
         assert!(err.contains("didn't finish within"), "{err}");
+    }
+
+    #[test]
+    fn the_host_asks_the_node_it_was_given() {
+        assert_eq!(DesktopHost::new().version_url, VERSION_URL);
+        assert_eq!(crate::target::WebTarget::published().version_url(), VERSION_URL);
+        let testnet = DesktopHost::at("http://127.0.0.1:7510/v1/version");
+        assert_eq!(testnet.version_url, "http://127.0.0.1:7510/v1/version");
     }
 }

@@ -165,6 +165,7 @@ import { initSupporterPanel } from "./supporterPanel.ts";
 import { initGreenhouse, openGreenhouse } from "./greenhousePage.ts";
 import { parseGreenhouseHash } from "./greenhouse.ts";
 import { getDebugMode } from "./debugInfo.ts";
+import { TESTNET } from "./testnetConfig.ts";
 import { documentTitle, isWaitingLink, pageNameOfHash, routeOfHash, shellHash, withRoute, type PageName, type Route } from "./pageHash.ts";
 import { foldSupporters, getStoredReceipt } from "./supporter.ts";
 import { verifiedGhostkeys } from "./ghostkey.ts";
@@ -486,10 +487,46 @@ function unprovenComment(c: Comment, wot: WebOfTrust): boolean {
 /** Trusted by every reader (on the public supporters wall, with GhostKey, or with Viso PoH): my posts need no anti-bot proof. */
 let vouchedForAll = false;
 
+/** The PoH providers the signed-in persona's Viso identity proves (direct or delegated), learned in the background. */
+let visoMine: { pk: string; github: boolean; google: boolean } | null = null;
+let visoMineBusy = ""; // persona whose Viso lookup is under way
+const anteAsked = new Set<string>(); // personas whose Viso ante was looked up this session (a null answer counts)
+
+/** Look up `me`'s Viso PoH without holding up the badges drawn from the public logs (most personas have no Viso
+ *  identity contract, and a miss can take seconds); redraw through `refreshSupporters` when it changes something. */
+function refreshMyViso(me: string): void {
+  if (visoMineBusy === me) return;
+  visoMineBusy = me;
+  void (async () => {
+    let github = false;
+    let google = false;
+    let adopted = false;
+    // Auto-adopt a verified Viso PoH proof (direct or via linked delegation) for the signed-in persona
+    if (!parseStoredPoh(safeStorage.getItem(pohKey(me)))) {
+      const resolved = await freenet.visoPohResolved(me).catch(() => null);
+      if (resolved) {
+        safeStorage.setItem(pohKey(me), serializeStoredPoh(resolved.proofHex, resolved.delegation));
+        adopted = true;
+        if (resolved.badge.provider === "github") github = true;
+        if (resolved.badge.provider === "google") google = true;
+      }
+    }
+    for (const b of await freenet.visoPoh(me).catch(() => [])) {
+      if (b.provider === "github") github = true;
+      if (b.provider === "google") google = true;
+    }
+    if (visoMineBusy === me) visoMineBusy = "";
+    const prev = visoMine?.pk === me ? visoMine : { github: false, google: false };
+    visoMine = { pk: me, github, google };
+    if (adopted || prev.github !== github || prev.google !== google) void refreshSupporters();
+  })().catch(() => {
+    if (visoMineBusy === me) visoMineBusy = "";
+  });
+}
+
 async function refreshSupporters() {
   const wall = await foldSupporters(freenet.supporterTokens()); // every receipt is checked against the attester's key
   const me = currentIdentity?.pubkey;
-  // Auto-adopt a verified Viso PoH proof (direct or via linked delegation) for the signed-in persona
   let myLocalGithub = false;
   let myLocalGoogle = false;
   if (me) {
@@ -503,18 +540,11 @@ async function refreshSupporters() {
       const badge = targetHex ? await verifyVisoPoh(hexToBytes(stored.proof), targetHex).catch(() => null) : null;
       if (badge?.provider === "github") myLocalGithub = true;
       if (badge?.provider === "google") myLocalGoogle = true;
-    } else {
-      const resolved = await freenet.visoPohResolved(me).catch(() => null);
-      if (resolved) {
-        safeStorage.setItem(pohKey(me), serializeStoredPoh(resolved.proofHex, resolved.delegation));
-        if (resolved.badge.provider === "github") myLocalGithub = true;
-        if (resolved.badge.provider === "google") myLocalGoogle = true;
-      }
     }
-    const myBadges = await freenet.visoPoh(me).catch(() => []);
-    for (const b of myBadges) {
-      if (b.provider === "github") myLocalGithub = true;
-      if (b.provider === "google") myLocalGoogle = true;
+    refreshMyViso(me); // not awaited: the Viso part redraws when it lands
+    if (visoMine?.pk === me) {
+      if (visoMine.github) myLocalGithub = true;
+      if (visoMine.google) myLocalGoogle = true;
     }
   }
   const hasMyPoh = !!me && (!!parseStoredPoh(safeStorage.getItem(pohKey(me))) || myLocalGithub || myLocalGoogle);
@@ -550,7 +580,8 @@ async function refreshSupporters() {
     humans.join(",") === pohKeys.join(",") &&
     nextGithubKey === prevGithubKey &&
     nextGoogleKey === prevGoogleKey;
-  if (me && !anteBitsByKey.has(me)) {
+  if (me && !anteBitsByKey.has(me) && !anteAsked.has(me)) {
+    anteAsked.add(me);
     void freenet.visoAnte(me).then((bits) => {
       if (bits === null || anteBitsByKey.get(me) === bits) return;
       anteBitsByKey.set(me, bits);
@@ -8714,6 +8745,12 @@ setTimeout(hideBoot, BOOT_MAX_MS); // never stuck behind it, whatever init does
 async function init() {
   initTheme();
   initFullWidth();
+  // Testnet build only (TASK-093): the fixed "Testnet" badge; TESTNET is null in every normal build
+  if (TESTNET) {
+    document.body.classList.add("is-testnet");
+    const badge = document.getElementById("testnet-badge");
+    if (badge) badge.hidden = false;
+  }
 
   // Strip any stale #auth_state= fragment from the URL in normal-origin or native contexts
   try {

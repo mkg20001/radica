@@ -141,3 +141,46 @@
     margin-bottom: 6px;
   }
 }
+
+/* Testnet badge (TASK-093): only the testnet build sets body.is-testnet. Fixed, small, never catches clicks. */
+#testnet-badge {
+  display: none;
+}
+
+body.is-testnet #testnet-badge {
+  display: block;
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 96;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: #a16207; /* white text on it: 4.9:1 */
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+}
+
+[data-theme="dark"] body.is-testnet #testnet-badge {
+  background: #eab308;
+  color: #1e1a14;
+}
+
+@media (max-width: 768px) {
+  /* phones: above the bottom nav */
+  body.is-testnet #testnet-badge {
+    left: 10px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (forced-colors: active) {
+  body.is-testnet #testnet-badge {
+    border-color: CanvasText;
+  }
+}

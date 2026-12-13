@@ -111,3 +111,8 @@ apps/android/release.keystore
 # Telegram bridge: secrets and runtime data
 bridge-telegram/.env
 bridge-telegram/data/
+
+# Local testnet state (TASK-093: node data, keys, builds, seed stores)
+/.testnet/
+# Headless desktop harness (TASK-094: its own testnet state, runs, screenshots)
+/.testnet-harness/

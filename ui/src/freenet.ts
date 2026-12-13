@@ -52,10 +52,11 @@ import {
 import { safeStorage } from "./storage.ts";
 import { getCallsEnabled, parseCallSignal, pendingCallEntries, type CallSignal } from "./calls.ts";
 import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
+import { createVisoLookup } from "./visoLookup.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT, BEFORE_DM_SPLIT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
-import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, foldMigrationNotice, type MigrationNotice, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
+import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, dmRefStamps, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, foldMigrationNotice, type MigrationNotice, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { verifyFeedProfile } from "./feedVerify.ts";
@@ -185,6 +186,8 @@ export class FreenetClient {
   private net = new FreenetNetwork((id, change) =>
     void (id.startsWith("mail:") ? this.mailChanged(id.slice(5), change) : id.startsWith("feed:") ? this.feedChanged(id.slice(5), change ?? {}) : this.logChanged(id.slice(4), change ?? {}))
   );
+  /** Viso identity contracts, one lookup per persona for the session whoever asks (badges, profiles, ante, GhostKey). */
+  private visoLookup = createVisoLookup((pk) => this.net.visoIdentity(pk));
   private mailWatch = new Map<string, () => void>();
 
   /** Subscribe to a Freenet Mail inbox (this persona's own): `onChange` runs when the node says it changed, so new mail
@@ -773,6 +776,10 @@ export class FreenetClient {
 
   public setIdentity(identity: UserIdentity): void {
     this.identity = identity;
+    if (this.me !== identity.pubkey) {
+      this.dmRefHandled.clear();
+      this.dmRefSeeded = false;
+    }
     this.me = identity.pubkey;
     restoreOwnProfileExtras(localStorage, identity.pubkey);
     if (this.isNearbyVisible()) this.setNearbyVisible(true);
@@ -1911,7 +1918,16 @@ export class FreenetClient {
         }
       }
       for (const roomId of roomsToRefresh) void this.refreshLog(`room/${roomId}`);
-      for (const dmId of dmToRefresh) void this.refreshLog(`dm/${dmId}`);
+      // a newer dm_ref than the one handled means the conversation's log has news: read it even while it counts as live
+      // (the first fold after sign-in only records the stamps: a start reads every log anyway, nothing is live yet)
+      const stamps = dmRefStamps(entries, this.me);
+      for (const dmId of dmToRefresh) {
+        const ts = stamps.get(dmId) ?? 0;
+        const newer = this.dmRefSeeded && ts > (this.dmRefHandled.get(dmId) ?? 0);
+        if (ts > (this.dmRefHandled.get(dmId) ?? 0)) this.dmRefHandled.set(dmId, ts);
+        void this.refreshLog(`dm/${dmId}`, newer, newer);
+      }
+      this.dmRefSeeded = true;
       // "mark all read" is a signed entry of mine, so it survives a re-login or a new device
       if (this.readUpTo) this.markNotificationsReadUpTo(this.me, this.readUpTo);
       for (const roomId of rooms) this.applyDm(roomId);
@@ -1995,9 +2011,11 @@ export class FreenetClient {
   private async keysFresh(pubkey: string): Promise<void> {
     const now = Date.now();
     const needsProfile = pubkey !== this.me && !(await this.getFeed(pubkey)).profile;
-    if (!needsProfile && !shouldRefreshKeys(this.keysFreshAt.get(pubkey), now)) return;
+    const due = shouldRefreshKeys(this.keysFreshAt.get(pubkey), now);
+    if (!needsProfile && !due) return;
     this.keysFreshAt.set(pubkey, now);
-    const fetched = Promise.all([this.refresh(pubkey, false, true), this.refreshLog(`devices/${pubkey}`)]).then(
+    // forced (a subscribed feed is otherwise skipped for minutes), still at most once per KEYS_FRESH_TTL_MS per peer
+    const fetched = Promise.all([this.refresh(pubkey, due, true), this.refreshLog(`devices/${pubkey}`, due)]).then(
       () => {},
       () => {},
     );
@@ -2069,6 +2087,10 @@ export class FreenetClient {
     }
   }
   private dmRefsSent = new Set<string>();
+  /** The newest `dm_ref` stamp acted on per conversation (in memory), and whether this sign-in's first inbox fold set
+   *  them (see `applyLog`). */
+  private dmRefHandled = new Map<string, number>();
+  private dmRefSeeded = false;
 
   /** A conversation, from its own log, my inbox and the history from before conversations had logs of their own. */
   private applyDm(roomId: string): void {
@@ -2256,16 +2278,16 @@ export class FreenetClient {
   /** An image a post names (see media.ts). */
   /** The name and bio a Viso persona published in Viso, checked against its key; null for a local key or no profile. */
   public visoProfile(pubkey: string): Promise<{ name: string; bio: string } | null> {
-    return this.net
-      .visoIdentity(pubkey)
+    return this.visoLookup
+      .get(pubkey)
       .then((state) => (state ? visoProfileOf(state, pubkey) : null))
       .catch(() => null);
   }
 
   /** The GhostKey proof a Viso persona linked in Viso (unchecked), or null. */
   public visoGhostkey(pubkey: string): Promise<string | null> {
-    return this.net
-      .visoIdentity(pubkey)
+    return this.visoLookup
+      .get(pubkey)
       .then((state) => (state ? visoGhostkeyOf(state) : null))
       .catch(() => null);
   }
@@ -2296,14 +2318,14 @@ export class FreenetClient {
   /** Verified Viso Proof-of-Personhood badges published on `pubkey`'s Viso contract (or via a verified Viso delegation). */
   public async visoPoh(pubkey: string): Promise<PohBadge[]> {
     try {
-      const state = await this.net.visoIdentity(pubkey);
+      const state = await this.visoLookup.get(pubkey);
       if (state) {
         const direct = await visoPohOf(state, pubkey);
         if (direct.length) return direct;
       }
       const del = await this.visoDelegationOf(pubkey);
       if (!del) return [];
-      const targetState = await this.net.visoIdentity(del.verified.toHex);
+      const targetState = await this.visoLookup.get(del.verified.toHex);
       return targetState ? await visoPohOf(targetState, del.verified.toHex) : [];
     } catch {
       return [];
@@ -2318,7 +2340,7 @@ export class FreenetClient {
   ): Promise<{ proofHex: string; badge: PohBadge; delegation?: DelegationProofV1 } | null> {
     const slots = slot ? [slot] : ["poh:github", "poh:google"];
     try {
-      const state = await this.net.visoIdentity(pubkey);
+      const state = await this.visoLookup.get(pubkey);
       if (state) {
         for (const s of slots) {
           const raw = visoPohRawOf(state, s);
@@ -2330,7 +2352,7 @@ export class FreenetClient {
       }
       const del = await this.visoDelegationOf(pubkey);
       if (!del) return null;
-      const targetState = await this.net.visoIdentity(del.verified.toHex);
+      const targetState = await this.visoLookup.get(del.verified.toHex);
       if (!targetState) return null;
       for (const s of slots) {
         const targetRaw = visoPohRawOf(targetState, s);
@@ -2358,14 +2380,14 @@ export class FreenetClient {
   /** Verified Viso `ante` commitment bits published on `pubkey`'s Viso contract (or via a verified Viso delegation). */
   public async visoAnte(pubkey: string): Promise<number | null> {
     try {
-      const state = await this.net.visoIdentity(pubkey);
+      const state = await this.visoLookup.get(pubkey);
       if (state) {
         const direct = await visoAnteBits(state, pubkey);
         if (direct !== null) return direct;
       }
       const del = await this.visoDelegationOf(pubkey);
       if (!del) return null;
-      const targetState = await this.net.visoIdentity(del.verified.toHex);
+      const targetState = await this.visoLookup.get(del.verified.toHex);
       return targetState ? await visoAnteBits(targetState, del.verified.toHex) : null;
     } catch {
       return null;

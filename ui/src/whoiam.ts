@@ -3,6 +3,8 @@ import { sha512 } from "@noble/hashes/sha2.js";
 import { fromBase58, toBase58 } from "./base58.ts";
 import { resolveLocalSeedInput } from "./nostrImport.ts";
 import { connectMessage as sharedConnectMessage } from "../../shared/protocol.js";
+import { nodeOverride } from "./nodeAddress.ts";
+import { TESTNET } from "./testnetConfig.ts";
 
 // Ensure noble ed25519 uses sha512
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
@@ -82,8 +84,8 @@ export async function verifyProof(l: Proof): Promise<boolean> {
   }
 }
 
-/** Official Viso web contract on Freenet */
-export const VISO_KEY = "GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac";
+/** Official Viso web contract on Freenet (a testnet build: the local mock Viso) */
+export const VISO_KEY = TESTNET?.visoKey ?? "GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac";
 export const WHOIAM_KEY = VISO_KEY;
 
 export const officialViso = (): string => {
@@ -123,9 +125,10 @@ export const RADICA_APP_PATH = "/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUe
 
 export const appPath = (): string => {
   // Radica not served by the node (the terminal chat in Node, "Open without Freenet" in the apps): the published app's
-  // contracts, or it would read and write logs no one else sees
-  if (typeof location === "undefined" || location.protocol === "radica:" || /^radica\.local(host)?$/.test(location.hostname))
-    return RADICA_APP_PATH;
+  // contracts, or it would read and write logs no one else sees. In Node, RADICA_WEB_URL (the local testnet) names the app
+  // whose contracts to use, with its node.
+  if (typeof location === "undefined") return nodeOverride()?.appPath ?? RADICA_APP_PATH;
+  if (location.protocol === "radica:" || /^radica\.local(host)?$/.test(location.hostname)) return RADICA_APP_PATH;
   // same app, same contracts: "…/<key>", "…/<key>/" and "…/<key>/index.html" must not become different networks
   const m = /^\/v1\/contract\/web\/[^/]+/.exec(location.pathname);
   return m ? `${m[0]}/` : location.pathname;

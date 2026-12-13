@@ -17,15 +17,20 @@ export type CallReason = "busy" | "declined" | "unsupported" | "timeout" | "ende
 export type P2pInfo = { peerId: string; hint: string };
 export type CallDescription = { sdp?: string; p2p?: P2pInfo };
 
+/** v1, additive since TASK-095: an invite's offers are its descriptions (`sdp` = WebRTC, `p2p` = libp2p, one or both),
+ *  `transport` its primary (the one an older callee answers); an accept's `transport` is the one chosen, with only its
+ *  description. `setup`: the callee is turning libp2p on to answer (older clients drop the kind). */
 export interface CallSignal extends CallDescription {
   v: 1;
   call: string;
-  kind: "invite" | "accept" | "decline" | "hangup";
+  kind: "invite" | "accept" | "decline" | "hangup" | "setup";
   from: string;
   to: string;
   media: CallMediaKind;
   transport: CallTransport;
   reason?: CallReason;
+  /** Invite only: offered transports that are voice only on the caller's device (a video call's). */
+  audioOnly?: CallTransport[];
 }
 
 /** Page -> native host. */
@@ -97,6 +102,8 @@ export function inboxPollMs(s: { on: boolean; visible: boolean; waiting: boolean
 }
 
 const REASONS: readonly CallReason[] = ["busy", "declined", "unsupported", "timeout", "ended", "failed"];
+const KINDS: readonly CallSignal["kind"][] = ["invite", "accept", "decline", "hangup", "setup"];
+const TRANSPORTS: readonly CallTransport[] = ["webrtc", "libp2p"];
 const HOST_BACKENDS: readonly HostBackend[] = ["webview", "rust", "libp2p"];
 
 const isStr = (x: unknown, max: number): x is string => typeof x === "string" && x.length > 0 && x.length <= max;
@@ -106,14 +113,18 @@ const isKey = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{6
 export function parseCallSignal(x: unknown): CallSignal | null {
   const s = x as Record<string, any> | null;
   if (!s || s.v !== 1 || typeof s.call !== "string" || !/^[0-9a-f]{32}$/.test(s.call)) return null;
-  if (!["invite", "accept", "decline", "hangup"].includes(s.kind) || !isKey(s.from) || !isKey(s.to)) return null;
-  if (!["audio", "video"].includes(s.media) || !["webrtc", "libp2p"].includes(s.transport)) return null;
+  if (!KINDS.includes(s.kind) || !isKey(s.from) || !isKey(s.to)) return null;
+  if (!["audio", "video"].includes(s.media) || !TRANSPORTS.includes(s.transport)) return null;
   const out: CallSignal = { v: 1, call: s.call, kind: s.kind, from: s.from, to: s.to, media: s.media, transport: s.transport };
   if (isStr(s.sdp, 32 * 1024)) out.sdp = s.sdp;
   // a hint is the node's signed list of addresses (up to 32), or empty before it knows any
   if (s.p2p && isStr(s.p2p.peerId, 128) && typeof s.p2p.hint === "string" && s.p2p.hint.length <= 8 * 1024)
     out.p2p = { peerId: s.p2p.peerId, hint: s.p2p.hint };
   if (REASONS.includes(s.reason)) out.reason = s.reason;
+  if (out.kind === "invite" && Array.isArray(s.audioOnly)) {
+    const list = TRANSPORTS.filter((t) => s.audioOnly.includes(t));
+    if (list.length) out.audioOnly = list;
+  }
   if ((out.kind === "invite" || out.kind === "accept") && !(out.transport === "webrtc" ? out.sdp : out.p2p)) return null;
   return out;
 }
@@ -304,6 +315,66 @@ export function readCallEvent(ev: { data: unknown; source: unknown }, win: { par
   const d = ev.data as { type?: unknown; msg?: any } | null;
   const m = d?.type === "radica_call" ? d.msg : null;
   return m && m.v === 1 && typeof m.ev === "string" && typeof m.call === "string" ? m : null;
+}
+
+/** The transports an invite offers (or an accept carries): WebRTC with an `sdp`, libp2p with `p2p`. */
+export function offeredTransports(s: CallDescription): CallTransport[] {
+  return TRANSPORTS.filter((t) => (t === "webrtc" ? !!s.sdp : !!s.p2p));
+}
+
+/** The transport to answer on: libp2p when offered and usable here (maintainer, 2026-12-13: even when it costs a video
+ *  call its video), else WebRTC; null when none is both. */
+export function chooseTransport(offers: readonly CallTransport[], usable: readonly CallTransport[]): CallTransport | null {
+  return (["libp2p", "webrtc"] as const).find((t) => offers.includes(t) && usable.includes(t)) ?? null;
+}
+
+/** The description of `t` alone. */
+export const descriptionOf = (d: CallDescription, t: CallTransport): CallDescription =>
+  t === "webrtc" ? (d.sdp ? { sdp: d.sdp } : {}) : d.p2p ? { p2p: d.p2p } : {};
+
+export type CallLeg = { transport: CallTransport; backend: HostBackend };
+
+/** What an outgoing call opens: its legs (one per enabled transport this device runs; WebRTC first; just one without a
+ *  `dual` host), the invite's `media` (audio when every leg is voice only here) and its `audioOnly` (the voice-only legs of
+ *  a video call; omitted when none). Null when no leg can run. Pure. */
+export function outgoingLegs(
+  s: CallSettings,
+  caps: readonly HostBackend[],
+  audioOnly: readonly HostBackend[],
+  dual: boolean,
+  media: CallMediaKind,
+): { legs: CallLeg[]; media: CallMediaKind; audioOnly?: CallTransport[] } | null {
+  const legs: CallLeg[] = [];
+  const wb = s.webrtc ? webrtcBackend(s.engine, caps) : null;
+  if (wb) legs.push({ transport: "webrtc", backend: wb });
+  if (s.libp2p && caps.includes("libp2p")) legs.push({ transport: "libp2p", backend: "libp2p" });
+  if (!dual) legs.splice(1);
+  if (!legs.length) return null;
+  const voice = legs.filter((l) => audioOnly.includes(l.backend)).map((l) => l.transport);
+  const m: CallMediaKind = media === "video" && voice.length < legs.length ? "video" : "audio";
+  return { legs, media: m, ...(m === "video" && voice.length ? { audioOnly: voice } : {}) };
+}
+
+/** The backend a callee here runs `t` on with engine `engine`, switches aside; null when it cannot. */
+function backendFor(t: CallTransport, engine: CallEngine, caps: readonly HostBackend[]): HostBackend | null {
+  return t === "webrtc" ? webrtcBackend(engine, caps) : caps.includes("libp2p") ? "libp2p" : null;
+}
+
+export type IncomingChoice =
+  | { kind: "answer"; transport: CallTransport; backend: HostBackend }
+  | { kind: "enable"; transport: CallTransport; backend: HostBackend }
+  | { kind: "unsupported" };
+
+/** How a callee takes an invite offering `offers` (calls on, ringing allowed: checked before). `answer`: on a transport
+ *  that is on and runs here, libp2p preferred. `enable`: none is on, but one runs here and the host can ask (`dual`):
+ *  the prompt offers to turn it on. `unsupported`: nothing offered runs here (or no `dual` host to ask). Pure. */
+export function chooseIncoming(offers: readonly CallTransport[], s: CallSettings, caps: readonly HostBackend[], dual: boolean): IncomingChoice {
+  const runs = offers.filter((t) => backendFor(t, s.engine, caps));
+  const on = chooseTransport(runs, runs.filter((t) => s[t]));
+  if (on) return { kind: "answer", transport: on, backend: backendFor(on, s.engine, caps)! };
+  const off = dual ? chooseTransport(runs, runs.filter((t) => !s[t])) : null;
+  if (off) return { kind: "enable", transport: off, backend: backendFor(off, s.engine, caps)! };
+  return { kind: "unsupported" };
 }
 
 export interface CallControllerDeps {

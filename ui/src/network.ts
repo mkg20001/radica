@@ -363,18 +363,20 @@ export class FreenetNetwork {
   /** Raw state and resolved `ContractKey` (including `codePart` when available) of any contract key, or null when it
    *  is not on the network. With `watch`, subscribe to it: its changes come back through `onChange(watch)`. With
    *  `fetchCode`, also ask the node to fetch and cache the contract's WASM: required before an `updateRaw` on a
-   *  contract this node never ran before (plain state reads don't need the code, but applying a delta does). */
+   *  contract this node never ran before (plain state reads don't need the code, but applying a delta does). `ms`: how
+   *  long to wait for the answer. */
   async getRawWithKey(
     key: ContractKey,
     watch?: ContractId,
     urgent = true,
-    fetchCode = false
+    fetchCode = false,
+    ms = TIMEOUT_MS
   ): Promise<{ state: Uint8Array; key: ContractKey } | null> {
     const api = await this.connect();
     if (watch) this.ids.set(key.encode(), watch);
     const gate = urgent ? fgGate : bgGate;
     try {
-      const r = await sendGet(api, key, !!watch, fetchCode, gate);
+      const r = await sendGet(api, key, !!watch, fetchCode, gate, ms);
       if (watch && r.state.length) this.live.set(watch, Date.now());
       return r.state.length ? { state: toU8(r.state), key: contractKeyFromGetResponse(r, key) } : null;
     } catch (e) {
@@ -391,9 +393,11 @@ export class FreenetNetwork {
     return (await this.getRawWithKey(key, watch, urgent, fetchCode))?.state ?? null;
   }
 
-  /** A Viso persona's identity contract state (CBOR, see viso.ts), or null when the persona has published none. */
-  visoIdentity(pkHex: string): Promise<Uint8Array | null> {
-    return this.getRaw(new ContractKey(visoIdentityInstance(pkHex), hexToBytes(VISO_IDENTITY_CODE_HASH)));
+  /** A Viso persona's identity contract state (CBOR, see viso.ts), or null when the persona has published none.
+   *  Optional data most personas lack (a miss times out on the network): background queue, short timeout. */
+  async visoIdentity(pkHex: string): Promise<Uint8Array | null> {
+    const key = new ContractKey(visoIdentityInstance(pkHex), hexToBytes(VISO_IDENTITY_CODE_HASH));
+    return (await this.getRawWithKey(key, undefined, false, false, OPTIONAL_LOG_TIMEOUT_MS))?.state ?? null;
   }
 
   /** Raw state and resolved `ContractKey` (including `codePart` when available) of another app's contract known only

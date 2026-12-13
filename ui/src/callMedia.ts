@@ -82,7 +82,8 @@ export function createCallMedia({ onState, onRemoteStream }: CallMediaDeps) {
       await p.setRemoteDescription({ type: "offer", sdp: offer.sdp });
       return describe(p, await p.createAnswer());
     },
-    async accept(answer: CallDescription): Promise<void> {
+    /** `media` is the callee's (libp2p's audio downgrade); this backend reads the answer's SDP instead. */
+    async accept(answer: CallDescription & { media?: CallMediaKind }): Promise<void> {
       if (!pc || !answer.sdp) throw new Error("The call has no answer");
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       // my video was refused: no reason to keep the camera on

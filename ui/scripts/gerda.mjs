@@ -14,8 +14,9 @@ export const HARNESS_STATE_DIR = path.join(".testnet-harness", "testnet");
 
 /** Where a testnet with fedlink comes from (the "not running" messages). */
 export const START_HINT =
-  "start a testnet with fedlink on: `nix run .#desktop-testnet -- --fedlink` (or `npm run testnet -- --fedlink` inside `nix develop .#testnet`)";
-export const START_HINT_HARNESS = "start the harness testnet with fedlink on: `npm run app:testnet-headless -- run --fedlink --hold`";
+  "start a testnet: `nix run .#desktop-testnet` (or `npm run testnet` inside `nix develop .#testnet`); fedlink is on unless it was started with `--no-fedlink`";
+export const START_HINT_HARNESS =
+  "start the harness testnet: `npm run app:testnet-headless -- run --hold`; fedlink is on unless it was started with `--no-fedlink`";
 
 export const GERDA_USAGE = `Usage: npm run testnet:gerda -- [--harness] <command>
 
@@ -305,7 +306,7 @@ export async function runGerda(argv, env = process.env, { root = CHECKOUT_ROOT, 
       me = await api("GET", "/v1/accounts/verify_credentials");
     } catch (e) {
       if (/HTTP 401/.test(e.message)) {
-        err(`GoToSocial refused ${GERDA.username}'s saved token (${P.gtsToken}): restart the testnet with fedlink (it signs her in again).`);
+        err(`GoToSocial refused ${GERDA.username}'s saved token (${P.gtsToken}): restart the testnet (it signs her in again).`);
         return 1;
       }
       throw e;

@@ -69,7 +69,11 @@ No product decision is needed.
 - [ ] [ui] ui-1: `ui/src/styles/19-fediverse.css`: disabled look for `#identity-panel-fediverse :is(button, input):disabled`
   (opacity 0.5, `not-allowed`), hover and active neutralised for `.btn-primary` / `.btn-secondary` while disabled,
   `.fedi-card .fedi-action:hover:not(:disabled)`, forced-colors `GrayText` + `opacity: 1`, all as in the Plan.
-- [ ] [core] core-1: `ui/scripts/gerda.mjs`: new `START_HINT`, `START_HINT_HARNESS` and 401 message text as in the Plan.
+- [x] [core] core-1: `ui/scripts/gerda.mjs`: new `START_HINT`, `START_HINT_HARNESS` and 401 message text as in the Plan.
+  > core: both hints and the 401 message now use the Plan's wording verbatim. No bare `--fedlink` is left in gerda.mjs, and
+  > `--no-fedlink` appears only as the reason fedlink may be off. `notRunningText` and its callers are unchanged. The existing
+  > `tests/testnetGerda.test.ts` still passes (18/18) without edits. Note for test-1: the no-token message reads
+  > "Restart it, start a testnet: ...; fedlink is on unless ...". That is the unchanged caller at :292 joined with the new hint.
 - [ ] [test] test-1: `ui/tests/testnetGerda.test.ts`: assert neither hint contains a bare `--fedlink`
   (`/(?<!no-)--fedlink/` does not match). `START_HINT` names `nix run .#desktop-testnet` and `START_HINT_HARNESS` names
   `run --hold`, and both name `--no-fedlink`. Keep the existing `notRunningText` / `runGerda` cases. The 401 case, if one

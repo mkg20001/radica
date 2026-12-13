@@ -13,6 +13,9 @@ export const SKIP_FILE = "e2e-skip.txt";
 export const GRACE_MS = 60_000;
 
 const HEADLESS = ["node", "ui/scripts/testnet-headless.mjs", "run"];
+/** Harness steps other than e2e-fedlink (TASK-102): fedlink is on by default, these runs keep it off (deterministic, nothing
+ *  started beyond the testnet, no fedlink tools needed in the e2e shell). */
+const HEADLESS_NO_FEDLINK = [...HEADLESS, "--no-fedlink"];
 
 /** The sequence, in order. `cmd`: argv ("node" = the runner's own node; null for `tools`, which the runner checks itself);
  *  `timeoutMin`: per step; `kind`: "required" (a failure fails the run) or "best-effort" (reported, never fails it);
@@ -55,7 +58,7 @@ export const STEPS = [
   {
     id: "e2e-signin",
     title: "E2E: sign in as Alice (fresh testnet)",
-    cmd: [...HEADLESS, "--fresh", "--script", "ui/testnet/e2e/signin-alice.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--fresh", "--script", "ui/testnet/e2e/signin-alice.mjs"],
     script: "ui/testnet/e2e/signin-alice.mjs",
     timeoutMin: 15,
     kind: "required",
@@ -65,7 +68,7 @@ export const STEPS = [
   {
     id: "e2e-two-users",
     title: "E2E: two users (follow, DM)",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/two-users.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/two-users.mjs"],
     script: "ui/testnet/e2e/two-users.mjs",
     timeoutMin: 15,
     kind: "required",
@@ -75,8 +78,20 @@ export const STEPS = [
   {
     id: "e2e-close-b",
     title: "E2E: closing B",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/close-b.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/close-b.mjs"],
     script: "ui/testnet/e2e/close-b.mjs",
+    timeoutMin: 10,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    // TASK-102: A alone on a testnet without a fedlink bridge: Identity → Fediverse says the testnet has no bridge
+    // (TESTNET_NO_BRIDGE_TEXT), never the production bridge's domain
+    id: "e2e-fedi-nobridge",
+    title: "E2E: testnet without a fediverse bridge",
+    cmd: [...HEADLESS_NO_FEDLINK, "--script", "ui/testnet/e2e/fedi-nobridge.mjs"],
+    script: "ui/testnet/e2e/fedi-nobridge.mjs",
     timeoutMin: 10,
     kind: "required",
     needs: ["build", "tools", "desktop-build"],
@@ -85,7 +100,7 @@ export const STEPS = [
   {
     id: "e2e-call",
     title: "E2E: call A to B (libp2p, rtc-node)",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call.mjs"],
     script: "ui/testnet/e2e/call.mjs",
     timeoutMin: 12,
     // networked (rtc-node from the nightly release): RADICA_E2E_CALL_REQUIRED=1 makes it required
@@ -98,7 +113,7 @@ export const STEPS = [
     // mode's PeerIds; the Rust WebRTC and native libp2p engines need the debug build's fake audio device on the harness
     id: "e2e-call-matrix",
     title: "E2E: call matrix (WebRTC and libp2p side by side)",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call-matrix.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-matrix.mjs"],
     script: "ui/testnet/e2e/call-matrix.mjs",
     env: { RADICA_CALL_FAKE_AUDIO: "1" },
     timeoutMin: 25,
@@ -112,7 +127,7 @@ export const STEPS = [
     // native engine's audio (the debug build's fake audio device): frames decoded both ways, unblur, camera off, hang up
     id: "e2e-call-video",
     title: "E2E: libp2p video call (window video)",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call-video.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-video.mjs"],
     script: "ui/testnet/e2e/call-video.mjs",
     env: { RADICA_CALL_FAKE_AUDIO: "1" },
     timeoutMin: 20,
@@ -136,10 +151,11 @@ export const STEPS = [
   {
     // TASK-098: the testnet fediverse (fedlink bridge + GoToSocial on harness port + 201..203). Only the e2e-fedlink shell
     // has the tools (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e); elsewhere it is skipped. No --fresh: the harness
-    // testnet of the steps before is reused (the runner rebuilds Radica with the local bridge either way).
+    // testnet of the steps before is reused (the runner rebuilds Radica with the local bridge either way). No fedlink
+    // flag (TASK-102): it proves the default.
     id: "e2e-fedlink",
     title: "E2E: follow a GoToSocial account through fedlink",
-    cmd: [...HEADLESS, "--fedlink", "--script", "ui/testnet/e2e/fedlink.mjs"],
+    cmd: [...HEADLESS, "--script", "ui/testnet/e2e/fedlink.mjs"],
     script: "ui/testnet/e2e/fedlink.mjs",
     timeoutMin: 25,
     kind: "best-effort",
@@ -160,7 +176,8 @@ export const STEPS = [
 export const CI_USAGE = `Usage: node ui/scripts/ci-e2e.mjs [--only id,…] [--skip id,…] [--list]
   (also: npm run ci:e2e -- …, nix run .#ci-e2e -- …)
 Runs the CI end-to-end sequence: pinned tools, UI unit tests and build, check-no-testnet, desktop tests and build, the
-headless harness e2e scripts on a fresh testnet (.testnet-harness/), the Matrix bridge e2e against a throwaway
+headless harness e2e scripts on a fresh testnet (.testnet-harness/; --no-fedlink except e2e-fedlink, which runs the
+default with the testnet fediverse), the Matrix bridge e2e against a throwaway
 continuwuity on the same testnet (no display), check-no-testnet again. Same as the GitHub workflow.
   --only id,…  run only these steps (their needs outside the selection count as done)
   --skip id,…  leave these steps out
@@ -209,7 +226,9 @@ const harnessPlatformError = (platform) => (platform === "linux" ? null : "harne
 /** Why a step with `tools` cannot run in this shell (some not on PATH per `hasTool`), or null. */
 export function missingStepTools(step, hasTool = () => true) {
   const missing = (step.tools ?? []).filter((t) => !hasTool(t));
-  return missing.length ? `${missing.join("/")} not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink)` : null;
+  return missing.length
+    ? `${missing.join("/")} not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink / nix develop .#testnet)`
+    : null;
 }
 
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`

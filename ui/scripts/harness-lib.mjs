@@ -28,7 +28,7 @@ export const PAGE_WINDOWS = [...WINDOWS];
 /** Whether harness window `name` is a call window ("A-call", "B-call"). */
 export const isCallWindow = (name) => /^[AB]-call$/.test(String(name));
 
-export const HARNESS_USAGE = `Usage: node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--fedlink] [--port N]
+export const HARNESS_USAGE = `Usage: node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--no-fedlink] [--port N]
                                            [--screen WxH] [--script file.mjs | --hold]
        node ui/scripts/testnet-headless.mjs ctl <op> [args…]
        node ui/scripts/testnet-headless.mjs stop
@@ -41,8 +41,11 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
     --fresh      wipe the harness testnet (.testnet-harness/testnet) first
     --b          also open instance B (attached to A's testnet)
     --messenger  open the messenger window(s) instead of Radica
-    --fedlink    A's testnet also runs a fedlink bridge and GoToSocial (TASK-098; ports = harness port + 201..203,
-                 best-effort: <state>/fedlink/status.json; needs fedlink-bridge and gotosocial: nix develop .#e2e-fedlink)
+    --no-fedlink A's testnet runs no fedlink bridge and no GoToSocial (its build has no fediverse bridge). By default
+                 (or --fedlink) it does (TASK-098, TASK-102; ports = harness port + 201..203, best-effort:
+                 <state>/fedlink/status.json; needs fedlink-bridge and gotosocial: nix run .#desktop-testnet-headless,
+                 nix develop .#testnet or .#e2e-fedlink). A's runner always gets --fedlink or --no-fedlink, never
+                 RADICA_TESTNET_FEDLINK
     --port N     the harness testnet's port (default ${HARNESS_DEFAULT_PORT}, also RADICA_HARNESS_PORT; ${HARNESS_REFUSED_PORTS.join(" and ")} refused)
     --screen WxH the virtual screen (default ${DEFAULT_SCREEN.width}x${DEFAULT_SCREEN.height})
   ctl ops (on the active run):
@@ -81,9 +84,10 @@ export function parseScreen(raw) {
   return s;
 }
 
-/** CLI arguments (after the script) and `env` → `{ cmd, fresh, b, messenger, hold, script, port, screen, ctl }`. `cmd`:
- *  "run" (default), "ctl", "stop", "help". `ctl`: `ctlCommand`'s result for `ctl`, else null. Throws on unknown flags,
- *  a bad screen, a bad or refused port, `--script` with `--hold`, flags given to `ctl` / `stop`. */
+/** CLI arguments (after the script) and `env` → `{ cmd, fresh, b, messenger, hold, script, port, screen, ctl }`, plus
+ *  `fedlink` (`--fedlink` → true, `--no-fedlink` → false, absent by default: on). `cmd`: "run" (default), "ctl", "stop",
+ *  "help". `ctl`: `ctlCommand`'s result for `ctl`, else null. Throws on unknown flags, a bad screen, a bad or refused port,
+ *  `--script` with `--hold`, `--fedlink` with `--no-fedlink`, flags given to `ctl` / `stop`. */
 export function parseHarnessArgs(argv, env = {}) {
   const o = { cmd: "run", fresh: false, b: false, messenger: false, hold: false, script: null, port: HARNESS_DEFAULT_PORT, screen: { ...DEFAULT_SCREEN }, ctl: null };
   const args = [...argv];
@@ -117,7 +121,12 @@ export function parseHarnessArgs(argv, env = {}) {
     if (a === "--fresh") o.fresh = true;
     else if (a === "--b") o.b = true;
     else if (a === "--messenger") o.messenger = true;
-    else if (a === "--fedlink") o.fedlink = true; // absent when off: the default options are unchanged
+    else if (a === "--fedlink" || a === "--no-fedlink") {
+      // absent by default (fedlink on); both → refused
+      const want = a === "--fedlink";
+      if (o.fedlink === !want) throw new Error(`--fedlink and --no-fedlink exclude each other\n${HARNESS_USAGE}`);
+      o.fedlink = want;
+    }
     else if (a === "--hold") o.hold = true;
     else if (a === "--port") o.port = harnessPort(value(a));
     else if (a === "--screen") o.screen = parseScreen(value(a));
@@ -159,6 +168,7 @@ export const HARNESS_ENV_DROP = [
   "GDK_BACKEND",
   "RADICA_TESTNET_INSTANCE",
   "RADICA_TESTNET_FRESH",
+  "RADICA_TESTNET_FEDLINK", // TASK-102: A's runner gets --fedlink or --no-fedlink, B's --attach ignores it
   "WEBKIT_INSPECTOR_SERVER",
   "WEBKIT_INSPECTOR_HTTP_SERVER",
   "BROWSER",

@@ -24,8 +24,8 @@ export const WINDOWS = ["A", "B", "A-call", "B-call"];
 /** Window names a page client exists for (call windows show the bundled call.html, not Radica). */
 export const PAGE_WINDOWS = ["A", "B"];
 
-export const HARNESS_USAGE = `Usage: node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--port N] [--screen WxH]
-                                           [--script file.mjs | --hold]
+export const HARNESS_USAGE = `Usage: node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--fedlink] [--port N]
+                                           [--screen WxH] [--script file.mjs | --hold]
        node ui/scripts/testnet-headless.mjs ctl <op> [args…]
        node ui/scripts/testnet-headless.mjs stop
   (also: npm run app:testnet-headless -- …, nix run .#desktop-testnet-headless -- …)
@@ -37,6 +37,8 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
     --fresh      wipe the harness testnet (.testnet-harness/testnet) first
     --b          also open instance B (attached to A's testnet)
     --messenger  open the messenger window(s) instead of Radica
+    --fedlink    A's testnet also runs a fedlink bridge and GoToSocial (TASK-098; ports = harness port + 201..203,
+                 best-effort: <state>/fedlink/status.json; needs fedlink-bridge and gotosocial: nix develop .#e2e-fedlink)
     --port N     the harness testnet's port (default ${HARNESS_DEFAULT_PORT}, also RADICA_HARNESS_PORT; ${HARNESS_REFUSED_PORTS.join(" and ")} refused)
     --screen WxH the virtual screen (default ${DEFAULT_SCREEN.width}x${DEFAULT_SCREEN.height})
   ctl ops (on the active run):
@@ -111,6 +113,7 @@ export function parseHarnessArgs(argv, env = {}) {
     if (a === "--fresh") o.fresh = true;
     else if (a === "--b") o.b = true;
     else if (a === "--messenger") o.messenger = true;
+    else if (a === "--fedlink") o.fedlink = true; // absent when off: the default options are unchanged
     else if (a === "--hold") o.hold = true;
     else if (a === "--port") o.port = harnessPort(value(a));
     else if (a === "--screen") o.screen = parseScreen(value(a));

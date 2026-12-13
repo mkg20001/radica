@@ -1,5 +1,5 @@
 // The headless desktop harness's CLI (TASK-094): the testnet desktop app on its own virtual X display, never on yours.
-//   node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--port N] [--screen WxH] [--script f | --hold]
+//   node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--fedlink] [--port N] [--screen WxH] [--script f | --hold]
 //   node ui/scripts/testnet-headless.mjs ctl <op> …        drive the active run (from another shell or agent step)
 //   node ui/scripts/testnet-headless.mjs stop              stop the active run
 // (npm run app:testnet-headless -- …, nix run .#desktop-testnet-headless -- …). Linux only.
@@ -78,7 +78,7 @@ async function stopActive() {
 async function run() {
   let h;
   try {
-    h = await startHarness({ root, port: o.port, screen: o.screen, fresh: o.fresh, messenger: o.messenger });
+    h = await startHarness({ root, port: o.port, screen: o.screen, fresh: o.fresh, messenger: o.messenger, fedlink: !!o.fedlink });
   } catch (e) {
     fail(e.message, e instanceof HarnessError ? e.exitCode : 1);
   }

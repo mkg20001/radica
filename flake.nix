@@ -4,9 +4,14 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    # TASK-098: the fedlink bridge for the testnet fediverse (`nix develop .#e2e-fedlink`, `--fedlink`). Pinned to the
+    # commit Radica's fedlink client is checked against (fedlink `trunk` = `feat/radica-follow` b30cb92); bump it with
+    # ui/testnet/fedlink/clover-pins.json. No `follows`: fedlink builds with its own pinned nixpkgs and Rust. Local fedlink
+    # work: --override-input fedlink git+file:///path/to/freenet-activitypub-bridge?ref=feat/radica-follow
+    fedlink.url = "github:free-network/fedlink/b30cb92cf0f3f334952c960fd3233fa997fafdef";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, fedlink }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -78,6 +83,14 @@
               ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ];
             shellHook = devShellHook + lib.optionalString stdenv.hostPlatform.isLinux e2eGlHook;
           };
+          # TASK-098: the e2e shell plus a fedlink bridge and GoToSocial, for the testnet fediverse (`testnet.mjs --fedlink`,
+          # the best-effort `e2e-fedlink` step: RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e). Apart from `e2e` so the
+          # plain e2e run never builds fedlink.
+          e2e-fedlink = pkgs.mkShell {
+            packages = devPackages ++ [ freenetBin fdevBin fedlink.packages.${system}.fedlink-bridge pkgs.gotosocial ]
+              ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ];
+            shellHook = devShellHook + lib.optionalString stdenv.hostPlatform.isLinux e2eGlHook;
+          };
         };
 
         packages = lib.optionalAttrs (pinAssets != null) {
@@ -128,10 +141,11 @@
         # scripts on a fresh testnet) in the e2e shell; the same thing .github/workflows/e2e.yml runs. attester/'s
         # dependencies too: two UI tests import attester/src.
         # nix run .#ci-e2e -- --only tools,unit   (--skip id,…, --list)
+        # RADICA_E2E_SHELL picks the shell (default e2e; e2e-fedlink adds the testnet fediverse for the e2e-fedlink step).
         apps.ci-e2e = {
           type = "app";
           program = toString (pkgs.writeShellScript "radica-ci-e2e" ''
-            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}#e2e" --command sh -c \
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}#''${RADICA_E2E_SHELL:-e2e}" --command sh -c \
               '[ -d ui/node_modules ] || npm --prefix ui ci; [ -d attester/node_modules ] || npm --prefix attester ci; npm run ci:e2e -- "$@"' sh "$@"
           '');
         };

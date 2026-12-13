@@ -87,3 +87,71 @@ jobs:
           if-no-files-found: warn
           # .testnet-harness/ is a dot directory: excluded by default since upload-artifact v4.4
           include-hidden-files: true
+
+  # TASK-098: the testnet fediverse (a fedlink bridge and GoToSocial on loopback next to the harness testnet) in the
+  # flake's e2e-fedlink shell, which builds fedlink-bridge from the pinned fedlink input. Best-effort: a failure shows in
+  # this job's summary and never fails the workflow. Locally the same:
+  # RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-fedlink
+  e2e-fedlink:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+        timeout-minutes: 10
+
+      # fedlink-bridge is built from source here (no binary cache for it): its time shows apart from the tests
+      - name: Fetch the e2e-fedlink shell
+        run: nix develop .#e2e-fedlink --command true
+        timeout-minutes: 40
+
+      - name: npm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('ui/package-lock.json', 'attester/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      - name: Moderation model cache
+        uses: actions/cache@v4
+        with:
+          path: ui/public/moderation/model
+          key: model-${{ hashFiles('ui/scripts/fetch-moderation-model.mjs') }}
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps -> target"
+          cmd-format: "nix develop .#e2e-fedlink -c {0}"
+          cache-on-failure: true
+
+      - name: npm ci
+        run: nix develop .#e2e-fedlink --command sh -c 'npm ci --prefix ui && npm ci --prefix attester'
+        timeout-minutes: 10
+
+      - name: ci:e2e (fedlink)
+        run: nix run .#ci-e2e -- --only tools,build,desktop-build,e2e-fedlink
+        env:
+          RADICA_E2E_SHELL: e2e-fedlink
+          # as in the e2e job: the read-only workflow token for the app's rtc-node release lookup, redacted from the logs
+          RADICA_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        timeout-minutes: 45
+
+      - name: Upload harness runs and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-fedlink-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .testnet-harness/runs/
+            .testnet-harness/ci/
+          retention-days: 14
+          if-no-files-found: warn
+          include-hidden-files: true

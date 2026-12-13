@@ -166,8 +166,9 @@ function waitExit(child, ms) {
  * Start a harness run: refusals first (platform, port, tools, another active run), then the run dir, Xvfb on a display
  * of its own, `current.json` and `session.json`. Apps start with `startA` / `startB`.
  * Options: `root` (checkout), `port` (harness testnet, default 7520), `screen` ({ width, height }), `fresh` (A's runner
- * gets `--fresh`), `messenger` (both runners get `--messenger`), `fedlink` (A's runner gets `--fedlink`: a fedlink bridge and
- * GoToSocial on harness port + 201..203, best-effort; `h.fedlinkStatus()` reads their status.json), `env` (base environment, default process.env), `log`
+ * gets `--fresh`), `messenger` (both runners get `--messenger`), `fedlink` (default true, TASK-102: A's runner gets `--fedlink`, a fedlink
+ * bridge and GoToSocial on harness port + 201..203, best-effort, `h.fedlinkStatus()` reads their status.json; false: A's
+ * runner gets `--no-fedlink`; always one of the two, so an exported RADICA_TESTNET_FEDLINK never decides), `env` (base environment, default process.env), `log`
  * (progress lines), `handleSignals` (default true: SIGINT/SIGTERM/SIGHUP stop the run and exit 130/143/129).
  */
 export async function startHarness({
@@ -176,7 +177,7 @@ export async function startHarness({
   screen = DEFAULT_SCREEN,
   fresh = false,
   messenger = false,
-  fedlink = false,
+  fedlink = true,
   env = process.env,
   log = (m) => console.log(`[harness] ${m}`),
   handleSignals = true,
@@ -193,7 +194,7 @@ export async function startHarness({
     try {
       fedlinkPlan = fedlinkPorts(port, env.RADICA_TESTNET_FEDLINK_PORT);
     } catch (e) {
-      throw refuse(e.message);
+      throw refuse(`${e.message} (or run with --no-fedlink)`);
     }
   const missing = missingTools((t) => onPath(t, env));
   if (missing.length) throw refuse(missingToolsMessage(missing));
@@ -493,7 +494,7 @@ export async function startHarness({
 
   /** Runner A (build, node, publish, seed as needed, app A); resolves with A's window id once it is mapped. */
   async function startA({ timeoutMs = 900_000 } = {}) {
-    await startRunner("A", [...(fresh ? ["--fresh"] : []), ...(messenger ? ["--messenger"] : []), ...(fedlink ? ["--fedlink"] : [])], await freePort(avoid()));
+    await startRunner("A", [...(fresh ? ["--fresh"] : []), ...(messenger ? ["--messenger"] : []), fedlink ? "--fedlink" : "--no-fedlink"], await freePort(avoid()));
     return waitForWindow("A", { timeoutMs });
   }
 
@@ -640,8 +641,8 @@ export async function startHarness({
     externalUrls,
     /** Called with (instance, code, signal) when a runner exits on its own (not during stop). */
     onRunnerExit: (fn) => exitListeners.push(fn),
-    /** A's `<state>/fedlink/status.json` (TASK-098, --fedlink): `{ ok: true, bridge, gts, gerda }`, `{ ok: false, reason }`,
-     *  or null (not written yet, or fedlink not asked for). */
+    /** A's `<state>/fedlink/status.json` (TASK-098, fedlink on by default): `{ ok: true, bridge, gts, gerda }`, `{ ok: false,
+     *  reason }` (with `bridge` when only GoToSocial is off, TASK-102), or null (not written yet, or `--no-fedlink`). */
     fedlinkStatus() {
       try {
         return JSON.parse(fs.readFileSync(T.fedlinkStatus, "utf8"));

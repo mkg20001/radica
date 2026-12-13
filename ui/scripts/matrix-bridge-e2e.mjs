@@ -338,8 +338,9 @@ async function startTestnet(port) {
   say(`testnet: ${rel(M.testnet)} on 127.0.0.1:${port}${opts.fresh ? " (fresh)" : ""}`);
   const log = fs.createWriteStream(M.files.runnerLog, { flags: "a" });
   streams.push(log);
-  const env = childEnv(process.env, { RADICA_TESTNET_DIR: M.testnet, RADICA_TESTNET_PORT: String(port) }, ["RADICA_TESTNET_FRESH", "RADICA_HOME"]);
-  const child = spawn(process.execPath, [path.join(root, "ui", "scripts", "testnet.mjs"), "--no-app", ...(opts.fresh ? ["--fresh"] : [])], {
+  // TASK-102: fedlink is on by default in the runner; this testnet needs none (--no-fedlink, RADICA_TESTNET_FEDLINK dropped)
+  const env = childEnv(process.env, { RADICA_TESTNET_DIR: M.testnet, RADICA_TESTNET_PORT: String(port) }, ["RADICA_TESTNET_FRESH", "RADICA_TESTNET_FEDLINK", "RADICA_HOME"]);
+  const child = spawn(process.execPath, [path.join(root, "ui", "scripts", "testnet.mjs"), "--no-app", "--no-fedlink", ...(opts.fresh ? ["--fresh"] : [])], {
     cwd: root,
     env,
     stdio: ["ignore", "pipe", "pipe"],

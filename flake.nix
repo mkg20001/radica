@@ -73,9 +73,13 @@
           # TASK-097: the shell CI and `npm run ci:e2e` run in: the default shell plus the pinned freenet/fdev (ahead of
           # the user's own on PATH) and, on Linux, software GL and fixed fonts so screenshots look the same everywhere.
           # The default shell keeps the user's own freenet (real-node mode, desktop-testnet).
+          # TASK-100: plus continuwuity (binary `conduwuit`), the throwaway local Matrix homeserver of the Matrix bridge
+          # e2e step (`npm run e2e:matrix`); only where nixpkgs builds it.
           e2e = pkgs.mkShell {
             packages = devPackages ++ [ freenetBin fdevBin ]
-              ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ];
+              ++ lib.optionals stdenv.hostPlatform.isLinux [ pkgs.mesa pkgs.dejavu_fonts ]
+              ++ lib.optionals (lib.meta.availableOn stdenv.hostPlatform pkgs.matrix-continuwuity)
+                [ pkgs.matrix-continuwuity ];
             shellHook = devShellHook + lib.optionalString stdenv.hostPlatform.isLinux e2eGlHook;
           };
         };

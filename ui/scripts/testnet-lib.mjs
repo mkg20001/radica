@@ -12,23 +12,33 @@ export const KEY_NAMES = { radica: "radica-testnet", mock: "radica-viso-mock" };
 /** Variables freenet and fdev read in place of their flags: removed from their environment, every value goes as a flag. */
 export const NODE_ENV_DROP = ["MODE", "WS_API_PORT", "DATA_DIR", "CONFIG_DIR", "LOG_DIR", "FREENET_NODE_URL"];
 export const TESTNET_POH_KEY_ID = "google:verified:testnet";
+const KEY_RE = "[1-9A-HJ-NP-Za-km-z]{32,64}";
 
 export const USAGE = `Usage: node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger]
+       node ui/scripts/testnet.mjs --attach [--messenger]
   --fresh      wipe .testnet/ first (also RADICA_TESTNET_FRESH=1)
   --no-app     node + publish + seed, then wait for Ctrl-C (npm run testnet)
   --messenger  open the messenger window (radica-messenger) instead of Radica
+  --attach     open a second app (instance B, profile .testnet/desktop-b) on the testnet another runner already started
+               on the same port (npm run app:testnet-b); starts no node, never publishes or seeds, leaves the node running
 Environment: RADICA_TESTNET_PORT (default ${DEFAULT_PORT}; ${REAL_NODE_PORT} is refused), FREENET_BIN, FDEV_BIN`;
 
 /** Runner options from `argv` (after the script) and `env`; throws on unknown flags and on a bad or real-node port. */
 export function parseOptions(argv, env) {
-  const o = { fresh: env.RADICA_TESTNET_FRESH === "1", noApp: false, messenger: false, help: false, port: DEFAULT_PORT };
+  const o = { fresh: false, noApp: false, messenger: false, attach: false, help: false, port: DEFAULT_PORT };
+  let freshFlag = false;
   for (const a of argv) {
-    if (a === "--fresh") o.fresh = true;
+    if (a === "--fresh") freshFlag = true;
+    else if (a === "--attach") o.attach = true;
     else if (a === "--no-app") o.noApp = true;
     else if (a === "--messenger") o.messenger = true;
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`unknown option ${a}\n${USAGE}`);
   }
+  if (o.attach && freshFlag) throw new Error(`--attach cannot be combined with --fresh: it never touches the testnet's state\n${USAGE}`);
+  if (o.attach && o.noApp) throw new Error(`--attach cannot be combined with --no-app: attaching only opens an app\n${USAGE}`);
+  // RADICA_TESTNET_FRESH=1 is ignored by --attach (a shell may keep it exported from an earlier run): attach never wipes
+  o.fresh = !o.attach && (freshFlag || env.RADICA_TESTNET_FRESH === "1");
   const rawPort = env.RADICA_TESTNET_PORT;
   if (rawPort !== undefined && rawPort !== "") {
     if (!/^[1-9][0-9]{0,4}$/.test(rawPort) || Number(rawPort) > 65535) throw new Error(`RADICA_TESTNET_PORT must be a port number (got ${rawPort})`);
@@ -71,8 +81,39 @@ export function testnetPaths(root) {
     seed,
     seedMarker: path.join(seed, "seeded.json"),
     desktop: path.join(T, "desktop"),
+    desktopB: path.join(T, "desktop-b"),
   };
 }
+
+/** The desktop instance id an attached app runs as (`RADICA_TESTNET_INSTANCE`, title "Radica (testnet B)"). */
+export const ATTACH_INSTANCE = "b";
+
+/** What `--attach` opens, from `published.json` (`published`, null when missing or unreadable) and the port: `{ ok: true,
+ *  radicaUrl, mockUrl, profileDir, instance }`, or `{ ok: false, reason }`. `names`: the fdev key names the runner
+ *  published under (`fdevKeyTargets(...).names`; Windows adds a per-checkout suffix). Pure: the live checks (node.pid,
+ *  /v1/version, Radica answering) are the runner's. */
+export function attachPlan(paths, published, port, names = KEY_NAMES) {
+  if (!published || typeof published !== "object" || Array.isArray(published)) return { ok: false, reason: `${paths.published} is missing or unreadable` };
+  const keyRe = new RegExp(`^${KEY_RE}$`);
+  const keys = {};
+  for (const which of ["radica", "mock"]) {
+    const entry = published[names[which]];
+    const key = entry && typeof entry === "object" ? entry.key : undefined;
+    if (typeof key !== "string" || !keyRe.test(key)) return { ok: false, reason: `${paths.published} has no ${names[which]} entry` };
+    keys[which] = key;
+  }
+  return {
+    ok: true,
+    radicaUrl: webUrl(port, keys.radica),
+    mockUrl: webUrl(port, keys.mock),
+    profileDir: paths.desktopB,
+    instance: ATTACH_INSTANCE,
+  };
+}
+
+/** The error `--attach` exits with when no testnet runs on `port`. */
+export const noTestnetMessage = (port) =>
+  `No testnet runs on 127.0.0.1:${port}: start \`nix run .#desktop-testnet\` (or \`npm run testnet\`) first.`;
 
 /** The contract URL a node on `port` serves web container `key` at. */
 export const webUrl = (port, key) => `http://127.0.0.1:${port}/v1/contract/web/${key}/`;
@@ -108,7 +149,6 @@ export function fdevKeyTargets(platform, T, env, root) {
   return { dir: path.join(configDir, "freenet", "website-keys"), names: { ...KEY_NAMES }, outside: false };
 }
 
-const KEY_RE = "[1-9A-HJ-NP-Za-km-z]{32,64}";
 
 /** `fdev website list` output (`<name>  <key>` per line) → `{ name: key }`. */
 export function parseFdevList(stdout) {

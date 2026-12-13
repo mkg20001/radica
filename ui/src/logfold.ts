@@ -5,6 +5,7 @@ import type { Cert } from "./whoiam.ts";
 import { isDelegationProofShape, type DelegationProofV1, type PohLogEntry } from "./viso.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ANNOUNCE_POW_BITS, powBits } from "./pow.ts";
+import { dmPeerOf } from "./conversationState.ts";
 import {
   foldBlocklist as sharedFoldBlocklist,
   foldPostEdits as sharedFoldPostEdits,
@@ -725,6 +726,21 @@ const STATE_SUBJECT: Record<string, (b: any) => unknown> = {
   mail_item: (b) => b.slot, // TASK-053: one sealed Mail sync record per slot, newest wins
   migration_notice: () => "", // TASK-067: one maintainer notice at a time
 };
+
+/** When each of my one-to-one conversations last changed, per its `dm_ref` wake-ups in my inbox: the newest `dm_ref`
+ *  entry per room, counting only those written by me (my other devices) or by the room's other person; a stranger
+ *  can append to my inbox but cannot wake a conversation that is not theirs. A newer stamp than the one handled means
+ *  the conversation's own log (`dm/<room>`) has news. */
+export function dmRefStamps(entries: LogEntry[], me: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const { e, b } of bodies(entries)) {
+    if (b?.type !== "dm_ref" || typeof b.room !== "string" || typeof e.ts !== "number") continue;
+    const peer = dmPeerOf(b.room, me);
+    if (!peer || (e.author !== me && e.author !== peer)) continue;
+    if (e.ts > (out.get(b.room) ?? -Infinity)) out.set(b.room, e.ts);
+  }
+  return out;
+}
 
 export type MigrationNotice = { id: string; text: string; migrateAt?: number; expiresAt: number; ts: number };
 

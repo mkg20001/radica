@@ -56,7 +56,7 @@ import { createVisoLookup } from "./visoLookup.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
 import { CURRENT, BEFORE_DM_SPLIT } from "./legacy.ts";
 import { explorePeerKeys } from "./circleMode.ts";
-import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, foldMigrationNotice, type MigrationNotice, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
+import { dedupeChat, directoryWeights, laneSample, foldHiddenCommunities, foldBlocklist, foldReports, foldReportedMedia, foldDismissed, foldDismissedNotifs, foldReportQueue, foldHandledReports, foldAiHolds, type ReportedItem, type HandledReportItem, foldChat, foldChatHides, foldChatRead, dmRefStamps, foldCommunities, canEditCommunity, foldRoom, hasLeftRoom, isPostDeletedInCommunity, keepNewest, foldCommentLikes, foldPostDislikes, foldEventRsvps, type RsvpStatus, foldPostEdits, foldHandles, normalizeHandle, RESERVED_HANDLES, compactLog, foldMigrationNotice, type MigrationNotice, isDmEntry, deviceKeyTimes, revokedDeviceKeys, DEVICE_HEARTBEAT_MS, SECRET_DEVICE_TTL_MS, foldSupporterTokens, foldGhostkeyBundles, foldPohProofs, foldDelegationProofs, type LogEntry } from "./logfold.ts";
 import { LogStore } from "./logStore.ts";
 import { FeedStore } from "./feedStore.ts";
 import { verifyFeedProfile } from "./feedVerify.ts";
@@ -776,6 +776,10 @@ export class FreenetClient {
 
   public setIdentity(identity: UserIdentity): void {
     this.identity = identity;
+    if (this.me !== identity.pubkey) {
+      this.dmRefHandled.clear();
+      this.dmRefSeeded = false;
+    }
     this.me = identity.pubkey;
     restoreOwnProfileExtras(localStorage, identity.pubkey);
     if (this.isNearbyVisible()) this.setNearbyVisible(true);
@@ -1914,7 +1918,16 @@ export class FreenetClient {
         }
       }
       for (const roomId of roomsToRefresh) void this.refreshLog(`room/${roomId}`);
-      for (const dmId of dmToRefresh) void this.refreshLog(`dm/${dmId}`);
+      // a newer dm_ref than the one handled means the conversation's log has news: read it even while it counts as live
+      // (the first fold after sign-in only records the stamps: a start reads every log anyway, nothing is live yet)
+      const stamps = dmRefStamps(entries, this.me);
+      for (const dmId of dmToRefresh) {
+        const ts = stamps.get(dmId) ?? 0;
+        const newer = this.dmRefSeeded && ts > (this.dmRefHandled.get(dmId) ?? 0);
+        if (ts > (this.dmRefHandled.get(dmId) ?? 0)) this.dmRefHandled.set(dmId, ts);
+        void this.refreshLog(`dm/${dmId}`, newer, newer);
+      }
+      this.dmRefSeeded = true;
       // "mark all read" is a signed entry of mine, so it survives a re-login or a new device
       if (this.readUpTo) this.markNotificationsReadUpTo(this.me, this.readUpTo);
       for (const roomId of rooms) this.applyDm(roomId);
@@ -1998,9 +2011,11 @@ export class FreenetClient {
   private async keysFresh(pubkey: string): Promise<void> {
     const now = Date.now();
     const needsProfile = pubkey !== this.me && !(await this.getFeed(pubkey)).profile;
-    if (!needsProfile && !shouldRefreshKeys(this.keysFreshAt.get(pubkey), now)) return;
+    const due = shouldRefreshKeys(this.keysFreshAt.get(pubkey), now);
+    if (!needsProfile && !due) return;
     this.keysFreshAt.set(pubkey, now);
-    const fetched = Promise.all([this.refresh(pubkey, false, true), this.refreshLog(`devices/${pubkey}`)]).then(
+    // forced (a subscribed feed is otherwise skipped for minutes), still at most once per KEYS_FRESH_TTL_MS per peer
+    const fetched = Promise.all([this.refresh(pubkey, due, true), this.refreshLog(`devices/${pubkey}`, due)]).then(
       () => {},
       () => {},
     );
@@ -2072,6 +2087,10 @@ export class FreenetClient {
     }
   }
   private dmRefsSent = new Set<string>();
+  /** The newest `dm_ref` stamp acted on per conversation (in memory), and whether this sign-in's first inbox fold set
+   *  them (see `applyLog`). */
+  private dmRefHandled = new Map<string, number>();
+  private dmRefSeeded = false;
 
   /** A conversation, from its own log, my inbox and the history from before conversations had logs of their own. */
   private applyDm(roomId: string): void {

@@ -198,12 +198,67 @@ Hide Author stay in the call window, outside the Devices panel, never hidden by 
 Call device choice, Device spaces, Native device id, Device setup window, Device fallback.
 
 ## Tasks
-- [ ] [core] core-1: new `ui/src/callDevices.ts` (pure, imports only types): `DeviceKind`, `DeviceRef`, `CallDevices`, `NativeDevice`, `NativeDeviceList`; `parseCallDevices` (limits above), `mergeDeviceLists`, `resolveDevice`, `chooseDevice(devices, kind, option | null)`, `deviceSummary`, `openCapture(md, want)` (exact id, retry default on `OverconstrainedError`/`NotFoundError`, `fallback` kinds), `listWebDevices(md, kinds, {output})` (one `getUserMedia` only for masked wanted kinds, tracks stopped).
-- [ ] [core] core-2: `calls.ts`: `getCallDevices()`/`setCallDevices()` on `radica_call_devices` (parsed, empty → removed), `hasCallDevices()` (caps `devices === true`); types: `OpenFields.devices`, `HostMessage` `op:"setup"`, `WindowMessage` `op:"setup"`/`native_devices`/`device_state`, `CallWindowEvent` `ev:"devices"`, `CallWindowHostEvent` `ev:"list"`/`done`; controller `open()` adds `devices` from an optional `deps.devices?.()`. after: core-1.
-- [ ] [core] core-3: `callGlue.ts`: `deps.devices` only with `hasCallDevices()`; `ev:"devices"` (any call, setup included) → parse + `setCallDevices` + notify `onCallDevicesChange` listeners; `call:"setup"` events (`error` busy → toast, `closed`) never reach the controller; export `openDeviceSetup()` (toast and no message while a call is current). after: core-2.
-- [ ] [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
-- [ ] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
-- [ ] [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
+- [x] [core] core-1: new `ui/src/callDevices.ts` (pure, imports only types): `DeviceKind`, `DeviceRef`, `CallDevices`, `NativeDevice`, `NativeDeviceList`; `parseCallDevices` (limits above), `mergeDeviceLists`, `resolveDevice`, `chooseDevice(devices, kind, option | null)`, `deviceSummary`, `openCapture(md, want)` (exact id, retry default on `OverconstrainedError`/`NotFoundError`, `fallback` kinds), `listWebDevices(md, kinds, {output})` (one `getUserMedia` only for masked wanted kinds, tracks stopped).
+  > core: `ui/src/callDevices.ts` exports types `DeviceKind`, `DeviceRef`, `CallDevices`, `NativeDevice`, `NativeDeviceList`,
+  > `DeviceOptions` (`Record<DeviceKind, DeviceRef[]>`), `DeviceSpace`, `MediaDevicesLike`, `CaptureWant`, `CaptureResult`;
+  > constants `DEVICE_KINDS`, `DEVICE_KIND_NAMES`; `parseCallDevices(x)` (never throws, `{}` for junk, label stored trimmed,
+  > bad id fields dropped alone), `isDefaultDevices(d)`, `resolveDevice(ref, list, space) -> id | null`,
+  > `mergeDeviceLists(web, native) -> DeviceOptions` (web order first, native-only appended, cameras web only),
+  > `chooseDevice(devices, kind, option | null)` (new object), `sameDevice(a, b)`, `changedInputs(a, b)`,
+  > `deviceSummary(devices, kinds = DEVICE_KINDS)` ("Camera: Default · Microphone: X · Speaker: Default"),
+  > `openCapture(md, { audio?, video?, devices? }) -> { stream, fallback }` (constraints untouched without a choice, no
+  > enumeration then; `deviceId: {exact}` from `web` or by label; on `OverconstrainedError`/`NotFoundError` re-enumerates:
+  > same label under a new id is used, else that kind opens the default and is named in `fallback`; other errors reject),
+  > `listWebDevices(md, kinds, { output }) -> Partial<Record<DeviceKind, DeviceRef[]>>` (one `getUserMedia` of exactly the
+  > masked wanted input kinds, tracks stopped; masked and "default"/"communications" entries left out; `audioOut` only
+  > when `kinds` has it and `output` is true; never rejects).
+- [x] [core] core-2: `calls.ts`: `getCallDevices()`/`setCallDevices()` on `radica_call_devices` (parsed, empty → removed), `hasCallDevices()` (caps `devices === true`); types: `OpenFields.devices`, `HostMessage` `op:"setup"`, `WindowMessage` `op:"setup"`/`native_devices`/`device_state`, `CallWindowEvent` `ev:"devices"`, `CallWindowHostEvent` `ev:"list"`/`done`; controller `open()` adds `devices` from an optional `deps.devices?.()`. after: core-1.
+  > core: `calls.ts` exports `getCallDevices()` (corrupt or absent -> `{}`), `setCallDevices(x) -> CallDevices` (parses,
+  > empty choice removes `radica_call_devices`, then calls listeners), `onCallDevicesChange(fn) -> unsubscribe` (the
+  > listener set lives here, so any `setCallDevices` notifies), `hasCallDevices()` (caps `devices === true`),
+  > `SETUP_CALL = "setup"`. Types: `OpenFields.devices?: CallDevices`, `HostMessage` `{op: "setup", devices}`,
+  > `WindowMessage` `op: "setup"` (`call: "setup"`, `devices`, `native: NativeDeviceList | null`, `web: {audio, video}`),
+  > `op: "native_devices"` (`list`), `op: "device_state"` (`input`, `output`: `string | null`, `fallback`),
+  > `CallWindowEvent` `{ev: "devices", devices}`, `CallWindowHostEvent` `{ev: "list"}` / `{ev: "done"}`.
+  > `CallControllerDeps.devices?(): CallDevices | undefined`: `open` carries `devices` (parsed) only when it returns an
+  > object (`{}` included, so the window shows its menu).
+- [x] [core] core-3: `callGlue.ts`: `deps.devices` only with `hasCallDevices()`; `ev:"devices"` (any call, setup included) → parse + `setCallDevices` + notify `onCallDevicesChange` listeners; `call:"setup"` events (`error` busy → toast, `closed`) never reach the controller; export `openDeviceSetup()` (toast and no message while a call is current). after: core-2.
+  > core: `callGlue.ts`: controller `devices` dep returns `getCallDevices()` only with `hasCallDevices()`; window
+  > `ev: "devices"` (any call id, setup included) -> `setCallDevices(m.devices)` (parsed there; listeners told) and stops;
+  > every other `call: "setup"` event stops before the controller (`error` `busy` -> info toast). Exports
+  > `openDeviceSetup(): boolean` (false and nothing sent without the capability, or with a toast while a call is current;
+  > else sends `{v: 1, op: "setup", devices}`) and re-exports `onCallDevicesChange` from `calls.ts`.
+- [x] [core] core-4: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?`, `createCallMedia(deps, {devices})`, `open` via `openCapture`, `setDevices(d)` (stored before capture; live: `replaceTrack` on the kind's sender, prepared or not, old track stopped, `local` updated, toggles kept, no camera when `audioOnly`), track `ended` → default + `onDeviceFallback`. after: core-1.
+  > core: `callMedia.ts`: `CallMediaDeps.onDeviceFallback?(kind: DeviceKind)`, `CallMediaOptions = { devices? }`,
+  > `createCallMedia(deps, opts = {})`; capture through `openCapture` (constraints `{audio: true, video}` unchanged without
+  > a choice; `fallback` kinds -> `onDeviceFallback`); `CallMedia.setDevices(d): Promise<void>` (never rejects): stored
+  > before capture (and a choice made while `getUserMedia` is pending is switched to right after), live: per changed input
+  > kind the new track via `openCapture` -> sender (`prepare`'s, else the one holding the old track, else the transceiver
+  > of that kind) `replaceTrack` -> old track stopped, swapped in `localStream` (same `MediaStream` object), toggles kept;
+  > no camera switch when `audioOnly`; switches run one at a time (`serialQueue`). A live track's `ended` -> that kind's
+  > default the same way, `onDeviceFallback(kind)` only when that kind had a choice. Also exported (pure helpers):
+  > `withoutDevice(devices, kind)`, `serialQueue(tag)`. `callLibp2p.ts` had a no-op `setDevices` until core-5.
+- [x] [core] core-5: `callLibp2p.ts`: `CallLibp2pOptions.devices`; `capture`/`captureVideo` via `openCapture`; `setDevices` (MSTP audio and video restart with `videoEncoderFor(new size)` + `needKey`; element path new preview stream + `grabFrames` + `needKey`; receive-only untouched); unplug → default + `onDeviceFallback`. after: core-4.
+  > core: `callLibp2p.ts`: `CallLibp2pOptions.devices?`; `capture` (`{audio: {channelCount: 1}, video: 640x360@20 | false}`)
+  > and `captureVideo` (`{video: 640x360@20}`) through `openCapture` (constraints unchanged without a choice), `fallback`
+  > -> `deps.onDeviceFallback`. `setDevices(d): Promise<void>` (never rejects; video-only ignores `audioIn`; stored before
+  > capture, a choice made during capture switched right after). Live switch (`switchKind`, one at a time): new track
+  > opened first; audio -> new `encode` loop with its own `AudioEncoder` (the old loop closes its encoder when its track
+  > ends); MSTP video -> new loop sized from its first frame (`videoEncoderFor`, reconfigure + key on a new size) and
+  > `needKey = true`; element video (WebKit) -> `preview.srcObject` = the new stream, `play`, new `grabFrames`,
+  > `needKey = true` (a failed play stops the new camera and puts `localStream` back in the preview); then the old track
+  > stops and is swapped in `localStream` (same object). A loop whose track is no longer the kind's live one ends. Element
+  > timestamps now count from the first loop and stay strictly increasing across loops (first loop unchanged). No camera
+  > when receive-only or voice-only. Unplug (`ended`) -> that kind's default + `onDeviceFallback` (only when chosen);
+  > video-only with no camera left -> receive-only (`onVideoError("camera")`).
+- [x] [core] core-6: `callLegs.ts` + `callWindowVideo.ts`: forward `onDeviceFallback` (chosen leg only / window video media); `setDevices(d)` kept until a leg is chosen or the media made, then applied (legs, enable callee, window video). after: core-4.
+  > core: `callLegs.ts`: `legDeps(t)` forwards `onDeviceFallback` for the chosen leg only (to `deps.media`);
+  > `CallLegs.setDevices(d): Promise<void>` kept until the accept, then given to the chosen window leg before its `accept`
+  > (stored, opened by capture), live after; a host leg gets nothing (the window posts `ev: "devices"`).
+  > `EnableCallee.setDevices(d)` kept until the media is made, applied before `answer`, live after (`deps.media`'s
+  > `onDeviceFallback` reaches the window directly). `callWindowVideo.ts`: `WindowVideoDeps.onDeviceFallback?(kind)` (from
+  > the media's, after close nothing); `WindowVideo.setDevices(d)` kept until the media exists, applied before `prepare`,
+  > live after (camera only).
 - [ ] [core] core-7: `call_audio.rs`: `AudioChoice`, `NativeDevice`, `device_id(dir, name)`, `list_devices()`, `devices_for(&choice) -> (Io, Streams, Opened)` with fallback flags, debug fake list + fake open by id, `Event::Devices(Opened)`, `Audio` with `FnMut(&AudioChoice)` + `switch(&mut io, choice)` (drop old first, default on failure); unit tests (id stable and 16 hex, fake list, unknown id → fallback, switch reopens once, deferred stores).
 - [ ] [core] core-8: `call_rtc.rs` + `call_libp2p.rs`: `Engine::start(.., choice, emit)`, `set_devices` → `Cmd::Devices` → `audio.switch` → `Event::Devices`; `Event::Devices` after every open; test helpers moved to the new factory type; tests: switch mid-call reopens once with the new choice, deferred caller opens the stored choice at accept. after: core-7.
 - [ ] [core] core-9: `call.rs`: `devices_of` sanitizer (page `open.devices` and window `ev:"devices"` rebuilt); `Call.audio` from it into `StartEngine`/`StartLibp2p`; `ev:"devices"` → `ToPage` + `EngineDevices`; `ev:"list"` → `ListAudio`; `audio_devices(list)` → `op:"native_devices"` or the held setup `open`; `Event::Devices` → `op:"device_state"`; setup state per the relay rules (busy refusal, held open until ready + list, `web` flags, `done`/`closed_by_user`, replaced by a page `open`, reserved id, `busy()` false); Rust tests for each. after: core-7.
@@ -225,6 +280,12 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > Escape-to-close and focus return to the button are ui-2 wiring. Forced colors: panel/select borders `CanvasText`,
   > pressed/expanded buttons `Highlight`. Report/Hide stay in `.call-moderation`, outside the panel.
 - [ ] [ui] ui-2: `callWindow.ts` in-call: menu only when `open.devices` is an object; window-level `devices` into every factory (`createCallMedia`, `createCallLibp2p`, window video media, `legDeps`); options from `listWebDevices` (kinds already captured) + `ev:"list"`/`op:"native_devices"` when the host carries audio; choose → `chooseDevice` → `setDevices` on `rtc`/`legs`/`enabler`/`wv` + `remote.setSinkId` (feature-detected) → post `ev:"devices"`; `onDeviceFallback` + `op:"device_state"` → `#call-device-note`; `devicechange` refresh; `window.radicaCallDevices()`. after: core-1, core-2, core-4, core-5, core-6, ui-1.
+  > note (builder-ts, core-1..6 done): factories take the window-level choice as `createCallMedia(deps, { devices })` and
+  > `createCallLibp2p(access, deps, hooks, { ...opts, devices })` (window video: `{ audio: false, preview: local, devices }`);
+  > put `onDeviceFallback(kind)` in `mediaDeps` / `legDeps.media` and in `windowVideoDeps`. Live changes go to
+  > `rtc.setDevices`, `legs.setDevices`, `enabler.setDevices`, `wv.setDevices` (all `Promise<void>`, never reject, safe
+  > before the media exists). Labels/state for `radicaCallDevices()`: `media.localStream` tracks' `label` and
+  > `getSettings().deviceId`.
 - [ ] [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
 - [ ] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
 - [ ] [ui] ui-5: docs: `#guide-modal` calls section (Settings → Choose…, the call window's Devices menu, default + notice when a device is gone, speaker choice where supported) and a new top entry in `updates.ts` (2026-12-13 or the merge date). after: ui-2, ui-3, ui-4.

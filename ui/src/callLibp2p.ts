@@ -4,7 +4,8 @@
 // sends on the channels it opens and plays the ones the other opens, all with `live` framing (rtc-node drops old frames
 // rather than queue them while the peer is behind). Codecs are fixed, so the example's config message is neither sent
 // nor read.
-import type { CallMedia, CallMediaDeps, CallVideoStats } from "./callMedia.ts";
+import { changedInputs, openCapture, type CallDevices, type DeviceKind } from "./callDevices.ts";
+import { serialQueue, withoutDevice, type CallMedia, type CallMediaDeps, type CallVideoStats } from "./callMedia.ts";
 import type { CallDescription, CallMediaKind, P2pInfo } from "./calls.ts";
 import { RtcNode, type Framing, type RtcChannel } from "./rtcNode.ts";
 
@@ -154,11 +155,17 @@ export interface CallLibp2pOptions {
    *  Camera only (`getUserMedia({video})`), no `AudioContext`, registers, opens and takes only `/radica/call/video/1`,
    *  never calls `onState` (the host reports the call's connection), reports through `hooks.onVideoError`. */
   audio?: boolean;
+  /** TASK-099: the device choice capture opens (absent: the defaults); `setDevices` changes it later. */
+  devices?: CallDevices | null;
 }
+
+/** The camera constraints of both capture paths (the choice's `deviceId` is added to them). */
+const CAMERA = { ...FRAME_MAX, frameRate: VIDEO.framerate };
+const MICROPHONE = { channelCount: 1 };
 
 export function createCallLibp2p(
   access: CallNodeAccess,
-  { onState, onRemoteStream }: CallMediaDeps,
+  { onState, onRemoteStream, onDeviceFallback }: CallMediaDeps,
   hooks: CallLibp2pHooks = {},
   opts: CallLibp2pOptions = {},
 ): CallMedia {
@@ -182,6 +189,13 @@ export function createCallLibp2p(
   let receiveOnly = false; // video-only: no camera (or no encoder), we still see them
   let connecting: Promise<CallDescription> | null = null;
   const stats: CallVideoStats = { sent: 0, decoded: 0, keyRequests: 0 };
+  let devices: CallDevices = opts.devices ?? {};
+  /** The track each kind's encode loop runs on: a loop whose track is no longer this one ends (a device switch). */
+  const live: Partial<Record<Kind, MediaStreamTrack>> = {};
+  /** Element capture's timestamps count from the first loop's start, so a switch's new loop keeps them increasing. */
+  let videoEpoch: number | null = null;
+  let lastVideoTs = -1;
+  const queue = serialQueue("device switch");
 
   const alive = () => {
     if (closed) throw new Error("The call has ended");
@@ -250,10 +264,8 @@ export function createCallLibp2p(
     if (videoOnly) return captureVideo();
     alive();
     kind = media;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1 },
-      video: media === "video" ? { ...FRAME_MAX, frameRate: VIDEO.framerate } : false,
-    });
+    const used = devices;
+    const { stream, fallback } = await openCapture(navigator.mediaDevices, { audio: MICROPHONE, video: media === "video" ? CAMERA : false, devices: used });
     if (closed) stream.getTracks().forEach((t) => t.stop()); // hung up while the devices were opening
     alive();
     local = stream;
@@ -264,7 +276,87 @@ export function createCallLibp2p(
     remote.addTrack(audio.out.stream.getAudioTracks()[0]);
     const element = !hasTrackProcessor() && stream.getVideoTracks().length > 0;
     if (element) await showPreview(stream);
-    for (const track of stream.getTracks()) void (element && track.kind === "video" ? grabFrames(track) : encode(track)).catch(track.kind === "video" ? sendFailed : fail);
+    for (const track of stream.getTracks()) run(track, element);
+    captured(used, fallback);
+  }
+
+  /** Starts the send loop of `track` (element capture for video on WebKit) and watches it for an unplug. */
+  function run(track: MediaStreamTrack, element: boolean): void {
+    const video = track.kind === "video";
+    live[video ? "video" : "audio"] = track;
+    watchTrack(track);
+    void (element && video ? grabFrames(track) : encode(track)).catch(video ? sendFailed : fail);
+  }
+
+  /** After capture: tell the kinds that fell back, and switch to what was chosen while the devices were opening. */
+  function captured(used: CallDevices, fallback: readonly DeviceKind[]): void {
+    fellBack(fallback);
+    for (const k of changedInputs(used, devices)) void queue(() => switchKind(k === "audioIn" ? "audio" : "video", false));
+  }
+
+  const fellBack = (kinds: readonly DeviceKind[]) => {
+    if (!closed) for (const k of kinds) onDeviceFallback?.(k);
+  };
+
+  /** An unplugged device ends its track: that kind goes to the default, said only when it was a choice. */
+  function watchTrack(t: MediaStreamTrack): void {
+    t.addEventListener?.("ended", () => {
+      const k = t.kind as Kind;
+      if (closed || live[k] !== t) return;
+      void queue(() => switchKind(k, true));
+    });
+  }
+
+  /** TASK-099: opens the device for `k` (the choice, or the default after an unplug) and moves its send loop onto it:
+   *  audio gets a new loop (and its own encoder); video a new loop on the same encoder with a keyframe next (MSTP: sized
+   *  from its first frame, reconfigured when that differs; element capture: the preview shows the new camera first).
+   *  Then the old track stops. Receive-only and voice-only calls open no camera. Video-only: a camera unplugged with no
+   *  default to take over leaves the call receive-only. */
+  async function switchKind(k: Kind, toDefault: boolean): Promise<void> {
+    const old = live[k];
+    const usable = () => !closed && !!local && live[k] === old && (k === "audio" ? !videoOnly : kind === "video" && !receiveOnly);
+    if (!old || !usable()) return;
+    const dk: DeviceKind = k === "audio" ? "audioIn" : "videoIn";
+    let stream: MediaStream;
+    let fallback: DeviceKind[];
+    try {
+      ({ stream, fallback } = await openCapture(navigator.mediaDevices, { [k]: k === "audio" ? MICROPHONE : CAMERA, devices: toDefault ? withoutDevice(devices, dk) : devices }));
+    } catch (e) {
+      if (toDefault && k === "video" && videoOnly && usable()) {
+        console.warn("[Calls] camera:", e);
+        return goReceiveOnly("camera");
+      }
+      throw e;
+    }
+    const track = stream.getTracks().find((t) => t.kind === k);
+    const drop = () => stream.getTracks().forEach((t) => t.stop());
+    if (!track || !usable()) return drop();
+    const element = k === "video" && !hasTrackProcessor();
+    if (element) {
+      try {
+        await showPreview(stream);
+      } catch (e) {
+        drop();
+        if (toDefault && videoOnly && usable()) {
+          console.warn("[Calls] camera:", e);
+          return goReceiveOnly("camera");
+        }
+        // back to the camera still on, if the call is
+        if (opts.preview && local && !closed) {
+          opts.preview.srcObject = local;
+          void opts.preview.play().catch(() => {});
+        }
+        throw e;
+      }
+      if (!usable()) return drop();
+    }
+    if (k === "video") needKey = true;
+    old.stop();
+    local!.removeTrack(old);
+    local!.addTrack(track);
+    applyToggles();
+    run(track, element);
+    fellBack(toDefault ? (devices[dk] ? [dk] : []) : fallback);
   }
 
   /** Video-only mode: the camera alone (asking for audio too fails on a machine without a microphone). A camera that
@@ -274,14 +366,16 @@ export function createCallLibp2p(
     kind = "video";
     if (receiveOnly || local) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { ...FRAME_MAX, frameRate: VIDEO.framerate } });
+      const used = devices;
+      const { stream, fallback } = await openCapture(navigator.mediaDevices, { video: CAMERA, devices: used });
       if (closed) stream.getTracks().forEach((t) => t.stop()); // hung up while the camera was opening
       alive();
       local = stream;
       applyToggles();
       const element = !hasTrackProcessor();
       if (element) await showPreview(stream);
-      for (const track of stream.getVideoTracks()) void (element ? grabFrames(track) : encode(track)).catch(sendFailed);
+      for (const track of stream.getVideoTracks()) run(track, element);
+      captured(used, fallback);
     } catch (e) {
       alive();
       console.warn("[Calls] camera:", e);
@@ -295,6 +389,8 @@ export function createCallLibp2p(
     dropSending();
     local?.getTracks().forEach((t) => t.stop());
     local = null;
+    delete live.audio;
+    delete live.video;
     if (opts.preview && !hasTrackProcessor()) opts.preview.srcObject = null;
     hooks.onVideoError?.(reason);
   }
@@ -335,6 +431,7 @@ export function createCallLibp2p(
     const paint = canvas.getContext("2d");
     if (!paint) throw new Error("No 2D canvas for the camera");
     const t0 = performance.now();
+    const epoch = (videoEpoch ??= t0);
     let frames = 0;
     let n = 0;
     const grab = () => {
@@ -345,7 +442,8 @@ export function createCallLibp2p(
       paint.drawImage(preview, 0, 0, size.width, size.height);
       const encoder = videoEncoderFor(size.width, size.height);
       if (encoder.encodeQueueSize > 2) return;
-      const frame = new VideoFrame(canvas, { timestamp: Math.round((performance.now() - t0) * 1000) });
+      const timestamp = (lastVideoTs = Math.max(Math.round((performance.now() - epoch) * 1000), lastVideoTs + 1));
+      const frame = new VideoFrame(canvas, { timestamp });
       try {
         encoder.encode(frame, { keyFrame: needKey || frames++ % VIDEO.keyEvery === 0 });
       } finally {
@@ -354,7 +452,7 @@ export function createCallLibp2p(
     };
     await new Promise<void>((resolve, reject) => {
       const tick = () => {
-        if (closed || kind !== "video" || receiveOnly || track.readyState === "ended") return resolve();
+        if (closed || kind !== "video" || receiveOnly || track.readyState === "ended" || live.video !== track) return resolve();
         try {
           grab();
         } catch (e) {
@@ -373,11 +471,21 @@ export function createCallLibp2p(
     const reader = new MediaStreamTrackProcessor<any>({ track }).readable.getReader();
     let audioEncoder: AudioEncoder | null = null;
     let frames = 0;
+    let sized = false;
+    // a loop that ends while the call goes on (a device switch) closes its own audio encoder
+    const done = () => {
+      if (!audioEncoder || closed) return;
+      if (audioEncoder.state !== "closed") audioEncoder.close();
+      codecs.delete(audioEncoder);
+    };
     for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return;
+      const { value, done: ended } = await reader.read();
+      if (ended) return done();
       try {
-        if (closed || (track.kind === "video" && (kind !== "video" || receiveOnly))) return void reader.cancel().catch(() => {});
+        if (closed || live[track.kind as Kind] !== track || (track.kind === "video" && (kind !== "video" || receiveOnly))) {
+          done();
+          return void reader.cancel().catch(() => {});
+        }
         if (track.kind === "audio") {
           if (!audioEncoder) {
             audioEncoder = keep(new AudioEncoder({ output: (c) => void sending.audio?.send(packChunk(c)), error: fail }));
@@ -385,8 +493,10 @@ export function createCallLibp2p(
           }
           audioEncoder.encode(value);
         } else {
-          // configured from the first frame's size, as before element capture (WebView2's camera keeps it)
-          const encoder = videoEncoder ?? videoEncoderFor(value.displayWidth, value.displayHeight);
+          // configured from each loop's first frame's size, as before element capture (WebView2's camera keeps it); a
+          // switched camera's loop reconfigures when its size differs
+          const encoder = sized && videoEncoder ? videoEncoder : videoEncoderFor(value.displayWidth, value.displayHeight);
+          sized = true;
           if (encoder.encodeQueueSize <= 2) encoder.encode(value, { keyFrame: needKey || frames++ % VIDEO.keyEvery === 0 });
         }
       } finally {
@@ -559,6 +669,7 @@ export function createCallLibp2p(
       t.stop();
       local!.removeTrack(t);
     }
+    delete live.video;
     receiving.video?.reset();
     delete receiving.video;
   }
@@ -601,6 +712,8 @@ export function createCallLibp2p(
     clearTimeout(keyAsked);
     local?.getTracks().forEach((t) => t.stop());
     local = null;
+    delete live.audio;
+    delete live.video;
     for (const c of codecs) if (c.state !== "closed") c.close();
     codecs.clear();
     videoEncoder = null;
@@ -657,6 +770,14 @@ export function createCallLibp2p(
     setCameraOff(on: boolean): void {
       cameraOff = on;
       applyToggles();
+    },
+    /** TASK-099: a new device choice. Before capture it is stored (capture opens it); live, each changed input kind
+     *  switches its send loop (`switchKind`); video-only ignores the microphone. Never rejects. */
+    setDevices(d: CallDevices): Promise<void> {
+      const changed = changedInputs(devices, d).filter((k) => k === "videoIn" || !videoOnly);
+      devices = d;
+      if (!local || closed) return Promise.resolve();
+      return Promise.all(changed.map((k) => queue(() => switchKind(k === "audioIn" ? "audio" : "video", false)))).then(() => {});
     },
     get localStream(): MediaStream | null {
       return local;

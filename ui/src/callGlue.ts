@@ -10,8 +10,12 @@ import {
   callCaps,
   defaultCallTransport,
   getCallSettings,
+  getCallDevices,
+  hasCallDevices,
+  setCallDevices,
   setCallTransportEnabled,
   syncHostConfig,
+  SETUP_CALL,
   type CallController,
   type CallMediaKind,
   type CallTransport,
@@ -61,6 +65,8 @@ function calls(): CallController | null {
         peerName: (peer) => deps.peerName(peer),
         notify: (text) => showToast(text, "info"),
         debug: getDebugMode,
+        // TASK-099: only a host that knows the field gets it (Android and older desktops: defaults, as before)
+        devices: () => (hasCallDevices() ? getCallDevices() : undefined),
       }),
     };
   }
@@ -82,6 +88,22 @@ export async function enableCalls(t: CallTransport = defaultCallTransport(callCa
 export async function startCall(peer: string, media: CallMediaKind): Promise<void> {
   if (!getCallsEnabled() && !(await enableCalls())) return;
   calls()?.start(peer, media);
+}
+
+export { onCallDevicesChange } from "./calls.ts";
+
+const BUSY_SETUP = "Hang up first: during a call, choose devices in the call window's Devices menu.";
+
+/** Settings' **Choose…** (TASK-099): opens the call window in device setup mode with the current choice. False, and
+ *  nothing sent, without the host's `devices` capability or while a call is on (a toast says why). */
+export function openDeviceSetup(): boolean {
+  if (!hasCallDevices()) return false;
+  if (current) {
+    showToast(BUSY_SETUP, "info");
+    return false;
+  }
+  callHost({ v: 1, op: "setup", devices: getCallDevices() });
+  return true;
 }
 
 /** The call on now, for the Debug view's "Current call" (transport, libp2p PeerIds); null without one. */
@@ -127,6 +149,16 @@ export function initCalls(d: CallGlueDeps): void {
   window.addEventListener("message", (e) => {
     const m = readCallEvent(e, window);
     if (!m) return;
+    // TASK-099: a new device choice from any call window (setup included) is the page's to keep, never the controller's
+    if (m.ev === "devices") {
+      setCallDevices(m.devices);
+      return;
+    }
+    // the device setup window is not a call: its refusal and its close never reach the controller
+    if (m.call === SETUP_CALL) {
+      if (m.ev === "error" && m.code === "busy") showToast(BUSY_SETUP, "info");
+      return;
+    }
     if (m.ev !== "frame" && m.ev !== "report" && m.ev !== "hide") {
       calls()?.onWindowEvent(m);
       if (m.ev === "enable") syncCallToggles();

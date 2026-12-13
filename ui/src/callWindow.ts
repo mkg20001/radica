@@ -84,7 +84,8 @@ const DEVICE_UI: Readonly<Record<DeviceKind, { row: HTMLElement; select: HTMLSel
 /** The notice's word per kind: "Your chosen camera is not available: using the default camera." */
 const KIND_WORD: Readonly<Record<DeviceKind, string>> = { videoIn: "camera", audioIn: "microphone", audioOut: "speaker" };
 /** The webview can route the remote audio to a chosen speaker (WebView2); WebKitGTK and WKWebView cannot. */
-const SINK = typeof (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId === "function";
+const SINK =
+  typeof HTMLMediaElement !== "undefined" && typeof (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId === "function";
 
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 const applyTheme = () => void (document.documentElement.dataset.theme = dark.matches ? "dark" : "light");
@@ -350,7 +351,8 @@ function showDeviceNote(): void {
 
 /** Live tracks of our own capture: the webview media's stream and the camera preview (`#call-local`). */
 function liveTracks(): MediaStreamTrack[] {
-  const streams = [rtc?.localStream ?? null, local.srcObject instanceof MediaStream ? local.srcObject : null];
+  const preview = typeof MediaStream !== "undefined" && local.srcObject instanceof MediaStream ? local.srcObject : null;
+  const streams = [rtc?.localStream ?? null, preview];
   return streams.flatMap((st) => (st ? st.getTracks() : [])).filter((t) => t.readyState === "live");
 }
 
@@ -497,7 +499,7 @@ const PREVIEW_VIDEO: MediaTrackConstraints = { width: { ideal: 640 }, height: { 
 let previewSeq = 0;
 
 const stopStream = (x: unknown) => {
-  if (x instanceof MediaStream) for (const t of x.getTracks()) t.stop();
+  if (typeof MediaStream !== "undefined" && x instanceof MediaStream) for (const t of x.getTracks()) t.stop();
 };
 
 /** Setup: stop the preview camera (Save, Cancel, the window going away). */
@@ -542,6 +544,7 @@ function openSetup(m: Extract<WindowMessage, { op: "setup" }>): void {
   setupWeb = { audio: m.web?.audio === true, video: m.web?.video === true };
   nativeList = m.native ? sanitizeList(m.native) : null;
   setupNative = !!nativeList;
+  window.addEventListener("pagehide", stopPreview); // the preview camera never outlives the window
   devicesPanel.hidden = false;
   if (setupWeb.video) $<HTMLElement>("stage").dataset.media = "video";
   statusEl.textContent = setupWeb.audio || setupWeb.video ? "Looking for your devices…" : "";
@@ -752,10 +755,7 @@ toggle(camera, (on) => {
 devicesBtn.addEventListener("click", () => setPanel(devicesPanel.hidden));
 $("setup-save").addEventListener("click", () => closeSetup(true));
 $("setup-cancel").addEventListener("click", () => closeSetup(false));
-// setup's preview camera never outlives the window
-window.addEventListener("pagehide", () => {
-  if (setupMode) stopPreview();
-});
+
 for (const k of DEVICE_KINDS) DEVICE_UI[k].select.addEventListener("change", () => chooseFrom(k));
 // setup: a native microphone or speaker plugged in later may not fire the webview's `devicechange`; reaching its select
 // asks the host again (at most every few seconds; ALSA enumeration opens every device)
@@ -766,11 +766,14 @@ for (const k of ["audioIn", "audioOut"] as const)
     lastNativeAsk = Date.now();
     askNativeDevices();
   });
-document.addEventListener("keydown", (e) => {
+// Escape on the button or inside the panel closes it, the focus back on the button
+const escClose = (e: KeyboardEvent) => {
   if (e.key !== "Escape" || setupMode || devicesPanel.hidden) return;
   e.preventDefault();
   setPanel(false, true);
-});
+};
+devicesBtn.addEventListener("keydown", escClose);
+devicesPanel.addEventListener("keydown", escClose);
 // a device plugged in or out: the lists follow (the host's too while the panel shows, and always in setup)
 navigator.mediaDevices?.addEventListener?.("devicechange", () => {
   if (!devices || ended || setupDone) return;

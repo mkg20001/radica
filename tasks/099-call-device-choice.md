@@ -325,6 +325,9 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > (the only message setup hears after `op:"setup"`). A call window stores an unasked `native_devices` without error
   > (merged only when the host carries its audio; ignored before `open`). The page's `ev:"closed"` after `done` is
   > `callGlue.ts`'s (nothing in the window).
+  > ui: module load touches no browser-only global unguarded (the fake-DOM window tests in `callBackends.test.ts` load
+  > it): `setSinkId` detection checks `HTMLMediaElement` exists, Escape listens on `#call-devices-btn` and `#call-devices`
+  > (not `document`), `pagehide` is added in `openSetup`. `npm run build` 0 errors, `npm test` 1356/1356.
 - [x] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
   > ui: `index.html`: `#calls-devices-block` (`hidden`, `role="group"` labelled by `#calls-devices-label` "Camera and
   > microphone") last in `#settings-calls-section`, `#calls-devices-summary` (`aria-live="polite"`), `#calls-devices-btn`

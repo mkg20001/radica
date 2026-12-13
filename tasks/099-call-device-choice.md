@@ -285,16 +285,61 @@ Call device choice, Device spaces, Native device id, Device setup window, Device
   > for the preview (`#call-local` then fills the stage). `#call-status` stays visible in setup for progress text.
   > Escape-to-close and focus return to the button are ui-2 wiring. Forced colors: panel/select borders `CanvasText`,
   > pressed/expanded buttons `Highlight`. Report/Hide stay in `.call-moderation`, outside the panel.
-- [ ] [ui] ui-2: `callWindow.ts` in-call: menu only when `open.devices` is an object; window-level `devices` into every factory (`createCallMedia`, `createCallLibp2p`, window video media, `legDeps`); options from `listWebDevices` (kinds already captured) + `ev:"list"`/`op:"native_devices"` when the host carries audio; choose → `chooseDevice` → `setDevices` on `rtc`/`legs`/`enabler`/`wv` + `remote.setSinkId` (feature-detected) → post `ev:"devices"`; `onDeviceFallback` + `op:"device_state"` → `#call-device-note`; `devicechange` refresh; `window.radicaCallDevices()`. after: core-1, core-2, core-4, core-5, core-6, ui-1.
+- [x] [ui] ui-2: `callWindow.ts` in-call: menu only when `open.devices` is an object; window-level `devices` into every factory (`createCallMedia`, `createCallLibp2p`, window video media, `legDeps`); options from `listWebDevices` (kinds already captured) + `ev:"list"`/`op:"native_devices"` when the host carries audio; choose → `chooseDevice` → `setDevices` on `rtc`/`legs`/`enabler`/`wv` + `remote.setSinkId` (feature-detected) → post `ev:"devices"`; `onDeviceFallback` + `op:"device_state"` → `#call-device-note`; `devicechange` refresh; `window.radicaCallDevices()`. after: core-1, core-2, core-4, core-5, core-6, ui-1.
   > note (builder-ts, core-1..6 done): factories take the window-level choice as `createCallMedia(deps, { devices })` and
   > `createCallLibp2p(access, deps, hooks, { ...opts, devices })` (window video: `{ audio: false, preview: local, devices }`);
   > put `onDeviceFallback(kind)` in `mediaDeps` / `legDeps.media` and in `windowVideoDeps`. Live changes go to
   > `rtc.setDevices`, `legs.setDevices`, `enabler.setDevices`, `wv.setDevices` (all `Promise<void>`, never reject, safe
   > before the media exists). Labels/state for `radicaCallDevices()`: `media.localStream` tracks' `label` and
   > `getSettings().deviceId`.
-- [ ] [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
-- [ ] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
-- [ ] [ui] ui-5: docs: `#guide-modal` calls section (Settings → Choose…, the call window's Devices menu, default + notice when a device is gone, speaker choice where supported) and a new top entry in `updates.ts` (2026-12-13 or the merge date). after: ui-2, ui-3, ui-4.
+  > ui: `callWindow.ts`: `devices` = `parseCallDevices(open.devices)` only when it is an object, else null (no Devices
+  > button: Android, older hosts); `hostAudio` = `hostMedia || backend === "rust" || also.hostMedia`. Every factory gets
+  > the window-level choice (`createCallMedia`, `createCallLibp2p` single and window video, `legDeps.webrtc/libp2p`),
+  > `onDeviceFallback` in `mediaDeps` and `windowVideoDeps`. The button shows with the call controls (`showControls`),
+  > hides in `finish`; it toggles `#call-devices` (`aria-expanded`), Escape closes it and focuses the button. Opening
+  > refreshes the lists: `listWebDevices` for kinds with a live track (`rtc.localStream` + `#call-local`, so no prompt),
+  > `audioOut` with `rtc` and `setSinkId`; `{ev:"list"}` when `hostAudio` (also on `devicechange` while open);
+  > `op:"native_devices"` merged (`mergeDeviceLists`, native only when `hostAudio`). Rows: camera = video call with the
+  > Camera button shown, microphone always, speaker = `hostAudio` or `setSinkId` with webview media. The current choice
+  > stays in its select even when a list misses it; selects rebuilt only when their labels change. A change ->
+  > `chooseDevice` -> `wv.setDevices` + `legs`/`enabler`/`rtc` `.setDevices` -> `remote.setSinkId` (speaker, webview
+  > media only; unlisted or rejected -> fallback) -> `{ev:"devices", devices}`. Notice: union of webview fallbacks and
+  > `device_state.fallback`, "Your chosen camera is not available: using the default camera." (one sentence per kind),
+  > rewritten only on change, cleared to `""`; choosing that kind again clears it. Inspector `window.radicaCallDevices()`:
+  > `{ menu, setup, chosen, camera, cameraId, microphone, microphoneId, state: {input, output, fallback} | null,
+  > fallback: DeviceKind[], note }` (labels/ids from live tracks, `state` = last `device_state`).
+- [x] [ui] ui-3: `callWindow.ts` setup mode (`op:"setup"`): title, `listWebDevices` for `web` kinds merged with `native`, camera preview via `openCapture` restarted on change, Save → `ev:"devices"` + `ev:"done"`, Cancel → `ev:"done"`, tracks stopped on Save/Cancel/`pagehide`, no `frame` posts. after: ui-2.
+  > ui: `callWindow.ts` `openSetup` on `op:"setup"` (only in a fresh window; afterwards every other message is ignored):
+  > `call = "setup"`, `body.call-setup`, title "Camera and microphone", `#call-devices` unhidden, `#call-stage`
+  > `data-media="video"` when `web.video`, first visible select focused. Lists: `listWebDevices` for `web.video` ->
+  > `videoIn`, `web.audio` -> `audioIn` + `audioOut` (with `setSinkId`), merged with `native` (`mergeDeviceLists`); rows:
+  > camera = `web.video`, microphone = `web.audio` or `native`, speaker = `native` or (`web.audio` and `setSinkId`). Status
+  > "Looking for your devices…", then cleared, or a privacy hint when a wanted web kind lists nothing. A chosen
+  > microphone/speaker no list names gets the fallback notice. Preview: `openCapture(md, {video: 640x360 ideal,
+  > devices})` in `#call-local`, restarted on a camera change (old camera stopped first, stale starts stop their
+  > stream), `fallback` -> notice. Save -> `{ev:"devices", call:"setup", devices}` then `{ev:"done"}`; Cancel ->
+  > `{ev:"done"}`; both stop the preview, disable the selects/buttons; `pagehide` stops it too. The frame sampler skips
+  > setup (no `frame` ever), Report/Hide stay hidden there.
+  > ui (after core-9's note): when `native` was a list, setup refreshes it with `{ev:"list", call:"setup"}` on
+  > `devicechange` and when a microphone/speaker select gets focus (at most every 5 s), and takes `op:"native_devices"`
+  > (the only message setup hears after `op:"setup"`). A call window stores an unasked `native_devices` without error
+  > (merged only when the host carries its audio; ignored before `open`). The page's `ev:"closed"` after `done` is
+  > `callGlue.ts`'s (nothing in the window).
+  > ui: module load touches no browser-only global unguarded (the fake-DOM window tests in `callBackends.test.ts` load
+  > it): `setSinkId` detection checks `HTMLMediaElement` exists, Escape listens on `#call-devices-btn` and `#call-devices`
+  > (not `document`), `pagehide` is added in `openSetup`. `npm run build` 0 errors, `npm test` 1356/1356.
+- [x] [ui] ui-4: Settings: `index.html` "Camera and microphone" row in `#settings-calls-section` (`#calls-devices-summary`, `#calls-devices-btn` "Choose…", help text), `preferences.ts` shows it only with `hasCallDevices()`, summary from `deviceSummary(getCallDevices())`, refresh on `onCallDevicesChange`, click → `openDeviceSetup()`. after: core-3.
+  > ui: `index.html`: `#calls-devices-block` (`hidden`, `role="group"` labelled by `#calls-devices-label` "Camera and
+  > microphone") last in `#settings-calls-section`, `#calls-devices-summary` (`aria-live="polite"`), `#calls-devices-btn`
+  > "Choose…" (`aria-label` "Choose camera and microphone…", described by the summary and `#calls-devices-help`).
+  > `preferences.ts` `initCallDeviceSettings()` (from `initCallSettings`, so only where calls are possible): unhidden
+  > only with `hasCallDevices()`, summary = `deviceSummary(getCallDevices())` via `textContent`, refreshed on
+  > `onCallDevicesChange`, click -> `openDeviceSetup()`. CSS in `styles/18-debug.css` (label, summary wraps).
+- [x] [ui] ui-5: docs: `#guide-modal` calls section (Settings → Choose…, the call window's Devices menu, default + notice when a device is gone, speaker choice where supported) and a new top entry in `updates.ts` (2026-12-13 or the merge date). after: ui-2, ui-3, ui-4.
+  > ui: `index.html` `#guide-modal` "Voice and video calls" `<details>`: new **Camera and microphone** paragraph (Settings
+  > Choose… with preview and Save, the call window's Devices button switching mid-call and remembered, default + the
+  > notice wording when a device is gone and the choice kept, speaker where the native engine plays or on Windows, this
+  > device only, Windows/macOS untested, Android defaults). `ui/src/updates.ts`: new top entry dated 2026-12-13.
 - [ ] [test] test-1: `ui/tests/callDevices.test.ts` (new): `parseCallDevices` limits, `mergeDeviceLists` by label, `resolveDevice` id → label → null, `chooseDevice`, `deviceSummary`, `openCapture` exact and fallback (both errors) with a fake `mediaDevices`, `listWebDevices` asks only masked wanted kinds and stops the tracks, `audiooutput` gating. after: core-1.
 - [ ] [test] test-2: `calls.test.ts` (storage round trip, corrupt value, `hasCallDevices`, `open.devices` only with the capability); `callBackends.test.ts` (`callMedia` `replaceTrack` prepared and not, toggles kept, unplug fallback; `callLibp2p` switch on MSTP and element paths with `needKey`, receive-only untouched); `callLegs.test.ts` + `callWindowVideo.test.ts` (`setDevices` kept until chosen/made, fallback forwarded for the chosen leg only). after: core-2, core-5, core-6.
 - [ ] [test] test-3: `cargo test -p radica-desktop` and `cargo clippy -p radica-desktop --all-targets`: core-7..11 tests plus relay cases (sanitizer drops junk and oversize, `devices` cannot carry host fields, setup busy/held/done/closed/replaced, `list` → `native_devices`, `device_state`), caps. after: core-10, core-11.

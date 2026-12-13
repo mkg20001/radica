@@ -1,0 +1,415 @@
+/* Fediverse (TASK-098): Identity → Fediverse tab, Settings → Fediverse bridge, fediverse cards (fediCard.ts).
+   Theme tokens only, except the badge's indigo (same pair as .identity-badge.pq, contrast checked in both themes). */
+
+/* ---------- Identity tab and Settings section ---------- */
+#identity-panel-fediverse .identity-actions,
+#settings-fedi-section .identity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.fedi-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.fedi-section-head h4 {
+  margin: 0;
+}
+
+/* Bridge status badge: data-state = idle | connecting | connected | unsupported | unreachable */
+.identity-badge.fedi-status {
+  background: var(--primary-soft);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.identity-badge.fedi-status[data-state="connected"] {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.identity-badge.fedi-status[data-state="unsupported"],
+.identity-badge.fedi-status[data-state="unreachable"] {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.fedi-inline-code {
+  font-family: monospace;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.fedi-handle-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.identity-code-box.fedi-handle-val {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+
+.fedi-status-text {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.fedi-status-text[data-tone="error"] {
+  color: var(--danger);
+}
+
+.fedi-manual-claim {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.fedi-manual-claim[hidden] {
+  display: none;
+}
+
+.fedi-follow-form label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.fedi-follow-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.fedi-follow-row input {
+  flex: 1;
+  min-width: 0;
+}
+.fedi-follow-row button {
+  flex-shrink: 0;
+}
+#identity-panel-fediverse input:disabled,
+#identity-panel-fediverse button:disabled {
+  cursor: not-allowed;
+}
+.fedi-follow-row input:disabled {
+  opacity: 0.6;
+}
+
+.identity-section p.fedi-hint,
+.fedi-hint {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+.fedi-count {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* Following / Followers rows: fediGlue.ts builds <li class="fedi-account-row"> with textContent only */
+.fedi-account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fedi-account-list:empty {
+  display: none;
+}
+.fedi-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg);
+  font-size: 0.85rem;
+  min-width: 0;
+}
+.fedi-account-row .fedi-account-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fedi-account-row .fedi-account-state {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.fedi-account-row button {
+  flex-shrink: 0;
+}
+.identity-section p.fedi-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  font-style: italic;
+}
+.fedi-account-list:not(:empty) + .fedi-empty {
+  display: none;
+}
+
+.fedi-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.85rem;
+  margin-top: 14px;
+}
+
+.identity-section p.fedi-privacy-note {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--primary);
+  background: var(--primary-soft);
+  border-radius: 0 6px 6px 0;
+  color: var(--text-main);
+}
+
+/* ---------- Fediverse cards in the feed (fediCard.ts: own fedi-* classes, never .like-btn / .report-post-btn) ---------- */
+.fedi-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 999px);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  background: rgba(99, 102, 241, 0.12);
+  color: #4338ca;
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  white-space: nowrap;
+}
+[data-theme="dark"] .fedi-badge {
+  color: #a5b4fc;
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.fedi-card .fedi-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 6px;
+  min-width: 0;
+}
+.fedi-card .fedi-avatar {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  background: var(--primary-soft);
+  color: var(--primary);
+  overflow: hidden;
+}
+.fedi-card .fedi-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fedi-card .fedi-author {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fedi-card .fedi-author-name {
+  font-weight: 700;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fedi-card .fedi-handle,
+.fedi-card .fedi-time {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fedi-card .fedi-text {
+  padding: 6px 16px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.fedi-card .fedi-text a {
+  color: var(--link, var(--primary));
+}
+
+/* Content warning: the summary shows, the text waits behind "Show" */
+.fedi-card .fedi-cw {
+  margin: 6px 16px 10px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+}
+.fedi-card .fedi-cw[hidden],
+.fedi-card .fedi-text[hidden] {
+  display: none;
+}
+
+/* Pictures: placeholder (tap to load) / blurred (Reveal) / blocked / unverified (scanner off or fetch refused) */
+.fedi-card .fedi-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 6px;
+  padding: 0 16px 10px;
+}
+.fedi-card .fedi-media-item {
+  position: relative;
+  min-height: 120px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--empty-state-bg, var(--bg));
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  padding: 8px;
+}
+.fedi-card .fedi-media-item img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fedi-card .fedi-media-item.is-blurred img {
+  filter: blur(24px);
+  transform: scale(1.1);
+}
+.fedi-card .fedi-media-item.is-blocked,
+.fedi-card .fedi-media-item.is-unverified {
+  border-style: dashed;
+}
+.fedi-card .fedi-media-item button {
+  position: relative;
+  z-index: 1;
+}
+
+.fedi-card .fedi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--border);
+}
+.fedi-card .fedi-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.fedi-card .fedi-action:hover {
+  color: var(--text-main);
+  background: var(--primary-soft);
+}
+.fedi-card .fedi-action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.fedi-card .fedi-action[aria-pressed="true"] {
+  color: var(--primary);
+}
+.fedi-card .fedi-action.is-danger {
+  color: var(--danger);
+}
+
+.fedi-card .fedi-replies {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fedi-card .fedi-reply {
+  padding: 6px 10px;
+  border-left: 2px solid var(--primary);
+  background: var(--primary-soft);
+  border-radius: 0 6px 6px 0;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.fedi-card .fedi-reply-composer {
+  display: flex;
+  gap: 8px;
+  padding: 0 16px 12px;
+  align-items: flex-end;
+}
+.fedi-card .fedi-reply-composer textarea {
+  flex: 1;
+  min-width: 0;
+}
+.fedi-card .fedi-reply-composer button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 480px) {
+  .fedi-follow-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .fedi-card .fedi-card-head,
+  .fedi-card .fedi-text,
+  .fedi-card .fedi-media,
+  .fedi-card .fedi-actions,
+  .fedi-card .fedi-replies,
+  .fedi-card .fedi-reply-composer {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .fedi-card .fedi-cw {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+}
+
+@media (forced-colors: active) {
+  .fedi-badge,
+  .identity-badge.fedi-status {
+    border-color: CanvasText;
+  }
+  .fedi-card .fedi-action:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

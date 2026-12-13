@@ -842,6 +842,7 @@
           <button type="button" class="identity-tab" id="identity-tab-profile" role="tab" data-identity-tab="profile" aria-controls="identity-panel-profile" aria-selected="true" tabindex="0">Profile</button>
           <button type="button" class="identity-tab" id="identity-tab-access" role="tab" data-identity-tab="access" aria-controls="identity-panel-access" aria-selected="false" tabindex="-1">Access &amp; backup</button>
           <button type="button" class="identity-tab" id="identity-tab-devices" role="tab" data-identity-tab="devices" aria-controls="identity-panel-devices" aria-selected="false" tabindex="-1">Devices</button>
+          <button type="button" class="identity-tab" id="identity-tab-fediverse" role="tab" data-identity-tab="fediverse" aria-controls="identity-panel-fediverse" aria-selected="false" tabindex="-1">Fediverse</button>
           <button type="button" class="identity-tab messenger-hide" id="identity-tab-extra" role="tab" data-identity-tab="extra" aria-controls="identity-panel-extra" aria-selected="false" tabindex="-1">Extra</button>
         </div>
 
@@ -1046,6 +1047,85 @@
               </p>
             </details>
             <div id="identity-devices-list" style="display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem;"></div>
+          </div>
+        </div>
+
+        <!-- Tab: Fediverse (TASK-098). Static markup: fediGlue.ts fills states, lists and enables the controls. -->
+        <div class="identity-tabpanel" id="identity-panel-fediverse" role="tabpanel" aria-labelledby="identity-tab-fediverse" hidden>
+          <!-- Signed out: the tab explains; fediGlue.ts swaps this and #fedi-account-box -->
+          <div class="identity-section" id="fedi-guest-note" hidden>
+            <h4>Follow Mastodon accounts</h4>
+            <p>Sign in first: your fediverse handle belongs to your Radica identity. Open <b>Access &amp; backup</b> to sign in or create one.</p>
+          </div>
+
+          <div id="fedi-account-box">
+            <!-- Section: bridge connection -->
+            <div class="identity-section" id="fedi-bridge-section">
+              <div class="fedi-section-head">
+                <h4>
+                  <span class="btn-icon-text">
+                    <svg viewBox="0 0 24 24" class="svg-icon icon-sm" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/></svg>
+                    <span>Fediverse bridge</span>
+                  </span>
+                </h4>
+                <span id="fedi-bridge-status" class="identity-badge fedi-status" data-state="idle" role="status">Not connected</span>
+              </div>
+              <p>Radica talks to Mastodon and the rest of the fediverse through a fedlink bridge: <code id="fedi-bridge-domain" class="fedi-inline-code">freenet-fedlink.com</code>. You can change it in <b>Settings</b>.</p>
+              <div class="identity-actions">
+                <button type="button" class="btn-secondary btn-sm" id="fedi-refresh-btn" disabled>Refresh</button>
+                <button type="button" class="btn-secondary btn-sm" id="fedi-open-settings-btn">Bridge settings</button>
+              </div>
+            </div>
+
+            <!-- Section: claim the mirrored handle @name@radica.<bridge> -->
+            <div class="identity-section" id="fedi-claim-section">
+              <h4>Your fediverse handle</h4>
+              <p>The bridge already mirrors your persona as a fediverse account. Claim it to follow people and to like and reply from Radica.</p>
+              <div class="fedi-handle-row">
+                <code id="fedi-handle-val" class="identity-code-box fedi-handle-val">Not claimed</code>
+                <button type="button" class="btn-secondary btn-sm" id="fedi-copy-handle-btn" aria-label="Copy fediverse handle" hidden>Copy</button>
+              </div>
+              <div class="identity-actions">
+                <button type="button" class="btn-primary btn-sm" id="fedi-claim-btn" disabled>Claim my handle</button>
+                <span id="fedi-claim-status" class="fedi-status-text" role="status" aria-live="polite"></span>
+              </div>
+              <!-- Only when the bridge does not know the persona's account by key (ClaimOwnAuthor refused as unknown) -->
+              <div id="fedi-manual-claim" class="fedi-manual-claim" hidden>
+                <div class="identity-field">
+                  <label for="fedi-manual-handle-input">The bridge did not find your account. Type the handle it mirrors for you:</label>
+                  <input type="text" id="fedi-manual-handle-input" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@name@radica.freenet-fedlink.com" aria-describedby="fedi-claim-status" />
+                </div>
+                <button type="button" class="btn-secondary btn-sm" id="fedi-manual-claim-btn" disabled>Claim this handle</button>
+              </div>
+            </div>
+
+            <!-- Section: follow a fediverse account -->
+            <div class="identity-section" id="fedi-follow-section">
+              <h4>Follow someone</h4>
+              <form id="fedi-follow-form" class="fedi-follow-form" novalidate>
+                <label for="fedi-follow-input">Fediverse handle or profile address:</label>
+                <div class="fedi-follow-row">
+                  <input type="text" id="fedi-follow-input" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="user@mastodon.social" aria-describedby="fedi-follow-error fedi-follow-hint" disabled />
+                  <button type="submit" class="btn-primary btn-sm" id="fedi-follow-btn" disabled>Follow</button>
+                </div>
+                <p id="fedi-follow-error" class="settings-field-error" role="alert" hidden></p>
+                <p id="fedi-follow-hint" class="fedi-hint">Their public posts appear in your feed with a <b>Fediverse</b> badge. Who you follow is public on the fediverse.</p>
+              </form>
+            </div>
+
+            <!-- Section: who I follow -->
+            <div class="identity-section" id="fedi-following-section">
+              <h4>Following <span class="fedi-count">(<span id="fedi-following-count">0</span>)</span></h4>
+              <ul id="fedi-following-list" class="fedi-account-list" role="list" aria-label="Fediverse accounts you follow"></ul>
+              <p id="fedi-following-empty" class="fedi-empty">You do not follow anyone on the fediverse yet.</p>
+            </div>
+
+            <!-- Section: who follows me (the bridge's `followed` entries) -->
+            <div class="identity-section" id="fedi-followers-section">
+              <h4>Followers <span class="fedi-count">(<span id="fedi-followers-count">0</span>)</span></h4>
+              <ul id="fedi-followers-list" class="fedi-account-list" role="list" aria-label="Fediverse accounts that follow you"></ul>
+              <p id="fedi-followers-empty" class="fedi-empty">Nobody on the fediverse follows you yet.</p>
+            </div>
           </div>
         </div>
 
@@ -1458,6 +1538,38 @@
             </div>
             <p id="rtc-node-help"><b>Built-in</b> runs rtc-node inside Radica while the libp2p backend is on. <b>Local</b> starts nothing and connects to the rtc-node you run on this computer: the first time, your browser opens the node's page to approve Radica, once.</p>
           </div>
+        </div>
+
+        <!-- Section: Fediverse bridge (TASK-098). fediGlue.ts fills the fields from fedlinkConfig.ts. -->
+        <div class="identity-section" id="settings-fedi-section">
+          <h4>
+            <span class="btn-icon-text">
+              <svg viewBox="0 0 24 24" class="svg-icon icon-sm" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/></svg>
+              <span>Fediverse Bridge</span>
+            </span>
+          </h4>
+          <p>The fedlink bridge that connects your persona to Mastodon and the rest of the fediverse. Keep the default unless you run or trust another bridge. On this device only.</p>
+          <div class="identity-field">
+            <label for="fedi-bridge-domain-input">Bridge domain:</label>
+            <input type="text" id="fedi-bridge-domain-input" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="freenet-fedlink.com" aria-describedby="fedi-bridge-error" />
+          </div>
+          <div class="identity-field">
+            <label for="fedi-bridge-key-input">Bridge key:</label>
+            <input type="text" id="fedi-bridge-key-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Base58 public key of the bridge" aria-describedby="fedi-bridge-error" />
+          </div>
+          <p id="fedi-bridge-error" class="settings-field-error" role="alert" hidden></p>
+          <div class="identity-actions">
+            <button type="button" class="btn-primary btn-sm" id="fedi-bridge-save-btn">Save bridge</button>
+            <button type="button" class="btn-secondary btn-sm" id="fedi-bridge-reset-btn">Reset to default</button>
+            <span id="fedi-bridge-msg" class="fedi-status-text" role="status" aria-live="polite"></span>
+          </div>
+          <label class="fedi-toggle">
+            <input type="checkbox" id="fedi-media-toggle" />
+            Load fediverse pictures automatically
+          </label>
+          <p class="fedi-hint">Off: pictures from the fediverse load only when you tap them, so other servers do not learn when you read. Every picture is still checked on this device before it shows.</p>
+          <p id="fedi-privacy-note" class="fedi-privacy-note"><b>Privacy:</b> following through a public bridge publishes your handle, who you follow, your likes and your replies on the fediverse, under a name linked to your Radica persona. The bridge operator sees them too.</p>
+          <button type="button" class="btn-secondary btn-sm" id="settings-to-fediverse-btn">Open the Fediverse tab</button>
         </div>
 
         <!-- Section: Advanced (every platform) -->

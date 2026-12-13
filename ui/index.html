@@ -1978,6 +1978,12 @@
           <dl class="debug-dl" id="debug-calls-dl"></dl>
         </section>
 
+        <!-- TASK-095: only while a call is up; the transport and both libp2p PeerIds (this instance's node id stays under rtc-node) -->
+        <section class="debug-section" id="debug-call-section" aria-labelledby="debug-call-h" hidden>
+          <h4 id="debug-call-h">Current call</h4>
+          <dl class="debug-dl" id="debug-call-dl"></dl>
+        </section>
+
         <section class="debug-section" aria-labelledby="debug-rtc-h">
           <h4 id="debug-rtc-h">rtc-node</h4>
           <p class="debug-note" id="debug-rtc-note" hidden></p>

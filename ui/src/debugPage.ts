@@ -2,6 +2,7 @@
 // Settings → Advanced → Debug mode on. Everything the host sends is set with `textContent`; the connection graph SVG
 // from rtc-node only ever goes into an `<img>` through `graphImageSrc` (an image cannot run script in this page).
 import { withBusy } from "./busy.ts";
+import { currentCallDebug } from "./callGlue.ts";
 import { canUseRtcNode } from "./calls.ts";
 import { DEBUG_REFRESH_MS, collectDebugInfo, debugReportText, graphImageSrc, type DebugInfo } from "./debugInfo.ts";
 import { promptDialog, showToast } from "./dialogs.ts";
@@ -37,13 +38,31 @@ function megabytes(n: number): string {
 }
 
 /** One `<dt>`/`<dd>` pair, text only. */
-function row(dl: HTMLElement, label: string, value: string, mono = false): void {
+function row(dl: HTMLElement, label: string, value: string, mono = false): HTMLElement {
   const dt = document.createElement("dt");
   dt.textContent = label;
   const dd = document.createElement("dd");
   dd.textContent = value;
   if (mono) dd.className = "debug-mono";
   dl.append(dt, dd);
+  return dd;
+}
+
+const CALL_STATE_LABELS: Record<NonNullable<DebugInfo["call"]>["state"], string> = {
+  ringing: "ringing",
+  connecting: "connecting",
+  connected: "connected",
+};
+
+/** A PeerId row: the full id alone in a `<code>` (one click selects it to copy), a note beside it. Text only. */
+function idRow(dl: HTMLElement, label: string, id: string | null, note = ""): void {
+  const dd = row(dl, label, id ? "" : "none");
+  if (!id) return;
+  const code = document.createElement("code");
+  code.className = "debug-mono debug-select";
+  code.textContent = id;
+  dd.append(code);
+  if (note) dd.append(` ${note}`);
 }
 
 function listItems(list: HTMLElement, items: string[], empty: string): void {
@@ -75,6 +94,8 @@ export function createDebugPage(page: HTMLElement): DebugPage {
   const updated = byId("debug-updated");
   const appDl = byId("debug-app-dl");
   const callsDl = byId("debug-calls-dl");
+  const callSection = byId("debug-call-section");
+  const callDl = byId("debug-call-dl");
   const rtcNote = byId("debug-rtc-note");
   const rtcDl = byId("debug-rtc-dl");
   const connectBtn = byId<HTMLButtonElement>("debug-connect-btn");
@@ -87,7 +108,7 @@ export function createDebugPage(page: HTMLElement): DebugPage {
   const events = byId("debug-events");
   const copyBtn = byId<HTMLButtonElement>("debug-copy-btn");
 
-  let last: DebugInfo = collectDebugInfo(null);
+  let last: DebugInfo = collectDebugInfo(null, currentCallDebug());
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
 
@@ -125,6 +146,18 @@ export function createDebugPage(page: HTMLElement): DebugPage {
     row(callsDl, "Backends in this app", info.caps.length ? info.caps.map((b) => BACKEND_LABELS[b] ?? b).join(", ") : "none");
     row(callsDl, "rtc-node mode", info.nodeMode === "local" ? "Local" : "Built-in");
     if (rtc) row(callsDl, "libp2p media", rtc.media === "native" ? "in the app (voice only)" : "in the call window (audio and video)");
+
+    // the call on now (TASK-095): shown only while there is one
+    const call = info.call;
+    callDl.replaceChildren();
+    callSection.hidden = !call;
+    if (call) {
+      row(callDl, "With", `${call.peerName} (${call.role === "caller" ? "outgoing" : "incoming"}, ${CALL_STATE_LABELS[call.state] ?? call.state})`);
+      row(callDl, "Transport", call.transport === "libp2p" ? "libp2p" : call.transport === "webrtc" ? "WebRTC" : "not chosen yet");
+      idRow(callDl, "My PeerId", call.me);
+      idRow(callDl, "Peer's PeerId", call.peer, call.peer && call.confirmed ? "(confirmed)" : "");
+      if (call.path) row(callDl, "Path", call.path);
+    }
 
     rtcDl.replaceChildren();
     const approval = !!rtc && rtc.mode === "local" && rtc.state === "approval";
@@ -173,7 +206,7 @@ export function createDebugPage(page: HTMLElement): DebugPage {
     const rtcAvailable = canUseRtcNode();
     const status = rtcAvailable ? await requestRtcStatus() : null;
     if (!visible()) return;
-    render(collectDebugInfo(status), rtcAvailable ? "The app did not answer. It is asked again in a few seconds." : UNAVAILABLE);
+    render(collectDebugInfo(status, currentCallDebug()), rtcAvailable ? "The app did not answer. It is asked again in a few seconds." : UNAVAILABLE);
     if (status?.state === "running") {
       const graph = await requestRtcGraph();
       if (!visible()) return;
@@ -231,7 +264,7 @@ export function createDebugPage(page: HTMLElement): DebugPage {
 
   return {
     open() {
-      if (!last.rtc) render(last, canUseRtcNode() ? "Asking the app…" : UNAVAILABLE);
+      if (!last.rtc) render({ ...last, call: currentCallDebug() }, canUseRtcNode() ? "Asking the app…" : UNAVAILABLE);
       loop();
     },
   };

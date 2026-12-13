@@ -77,6 +77,12 @@
   overflow-wrap: anywhere;
 }
 
+/* a full id (Current call PeerIds) selected in one click, to copy it */
+.debug-select {
+  user-select: all;
+  -webkit-user-select: all;
+}
+
 .debug-mono,
 .debug-pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

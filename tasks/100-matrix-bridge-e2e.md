@@ -257,7 +257,7 @@ the architect with this plan).
   (Plan). Check: `nix develop .#e2e -c conduwuit --version` prints 26.11.0 on x86_64-linux; `nix eval
   .#devShells.{x86_64-linux,aarch64-linux,aarch64-darwin}.e2e.drvPath` evaluates; default shell drvPath unchanged.
   > core: e2e shell gets `matrix-continuwuity` behind `lib.meta.availableOn`; `conduwuit --version` = continuwuity 26.11.0, e2e drvPath evaluates on x86_64-linux/aarch64-linux/aarch64-darwin, default shell drvPath unchanged (`0q15fvfd…`).
-- [ ] [core] core-2: `ui/scripts/matrix-e2e-lib.mjs` (pure, no IO): `matrixE2ePaths(root)`, `matrixPort(raw, avoid)`
+- [x] [core] core-2: `ui/scripts/matrix-e2e-lib.mjs` (pure, no IO): `matrixE2ePaths(root)`, `matrixPort(raw, avoid)`
   (refuses 7509, 7510 and `avoid`), `continuwuityConfig({ port, dbDir })` (exact keys of the Plan, no token),
   `continuwuityEnv(baseEnv, { token, home })`, `registerBody(user, password, token?, session?)`,
   `bridgeEnv(baseEnv, { homeserver, botToken, rooms, freenetWs, appPath, dataDir, pollMs })` (`BRIDGE_ROOMS` string
@@ -266,7 +266,8 @@ the architect with this plan).
   createdKey, rooms: { [privroom]: [status lines] }, joined: { [privroom]: mxRoom } }`, `findLeaks(texts, secrets)`,
   `encodeDriverRequest(id, op, args)` / `parseDriverReply(line)`, `MATRIX_E2E_USAGE`. Reuse `redact`/`REDACTED` from
   `ci-e2e-lib.mjs`, `relayText`/`radicaToMatrix` from `shared/bridge.js`; no copies.
-- [ ] [core] core-3: persona driver. `ui/testnet/seedWorker.ts` exports `connect` and `flush` (no behaviour change);
+  > core: `ui/scripts/matrix-e2e-lib.mjs` with the listed exports plus `MATRIX_SERVER_NAME`, `MATRIX_USERS`, `E2E_POLL_MS`, `parseMatrixE2eArgs`, `bridgeRoomsValue`, `BRIDGE_ENV_KEYS`, `freenetWsUrl`, `appPathOf`, `quietWindowMs`, `secretValues`, `DRIVER_OPS`, `parseDriverRequest`/`encodeDriverReply` (driver side); `matrixPort` returns null for unset (caller picks a free port); `findLeaks({file: text}, {name: secret})` → `[{file, secret}]` by name only; `bridgeEnv` output passes `loadConfig` with no warning.
+- [~] builder [core] core-3: persona driver. `ui/testnet/seedWorker.ts` exports `connect` and `flush` (no behaviour change);
   new `ui/testnet/personaDriver.ts` (ops, protocol and rules of the Plan, `--persona <id>`, refuses without
   `RADICA_HOME`/`RADICA_WEB_URL`); `ui/testnet/build.mjs` bundles it to `<dir>/build/persona.mjs` (same plugin and
   banner). Smoke (note results here): on a harness testnet on a free port (`RADICA_HARNESS_PORT=75xx`, never

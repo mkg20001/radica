@@ -43,5 +43,15 @@
               '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app'
           '');
         };
+        # TASK-093: a local Freenet node on 127.0.0.1:7510 (state in .testnet/), this checkout's Radica and a mock Viso
+        # published to it, test data seeded, the desktop app opened on it. freenet/fdev come from the user's PATH.
+        # Arguments go to the runner: nix run .#desktop-testnet -- --fresh
+        apps.desktop-testnet = {
+          type = "app";
+          program = toString (pkgs.writeShellScript "radica-desktop-testnet" ''
+            exec ${pkgs.nix}/bin/nix develop "''${RADICA_FLAKE:-.}" --command sh -c \
+              '[ -d ui/node_modules ] || npm --prefix ui ci; npm run app:testnet -- "$@"' sh "$@"
+          '');
+        };
       });
 }

@@ -6,6 +6,8 @@
 // Each container's fingerprint is saved when it is built and checked by "app", so an app that needs heavy files the published
 // containers lack (e.g. after a moderator upgrade) is never published. Every container, the app's included, must fit what a
 // Freenet 0.2.161+ node unpacks (LIMITS in heavy.mjs), or the script fails: the node answers "failed unpacking contract".
+// The local testnet (scripts/testnet.mjs) runs `app --testnet --dist <dir> --out <dir>`: another build directory and output,
+// no key or fingerprint checks (the heavy containers are not on the testnet), and freenet-assets.json is never written.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,7 +15,23 @@ import { fileURLToPath } from "node:url";
 import { CONTAINERS, LIMITS, containerOf } from "./heavy.mjs";
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dist = path.join(ui, "dist");
+
+const mode = process.argv[2];
+const opts = { dist: "", out: "", testnet: false };
+for (let i = 3; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  if (a === "--testnet") opts.testnet = true;
+  else if ((a === "--dist" || a === "--out") && process.argv[i + 1]) opts[a.slice(2)] = path.resolve(process.argv[++i]);
+  else {
+    console.error(`split-freenet-dist.mjs: unknown option ${a}`);
+    process.exit(2);
+  }
+}
+if (mode !== "app" && (opts.dist || opts.out || opts.testnet)) {
+  console.error("split-freenet-dist.mjs: --dist, --out and --testnet only go with app");
+  process.exit(2);
+}
+const dist = opts.dist || path.join(ui, "dist");
 const cfgPath = path.join(ui, "freenet-assets.json");
 const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
 /** freenet-assets.json field holding each container's key. */
@@ -58,8 +76,7 @@ function checkLimits(name, rels) {
   console.log(`${name}: ${rels.length} files, ${mib(total)} MiB (limit ${mib(LIMITS.total)})`);
 }
 
-const mode = process.argv[2];
-if (!fs.existsSync(dist)) throw new Error("ui/dist missing: build first");
+if (!fs.existsSync(dist)) throw new Error(`${dist} missing: build first`);
 const all = files(dist).sort();
 
 if (CONTAINERS.includes(mode)) {
@@ -70,6 +87,12 @@ if (CONTAINERS.includes(mode)) {
   const { fingerprint: _old, ...rest } = cfg;
   fs.writeFileSync(cfgPath, JSON.stringify({ ...rest, fingerprints: { ...cfg.fingerprints, [mode]: fingerprintOf(rels) } }, null, 2) + "\n");
   console.log(`ui/dist-${mode} ready (fingerprint saved to ui/freenet-assets.json)`);
+} else if (mode === "app" && opts.testnet) {
+  const app = all.filter((rel) => !containerOf(rel));
+  checkLimits("app (testnet)", app);
+  const out = opts.out || path.join(ui, "dist-app");
+  copy(app, out);
+  console.log(`Testnet app ready in ${out}; ${all.length - app.length} heavy files left out (not on the testnet).`);
 } else if (mode === "app") {
   const missing = CONTAINERS.filter((c) => !cfg[KEY_FIELD[c]]);
   if (missing.length) {
@@ -83,8 +106,9 @@ if (CONTAINERS.includes(mode)) {
   }
   const app = all.filter((rel) => !containerOf(rel));
   checkLimits("app", app);
-  copy(app, path.join(ui, "dist-app"));
-  console.log(`App ready in ui/dist-app; ${all.length - app.length} heavy files load from the containers.`);
+  const out = opts.out || path.join(ui, "dist-app");
+  copy(app, out);
+  console.log(`App ready in ${path.relative(process.cwd(), out) || "."}; ${all.length - app.length} heavy files load from the containers.`);
 } else {
   console.error("usage: split-freenet-dist.mjs app|assets|filter|litert");
   process.exit(2);

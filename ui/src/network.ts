@@ -26,6 +26,7 @@ import { hexToBytes } from "./crypto.ts";
 import { contractKeyFromGetResponse } from "./contractKey.ts";
 import { mediaHashOf } from "./media.ts";
 import { appPath } from "./whoiam.ts";
+import { offNodeHost } from "./nodeAddress.ts";
 import { VISO_IDENTITY_CODE_HASH, visoIdentityInstance } from "./viso.ts";
 import { limiter } from "./limit.ts";
 import { CURRENT, legacyFor } from "./legacy.ts";
@@ -53,7 +54,7 @@ const toU8 = (s: Uint8Array | number[]): Uint8Array => (s instanceof Uint8Array 
 function wsUrl(): URL {
   const loc = globalThis.location;
   const onNode = loc && (loc.port === "7509" || loc.pathname.includes("/v1/contract/"));
-  const host = onNode ? loc.host : "127.0.0.1:7509";
+  const host = onNode ? loc.host : offNodeHost(); // Node: RADICA_WEB_URL's node (the testnet), else 127.0.0.1:7509
   return new URL(`${loc?.protocol === "https:" ? "wss" : "ws"}://${host}/v1/contract/command`);
 }
 

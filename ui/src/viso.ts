@@ -8,6 +8,7 @@ import { bitsOf, challengeBytes, checkProof } from "./ante.ts";
 import { fromBase58, toBase58 } from "./base58.ts";
 import { asBytes, asNumber, asString, cborDecode, cborEncode, mapGet } from "./cbor.ts";
 import { appPath } from "./whoiam.ts";
+import { TESTNET } from "./testnetConfig.ts";
 
 if (!ed.etc.sha512Sync) ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 if (!ed.etc.sha512Async) ed.etc.sha512Async = (...m) => Promise.resolve(sha512(ed.etc.concatBytes(...m)));
@@ -70,6 +71,9 @@ export const VISO_POH_ISSUERS: readonly PohIssuer[] = [
 ];
 // END VISO_POH_ISSUERS
 
+/** The issuers every verifier trusts by default: Viso's, plus the local testnet's test issuer in a testnet build only. */
+export const POH_ISSUERS: readonly PohIssuer[] = [...VISO_POH_ISSUERS, ...(TESTNET?.pohIssuers ?? [])];
+
 const pohKeyCache = new Map<string, Promise<CryptoKey>>();
 
 function importPohKey(keyId: string, spkiDerHex: string): Promise<CryptoKey> {
@@ -112,7 +116,7 @@ export function visoPohRawOf(state: Uint8Array, slotName = "poh:github"): Uint8A
 export async function verifyVisoPoh(
   attBytes: Uint8Array,
   pkHex: string,
-  issuers: readonly PohIssuer[] = VISO_POH_ISSUERS,
+  issuers: readonly PohIssuer[] = POH_ISSUERS,
 ): Promise<PohBadge | null> {
   try {
     if (!attBytes.length) return null;
@@ -142,7 +146,7 @@ export async function verifyVisoPoh(
 export async function visoPohOf(
   state: Uint8Array,
   pkHex: string,
-  issuers: readonly PohIssuer[] = VISO_POH_ISSUERS,
+  issuers: readonly PohIssuer[] = POH_ISSUERS,
 ): Promise<PohBadge[]> {
   try {
     const s = cborDecode(state);
@@ -334,7 +338,7 @@ const checkedPohEntries = new Map<string, Promise<CheckedPohEntry>>();
  *  Deduplicates by `(attestedPersona, provider)` so one PoH attestation can vouch for at most one Radica author. */
 export async function verifiedPohBadgesByAuthor(
   entries: PohLogEntry[],
-  issuers: readonly PohIssuer[] = VISO_POH_ISSUERS,
+  issuers: readonly PohIssuer[] = POH_ISSUERS,
 ): Promise<Map<string, PohBadge[]>> {
   const out = new Map<string, PohBadge[]>();
   if (!entries.some((e) => e.proof) || !issuers.length) return out;
@@ -391,7 +395,7 @@ export async function verifiedPohBadgesByAuthor(
 /** Verify PoH proofs (direct or via a verified `DelegationProofV1`) from Radica's `"poh"` log, returning `author -> PohBadge`. */
 export async function verifiedPohBadges(
   entries: PohLogEntry[],
-  issuers: readonly PohIssuer[] = VISO_POH_ISSUERS,
+  issuers: readonly PohIssuer[] = POH_ISSUERS,
 ): Promise<Map<string, PohBadge>> {
   const byAuthor = await verifiedPohBadgesByAuthor(entries, issuers);
   const out = new Map<string, PohBadge>();
@@ -404,7 +408,7 @@ export async function verifiedPohBadges(
 /** Verify PoH proofs from Radica's `"poh"` log (`hex CBOR PohAttestationV1`), caching checks per `(author, proof, issuers)`. */
 export async function verifiedPohs(
   entries: PohLogEntry[],
-  issuers: readonly PohIssuer[] = VISO_POH_ISSUERS,
+  issuers: readonly PohIssuer[] = POH_ISSUERS,
 ): Promise<string[]> {
   return [...(await verifiedPohBadges(entries, issuers)).keys()];
 }

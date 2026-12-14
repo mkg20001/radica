@@ -4,7 +4,7 @@
 
 import type { ChatMessage, UserIdentity } from "./types.ts";
 import { cancelMessageBurn, clearSecretChatSession, decryptSecretMessage, getActiveSecretChatTTL, getSecretChatSession, getSecretRoomId } from "./secretChat.ts";
-import { drDecrypt, drEncrypt, drSessions, peekDrHeaderBase, PREFIX_V2, retireDrSessions } from "./secretRatchet.ts";
+import { drDecrypt, drEncrypt, drSessions, peekDrHeaderBase, PREFIX_V2, retireAllDrSessions, retireDrSessions } from "./secretRatchet.ts";
 import { burnAtOf } from "./conversationState.ts";
 import { bytesToHex, formatChatMessageSignatureMessage, hexToBytes } from "./crypto.ts";
 import { ed25519 as curveEd25519 } from "@noble/curves/ed25519.js";
@@ -177,17 +177,12 @@ export function removeSecretChatPeer(t: SecretChatTransport, me: string, peer: s
   clearSecretChatSession(me, peer);
 }
 
-const deviceKeys = new Map<string, { secretKey: Uint8Array; pub: string }>();
-/** This device's Secret Chat key for persona `me` (CONTEXT.md "Secret Chat device key"): random, made here on first use,
- *  never in a backup. The same object per hex value, so the ratchet's ML-KEM cache (a WeakMap on the key) keeps hitting.
- *  Call it only once the durable package is restored, or a fresh key orphans the restored sessions. */
-export function secretDeviceKey(store: SecretChatTransport["store"], me: string): { secretKey: Uint8Array; pub: string } {
-  const slot = `radica_secret_device_${me}`;
-  let h = store.getItem(slot);
-  if (!h || !/^[0-9a-f]{64}$/.test(h)) {
-    h = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-    store.setItem(slot, h);
-  }
+type DeviceKey = { secretKey: Uint8Array; pub: string };
+const deviceKeys = new Map<string, DeviceKey>();
+const deviceSlot = (me: string) => `radica_secret_device_${me}`;
+const prevDeviceSlot = (me: string) => `radica_secret_device_prev_${me}`;
+const isKeyHex = (h: string | null): h is string => !!h && /^[0-9a-f]{64}$/.test(h);
+function deviceKeyOf(h: string): DeviceKey {
   let k = deviceKeys.get(h);
   if (!k) {
     const secretKey = hexToBytes(h);
@@ -195,6 +190,33 @@ export function secretDeviceKey(store: SecretChatTransport["store"], me: string)
     deviceKeys.set(h, k);
   }
   return k;
+}
+/** This device's Secret Chat key for persona `me` (CONTEXT.md "Secret Chat device key"): random, made here on first use,
+ *  never in a backup. The same object per hex value, so the ratchet's ML-KEM cache (a WeakMap on the key) keeps hitting.
+ *  Call it only once the durable package is restored, or a fresh key orphans the restored sessions. */
+export function secretDeviceKey(store: SecretChatTransport["store"], me: string): DeviceKey {
+  let h = store.getItem(deviceSlot(me));
+  if (!isKeyHex(h)) {
+    h = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+    store.setItem(deviceSlot(me), h);
+  }
+  return deviceKeyOf(h);
+}
+
+/** The device key this client shared with another before it got its own (`rotateSharedDeviceKey`): read only. */
+function previousDeviceKey(store: SecretChatTransport["store"], me: string): DeviceKey | undefined {
+  const h = store.getItem(prevDeviceSlot(me));
+  return isKeyHex(h) ? deviceKeyOf(h) : undefined;
+}
+
+/** This client's device key was copied from another: keep it as the previous one, leave the slot empty (a new key is made
+ *  on next use) and retire the sessions both clients hold. Plain texts stay. */
+export function rotateSharedDeviceKey(store: SecretChatTransport["store"], me: string): void {
+  const h = store.getItem(deviceSlot(me));
+  if (!isKeyHex(h)) return;
+  store.setItem(prevDeviceSlot(me), h);
+  retireAllDrSessions(store, me);
+  store.setItem(deviceSlot(me), ""); // last: an interrupted rotation runs again
 }
 
 /** The sealing mode for `peer` (CONTEXT.md): device mode (their Secret Chat keys, sealed with my device key) once they
@@ -292,6 +314,9 @@ export async function editSecretMessage(t: SecretChatTransport, identity: UserId
   const list = readList<ChatMessage>(t, roomKey(roomId));
   const msg = list.find((m) => m.id === messageId);
   if (!msg || msg.sender !== identity.pubkey) throw new Error("Only my own message can be edited");
+  // shortcut: only messages sent before the key rotation; re-sealing one would need the old key for writing
+  const prev = previousDeviceKey(t.store, identity.pubkey);
+  if (prev && msg.enc_pub === prev.pub) throw new Error("This message was sent with an old key of this device: delete it and send it again");
   const ttl = msg.ttl_seconds ?? 0; // the message keeps its burn time
   const mode = await sealingMode(t, identity, peer, msg);
   const { who, ownKeys } = mode;
@@ -324,13 +349,15 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
   // (device mode), else its current identity key (legacy mode). Not an older key of this device (radica_read_keys, from
   // before Viso): it may still be announced as a device, so a copy sealed to it would replace the one this device can open.
   const dev = secretDeviceKey(t.store, me);
-  const devIds = new Set<string>(); // opened with the device key
+  // the key shared before this client got its own still opens what waited unread, and finds the plain text kept by it
+  const prev = previousDeviceKey(t.store, me);
+  const devKeys = new Map<string, DeviceKey>(); // message id -> the device key (current or previous) its copy is for
   const ownCopyIds = new Set<string>(); // my messages sent from another device of mine
   const messages = t.visibleChat(roomId).map((m) => {
-    const forDev = !!m.copies?.[dev.pub] || m.to_enc_pub === dev.pub;
-    if (forDev) devIds.add(m.id);
-    const copy = forDev ? m.copies?.[dev.pub] : m.copies?.[identity.encPub];
-    if (copy && m.sender === me) ownCopyIds.add(m.id);
+    const key = [dev, prev].find((k): k is DeviceKey => !!k && (k === dev || m.sender !== me) && (!!m.copies?.[k.pub] || m.to_enc_pub === k.pub));
+    if (key) devKeys.set(m.id, key);
+    const copy = m.copies?.[key?.pub ?? identity.encPub];
+    if (copy && m.sender === me && !(prev && key === prev)) ownCopyIds.add(m.id);
     return copy ? { ...m, text: copy } : m;
   });
   const now = Date.now();
@@ -359,7 +386,7 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
   const sealedElsewhere = (m: ChatMessage): boolean =>
     m.sender === me
       ? !ownCopyIds.has(m.id) && !!m.enc_pub && !isMine(m.enc_pub)
-      : !m.copies?.[identity.encPub] && !m.copies?.[dev.pub] && !!m.to_enc_pub && !isMine(m.to_enc_pub);
+      : !devKeys.has(m.id) && !m.copies?.[identity.encPub] && !!m.to_enc_pub && !isMine(m.to_enc_pub);
 
   // v2: one at a time and oldest first, since each message moves the ratchet
   const plain = await serial(`${me}|${peer}`, async () => {
@@ -382,7 +409,8 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
       if (msg.sender === me && !ownCopyIds.has(msg.id)) continue; // mine from another device, sent without a copy for this one
       if (sealedElsewhere(msg)) continue; // sealed only for another of my device keys: never decrypt or retire here
       const from = msg.sender === me ? me : peer; // a copy from my other device: its sessions are under (me, me)
-      const myKey = devIds.has(msg.id) ? dev : { secretKey: identity.secretKey, pub: identity.encPub };
+      const devKey = devKeys.get(msg.id);
+      const myKey = devKey ?? { secretKey: identity.secretKey, pub: identity.encPub };
       try {
         const d = (await drDecrypt(t.store, myKey.secretKey, me, from, msg.enc_pub || from, msg.text)) as Partial<Plain>;
         const ttl = typeof d.ttl === "number" ? d.ttl : (msg.ttl_seconds ?? 0);
@@ -403,12 +431,13 @@ export async function readSecretChat(t: SecretChatTransport, identity: UserIdent
         }
       } catch (e) {
         // not ours, damaged, or its key already used: shown as unreadable below; the reason goes to the log
-        console.warn("[secret] cannot open", msg.id, "from", peer.slice(0, 8), "sealed by", (msg.enc_pub || peer).slice(0, 8), "to", (msg.to_enc_pub ?? "?").slice(0, 8), "me", myKey.pub.slice(0, 8), devIds.has(msg.id) ? "(device key)" : "(identity key)", "-", (e as Error)?.message ?? e);
+        console.warn("[secret] cannot open", msg.id, "from", peer.slice(0, 8), "sealed by", (msg.enc_pub || peer).slice(0, 8), "to", (msg.to_enc_pub ?? "?").slice(0, 8), "me", myKey.pub.slice(0, 8), devKey ? "(device key)" : "(identity key)", "-", (e as Error)?.message ?? e);
         const tag = tagOf(msg.text);
         const base = peekDrHeaderBase(msg.text);
         const isRetiredBase = !!base && drSessions(t.store, me, peer).some((s) => s.base === base && !!s.retired);
         if (
           msg.sender !== me &&
+          !(prev && devKey === prev) && // the other client moved that session on: not a reason to reset mine
           (e as Error)?.message !== "Secret Chat message already opened" &&
           !isRetiredBase &&
           failedMap[msg.id] !== tag

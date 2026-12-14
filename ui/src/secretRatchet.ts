@@ -179,6 +179,12 @@ export function retireDrSessions(store: DrStore, me: string, peer: string): bool
   return true;
 }
 
+/** Retire every v2 session of persona `me`, with every peer (my device key changed). */
+export function retireAllDrSessions(store: DrStore, me: string): void {
+  if (!me) return;
+  for (const key of Object.keys(loadAll(store))) if (key.startsWith(`${me}|`)) retireDrSessions(store, me, key.slice(me.length + 1));
+}
+
 /** Forget every v2 session with `peer` (a reset: the next message starts a new one). */
 export function clearDrSessions(store: DrStore, me: string, peer: string): void {
   const all = loadAll(store);

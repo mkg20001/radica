@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as ed from "@noble/ed25519";
 import type { ChatMessage, UserIdentity } from "../src/types.ts";
 import { getSecretRoomId } from "../src/secretChat.ts";
+import { createDurable, type DurableStore } from "../src/durable.ts";
 import {
   OTHER_DEVICE,
   UNREADABLE,
@@ -710,13 +711,17 @@ test("secretChatTransport: withCrossTabLock uses navigator.locks, falls back on 
 const hexPub = async (sk: Uint8Array) => ed.etc.bytesToHex(await ed.getPublicKeyAsync(sk));
 const lost = (ms: ChatMessage[]) => ms.filter((m) => m.text === UNREADABLE || m.text === OTHER_DEVICE).map((m) => m.id);
 
-/** A device on a network where an entry reaches every device of each named inbox. `newClient`: it has `secretPubsOf`. */
-function multiDevice(net: Map<string, SecretChatTransport[]>, keysOf: (k: string) => string[], announced: Map<string, string[]>, newClient: boolean, wire: any[] = []): SecretChatTransport {
+function mapStore(): SecretChatTransport["store"] {
   const map = new Map<string, string>();
+  return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) };
+}
+
+/** A device on a network where an entry reaches every device of each named inbox. `newClient`: it has `secretPubsOf`. */
+function multiDevice(net: Map<string, SecretChatTransport[]>, keysOf: (k: string) => string[], announced: Map<string, string[]>, newClient: boolean, wire: any[] = [], store: SecretChatTransport["store"] = mapStore()): SecretChatTransport {
   const t: SecretChatTransport = {
-    store: { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v) },
+    store,
     blockedBy: () => new Set(),
-    visibleChat: (r) => JSON.parse(map.get(`freenet_chat_${r}`) || "[]"),
+    visibleChat: (r) => JSON.parse(store.getItem(`freenet_chat_${r}`) || "[]"),
     encPubOf: async (k) => keysOf(k)[0],
     encPubsOf: async (k) => keysOf(k),
     deliver: async (entry: any, inboxes) => {
@@ -936,3 +941,94 @@ test("secretChatTransport (TASK-079 f): secretDeviceKey is stable per persona, d
   assert.match(secretDeviceKey(store, "p3").pub, /^[0-9a-f]{64}$/);
   assert.match(map.get("radica_secret_device_p3")!, /^[0-9a-f]{64}$/);
 });
+
+// TASK-108: the web page and Desktop on one node, holding one copied device key, after the update.
+/** A client's page storage as `durable` sees it. `own`: it keeps it itself (Desktop). */
+function pageStore(own: boolean) {
+  const map = new Map<string, string>();
+  const store: DurableStore & { map: Map<string, string> } = {
+    map,
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      map.set(k, v);
+      store.onWrite?.(k);
+    },
+    keys: () => [...map.keys()],
+    ...(own ? { persistent: () => true } : {}),
+  };
+  return store;
+}
+
+for (const deskFirst of [false, true])
+  test(`secretChatTransport (TASK-108): web and Desktop with one copied key read and answer for each other, ${deskFirst ? "Desktop" : "web"} starting first`, async () => {
+    const [alice, bob] = [await person(), await person()];
+    const me = alice.pubkey;
+    const net = new Map<string, SecretChatTransport[]>();
+    const announced = new Map<string, string[]>();
+    const nodeMap = new Map<string, string>();
+    const node = { get: async (k: string) => nodeMap.get(k) ?? null, put: async (k: string, v: string) => void nodeMap.set(k, v) };
+    const at = (store: SecretChatTransport["store"]) => multiDevice(net, (k) => [k], announced, true, [], store);
+    const read = async (t: SecretChatTransport, who = alice) => (await readSecretChat(t, who, who === alice ? bob.pubkey : me)).map((m) => m.text);
+    const say = (t: SecretChatTransport, who: UserIdentity, text: string, id: string) =>
+      sendSecretChatMessage(t, who, who === alice ? bob.pubkey : me, text, 0, undefined, id);
+
+    // before the update: Desktop restored the web page's device key and sessions
+    const oldStore = pageStore(false);
+    const deskStore = pageStore(true);
+    const [oldWeb, desk, b] = [at(oldStore), at(deskStore), at(mapStore())];
+    net.set(me, [oldWeb, desk]);
+    net.set(bob.pubkey, [b]);
+    const oldKey = announce(oldWeb, me, announced);
+    announce(b, bob.pubkey, announced);
+    await say(b, bob, "vecchio", "m1");
+    assert.deepEqual(await read(oldWeb), ["vecchio"]);
+    await say(oldWeb, alice, "mio", "m2");
+    assert.deepEqual(await read(b, bob), ["vecchio", "mio"]);
+    const roomKey = `freenet_chat_${getSecretRoomId(me, bob.pubkey)}`;
+    const durableState = [...oldStore.map].filter(([k]) => k.startsWith("radica_secret_"));
+    for (const [k, v] of durableState) deskStore.map.set(k, v);
+    nodeMap.set(`durable:${me}`, JSON.stringify(Object.fromEntries(durableState)));
+    await say(b, bob, "non letto", "m3"); // sealed to the old key, opened by nobody yet
+
+    // the update: the web page reloads empty (the room log comes back from the network), Desktop keeps its storage
+    const webStore = pageStore(false);
+    webStore.map.set(roomKey, oldStore.map.get(roomKey)!);
+    const web = at(webStore);
+    net.set(me, [web, desk]);
+    const dWeb = createDurable(webStore, node, 5);
+    const dDesk = createDurable(deskStore, node, 5);
+    for (const d of deskFirst ? [dDesk, dWeb] : [dWeb, dDesk]) {
+      await d.start(me);
+      await d.flush();
+    }
+    assert.equal(secretDeviceKey(web.store, me).pub, oldKey, "the browser keeps the key");
+    const deskKey = announce(desk, me, announced);
+    assert.notEqual(deskKey, oldKey, "Desktop got its own");
+
+    const history = ["vecchio", "mio", "non letto"];
+    assert.deepEqual(await read(desk), history, "old plain text stays, the unread one opens");
+    assert.deepEqual(await read(web), history);
+
+    // read on the web, answer from Desktop; then the other way round
+    await say(b, bob, "b2", "m4");
+    assert.equal((await read(web)).at(-1), "b2");
+    await say(desk, alice, "da desktop", "m5");
+    assert.equal((await read(web)).at(-1), "da desktop");
+    assert.equal((await read(b, bob)).at(-1), "da desktop");
+    await say(b, bob, "b3", "m6");
+    assert.equal((await read(desk)).at(-1), "b3");
+    await say(web, alice, "dal web", "m7");
+    assert.equal((await read(desk)).at(-1), "dal web");
+    assert.equal((await read(b, bob)).at(-1), "dal web");
+
+    const all = [...history, "b2", "da desktop", "b3", "dal web"];
+    assert.deepEqual(await read(web), all);
+    assert.deepEqual(await read(desk), all);
+    assert.deepEqual(await read(b, bob), all);
+
+    await assert.rejects(() => editSecretMessage(desk, alice, bob.pubkey, "m2", "cambiato"), /old key/);
+    await editSecretMessage(desk, alice, bob.pubkey, "m5", "da desktop, modificato");
+    assert.equal((await read(web))[4], "da desktop, modificato");
+    assert.equal((await read(b, bob))[4], "da desktop, modificato");
+    await Promise.all([dWeb.flush(), dDesk.flush()]);
+  });

@@ -170,6 +170,12 @@ export class SafeStorage {
     }
   }
 
+  /** This client has page storage of its own that outlives it (native bridge or localStorage). */
+  public persistent(): boolean {
+    const bridge = nativeBridge();
+    return !!(bridge?.getAll && bridge.setAll) || this.isLocalStorageAvailable();
+  }
+
   private hydrateFromWindowName(): void {
     try {
       if (typeof window !== "undefined" && typeof window.name === "string" && window.name.startsWith(this.windowNamePrefix)) {

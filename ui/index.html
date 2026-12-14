@@ -1115,6 +1115,20 @@
               <p id="fedi-account-error" class="fedi-status-text fedi-account-error" data-tone="error" role="status" aria-live="polite" hidden></p>
             </div>
 
+            <!-- Section: move followers here from another account (the account's alsoKnownAs): fediGlue.ts -->
+            <div class="identity-section" id="fedi-alias-section">
+              <h4>Moving from another account</h4>
+              <form id="fedi-alias-form" class="fedi-follow-form" novalidate>
+                <label for="fedi-alias-input">Your old account (handle or profile address; several separated by commas):</label>
+                <div class="fedi-follow-row">
+                  <input type="text" id="fedi-alias-input" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@mastodon.social" aria-describedby="fedi-alias-status fedi-alias-hint" disabled />
+                  <button type="submit" class="btn-secondary btn-sm" id="fedi-alias-btn" disabled>Save</button>
+                </div>
+                <p id="fedi-alias-status" class="fedi-status-text" role="status" aria-live="polite"></p>
+                <p id="fedi-alias-hint" class="fedi-hint">Save your old account here, then start the move on it (in Mastodon: Preferences → Account → Move to a different account) with your handle above. Its followers then follow you here. Keep it saved afterwards.</p>
+              </form>
+            </div>
+
             <!-- Section: who I follow -->
             <div class="identity-section" id="fedi-following-section">
               <h4>Following <span class="fedi-count">(<span id="fedi-following-count">0</span>)</span></h4>
@@ -1861,6 +1875,7 @@
             <li><b>Follow someone</b>: type <b>user@mastodon.social</b> (or their profile address) in the same tab and press <b>Follow</b>. <b>Following</b> lists them as pending until their server accepts; <b>Followers</b> shows who follows you. The bridge allows 100 follows and unfollows and 500 likes a day, and 2000 followed accounts.</li>
             <li><b>Their posts in your feed</b>: posts from accounts you follow appear in <b>Explore</b> and <b>Following</b> with a <b>Fediverse</b> badge. <b>Like</b> and <b>Reply</b> on the card go back to Mastodon through the bridge; <b>Open original</b> opens the post on its own server. Replies, likes, boosts, mentions and new followers show in <b>Activity</b>.</li>
             <li><b>Pictures stay off until you tap them</b>: loading a picture tells its server your IP address, so each one waits for <b>Load picture</b>. Every picture is checked on your device first: flagged ones are not shown, sensitive ones are blurred, and one that cannot be checked is not shown either. To load them without asking, turn on <b>Load fediverse pictures automatically</b> in <b>Settings → Fediverse bridge</b>.</li>
+            <li><b>Bring your Mastodon followers</b>: under <b>Moving from another account</b>, type your old account (like <b>you@mastodon.social</b>) and press <b>Save</b>. Then start <b>Move to a different account</b> on Mastodon (Preferences → Account) with your Radica handle. Your followers there follow your handle from then on; keep the old account saved.</li>
             <li><b>Report</b> and <b>Hide author</b> are on every fediverse card and work as for Radica posts: reports reach Radica's moderators, hidden accounts disappear from your feed and Activity, and bad words are masked if you chose that.</li>
           </ul>
           <p><b>Privacy</b>: following through a public bridge publishes your handle, who you follow, your likes and your replies on the fediverse, under a name linked to your Radica persona. The bridge operator sees them too.</p>

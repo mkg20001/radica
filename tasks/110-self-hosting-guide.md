@@ -27,7 +27,7 @@ Goal: one entry point, `docs/SELF-HOSTING.md`, that an operator follows top to b
 - Linked from root `README.md`; `CHANGELOG.md` entry. Docs only: no code change.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-14)
 
 ## Reality check (2026-12-14)
 Nothing shipped yet: no `docs/` directory, no self-hosting entry in `README.md`, `CHANGELOG.md` or `ui/src/updates.ts`.
@@ -122,6 +122,6 @@ Docs only. No code, contract, wire format or stored data change, so nothing for 
   the linked READMEs; links relative to `docs/` (`../attester/README.md`, `../README.md#5-publish-to-freenet`, ...).
 - [x] [ui] ui-1: `README.md` link to `docs/SELF-HOSTING.md` (Getting Started) and the `CHANGELOG.md` line under 5.9.0;
   no `updates.ts` / `#guide-modal` change (see Plan). (after: core-1 for the final file name only)
-- [ ] [test] test-1: check every relative link and anchor in `docs/SELF-HOSTING.md` and the new README link resolves
+- [x] [test] test-1: check every relative link and anchor in `docs/SELF-HOSTING.md` and the new README link resolves
   (files exist; headings match GitHub anchors), every env var and path named appears in the cited README/code, no
   secret value is written; run `npm test` and `npm run build`; close the spec and the `ISSUES.md` row. (after: core-1, ui-1)

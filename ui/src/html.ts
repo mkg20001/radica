@@ -6,6 +6,13 @@ export function escapeHtml(text: unknown): string {
   return String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+/** `**bold**` and `` `code` `` in our own short texts (release notes). Escapes first, so no other markup gets through. */
+export function richText(text: unknown): string {
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
 /** Image URLs from other users: only images, https and blob URLs (no javascript: and the like), escaped. */
 export function safeUrl(u: string | undefined): string {
   return u && /^(data:image\/|https?:\/\/|blob:)/i.test(u) ? escapeHtml(u) : "";

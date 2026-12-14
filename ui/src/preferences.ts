@@ -9,22 +9,29 @@ import { CIRCLE_ONLY_KEY } from "./circleMode.ts";
 import { freenet } from "./freenet";
 import { durable } from "./durable.ts";
 import {
+  callAudioOnly,
   callCaps,
+  callVideoInWindow,
   canCall,
   canUseRtcNode,
-  getCallBackend,
-  getCallsEnabled,
+  getCallDevices,
+  getCallSettings,
   getLocalNodeUrl,
+  hasCallDevices,
   getRtcNodeMode,
   isValidLocalNodeUrl,
-  setCallBackend,
-  setCallsEnabled,
+  setCallEngine,
+  setCallTransportEnabled,
   setLocalNodeUrl,
   setRtcNodeMode,
-  type CallBackend,
+  transportsHere,
+  type CallEngine,
+  type CallTransport,
   type RtcNodeMode,
 } from "./calls.ts";
-import { enableCalls } from "./callGlue.ts";
+import { CALL_PRIVACY, LIBP2P_VIDEO_NOTE, LIBP2P_VOICE_NOTE } from "./callPrivacy.ts";
+import { enableCalls, onCallDevicesChange, openDeviceSetup } from "./callGlue.ts";
+import { deviceSummary } from "./callDevices.ts";
 import { getDebugMode, setDebugMode } from "./debugInfo.ts";
 
 /** What the preferences need from main.ts: its state stays there. */
@@ -215,33 +222,70 @@ export function reapplyDurablePreferences() {
 
 // ---- Calls (Settings): only in a native app that has them ----
 
-const BACKEND_LABELS: Partial<Record<CallBackend, string>> = {
+const ENGINE_LABELS: Record<CallEngine, string> = {
   auto: "Automatic",
-  webview: "Webview (WebRTC)",
-  rust: "Rust WebRTC (audio only)",
-  libp2p: "libp2p (rtc-node)",
+  webview: "Webview",
+  rust: "Rust WebRTC (voice only)",
 };
 
+/** Two switches (TASK-095): WebRTC calls with its engine, libp2p calls with its rtc-node. Either, both or neither. */
 function initCallSettings() {
   const section = document.getElementById("settings-calls-section");
   if (!section || !canCall()) return;
   section.style.display = "";
 
-  const toggle = document.getElementById("calls-toggle") as HTMLInputElement;
-  toggle.checked = getCallsEnabled();
-  toggle.addEventListener("change", async () => {
-    if (!toggle.checked) setCallsEnabled(false);
-    else if (!(await enableCalls())) toggle.checked = false;
-  });
-
-  const select = document.getElementById("call-backend-select") as HTMLSelectElement;
-  for (const b of ["auto", ...callCaps()] as CallBackend[]) {
-    if (BACKEND_LABELS[b]) select.add(new Option(BACKEND_LABELS[b], b));
+  const caps = callCaps();
+  const here = transportsHere(caps);
+  const settings = getCallSettings();
+  // the notes say what the confirm dialog says: one wording, in callPrivacy.ts. libp2p adds what its media carries here:
+  // video by the call window's VP8 (Linux/macOS, TASK-096), voice only (an older host there), or nothing (Windows)
+  const libp2pMedia = callVideoInWindow().includes("libp2p") ? LIBP2P_VIDEO_NOTE : callAudioOnly().includes("libp2p") ? LIBP2P_VOICE_NOTE : "";
+  const notes: Record<CallTransport, string> = { webrtc: CALL_PRIVACY.webrtc, libp2p: [CALL_PRIVACY.libp2p, libp2pMedia].filter(Boolean).join(" ") };
+  for (const t of ["webrtc", "libp2p"] as const) {
+    const block = document.getElementById(`calls-${t}-block`) as HTMLElement;
+    block.hidden = !here.includes(t);
+    (document.getElementById(`calls-${t}-note`) as HTMLElement).textContent = notes[t];
+    const toggle = document.getElementById(`calls-${t}-toggle`) as HTMLInputElement;
+    toggle.checked = settings[t];
+    // on asks first (that transport's privacy note); off needs no confirm. `enableCalls` checks the box itself.
+    toggle.addEventListener("change", async () => {
+      if (!toggle.checked) setCallTransportEnabled(t, false);
+      else if (!(await enableCalls(t))) toggle.checked = false;
+    });
   }
-  select.value = getCallBackend();
-  select.addEventListener("change", () => setCallBackend(select.value as CallBackend));
+
+  // the engine choice only matters with more than one WebRTC backend here
+  const engines = (["webview", "rust"] as const).filter((b) => caps.includes(b));
+  (document.getElementById("call-engine-field") as HTMLElement).hidden = engines.length < 2;
+  const help = document.getElementById("calls-engine-help") as HTMLElement;
+  // one engine: no choice to explain, but Rust WebRTC alone (Linux) still means voice only
+  if (engines.length < 2) {
+    help.hidden = engines[0] !== "rust";
+    help.textContent = "On this device WebRTC calls use Rust WebRTC: voice only.";
+  }
+  const select = document.getElementById("call-engine-select") as HTMLSelectElement;
+  for (const e of ["auto", ...engines] as CallEngine[]) select.add(new Option(ENGINE_LABELS[e], e));
+  // an engine this app does not have (storage shared with another build) shows as Automatic, which is what runs
+  select.value = engines.includes(settings.engine as "webview" | "rust") ? settings.engine : "auto";
+  select.addEventListener("change", () => setCallEngine(select.value as CallEngine));
 
   initRtcNodeSettings();
+  initCallDeviceSettings();
+}
+
+/** Camera and microphone (TASK-106): the summary of the choice and **Choose…** (the call window in device setup mode).
+ *  Only on a host with the `devices` capability: Android and older desktops use the default devices, as before. */
+function initCallDeviceSettings() {
+  const block = document.getElementById("calls-devices-block");
+  if (!block || !hasCallDevices()) return;
+  block.hidden = false;
+  const summary = document.getElementById("calls-devices-summary") as HTMLElement;
+  // device names are text only
+  const show = () => void (summary.textContent = deviceSummary(getCallDevices()));
+  show();
+  // saved in the setup window or from a call's Devices menu
+  onCallDevicesChange(show);
+  document.getElementById("calls-devices-btn")?.addEventListener("click", () => void openDeviceSetup());
 }
 
 /** Built-in or local rtc-node, and the local node's URL: desktop apps with rtc-node only. */

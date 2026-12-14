@@ -1,0 +1,61 @@
+{
+  "account": "alice.radica",
+  "entries": [
+    {
+      "id": "e1",
+      "text": "{\"id\":\"e1\",\"at\":1765650001,\"type\":\"follow\",\"actor\":\"gerda@gts.example\"}"
+    },
+    {
+      "id": "e2",
+      "text": "{\"id\":\"e2\",\"at\":1765650002,\"type\":\"follow\",\"actor\":\"https://mastodon.example/users/bob\"}"
+    },
+    {
+      "id": "e3",
+      "text": "{\"id\":\"e3\",\"at\":1765650003,\"type\":\"unfollow\",\"actor\":\"gerda@gts.example\"}"
+    },
+    {
+      "id": "e4",
+      "text": "{\"id\":\"e4\",\"at\":1765650004,\"type\":\"like\",\"object\":\"https://mastodon.example/users/bob/statuses/1\"}"
+    },
+    {
+      "id": "e5",
+      "text": "{\"id\":\"e5\",\"at\":1765650005,\"type\":\"unlike\",\"object\":\"https://mastodon.example/users/bob/statuses/1\"}"
+    },
+    {
+      "id": "e6",
+      "text": "{\"id\":\"e6\",\"at\":1765650006,\"type\":\"post\",\"content\":\"<p>a &lt; b &amp; c<br>second line</p>\",\"in_reply_to\":\"https://mastodon.example/users/bob/statuses/1\"}"
+    },
+    {
+      "id": "e7",
+      "text": "{\"id\":\"e7\",\"at\":1765650007,\"type\":\"delete\",\"post\":\"e6\"}"
+    },
+    {
+      "id": "e8",
+      "text": "{\"id\":\"e8\",\"at\":1765650008,\"type\":\"post\",\"content\":\"<p>top level</p>\"}"
+    }
+  ],
+  "escape_text": {
+    "input": "a < b & c > d \"q\"",
+    "output": "a &lt; b &amp; c &gt; d \"q\""
+  },
+  "limits": {
+    "follows_per_day": 100,
+    "likes_per_day": 500,
+    "max_following": 2000,
+    "note": "fedlink-bridge sync.rs constants (not a library: copied by value)"
+  },
+  "log": "{\"entries\":[{\"id\":\"e1\",\"at\":1765650001,\"type\":\"follow\",\"actor\":\"gerda@gts.example\"},{\"id\":\"e2\",\"at\":1765650002,\"type\":\"follow\",\"actor\":\"https://mastodon.example/users/bob\"},{\"id\":\"e3\",\"at\":1765650003,\"type\":\"unfollow\",\"actor\":\"gerda@gts.example\"},{\"id\":\"e4\",\"at\":1765650004,\"type\":\"like\",\"object\":\"https://mastodon.example/users/bob/statuses/1\"},{\"id\":\"e5\",\"at\":1765650005,\"type\":\"unlike\",\"object\":\"https://mastodon.example/users/bob/statuses/1\"},{\"id\":\"e6\",\"at\":1765650006,\"type\":\"post\",\"content\":\"<p>a &lt; b &amp; c<br>second line</p>\",\"in_reply_to\":\"https://mastodon.example/users/bob/statuses/1\"},{\"id\":\"e7\",\"at\":1765650007,\"type\":\"delete\",\"post\":\"e6\"},{\"id\":\"e8\",\"at\":1765650008,\"type\":\"post\",\"content\":\"<p>top level</p>\"}]}",
+  "read_by_fedlink": "{\"entries\":[{\"id\":\"e1\",\"at\":1765650001,\"type\":\"follow\",\"actor\":\"gerda@gts.example\"},{\"id\":\"e2\",\"at\":1765650002,\"type\":\"follow\",\"actor\":\"https://mastodon.example/users/bob\"},{\"id\":\"e3\",\"at\":1765650003,\"type\":\"unfollow\",\"actor\":\"gerda@gts.example\"},{\"id\":\"e4\",\"at\":1765650004,\"type\":\"like\",\"object\":\"https://mastodon.example/users/bob/statuses/1\"},{\"id\":\"e5\",\"at\":1765650005,\"type\":\"unlike\",\"object\":\"https://mastodon.example/users/bob/statuses/1\"},{\"id\":\"e6\",\"at\":1765650006,\"type\":\"post\",\"content\":\"<p>a &lt; b &amp; c<br>second line</p>\",\"in_reply_to\":\"https://mastodon.example/users/bob/statuses/1\"},{\"id\":\"e7\",\"at\":1765650007,\"type\":\"delete\",\"post\":\"e6\"},{\"id\":\"e8\",\"at\":1765650008,\"type\":\"post\",\"content\":\"<p>top level</p>\"}]}",
+  "read_ids": [
+    "e1",
+    "e2",
+    "e3",
+    "e4",
+    "e5",
+    "e6",
+    "e7",
+    "e8"
+  ],
+  "shard_name": "fedlink/outbox/alice.radica",
+  "with_unknown": "{\"entries\":[{\"actor\":\"gerda@gts.example\",\"at\":1765650001,\"id\":\"e1\",\"type\":\"follow\"},{\"actor\":\"https://mastodon.example/users/bob\",\"at\":1765650002,\"id\":\"e2\",\"type\":\"follow\"},{\"at\":1765650002,\"emoji\":\"+\",\"id\":\"u1\",\"object\":\"https://x.example/n/1\",\"type\":\"react\"},{\"actor\":\"gerda@gts.example\",\"at\":1765650003,\"id\":\"e3\",\"type\":\"unfollow\"},{\"at\":1765650004,\"id\":\"e4\",\"object\":\"https://mastodon.example/users/bob/statuses/1\",\"type\":\"like\"},{\"at\":1765650005,\"id\":\"e5\",\"object\":\"https://mastodon.example/users/bob/statuses/1\",\"type\":\"unlike\"},{\"at\":1765650006,\"content\":\"<p>a &lt; b &amp; c<br>second line</p>\",\"id\":\"e6\",\"in_reply_to\":\"https://mastodon.example/users/bob/statuses/1\",\"type\":\"post\"},{\"at\":1765650007,\"id\":\"e7\",\"post\":\"e6\",\"type\":\"delete\"},{\"at\":1765650008,\"content\":\"<p>top level</p>\",\"id\":\"e8\",\"type\":\"post\"},{\"at\":1765650009,\"id\":\"u2\"}]}"
+}

@@ -17,9 +17,11 @@ import {
   HARNESS_REFUSED_PORTS,
   HARNESS_TOOLS,
   LAYOUT_CELL,
+  PAGE_WINDOWS,
   WINDOWS,
   alsaConfigPath,
   alsaNullConfig,
+  clickPlan,
   ctlCommand,
   displayNumber,
   flattenFrames,
@@ -32,6 +34,8 @@ import {
   harnessPaths,
   harnessPort,
   isBlockedGstPlugin,
+  isCallUrl,
+  isCallWindow,
   layout,
   matchesTitle,
   missingTools,
@@ -40,6 +44,7 @@ import {
   parseHarnessArgs,
   parseInspectorIndex,
   parseScreen,
+  parseShellVars,
   pickRadicaContext,
   pickTarget,
   platformError,
@@ -169,6 +174,45 @@ test("parseHarnessArgs: defaults, flags, commands", () => {
   const c = parseHarnessArgs(["ctl", "shot", "B", "after"], {});
   assert.equal(c.cmd, "ctl");
   assert.deepEqual(c.ctl, { op: "shot", window: "B", name: "after" });
+  // TASK-105: --fedlink is absent unless asked for (the default deepEqual above holds)
+  assert.equal(parseHarnessArgs(["run", "--fedlink"], {}).fedlink, true);
+  assert.equal(parseHarnessArgs(["--fedlink", "--script", "x.mjs", "--port", "7530"], {}).script, "x.mjs");
+  assert.ok(!("fedlink" in parseHarnessArgs(["run", "--b"], {})));
+});
+
+// TASK-102 test-3: fedlink on by default (the key absent), --no-fedlink → false, both refused
+test("parseHarnessArgs: --no-fedlink → fedlink false, --fedlink → true, absent by default; both refused", () => {
+  assert.ok(!("fedlink" in parseHarnessArgs([], {})), "absent by default (on)");
+  assert.ok(!("fedlink" in parseHarnessArgs(["run", "--fresh", "--script", "x.mjs"], {})));
+  assert.equal(parseHarnessArgs(["run", "--no-fedlink"], {}).fedlink, false);
+  assert.equal(parseHarnessArgs(["--no-fedlink", "--fresh", "--script", "ui/testnet/e2e/fedi-nobridge.mjs"], {}).fedlink, false);
+  const o = parseHarnessArgs(["run", "--no-fedlink", "--hold", "--b", "--port", "7530"], {});
+  assert.deepEqual([o.fedlink, o.hold, o.b, o.port], [false, true, true, 7530]);
+  // repeating the same flag is fine, mixing them is not (either order)
+  assert.equal(parseHarnessArgs(["--no-fedlink", "--no-fedlink"], {}).fedlink, false);
+  assert.equal(parseHarnessArgs(["--fedlink", "--fedlink"], {}).fedlink, true);
+  assert.throws(() => parseHarnessArgs(["run", "--fedlink", "--no-fedlink"], {}), /--fedlink and --no-fedlink exclude each other[\s\S]*Usage:/);
+  assert.throws(() => parseHarnessArgs(["run", "--no-fedlink", "--b", "--fedlink"], {}), /exclude each other/);
+  assert.throws(() => parseHarnessArgs(["--no-fedlink=1"], {}), /unknown option --no-fedlink=/);
+  // ctl / stop take no fedlink flags
+  assert.throws(() => parseHarnessArgs(["stop", "--no-fedlink"], {}), /takes no arguments/);
+  // an exported RADICA_TESTNET_FEDLINK never decides for the harness (dropped from the children, not read here)
+  assert.ok(!("fedlink" in parseHarnessArgs([], { RADICA_TESTNET_FEDLINK: "0" })));
+  assert.ok(HARNESS_ENV_DROP.includes("RADICA_TESTNET_FEDLINK"));
+  assert.match(HARNESS_USAGE, /\[--no-fedlink\]/);
+  assert.match(HARNESS_USAGE, /--no-fedlink A's testnet runs no fedlink bridge/);
+  assert.match(HARNESS_USAGE, /never/);
+});
+
+test("startHarness / testnet-headless: A's runner always gets --fedlink or --no-fedlink (static check)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ROOT = path.resolve(import.meta.dirname, "..", "..");
+  const harness = readFileSync(path.join(ROOT, "ui/scripts/harness.mjs"), "utf8");
+  assert.match(harness, /\n {2}fedlink = true,\n/, "startHarness defaults fedlink to true");
+  assert.match(harness, /await startRunner\("A", \[.*, fedlink \? "--fedlink" : "--no-fedlink"\]/);
+  assert.match(harness, /\(or run with --no-fedlink\)/);
+  const headless = readFileSync(path.join(ROOT, "ui/scripts/testnet-headless.mjs"), "utf8");
+  assert.match(headless, /fedlink: o\.fedlink !== false/);
 });
 
 test("parseHarnessArgs: refused ports, bad values, unknown flags", () => {
@@ -217,7 +261,13 @@ test("ctlCommand: every op, its window rules and argument checks", () => {
   assert.throws(() => ctlCommand("key", ["A"]), /at least one keysym/);
   assert.throws(() => ctlCommand("key", ["A", "Return;rm"]), /bad keysym/);
   assert.deepEqual(ctlCommand("eval", ["A", "document", ".title"]), { op: "eval", window: "A", js: "document .title" });
-  assert.throws(() => ctlCommand("eval", ["A-call", "1"]), /A or B/, "call windows have no page client");
+  // TASK-095 core-10: call windows have a page client too (`h.page("A-call")`)
+  assert.deepEqual(ctlCommand("eval", ["A-call", "1"]), { op: "eval", window: "A-call", js: "1" });
+  assert.deepEqual(ctlCommand("text", ["B-call", "#call-status"]), { op: "text", window: "B-call", selector: "#call-status" });
+  assert.deepEqual(ctlCommand("clicksel", ["B-call", "#call-accept"]), { op: "clicksel", window: "B-call", selector: "#call-accept" });
+  assert.deepEqual(ctlCommand("wait", ["A-call", "#call-hangup", "100"]), { op: "wait", window: "A-call", selector: "#call-hangup", ms: 100 });
+  assert.throws(() => ctlCommand("eval", ["C-call", "1"]), /A, B, A-call or B-call/);
+  assert.throws(() => ctlCommand("eval", ["screen", "1"]), /window must be/);
   assert.deepEqual(ctlCommand("text", ["B", "#me"]), { op: "text", window: "B", selector: "#me" });
   assert.throws(() => ctlCommand("text", ["B"]), /selector is missing/);
   assert.throws(() => ctlCommand("text", ["B", "a", "b"]), /too many/);
@@ -338,6 +388,38 @@ test("pickTarget: the Radica contract (any loopback spelling), else the first no
   assert.equal(pickTarget(null, RADICA_URL), null);
   const blank = { name: "Radica (testnet)", url: "about:blank", socket: "/socket/1/1/WebPage" };
   assert.equal(pickTarget([call, blank], undefined), blank);
+});
+
+test("pickTarget { call: true }: the last call.html target, else null; isCallUrl / isCallWindow / PAGE_WINDOWS", () => {
+  const call1 = { name: "c1", url: "http://127.0.0.1:7520/call.html", socket: "/socket/1/2/WebPage" };
+  const call2 = { name: "c2", url: "http://radica.localhost/call.html#x", socket: "/socket/1/5/WebPage" };
+  const radica = { name: "r", url: RADICA_URL, socket: "/socket/1/4/WebPage" };
+  assert.equal(pickTarget([call1, radica, call2], RADICA_URL, { call: true }), call2, "the newest call window");
+  assert.equal(pickTarget([radica, call1], RADICA_URL, { call: true }), call1);
+  assert.equal(pickTarget([radica], RADICA_URL, { call: true }), null, "never the page instead");
+  assert.equal(pickTarget(null, RADICA_URL, { call: true }), null);
+  assert.equal(pickTarget([call1, radica], RADICA_URL, {}), radica, "default unchanged");
+  for (const u of ["http://127.0.0.1:1/call.html", "https://x/call.html?a=1", "app://call.html#f"]) assert.equal(isCallUrl(u), true, u);
+  for (const u of ["http://x/call.htmlx", "http://x/recall.html.bak", "http://x/v1/contract/web/K/", "", null, undefined]) assert.equal(isCallUrl(u), false, String(u));
+  assert.deepEqual(PAGE_WINDOWS, WINDOWS);
+  assert.deepEqual(["A-call", "B-call", "A", "B", "C-call", "a-call", "A-call "].map(isCallWindow), [true, true, false, false, false, false, false]);
+});
+
+test("clickPlan: window pixels to the screen, a nudge when the pointer is already there, outside throws", () => {
+  const win = { x: 100, y: 50, width: 360, height: 640 };
+  assert.deepEqual(clickPlan(win, 10.4, 20.6), { x: 110, y: 71, rel: { x: 10, y: 21 }, move: true, nudge: null });
+  assert.deepEqual(clickPlan(win, 10, 21, { x: 0, y: 0 }), { x: 110, y: 71, rel: { x: 10, y: 21 }, move: true, nudge: null });
+  assert.deepEqual(clickPlan(win, 10, 21, { x: 110, y: 71 }), { x: 110, y: 71, rel: { x: 10, y: 21 }, move: false, nudge: { x: 9, y: 21 } });
+  assert.deepEqual(clickPlan(win, 0, 0, { x: 100, y: 50 }).nudge, { x: 1, y: 0 }, "at the left edge it nudges right");
+  assert.deepEqual(clickPlan(win, 359, 639), { x: 459, y: 689, rel: { x: 359, y: 639 }, move: true, nudge: null });
+  for (const [x, y] of [[-1, 0], [0, -1], [360, 0], [0, 640], [NaN, 0]]) assert.throws(() => clickPlan(win, x, y), /outside/, `${x},${y}`);
+});
+
+test("parseShellVars: KEY=value lines (xdotool --shell), numbers as numbers", () => {
+  assert.deepEqual(parseShellVars("WINDOW=4194307\nX=12\nY=-3\nSCREEN=0\n"), { WINDOW: 4194307, X: 12, Y: -3, SCREEN: 0 });
+  assert.deepEqual(parseShellVars("NAME=Radica (testnet)\n=bad\nnoequals\n K = 1.5 "), { NAME: "Radica (testnet)", K: "1.5" });
+  assert.deepEqual(parseShellVars(""), {});
+  assert.deepEqual(parseShellVars(null), {});
 });
 
 test("wrapForTarget / unwrapFromTarget round trip", () => {

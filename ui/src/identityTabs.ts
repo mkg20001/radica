@@ -1,10 +1,11 @@
 // Identity & keys page: tab state helper (TASK-089). Pure: no DOM, no storage.
-// Signed out  -> visible tabs: access, extra (default: access).
-// Signed in   -> profile, access, devices, extra (default: profile).
+// Signed out  -> visible tabs: access, fediverse, extra (default: access).
+// Signed in   -> profile, access, devices, fediverse, extra (default: profile).
 // Messenger mode hides "extra" (Mail + Supporter are both messenger-hide).
+// "fediverse" (TASK-105) shows in Radica and Messenger; signed out it only explains, so Messenger's sign-in gate hides it.
 // A tab that is not visible never resolves: it falls back to the default tab.
 
-export const IDENTITY_TABS = ["profile", "access", "devices", "extra"] as const;
+export const IDENTITY_TABS = ["profile", "access", "devices", "fediverse", "extra"] as const;
 export type IdentityTab = (typeof IDENTITY_TABS)[number];
 
 export interface IdentityTabContext {
@@ -19,6 +20,7 @@ export function visibleIdentityTabs(c: IdentityTabContext): IdentityTab[] {
   return IDENTITY_TABS.filter((t) => {
     if (!c.signedIn && (t === "profile" || t === "devices")) return false;
     if (c.messenger && t === "extra") return false;
+    if (c.messenger && !c.signedIn && t === "fediverse") return false;
     return true;
   });
 }

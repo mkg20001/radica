@@ -16,6 +16,7 @@ import {
   DEFAULT_LOCAL_NODE_URL,
   callAudioOnly,
   callCaps,
+  callVideoInWindow,
   canUseRtcNode,
   createCallController,
   getLocalNodeUrl,
@@ -24,19 +25,31 @@ import {
   setLocalNodeUrl,
   setRtcNodeMode,
   syncHostConfig,
-  getCallBackend,
+  DUAL_WAIT_MS,
+  chooseIncoming,
+  getCallSettings,
   getCallsEnabled,
+  getCallDevices,
+  hasCallDevices,
+  onCallDevicesChange,
+  setCallDevices,
+  SETUP_CALL,
   inboxPollMs,
-  localBackend,
-  offerTransport,
+  offeredTransports,
   parseCallSignal,
   pendingCallEntries,
   readCallEvent,
-  setCallBackend,
-  setCallsEnabled,
+  setCallEngine,
+  setCallTransportEnabled,
+  transportsHere,
+  webrtcBackend,
+  type CallEngine,
   type CallSignal,
+  type CallTransport,
+  type HostBackend,
   type HostMessage,
 } from "../src/calls.ts";
+import type { CallDevices } from "../src/callDevices.ts";
 import { compactLog, stateSlotFor, type LogEntry } from "../src/logfold.ts";
 import { RADICA_MAINTAINER } from "../src/types.ts";
 import { safeStorage } from "../src/storage.ts";
@@ -64,12 +77,21 @@ registerHooks({
 });
 delete (globalThis as any).BroadcastChannel; // the client singleton would keep the test process open
 const { FreenetClient, freenet } = await import("../src/freenet.ts");
-const { initCalls, startCall } = await import("../src/callGlue.ts");
+const { initCalls, openDeviceSetup, startCall } = await import("../src/callGlue.ts");
 
 const ME = "a".repeat(64);
 const PEER = "b".repeat(64);
 const OTHER = "c".repeat(64);
 const CALL = "1".repeat(32);
+
+/** This device's two call switches and the WebRTC engine (TASK-095; replaces the old single backend setting). */
+const setCalls = (webrtc: boolean, libp2p: boolean, engine: CallEngine = "auto") => {
+  setCallEngine(engine);
+  setCallTransportEnabled("webrtc", webrtc);
+  setCallTransportEnabled("libp2p", libp2p);
+};
+/** Calls on or off the way the old `setCallsEnabled` did with the default backend: WebRTC (Automatic) alone. */
+const callsOn = (on: boolean) => setCalls(on, false);
 
 const setBridge = (backends: unknown, extra: object = {}) => {
   (globalThis as any).__radicaNative = { callCapabilities: () => JSON.stringify({ v: 1, backends }), call: () => {}, ...extra };
@@ -79,11 +101,10 @@ const sig = (o: Partial<CallSignal> = {}): CallSignal => ({
   v: 1, call: CALL, kind: "invite", from: PEER, to: ME, media: "video", transport: "webrtc", sdp: "offer-sdp", ...o,
 });
 
-function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () => unknown } = {}) {
+function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () => unknown; debug?: () => boolean; devices?: () => CallDevices | undefined } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   setBridge(["webview"]);
-  setCallsEnabled(true);
-  setCallBackend("auto");
+  callsOn(true);
   const sent: { peer: string; s: CallSignal }[] = [];
   const host: HostMessage[] = [];
   const notes: string[] = [];
@@ -99,6 +120,8 @@ function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () =>
     peerName: (p) => (p === PEER ? "Bob" : "Carol"),
     notify: (x) => notes.push(x),
     now: () => clock.now,
+    ...(o.debug ? { debug: o.debug } : {}),
+    ...(o.devices ? { devices: o.devices } : {}),
   });
   const callId = () => (host.find((m) => m.op === "open") as { call: string }).call;
   const ring = (s: Partial<CallSignal> = {}, age = 0) => calls.onSignal(sig(s), s.from ?? PEER, clock.now - age);
@@ -173,11 +196,12 @@ test("calls: one log slot per author and peer, so signals replace each other", (
 
 // ---- settings, capabilities, transport ----
 
-test("calls: off by default, an unknown stored backend reads as auto", () => {
+test("calls: off by default, an unknown stored engine reads as auto", () => {
   assert.equal(getCallsEnabled(), false);
-  assert.equal(getCallBackend(), "auto");
-  safeStorage.setItem("radica_call_backend", "carrier-pigeon");
-  assert.equal(getCallBackend(), "auto");
+  assert.deepEqual(getCallSettings(), { webrtc: false, libp2p: false, engine: "auto" });
+  safeStorage.setItem("radica_call_engine", "carrier-pigeon");
+  assert.equal(getCallSettings().engine, "auto");
+  safeStorage.removeItem("radica_call_engine");
 });
 
 test("calls: capabilities only from a native app that offers them", (t) => {
@@ -196,19 +220,26 @@ test("calls: capabilities only from a native app that offers them", (t) => {
 });
 
 test("calls: transport and backend table", () => {
-  assert.equal(offerTransport("libp2p"), "libp2p");
-  for (const s of ["auto", "webview", "rust"] as const) assert.equal(offerTransport(s), "webrtc");
   const all = ["webview", "rust", "libp2p"] as const;
-  assert.equal(localBackend("auto", "webrtc", all), "webview");
-  assert.equal(localBackend("auto", "webrtc", ["rust"]), "rust");
-  assert.equal(localBackend("rust", "webrtc", all), "rust");
-  assert.equal(localBackend("rust", "webrtc", ["webview"]), null);
-  assert.equal(localBackend("webview", "webrtc", ["rust"]), null);
-  assert.equal(localBackend("libp2p", "webrtc", all), "webview"); // a webrtc invite is answered as `auto` would
-  assert.equal(localBackend("libp2p", "libp2p", all), "libp2p");
-  assert.equal(localBackend("libp2p", "libp2p", ["webview"]), null);
-  assert.equal(localBackend("auto", "libp2p", all), null); // ringing never makes a callee download the sidecar
-  assert.equal(localBackend("auto", "webrtc", []), null);
+  assert.equal(webrtcBackend("auto", all), "webview");
+  assert.equal(webrtcBackend("auto", ["rust", "libp2p"]), "rust");
+  assert.equal(webrtcBackend("rust", all), "rust");
+  assert.equal(webrtcBackend("rust", ["webview"]), null);
+  assert.equal(webrtcBackend("webview", ["rust"]), null);
+  assert.equal(webrtcBackend("auto", ["libp2p"]), null);
+  assert.equal(webrtcBackend("auto", []), null);
+  assert.deepEqual(transportsHere(all), ["webrtc", "libp2p"]);
+  assert.deepEqual(transportsHere(["rust"]), ["webrtc"]);
+  assert.deepEqual(transportsHere(["libp2p"]), ["libp2p"]);
+  assert.deepEqual(transportsHere([]), []);
+  // TASK-095 on purpose: a libp2p-only callee no longer answers a WebRTC invite as `auto` would; it is asked first
+  const libp2pOnly = { webrtc: false, libp2p: true, engine: "auto" } as const;
+  assert.deepEqual(chooseIncoming(["webrtc"], libp2pOnly, all, true), { kind: "enable", transport: "webrtc", backend: "webview" });
+  assert.deepEqual(chooseIncoming(["webrtc"], libp2pOnly, all, false), { kind: "unsupported" }, "no dual host to ask");
+  // and ringing alone still never makes a callee download the sidecar: it is the prompt's button that does
+  const webrtcOnly = { webrtc: true, libp2p: false, engine: "auto" } as const;
+  assert.deepEqual(chooseIncoming(["libp2p"], webrtcOnly, all, true), { kind: "enable", transport: "libp2p", backend: "libp2p" });
+  assert.deepEqual(chooseIncoming(["libp2p"], webrtcOnly, ["webview"], true), { kind: "unsupported" });
 });
 
 test("calls: a call event counts only from the page itself or its shell", () => {
@@ -254,12 +285,11 @@ test("calls: outgoing call from open to connected, with the invite sent once", (
 
 test("calls: nothing starts with calls off, no capability, or a call already on", (t) => {
   const r = rig(t);
-  setCallsEnabled(false);
+  callsOn(false);
   assert.equal(r.calls.start(PEER, "audio"), false);
-  setCallsEnabled(true);
-  setCallBackend("rust");
+  setCalls(true, false, "rust"); // this app has only the webview
   assert.equal(r.calls.start(PEER, "audio"), false);
-  setCallBackend("auto");
+  setCalls(true, false, "auto");
   assert.equal(r.calls.start(PEER, "audio"), true);
   assert.equal(r.calls.start(OTHER, "audio"), false);
   assert.equal(r.host.length, 1);
@@ -310,9 +340,9 @@ test("calls: an unanswered incoming call goes quiet without a signal", (t) => {
 test("calls: strangers, calls off and browsers are met with silence", (t) => {
   const r = rig(t, { canRing: (p) => p === PEER });
   r.ring({ from: OTHER });
-  setCallsEnabled(false);
+  callsOn(false);
   r.ring({ call: "2".repeat(32) });
-  setCallsEnabled(true);
+  callsOn(true);
   delete (globalThis as any).__radicaNative;
   r.ring({ call: "3".repeat(32) });
   assert.deepEqual(r.host, []);
@@ -544,12 +574,12 @@ test("calls: how often the inbox is re-read", () => {
 const P2P = { peerId: "p", hint: "h" };
 const libp2pInvite = { transport: "libp2p", sdp: undefined, p2p: P2P } as const;
 
-test("calls: a libp2p invite is unsupported without both the setting and the capability", (t) => {
+test("calls: a libp2p invite is unsupported without the capability, or with it off and no dual host to ask", (t) => {
   const r = rig(t);
-  setCallBackend("libp2p"); // chosen, but this app has no libp2p
+  setCalls(false, true); // on, but this app has no libp2p
   r.ring(libp2pInvite);
   setBridge(["webview", "libp2p"]);
-  setCallBackend("rust"); // the app has it, not chosen: a ring never downloads rtc-node
+  setCalls(true, false, "rust"); // the app has it, off, and an older host cannot show the enable prompt
   r.ring({ ...libp2pInvite, call: "2".repeat(32) });
   assert.deepEqual(r.kinds(), ["decline:unsupported", "decline:unsupported"]);
   assert.deepEqual(r.host, []);
@@ -557,11 +587,11 @@ test("calls: a libp2p invite is unsupported without both the setting and the cap
 
 test("calls: the caller hears why a call is unsupported", (t) => {
   const r = rig(t);
-  setCallBackend("libp2p");
+  setCalls(false, true); // libp2p only, and this app has no libp2p
   assert.equal(r.calls.start(PEER, "video"), false);
   assert.deepEqual(r.notes.splice(0), ["This app cannot make calls with the selected backend"]);
   assert.deepEqual([r.host, r.sent], [[], []]);
-  setCallBackend("auto");
+  setCalls(true, false);
   r.calls.start(PEER, "video");
   const call = r.callId();
   r.calls.onWindowEvent({ v: 1, ev: "offer", call, sdp: "o" });
@@ -574,7 +604,7 @@ test("calls: the caller hears why a call is unsupported", (t) => {
 test("calls: libp2p carries the PeerId both ways", (t) => {
   const r = rig(t);
   setBridge(["webview", "libp2p"]);
-  setCallBackend("libp2p");
+  setCalls(false, true);
   r.ring(libp2pInvite);
   assert.deepEqual(r.host[0], { v: 1, op: "open", call: CALL, role: "callee", media: "video", backend: "libp2p", peer: { key: PEER, name: "Bob" }, p2p: P2P });
   r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: { peerId: "mine", hint: "" } });
@@ -584,7 +614,7 @@ test("calls: libp2p carries the PeerId both ways", (t) => {
 test("calls: a libp2p caller waits for the download, then rings from the invite", (t) => {
   const r = rig(t);
   setBridge(["libp2p"]);
-  setCallBackend("libp2p");
+  setCalls(false, true);
   r.calls.start(PEER, "audio");
   t.mock.timers.tick(SETUP_TIMEOUT_MS - 1);
   assert.deepEqual(r.ops(), ["open"]);
@@ -628,7 +658,7 @@ function desktop(caps: object, o: { rtc?: boolean } = {}) {
 test("calls: audioOnly caps make libp2p voice only here, both ways; absent means rust only", (t) => {
   const r = rig(t);
   desktop({ backends: ["libp2p"], audioOnly: ["rust", "libp2p"] });
-  setCallBackend("libp2p");
+  setCalls(false, true);
   assert.deepEqual(callAudioOnly(), ["rust", "libp2p"]);
   r.ring({ ...libp2pInvite, media: "video" });
   assert.deepEqual([r.host[0].op, (r.host[0] as any).media, (r.host[0] as any).backend], ["open", "audio", "libp2p"]);
@@ -657,7 +687,7 @@ test("calls: audioOnly caps make libp2p voice only here, both ways; absent means
 test("calls: a voice accept of my video call sends the window answer with media audio, once", (t) => {
   const r = rig(t);
   desktop({ backends: ["libp2p"] });
-  setCallBackend("libp2p");
+  setCalls(false, true);
   const accept = (media: "audio" | "video", mine: "audio" | "video") => {
     r.host.length = 0;
     r.calls.start(PEER, mine);
@@ -710,13 +740,16 @@ test("calls: rtc-node mode and local URL default, persist, and never keep an inv
 
 test("calls: every settings setter sends exactly one config to the host, none without bridge.rtc", () => {
   for (const k of ["radica_rtc_node_mode", "radica_rtc_local_url"]) safeStorage.removeItem(k);
-  setCallsEnabled(false);
-  setCallBackend("auto");
+  setCalls(false, false);
   const sent = desktop({ backends: ["webview", "libp2p"], rtcNode: true });
   const config = (calls: boolean, backend: string, node: string, localUrl: string) => ({ v: 1, op: "config", calls, backend, node, localUrl });
-  setCallsEnabled(true);
+  setCallTransportEnabled("webrtc", true);
   assert.deepEqual(sent.splice(0), [config(true, "auto", "builtin", DEFAULT_LOCAL_NODE_URL)]);
-  setCallBackend("libp2p");
+  setCallEngine("rust");
+  assert.deepEqual(sent.splice(0), [config(true, "rust", "builtin", DEFAULT_LOCAL_NODE_URL)]);
+  setCallTransportEnabled("libp2p", true); // the built-in node runs exactly while libp2p is on: the wire says "libp2p"
+  assert.deepEqual(sent.splice(0), [config(true, "libp2p", "builtin", DEFAULT_LOCAL_NODE_URL)]);
+  setCallTransportEnabled("webrtc", false);
   assert.deepEqual(sent.splice(0), [config(true, "libp2p", "builtin", DEFAULT_LOCAL_NODE_URL)]);
   setRtcNodeMode("local");
   assert.deepEqual(sent.splice(0), [config(true, "libp2p", "local", DEFAULT_LOCAL_NODE_URL)]);
@@ -729,15 +762,14 @@ test("calls: every settings setter sends exactly one config to the host, none wi
 
   desktop({ backends: ["webview", "libp2p"], rtcNode: true }, { rtc: false });
   assert.doesNotThrow(() => {
-    setCallsEnabled(false);
-    setCallBackend("auto");
+    setCalls(false, false);
     setRtcNodeMode("builtin");
     setLocalNodeUrl(DEFAULT_LOCAL_NODE_URL);
     syncHostConfig();
   });
   assert.deepEqual(sent, [], "no bridge.rtc: nothing sent anywhere");
   (globalThis as any).__radicaNative = { call: () => {}, callCapabilities: () => "", rtc: () => { throw new Error("host gone"); } };
-  assert.doesNotThrow(() => setCallsEnabled(false), "a throwing bridge does not break the setting");
+  assert.doesNotThrow(() => callsOn(false), "a throwing bridge does not break the setting");
   assert.equal(getCallsEnabled(), false);
   for (const k of ["radica_rtc_node_mode", "radica_rtc_local_url"]) safeStorage.removeItem(k);
 });
@@ -755,6 +787,534 @@ test("calls: canUseRtcNode needs rtcNode, the libp2p capability and bridge.rtc",
   assert.equal(canUseRtcNode(), false, "only the boolean true");
   (globalThis as any).__radicaNative = undefined;
   assert.equal(canUseRtcNode(), false, "a browser");
+});
+
+// ---- TASK-095: both transports side by side ----
+
+/** A plain object without its `undefined` keys (what a parsed signal looks like). */
+const clean = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
+const P2P_A = { peerId: "12D3KooWalice", hint: "ha" };
+const P2P_B = { peerId: "12D3KooWbob", hint: "hb" };
+/** Windows: webview + rust WebRTC, libp2p in the window (video). macOS: native libp2p, voice only. Linux: no webview. */
+const W_CAPS = { backends: ["webview", "rust", "libp2p"], audioOnly: ["rust"], rtcNode: true, dual: true };
+const M_CAPS = { backends: ["webview", "rust", "libp2p"], audioOnly: ["rust", "libp2p"], rtcNode: true, dual: true };
+const L_CAPS = { backends: ["rust", "libp2p"], audioOnly: ["rust", "libp2p"], rtcNode: true, dual: true };
+const dualInvite = (o: Partial<CallSignal> = {}) => sig({ p2p: P2P_B, ...o });
+/** For `ring` (which fills in `sig`'s defaults, an sdp too): a libp2p-only invite. */
+const P2P_ONLY = { transport: "libp2p", sdp: undefined, p2p: P2P_B } as const;
+const offerEv = (call: string, transport: CallTransport, o: object = {}) =>
+  ({ v: 1, ev: "offer", call, transport, ...(transport === "webrtc" ? { sdp: "o-sdp" } : { p2p: P2P_A }), ...o }) as const;
+
+/** The pre-095 page (TASK-092, a9870b40), copied: what an older client does with what a new one sends. */
+const old = {
+  parse(x: unknown): CallSignal | null {
+    const s = x as Record<string, any> | null;
+    const isStr = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+    const isKey = (v: unknown) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+    if (!s || s.v !== 1 || typeof s.call !== "string" || !/^[0-9a-f]{32}$/.test(s.call)) return null;
+    if (!["invite", "accept", "decline", "hangup"].includes(s.kind) || !isKey(s.from) || !isKey(s.to)) return null;
+    if (!["audio", "video"].includes(s.media) || !["webrtc", "libp2p"].includes(s.transport)) return null;
+    const out: CallSignal = { v: 1, call: s.call, kind: s.kind, from: s.from, to: s.to, media: s.media, transport: s.transport };
+    if (isStr(s.sdp, 32 * 1024)) out.sdp = s.sdp;
+    if (s.p2p && isStr(s.p2p.peerId, 128) && typeof s.p2p.hint === "string" && s.p2p.hint.length <= 8 * 1024) out.p2p = { peerId: s.p2p.peerId, hint: s.p2p.hint };
+    if (["busy", "declined", "unsupported", "timeout", "ended", "failed"].includes(s.reason)) out.reason = s.reason;
+    if ((out.kind === "invite" || out.kind === "accept") && !(out.transport === "webrtc" ? out.sdp : out.p2p)) return null;
+    return out;
+  },
+  localBackend(setting: "auto" | "webview" | "rust" | "libp2p", transport: CallTransport, caps: readonly HostBackend[]): HostBackend | null {
+    if (transport === "libp2p") return setting === "libp2p" && caps.includes("libp2p") ? "libp2p" : null;
+    const wanted: HostBackend[] = setting === "webview" || setting === "rust" ? [setting] : ["webview", "rust"];
+    return wanted.find((b) => caps.includes(b)) ?? null;
+  },
+  /** The old caller's accept check (`s.transport !== c.transport` → ignored). */
+  takesAccept: (invite: CallSignal, accept: CallSignal) => accept.kind === "accept" && accept.transport === invite.transport,
+};
+
+test("calls 095: a dual invite keeps both offers with WebRTC the primary; setup needs no description", () => {
+  const dual = dualInvite();
+  assert.deepEqual(parseCallSignal(dual), dual);
+  assert.deepEqual(offeredTransports(dual), ["webrtc", "libp2p"]);
+  assert.deepEqual(offeredTransports(sig()), ["webrtc"]);
+  assert.deepEqual(offeredTransports(clean(sig({ transport: "libp2p", sdp: undefined, p2p: P2P_B }))), ["libp2p"]);
+  assert.deepEqual(offeredTransports({}), []);
+  // the primary's own field must be there, whatever else is
+  assert.equal(parseCallSignal({ ...dual, transport: "libp2p", p2p: undefined }), null);
+  assert.equal(parseCallSignal({ ...dual, sdp: undefined }), null);
+  const setup = clean(sig({ kind: "setup", transport: "libp2p", sdp: undefined }));
+  assert.deepEqual(parseCallSignal(setup), setup, "setup: no sdp, no p2p");
+  assert.deepEqual(parseCallSignal({ ...setup, transport: "webrtc" }), { ...setup, transport: "webrtc" });
+  assert.equal(parseCallSignal({ ...setup, kind: "setup2" }), null);
+});
+
+test("calls 095: audioOnly is filtered to known transports, deduped, in order, kept only on invites", () => {
+  const a = (audioOnly: unknown, kind: CallSignal["kind"] = "invite") => parseCallSignal({ ...dualInvite({ kind }), audioOnly })?.audioOnly;
+  assert.deepEqual(a(["libp2p"]), ["libp2p"]);
+  assert.deepEqual(a(["libp2p", "sip", "libp2p", "webrtc"]), ["webrtc", "libp2p"]);
+  for (const bad of [[], ["sip"], [5, null], "libp2p", { libp2p: true }, null, undefined]) assert.equal(a(bad), undefined, JSON.stringify(bad));
+  for (const kind of ["accept", "decline", "hangup", "setup"] as const) assert.equal(a(["libp2p"], kind), undefined, kind);
+});
+
+test("calls 095: an older callee answers a new caller's dual invite on WebRTC, whatever its own setting", (t) => {
+  // the invite a new caller with both switches on really writes
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.calls.start(PEER, "video");
+  const call = r.callId();
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  r.calls.onWindowEvent(offerEv(call, "libp2p"));
+  const invite = r.sent[0].s;
+  assert.deepEqual([invite.kind, invite.transport, invite.sdp, invite.p2p], ["invite", "webrtc", "o-sdp", P2P_A]);
+
+  // the old client reads it: its `transport` and its field
+  const seen = old.parse(JSON.parse(JSON.stringify(invite)))!;
+  assert.ok(seen, "an older client still parses the dual invite");
+  assert.equal(seen.transport, "webrtc");
+  for (const caps of [["webview"], ["webview", "rust", "libp2p"], ["rust", "libp2p"]] as HostBackend[][]) {
+    assert.ok(old.localBackend("auto", seen.transport, caps), `auto on ${caps}`);
+    // the libp2p setting answered a WebRTC invite as `auto` would (pre-095 behaviour): no `unsupported` here either
+    assert.ok(old.localBackend("libp2p", seen.transport, caps), `libp2p on ${caps}`);
+  }
+  // only a device with no WebRTC backend at all declines it, as it declined any WebRTC call before
+  assert.equal(old.localBackend("libp2p", seen.transport, ["libp2p"]), null);
+  assert.equal(old.localBackend("rust", seen.transport, ["webview"]), null);
+
+  // the old callee's accept (transport webrtc, its sdp) is taken by the new caller: the WebRTC leg wins
+  r.ring({ call, kind: "accept", transport: "webrtc", media: "video", sdp: "old-answer" });
+  assert.deepEqual(r.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call, transport: "webrtc", sdp: "old-answer" });
+});
+
+test("calls 095: a new callee answers an older caller's single invite, and the old caller takes the accept", (t) => {
+  for (const [invite, mine] of [
+    [sig({ media: "audio" }), { sdp: "my-answer" }],
+    [sig({ media: "audio", ...P2P_ONLY }), { p2p: P2P_A }],
+  ] as const) {
+    const r = rig(t);
+    desktop(W_CAPS);
+    setCalls(true, true);
+    r.ring(invite);
+    assert.equal(offeredTransports(r.host[0] as any).length <= 1, true);
+    const open = r.host[0] as Extract<HostMessage, { op: "open" }>;
+    assert.equal(open.enable, undefined, "both on: Accept / Decline, no enable prompt");
+    r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, ...mine });
+    const accept = r.sent[0].s;
+    assert.equal(accept.transport, invite.transport);
+    const seen = old.parse(JSON.parse(JSON.stringify(accept)))!;
+    assert.ok(seen && old.takesAccept(invite, seen), `the old caller takes a ${invite.transport} accept`);
+    assert.equal("audioOnly" in accept, false);
+    t.mock.timers.reset();
+  }
+});
+
+test("calls 095: an older client drops the new setup signal", () => {
+  assert.equal(old.parse(clean(sig({ kind: "setup", transport: "libp2p", sdp: undefined }))), null);
+});
+
+test("calls 095: a dual caller opens both legs, waits for both offers and invites once with both", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  assert.equal(r.calls.start(PEER, "video"), true);
+  const call = r.callId();
+  assert.deepEqual(r.host[0], { v: 1, op: "open", call, role: "caller", media: "video", backend: "webview", peer: { key: PEER, name: "Bob" }, also: "libp2p" });
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  r.calls.onWindowEvent(offerEv(call, "webrtc", { sdp: "again" })); // a second offer of the same leg
+  assert.deepEqual(r.sent, [], "no invite with one leg still preparing");
+  r.calls.onWindowEvent(offerEv(call, "libp2p"));
+  assert.deepEqual(r.sent.map((x) => x.s), [clean(sig({ call, from: ME, to: PEER, sdp: "o-sdp", p2p: P2P_A }))]);
+  r.calls.onWindowEvent(offerEv(call, "libp2p", { p2p: P2P_B })); // after the invite: ignored
+  t.mock.timers.tick(DUAL_WAIT_MS * 2);
+  assert.deepEqual(r.ops(), ["open"], "no drop once both offers are in");
+  assert.equal(r.sent.length, 1);
+  t.mock.timers.tick(RING_TIMEOUT_MS);
+  assert.deepEqual(r.kinds(), ["invite", "hangup:timeout"]);
+});
+
+test("calls 095: after DUAL_WAIT_MS the missing leg is dropped and the invite carries the other one", (t) => {
+  for (const [first, missing] of [["webrtc", "libp2p"], ["libp2p", "webrtc"]] as const) {
+    const r = rig(t);
+    desktop(W_CAPS);
+    setCalls(true, true);
+    r.calls.start(PEER, "audio");
+    const call = r.callId();
+    r.calls.onWindowEvent(offerEv(call, first));
+    t.mock.timers.tick(DUAL_WAIT_MS - 1);
+    assert.deepEqual([r.ops(), r.sent.length], [["open"], 0], first);
+    t.mock.timers.tick(1);
+    assert.deepEqual(r.host[1], { v: 1, op: "drop", call, transport: missing });
+    const invite = r.sent[0].s;
+    assert.deepEqual([invite.transport, offeredTransports(invite)], [first, [first]], `${first}: the invite's primary is what is left`);
+    r.calls.onWindowEvent(offerEv(call, missing)); // too late
+    assert.equal(r.sent.length, 1);
+    // the late leg is not offered: an accept on it is ignored
+    r.ring(clean({ call, kind: "accept", transport: missing, sdp: missing === "webrtc" ? "a" : undefined, p2p: missing === "libp2p" ? P2P_B : undefined }));
+    assert.equal(r.host.some((m) => m.op === "answer"), false);
+    r.calls.end(); // its invite's write settles later and would re-arm the ring timer on real timers
+    t.mock.timers.reset();
+  }
+});
+
+test("calls 095: a dual leg failing before the invite is dropped; the call fails only with no leg left", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.calls.start(PEER, "audio");
+  const call = r.callId();
+  r.calls.onWindowEvent({ v: 1, ev: "error", call, code: "failed", message: "rtc-node did not start", transport: "libp2p" });
+  assert.deepEqual(r.host[1], { v: 1, op: "drop", call, transport: "libp2p" });
+  assert.deepEqual(r.notes, [], "the other leg goes on, nothing to tell");
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  assert.deepEqual(r.sent.map((x) => [x.s.kind, offeredTransports(x.s)]), [["invite", ["webrtc"]]], "invited at once, no wait");
+  r.calls.end();
+
+  // a relay engine's tagged hang up `failed` before the choice drops only that leg too
+  r.calls.start(PEER, "audio");
+  const call2 = (r.host.at(-1) as { call: string }).call;
+  r.calls.onWindowEvent({ v: 1, ev: "hangup", call: call2, reason: "failed", transport: "webrtc" });
+  assert.deepEqual(r.host.at(-1), { v: 1, op: "drop", call: call2, transport: "webrtc" });
+  r.calls.onWindowEvent({ v: 1, ev: "error", call: call2, code: "failed", message: "No node", transport: "libp2p" });
+  assert.deepEqual(r.host.slice(-2), [{ v: 1, op: "drop", call: call2, transport: "libp2p" }, { v: 1, op: "end", call: call2 }]);
+  assert.deepEqual(r.notes, ["No node"]);
+  assert.deepEqual(r.kinds(), ["invite", "hangup:ended"], "the second call never invited: no signal");
+});
+
+test("calls 095: the accept's transport picks the leg; host answer names it; the chosen leg's voice only downgrades", (t) => {
+  const run = (caps: object, media: "audio" | "video", accept: Partial<CallSignal>) => {
+    const r = rig(t);
+    desktop(caps);
+    setCalls(true, true);
+    r.calls.start(PEER, media);
+    const call = r.callId();
+    r.calls.onWindowEvent(offerEv(call, "webrtc"));
+    r.calls.onWindowEvent(offerEv(call, "libp2p"));
+    r.ring(clean({ call, kind: "accept", sdp: undefined, ...accept }));
+    t.mock.timers.reset();
+    return { open: r.host[0] as Extract<HostMessage, { op: "open" }>, invite: r.sent[0].s, answer: r.host.find((m) => m.op === "answer"), r, call };
+  };
+  // Windows both → Windows: libp2p, video kept
+  let x = run(W_CAPS, "video", { transport: "libp2p", media: "video", p2p: P2P_B });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, transport: "libp2p", p2p: P2P_B });
+  assert.equal(x.r.calls.waiting(), true);
+  // … whose callee is voice only on libp2p (macOS/Linux): the accept says audio
+  x = run(W_CAPS, "video", { transport: "libp2p", media: "audio", p2p: P2P_B });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "libp2p", p2p: P2P_B });
+  // … or a WebRTC callee: only the sdp goes to the host
+  x = run(W_CAPS, "video", { transport: "webrtc", media: "video", sdp: "answer-sdp", p2p: P2P_B });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, transport: "webrtc", sdp: "answer-sdp" });
+  // macOS, engine webview: the invite says libp2p is voice only here, and a libp2p accept downgrades
+  x = run(M_CAPS, "video", { transport: "libp2p", media: "video", p2p: P2P_B });
+  assert.deepEqual([x.open.media, x.invite.media, x.invite.audioOnly], ["video", "video", ["libp2p"]]);
+  assert.equal((x.answer as { media?: string }).media, "audio");
+  // Linux: every leg voice only → a voice invite, nothing to downgrade
+  x = run(L_CAPS, "video", { transport: "libp2p", media: "audio", p2p: P2P_B });
+  assert.deepEqual([x.open.backend, x.open.media, x.invite.media, "audioOnly" in x.invite], ["rust", "audio", "audio", false]);
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, transport: "libp2p", p2p: P2P_B });
+  // a voice call is never "downgraded"
+  x = run(W_CAPS, "audio", { transport: "libp2p", media: "audio", p2p: P2P_B });
+  assert.equal("media" in x.answer!, false);
+});
+
+test("calls 095: an accept on a leg lost after the invite fails the call; one on an unknown leg is ignored", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.calls.start(PEER, "audio");
+  const call = r.callId();
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  r.calls.onWindowEvent(offerEv(call, "libp2p"));
+  r.calls.onWindowEvent({ v: 1, ev: "error", call, code: "failed", message: "gone", transport: "libp2p" });
+  assert.deepEqual(r.host.at(-1), { v: 1, op: "drop", call, transport: "libp2p" });
+  assert.deepEqual(r.kinds(), ["invite"], "the WebRTC offer still stands");
+  r.ring({ call, kind: "accept", transport: "libp2p", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(r.kinds(), ["invite", "hangup:failed"]);
+  assert.deepEqual(r.notes, ["The call failed"]);
+  assert.deepEqual(r.ops(), ["open", "drop", "end"]);
+});
+
+test("calls 095: after the choice a dropped leg's last word is ignored, the chosen leg's ends the call", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.calls.start(PEER, "audio");
+  const call = r.callId();
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  r.calls.onWindowEvent(offerEv(call, "libp2p"));
+  r.ring({ call, kind: "accept", transport: "libp2p", sdp: undefined, p2p: P2P_B });
+  r.calls.onWindowEvent({ v: 1, ev: "hangup", call, reason: "failed", transport: "webrtc" });
+  r.calls.onWindowEvent({ v: 1, ev: "error", call, code: "failed", transport: "webrtc" });
+  assert.deepEqual(r.ops(), ["open", "answer"]);
+  r.calls.onWindowEvent({ v: 1, ev: "connected", call });
+  r.calls.onWindowEvent({ v: 1, ev: "hangup", call, transport: "libp2p" });
+  assert.deepEqual(r.ops(), ["open", "answer", "end"]);
+  assert.deepEqual(r.kinds(), ["invite", "hangup:ended"]);
+  assert.equal(r.sent[1].s.transport, "libp2p", "the hang up names the chosen transport");
+});
+
+test("calls 095: one switch on a dual host is a single call, byte for byte as before", (t) => {
+  for (const [webrtc, libp2p, backend] of [[true, false, "webview"], [false, true, "libp2p"]] as const) {
+    const r = rig(t);
+    desktop(W_CAPS);
+    setCalls(webrtc, libp2p);
+    r.calls.start(PEER, "audio");
+    const call = r.callId();
+    assert.deepEqual(r.host[0], { v: 1, op: "open", call, role: "caller", media: "audio", backend, peer: { key: PEER, name: "Bob" } });
+    r.calls.onWindowEvent(webrtc ? { v: 1, ev: "offer", call, sdp: "o" } : { v: 1, ev: "offer", call, p2p: P2P_A });
+    const invite = r.sent[0].s;
+    assert.deepEqual(offeredTransports(invite), [webrtc ? "webrtc" : "libp2p"]);
+    r.ring(clean({ call, kind: "accept", transport: invite.transport, sdp: webrtc ? "a" : undefined, p2p: libp2p ? P2P_B : undefined }));
+    assert.deepEqual(r.host[1], clean({ v: 1, op: "answer", call, sdp: webrtc ? "a" : undefined, p2p: libp2p ? P2P_B : undefined }), "no transport in a single call's answer");
+    t.mock.timers.reset();
+  }
+  // no `dual` in the caps (Android, an older desktop): one leg, WebRTC first, even with both on
+  t.mock.timers.reset();
+  const r = rig(t);
+  desktop({ ...W_CAPS, dual: undefined });
+  setCalls(true, true);
+  r.calls.start(PEER, "audio");
+  assert.deepEqual([(r.host[0] as any).backend, "also" in r.host[0]], ["webview", false]);
+});
+
+test("calls 095: a callee with both on answers a dual invite on libp2p, with only its description", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.ring(dualInvite());
+  assert.deepEqual(r.host[0], { v: 1, op: "open", call: CALL, role: "callee", media: "video", backend: "libp2p", peer: { key: PEER, name: "Bob" }, p2p: P2P_B });
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P_A, sdp: "stray" });
+  assert.deepEqual(r.sent.map((x) => x.s), [clean(sig({ kind: "accept", from: ME, to: PEER, transport: "libp2p", sdp: undefined, p2p: P2P_A }))]);
+  r.calls.end();
+
+  // the caller's libp2p is voice only (audioOnly), or this device's is: a voice call either way
+  for (const [caps, invite] of [[W_CAPS, dualInvite({ call: "2".repeat(32), audioOnly: ["libp2p"] })], [L_CAPS, dualInvite({ call: "3".repeat(32) })]] as const) {
+    r.host.length = 0;
+    r.sent.length = 0;
+    desktop(caps);
+    r.ring(invite);
+    assert.deepEqual([(r.host[0] as any).backend, (r.host[0] as any).media], ["libp2p", "audio"]);
+    r.calls.onWindowEvent({ v: 1, ev: "answer", call: invite.call, p2p: P2P_A });
+    assert.equal(r.sent[0].s.media, "audio");
+    r.calls.end();
+  }
+  // a callee with WebRTC alone answers the same invite on WebRTC: sdp only to the window
+  r.host.length = 0;
+  r.sent.length = 0;
+  desktop(W_CAPS);
+  setCalls(true, false);
+  r.ring(dualInvite({ call: "4".repeat(32) }));
+  assert.deepEqual(r.host[0], { v: 1, op: "open", call: "4".repeat(32), role: "callee", media: "video", backend: "webview", peer: { key: PEER, name: "Bob" }, offer: "offer-sdp" });
+});
+
+test("calls 095: Enable libp2p and answer: the setting sticks, setup goes out, the callee waits SETUP_TIMEOUT_MS", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, false);
+  const invite = P2P_ONLY;
+  r.ring(invite);
+  assert.deepEqual(r.host[0], { v: 1, op: "open", call: CALL, role: "callee", media: "video", backend: "libp2p", peer: { key: PEER, name: "Bob" }, p2p: P2P_B, enable: "libp2p" });
+  assert.equal(getCallSettings().libp2p, false, "ringing turns nothing on");
+  assert.deepEqual(r.sent, []);
+  r.calls.onWindowEvent({ v: 1, ev: "enable", call: CALL });
+  assert.equal(getCallSettings().libp2p, true, "turned on, and it sticks");
+  assert.equal(getCallSettings().webrtc, true, "the other switch is left as it was");
+  assert.deepEqual(r.sent.map((x) => x.s), [clean(sig({ kind: "setup", from: ME, to: PEER, transport: "libp2p", sdp: undefined }))]);
+  r.calls.onWindowEvent({ v: 1, ev: "enable", call: CALL }); // twice
+  assert.equal(r.sent.length, 1);
+  t.mock.timers.tick(RING_TIMEOUT_MS * 2);
+  assert.deepEqual(r.ops(), ["open"], "rtc-node's first download takes longer than a ring");
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P_A });
+  assert.deepEqual(r.kinds(), ["setup", "accept"]);
+  assert.deepEqual([r.sent[1].s.transport, r.sent[1].s.p2p], ["libp2p", P2P_A]);
+
+  // and a setup that never ends: told, declined `failed`
+  t.mock.timers.reset();
+  const r2 = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, false);
+  r2.ring({ ...invite, call: "5".repeat(32) });
+  r2.calls.onWindowEvent({ v: 1, ev: "enable", call: "5".repeat(32) });
+  t.mock.timers.tick(SETUP_TIMEOUT_MS - 1);
+  assert.deepEqual(r2.ops(), ["open"]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(r2.kinds(), ["setup", "decline:failed"]);
+  assert.deepEqual(r2.notes, ["libp2p did not start in time"]);
+  assert.equal(getCallSettings().libp2p, true, "the switch stays on");
+});
+
+test("calls 095: Enable libp2p and answer, the node fails: told why, declined failed, the switch stays on", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, false);
+  r.ring(P2P_ONLY);
+  r.calls.onWindowEvent({ v: 1, ev: "enable", call: CALL });
+  r.calls.onWindowEvent({ v: 1, ev: "error", call: CALL, code: "failed", message: "download refused (403)" });
+  assert.deepEqual(r.notes, ["libp2p is not available: download refused (403)"]);
+  assert.deepEqual(r.kinds(), ["setup", "decline:failed"]);
+  assert.deepEqual(r.ops(), ["open", "end"]);
+  assert.equal(getCallSettings().libp2p, true);
+});
+
+test("calls 095: Enable WebRTC and answer: no setup signal, the usual ring timer", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(false, true);
+  r.ring(sig({ media: "audio" }));
+  assert.deepEqual(r.host[0], { v: 1, op: "open", call: CALL, role: "callee", media: "audio", backend: "webview", peer: { key: PEER, name: "Bob" }, offer: "offer-sdp", enable: "webrtc" });
+  r.calls.onWindowEvent({ v: 1, ev: "enable", call: CALL });
+  assert.deepEqual([getCallSettings().webrtc, getCallSettings().libp2p, r.sent.length], [true, true, 0]);
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, sdp: "a" });
+  assert.deepEqual(r.kinds(), ["accept"]);
+  r.calls.end();
+
+  // an answer whose `enable` never came through still turns the switch on
+  setCalls(false, true);
+  r.ring(sig({ call: "6".repeat(32), media: "audio" }));
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: "6".repeat(32), sdp: "a" });
+  assert.equal(getCallSettings().webrtc, true);
+  // and the enable event means nothing in a call that has no prompt
+  r.calls.end();
+  setCalls(true, false);
+  r.sent.length = 0;
+  r.ring(sig({ call: "7".repeat(32), media: "audio" }));
+  r.calls.onWindowEvent({ v: 1, ev: "enable", call: "7".repeat(32) });
+  assert.deepEqual([r.sent.length, getCallSettings().libp2p], [0, false]);
+});
+
+test("calls 095: the enable prompt needs a dual host; strangers and calls off never get one", (t) => {
+  const r = rig(t, { canRing: (p) => p === PEER });
+  desktop({ ...W_CAPS, dual: false });
+  setCalls(true, false);
+  r.ring(P2P_ONLY);
+  assert.deepEqual([r.kinds(), r.host], [["decline:unsupported"], []]);
+  desktop(W_CAPS);
+  r.ring({ ...P2P_ONLY, call: "2".repeat(32), from: OTHER });
+  setCalls(false, false);
+  r.ring({ ...P2P_ONLY, call: "3".repeat(32) });
+  assert.deepEqual([r.kinds(), r.host], [["decline:unsupported"], []], "silence: no prompt, no decline");
+});
+
+test("calls 095: the caller hears setup: rings SETUP_TIMEOUT_MS and tells the window, once, from the callee only", (t) => {
+  const r = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.calls.start(PEER, "audio");
+  const call = r.callId();
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  r.calls.onWindowEvent(offerEv(call, "libp2p"));
+  const setup = (o: Partial<CallSignal> = {}) => r.ring(clean({ call, kind: "setup", transport: "libp2p", sdp: undefined, ...o }));
+  setup({ from: OTHER });
+  assert.deepEqual(r.ops(), ["open"], "not the person I called");
+  t.mock.timers.tick(RING_TIMEOUT_MS - 10);
+  setup();
+  setup();
+  assert.deepEqual(r.host[1], { v: 1, op: "peer_setup", call });
+  assert.equal(r.host.length, 2, "once");
+  t.mock.timers.tick(RING_TIMEOUT_MS);
+  assert.deepEqual(r.ops(), ["open", "peer_setup"], "still ringing past the usual minute");
+  t.mock.timers.tick(SETUP_TIMEOUT_MS - RING_TIMEOUT_MS);
+  assert.deepEqual(r.kinds(), ["invite", "hangup:timeout"]);
+  assert.deepEqual(r.notes, ["No answer from Bob"]);
+
+  // a WebRTC-only call has nothing to set up
+  t.mock.timers.reset();
+  const r2 = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, false);
+  r2.calls.start(PEER, "audio");
+  const call2 = r2.callId();
+  r2.calls.onWindowEvent({ v: 1, ev: "offer", call: call2, sdp: "o" });
+  r2.ring(clean({ call: call2, kind: "setup", transport: "libp2p", sdp: undefined }));
+  assert.deepEqual(r2.ops(), ["open"]);
+  t.mock.timers.tick(RING_TIMEOUT_MS);
+  assert.deepEqual(r2.kinds(), ["invite", "hangup:timeout"]);
+});
+
+test("calls 095: my own setup from another device stops the ringing here, not on the device that sent it", (t) => {
+  const r = rig(t);
+  r.ring();
+  r.calls.onSignal(clean(sig({ kind: "setup", from: ME, to: PEER, transport: "libp2p", sdp: undefined })), ME, r.clock.now);
+  assert.deepEqual(r.ops(), ["open", "end"]);
+  assert.deepEqual(r.sent, []);
+  r.ring(); // the same call does not ring again
+  assert.deepEqual(r.ops(), ["open", "end"]);
+
+  t.mock.timers.reset();
+  const r2 = rig(t);
+  desktop(W_CAPS);
+  setCalls(true, false);
+  r2.ring({ ...P2P_ONLY, call: "8".repeat(32) });
+  r2.calls.onWindowEvent({ v: 1, ev: "enable", call: "8".repeat(32) });
+  r2.calls.onSignal(r2.sent[0].s, ME, r2.clock.now); // my own setup, back through my inbox
+  assert.deepEqual(r2.ops(), ["open"]);
+});
+
+// ---- TASK-095: Debug mode's call PeerIds ----
+
+test("calls 095 debug: no debug message to the window with Debug mode off", (t) => {
+  const r = rig(t, { debug: () => false });
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.ring(dualInvite());
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P_A });
+  r.calls.onWindowEvent({ v: 1, ev: "connected", call: CALL });
+  r.calls.debugModeChanged();
+  assert.equal(r.host.some((m) => m.op === "debug"), false);
+  assert.deepEqual(r.calls.debug(), { transport: "libp2p", me: P2P_A.peerId, peer: P2P_B.peerId, confirmed: true, path: null, call: CALL, peerKey: PEER, role: "callee", state: "connected" }, "the Debug view can still read it");
+});
+
+test("calls 095 debug: callee: peer from the invite, me from my answer, confirmed at connected, path, then off and on", (t) => {
+  let on = true;
+  const r = rig(t, { debug: () => on });
+  desktop(W_CAPS);
+  setCalls(true, true);
+  assert.equal(r.calls.debug(), null, "no call");
+  const dbg = () => r.host.filter((m) => m.op === "debug").map((m) => (m as any).info);
+  const info = (o: object) => ({ transport: "libp2p", me: null, peer: P2P_B.peerId, confirmed: false, path: null, ...o });
+  r.ring(dualInvite());
+  assert.deepEqual(r.ops(), ["open", "debug"], "right after the open");
+  assert.deepEqual(dbg(), [info({})]);
+  r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P_A });
+  r.calls.onWindowEvent({ v: 1, ev: "frame", call: CALL, jpeg: "x" } as any); // nothing changed: not sent again
+  r.calls.onWindowEvent({ v: 1, ev: "connected", call: CALL });
+  r.calls.onWindowEvent({ v: 1, ev: "path", call: CALL, path: "relayed" });
+  r.calls.onWindowEvent({ v: 1, ev: "path", call: CALL, path: "sideways" as any });
+  assert.deepEqual(dbg(), [info({}), info({ me: P2P_A.peerId }), info({ me: P2P_A.peerId, confirmed: true }), info({ me: P2P_A.peerId, confirmed: true, path: "relayed" })]);
+  assert.deepEqual(r.calls.debug(), { ...info({ me: P2P_A.peerId, confirmed: true, path: "relayed" }), call: CALL, peerKey: PEER, role: "callee", state: "connected" });
+  on = false;
+  r.calls.debugModeChanged();
+  r.calls.debugModeChanged();
+  assert.deepEqual(r.host.filter((m) => m.op === "debug").at(-1), { v: 1, op: "debug", call: CALL, info: null });
+  assert.equal(dbg().filter((x) => x === null).length, 1, "info: null once");
+  r.calls.onWindowEvent({ v: 1, ev: "path", call: CALL, path: "direct" });
+  assert.equal(dbg().at(-1), null, "nothing while off");
+  on = true;
+  r.calls.debugModeChanged();
+  assert.deepEqual(dbg().at(-1), info({ me: P2P_A.peerId, confirmed: true, path: "direct" }), "on again mid-call: the whole line");
+  r.calls.end();
+  assert.equal(r.calls.debug(), null);
+});
+
+test("calls 095 debug: dual caller: me from my libp2p offer, peer and transport at the accept; WebRTC clears the ids", (t) => {
+  for (const chosen of ["libp2p", "webrtc"] as const) {
+    const r = rig(t, { debug: () => true });
+    desktop(W_CAPS);
+    setCalls(true, true);
+    r.calls.start(PEER, "audio");
+    const call = r.callId();
+    const dbg = () => r.host.filter((m) => m.op === "debug").map((m) => (m as any).info);
+    assert.deepEqual(dbg(), [{ transport: null, me: null, peer: null, confirmed: false, path: null }]);
+    r.calls.onWindowEvent(offerEv(call, "webrtc"));
+    r.calls.onWindowEvent(offerEv(call, "libp2p"));
+    assert.deepEqual(dbg().at(-1), { transport: null, me: P2P_A.peerId, peer: null, confirmed: false, path: null });
+    r.ring(clean({ call, kind: "accept", transport: chosen, sdp: chosen === "webrtc" ? "a" : undefined, p2p: chosen === "libp2p" ? P2P_B : undefined }));
+    r.calls.onWindowEvent({ v: 1, ev: "connected", call });
+    const want = chosen === "libp2p"
+      ? { transport: "libp2p", me: P2P_A.peerId, peer: P2P_B.peerId, confirmed: true, path: null }
+      : { transport: "webrtc", me: null, peer: null, confirmed: false, path: null };
+    assert.deepEqual(dbg().at(-1), want, chosen);
+    assert.deepEqual(r.calls.debug(), { ...want, call, peerKey: PEER, role: "caller", state: "connected" });
+    if (chosen === "webrtc") assert.equal(dbg().length, 3, "connected changes nothing in a WebRTC call: not sent again");
+    t.mock.timers.reset();
+  }
 });
 
 // ---- the real client: gate, sealing, delivery ----
@@ -794,7 +1354,7 @@ const wrote = (me: string, peer: string, sender: string) =>
 test("calls: only someone I have written to can ring me, never blocked or hidden", async () => {
   const [me, peer, stranger] = [await person(), await person(), await person()];
   const c = client(me);
-  setCallsEnabled(true);
+  callsOn(true);
   assert.equal(c.canRingMe(peer.pk), false, "no conversation");
   wrote(me.pk, peer.pk, peer.pk);
   assert.equal(c.canRingMe(peer.pk), false, "writing to me is not enough");
@@ -803,9 +1363,11 @@ test("calls: only someone I have written to can ring me, never blocked or hidden
   assert.equal(c.canRingMe(stranger.pk), false);
   assert.equal(c.canRingMe(me.pk), false);
   assert.equal(c.canRingMe(""), false);
-  setCallsEnabled(false);
+  callsOn(false);
   assert.equal(c.canRingMe(peer.pk), false);
-  setCallsEnabled(true);
+  setCalls(false, true);
+  assert.equal(c.canRingMe(peer.pk), true, "libp2p alone is calls on");
+  callsOn(true);
 
   safeStorage.setItem("radica_hidden_users", JSON.stringify([peer.pk]));
   assert.equal(c.canRingMe(peer.pk), false, "hidden on this device");
@@ -870,7 +1432,7 @@ test("calls: a sealed signal replayed under another author does not ring", async
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   setBridge(["webview"]);
-  setCallsEnabled(true);
+  callsOn(true);
   const host: HostMessage[] = [];
   const calls = createCallController({ me: bob.pk, send: () => {}, host: (m) => host.push(m), canRing: () => true, peerName: () => "", notify: () => {} });
   const [signal, author] = b.heard[0];
@@ -955,8 +1517,7 @@ test("calls: the page checks frames fail-closed, reports and hides, only for the
   const [me, peer] = [await person(), await person()];
   const toHost: any[] = [];
   setBridge(["webview"], { call: (json: string) => toHost.push(JSON.parse(json)) });
-  setCallsEnabled(true);
-  setCallBackend("auto");
+  callsOn(true);
 
   let listener: (e: unknown) => void = () => {};
   const shell = {};
@@ -1024,8 +1585,7 @@ test("calls: the page re-reads my inbox while a call waits and while idle on scr
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 5_000_000 });
   const toHost: any[] = [];
   setBridge(["webview"], { call: (json: string) => toHost.push(JSON.parse(json)) });
-  setCallsEnabled(true);
-  setCallBackend("auto");
+  callsOn(true);
 
   let listener: (e: unknown) => void = () => {};
   const shell = {};
@@ -1085,11 +1645,339 @@ test("calls: the page re-reads my inbox while a call waits and while idle on scr
   fromWindow({ ev: "hangup", call: call2 });
 
   doc.hidden = false;
-  setCallsEnabled(false);
+  callsOn(false);
   assert.deepEqual(over(60_000), [], "calls off");
-  setCallsEnabled(true);
+  callsOn(true);
   identity = null;
   assert.deepEqual(over(60_000), [], "no identity");
   identity = me.identity;
   assert.equal(over(10_000).length, 1, "back on");
+});
+
+// ---- TASK-096: window video on Linux/macOS (videoInWindow caps, the per-call verdict's voice tag) ----
+
+/** A Linux/macOS host with window video: `audioOnly` still lists libp2p (for older pages), `videoInWindow` takes it out. */
+const L_WV = { ...L_CAPS, videoInWindow: ["libp2p"] };
+const M_WV = { ...M_CAPS, videoInWindow: ["libp2p"] };
+
+test("calls 096: videoInWindow caps take libp2p out of audioOnly; an older host keeps libp2p voice only", () => {
+  desktop(L_WV);
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [["libp2p"], ["rust"]]);
+  desktop(M_WV);
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [["libp2p"], ["rust"]]);
+  desktop(L_CAPS); // a pre-096 host
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust", "libp2p"]]);
+  desktop({ ...W_CAPS, videoInWindow: [] }); // Windows: the window carries the whole libp2p call
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust"]]);
+  for (const videoInWindow of ["libp2p", null, 5, {}, ["bogus"], [7]]) {
+    desktop({ ...L_CAPS, videoInWindow });
+    assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust", "libp2p"]], JSON.stringify(videoInWindow));
+  }
+  desktop({ backends: ["libp2p"], videoInWindow: ["libp2p", "rust", "bogus"] });
+  assert.deepEqual(callVideoInWindow(), ["rust", "libp2p"], "known names, in backend order");
+  assert.deepEqual(callAudioOnly(), [], "the rust default minus what the window does");
+  (globalThis as any).__radicaNative = undefined;
+  assert.deepEqual([callVideoInWindow(), callAudioOnly()], [[], ["rust"]], "a browser");
+});
+
+test("calls 096: a single libp2p caller on a new Linux host opens video; its offer's voice tag makes the invite voice", (t) => {
+  const run = (caps: object, tag: object) => {
+    const r = rig(t);
+    desktop(caps);
+    setCalls(false, true);
+    r.calls.start(PEER, "video");
+    const call = r.callId();
+    r.calls.onWindowEvent({ v: 1, ev: "offer", call, p2p: P2P_A, ...tag } as never);
+    const out = { open: r.host[0] as Extract<HostMessage, { op: "open" }>, invite: r.sent[0]?.s, r, call };
+    t.mock.timers.reset();
+    return out;
+  };
+  let x = run(L_WV, {});
+  assert.deepEqual([x.open.backend, x.open.media, "windowVideo" in x.open], ["libp2p", "video", false], "the page never sets windowVideo");
+  assert.deepEqual([x.invite.media, "audioOnly" in x.invite, x.invite.p2p], ["video", false, P2P_A], "verdict yes: a video invite");
+  x = run(L_WV, { media: "audio" });
+  assert.deepEqual([x.invite.media, "audioOnly" in x.invite], ["audio", false], "verdict no: a voice invite");
+  // its accept (voice, as asked) is passed on with media audio: the window drops what video it had
+  x.r.ring({ call: x.call, kind: "accept", transport: "libp2p", media: "audio", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(x.r.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call: x.call, media: "audio", p2p: P2P_B });
+  // a pre-096 host: voice from the start, as before
+  x = run(L_CAPS, {});
+  assert.deepEqual([x.open.media, x.invite.media], ["audio", "audio"]);
+});
+
+test("calls 096: accept downgrade on a voice-tagged leg, even when the accept says video", (t) => {
+  const r = rig(t);
+  desktop(L_WV);
+  setCalls(false, true);
+  r.calls.start(PEER, "video");
+  const call = r.callId();
+  r.calls.onWindowEvent({ v: 1, ev: "offer", call, p2p: P2P_A, media: "audio" });
+  r.ring({ call, kind: "accept", transport: "libp2p", media: "video", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(r.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call, media: "audio", p2p: P2P_B });
+  r.calls.end();
+  t.mock.timers.reset();
+
+  // untagged: video taken as video, no media in the answer
+  const v = rig(t);
+  desktop(L_WV);
+  setCalls(false, true);
+  v.calls.start(PEER, "video");
+  const call2 = v.callId();
+  v.calls.onWindowEvent({ v: 1, ev: "offer", call: call2, p2p: P2P_A });
+  v.ring({ call: call2, kind: "accept", transport: "libp2p", media: "video", sdp: undefined, p2p: P2P_B });
+  assert.deepEqual(v.host.find((m) => m.op === "answer"), { v: 1, op: "answer", call: call2, p2p: P2P_B });
+});
+
+test("calls 096: a dual Linux caller: rust is voice, libp2p video by its verdict; invite media/audioOnly and the downgrade follow", (t) => {
+  const run = (tag: object, accept: Partial<CallSignal>) => {
+    const r = rig(t);
+    desktop(L_WV);
+    setCalls(true, true);
+    r.calls.start(PEER, "video");
+    const call = r.callId();
+    r.calls.onWindowEvent(offerEv(call, "webrtc"));
+    r.calls.onWindowEvent(offerEv(call, "libp2p", tag));
+    r.ring(clean({ call, kind: "accept", sdp: undefined, ...accept }));
+    const out = { open: r.host[0] as Extract<HostMessage, { op: "open" }>, invite: r.sent[0].s, answer: r.host.find((m) => m.op === "answer"), call };
+    t.mock.timers.reset();
+    return out;
+  };
+  let x = run({}, { transport: "libp2p", media: "video", p2p: P2P_B });
+  assert.deepEqual([x.open.backend, x.open.media, x.open.also], ["rust", "video", "libp2p"]);
+  assert.deepEqual([x.invite.media, x.invite.audioOnly], ["video", ["webrtc"]], "the rust leg is voice only, libp2p carries video");
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, transport: "libp2p", p2p: P2P_B }, "video kept");
+
+  x = run({ media: "audio" }, { transport: "libp2p", media: "audio", p2p: P2P_B });
+  assert.deepEqual([x.invite.media, "audioOnly" in x.invite], ["audio", false], "verdict no: every leg voice, a voice invite");
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "libp2p", p2p: P2P_B }, "the window was opened for video: told voice");
+
+  x = run({}, { transport: "webrtc", media: "video", sdp: "answer-sdp" });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "webrtc", sdp: "answer-sdp" }, "the rust leg chosen: voice");
+
+  // a tagged leg is voice whatever the accept says
+  x = run({ media: "audio" }, { transport: "libp2p", media: "video", p2p: P2P_B });
+  assert.deepEqual(x.answer, { v: 1, op: "answer", call: x.call, media: "audio", transport: "libp2p", p2p: P2P_B });
+});
+
+test("calls 096: macOS dual caller (webview + window video): no audioOnly; a tagged libp2p offer names it", (t) => {
+  for (const [tag, want] of [[{}, { media: "video" }], [{ media: "audio" }, { media: "video", audioOnly: ["libp2p"] }]] as const) {
+    const r = rig(t);
+    desktop(M_WV);
+    setCalls(true, true);
+    r.calls.start(PEER, "video");
+    const call = r.callId();
+    r.calls.onWindowEvent(offerEv(call, "webrtc"));
+    r.calls.onWindowEvent(offerEv(call, "libp2p", tag));
+    const invite = r.sent[0].s;
+    assert.deepEqual(clean({ media: invite.media, audioOnly: invite.audioOnly }), want, JSON.stringify(tag));
+    r.ring(clean({ call, kind: "accept", transport: "libp2p", media: "video", sdp: undefined, p2p: P2P_B }));
+    const answer = r.host.find((m) => m.op === "answer") as { media?: string };
+    assert.equal(answer.media, "media" in tag ? "audio" : undefined, "a tagged leg downgrades the call at the accept");
+    r.calls.end();
+    t.mock.timers.reset();
+  }
+});
+
+test("calls 096: a callee on a new Linux host opens video; a voice-tagged answer makes the accept voice", (t) => {
+  const run = (caps: object, invite: Partial<CallSignal>, answer: object) => {
+    const r = rig(t);
+    desktop(caps);
+    setCalls(false, true);
+    r.ring({ ...P2P_ONLY, ...invite });
+    const open = r.host[0] as Extract<HostMessage, { op: "open" }>;
+    r.calls.onWindowEvent({ v: 1, ev: "answer", call: CALL, p2p: P2P_A, ...answer } as never);
+    const out = { open, accept: r.sent[0]?.s };
+    r.calls.end();
+    t.mock.timers.reset();
+    return out;
+  };
+  let x = run(L_WV, {}, {});
+  assert.deepEqual([x.open.backend, x.open.media, x.accept.kind, x.accept.media, x.accept.p2p], ["libp2p", "video", "accept", "video", P2P_A]);
+  x = run(L_WV, {}, { media: "audio" });
+  assert.deepEqual([x.open.media, x.accept.media], ["video", "audio"], "the verdict was no: the accept says voice");
+  x = run(L_WV, { media: "audio" }, {});
+  assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "a voice call stays voice");
+  x = run(L_WV, { audioOnly: ["libp2p"] }, {});
+  assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "the caller's libp2p is voice only (an older Linux/macOS caller)");
+  x = run(L_CAPS, {}, {});
+  assert.deepEqual([x.open.media, x.accept.media], ["audio", "audio"], "a pre-096 host: voice, as before");
+});
+
+// ---- TASK-106: the call device choice (storage, capability, open.devices, the glue) ----
+
+const CAM2 = { label: "Mock video device 2", web: "cam2" };
+const MIC2 = { label: "Fake microphone 2", native: "0123456789abcdef" };
+/** A desktop host whose caps have (or lack) TASK-106's `devices`. */
+const devicesHost = (devices: unknown, extra: object = {}) => {
+  (globalThis as any).__radicaNative = { callCapabilities: () => JSON.stringify({ v: 1, backends: ["webview"], ...(devices === undefined ? {} : { devices }) }), call: () => {}, ...extra };
+};
+
+test("calls 106: the device choice is stored parsed, read back, and an empty one removes the key", (t) => {
+  t.mock.method(console, "warn", () => {});
+  safeStorage.removeItem("radica_call_devices");
+  assert.deepEqual(getCallDevices(), {});
+  const saved = setCallDevices({ videoIn: { ...CAM2, extra: 1 }, audioIn: MIC2, screen: { label: "x" } });
+  assert.deepEqual(saved, { videoIn: CAM2, audioIn: MIC2 });
+  assert.deepEqual(JSON.parse(safeStorage.getItem("radica_call_devices")!), { videoIn: CAM2, audioIn: MIC2 }, "stored already clean");
+  assert.deepEqual(getCallDevices(), { videoIn: CAM2, audioIn: MIC2 });
+  for (const raw of ["not json", "[1,2]", "null", "5", '{"videoIn":{"label":""}}']) {
+    safeStorage.setItem("radica_call_devices", raw);
+    assert.deepEqual(getCallDevices(), {}, `corrupt ${raw}`);
+  }
+  safeStorage.setItem("radica_call_devices", JSON.stringify({ audioIn: { label: " Mic ", web: "a\nb", native: "BAD" } }));
+  assert.deepEqual(getCallDevices(), { audioIn: { label: "Mic" } }, "a hand-edited value is parsed on read");
+  setCallDevices({ videoIn: CAM2 });
+  assert.deepEqual(setCallDevices({}), {});
+  assert.equal(safeStorage.getItem("radica_call_devices"), null, "the defaults leave no key");
+  setCallDevices({ videoIn: CAM2 });
+  setCallDevices("junk");
+  assert.equal(safeStorage.getItem("radica_call_devices"), null, "junk is the defaults too");
+});
+
+test("calls 106: every setCallDevices tells the listeners the clean choice; a throwing one does not stop the rest", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const heard: CallDevices[] = [];
+  const offA = onCallDevicesChange(() => {
+    throw new Error("listener bug");
+  });
+  const offB = onCallDevicesChange((d) => heard.push(d));
+  setCallDevices({ audioIn: { ...MIC2, junk: true } });
+  setCallDevices({});
+  assert.deepEqual(heard, [{ audioIn: MIC2 }, {}]);
+  offB();
+  offA();
+  setCallDevices({ videoIn: CAM2 });
+  assert.equal(heard.length, 2, "unsubscribed");
+  setCallDevices({});
+});
+
+test("calls 106: hasCallDevices only with caps devices === true; SETUP_CALL is reserved", (t) => {
+  const old = (globalThis as any).__radicaNative;
+  t.after(() => ((globalThis as any).__radicaNative = old));
+  devicesHost(true);
+  assert.equal(hasCallDevices(), true);
+  for (const v of [undefined, false, "true", 1, {}]) {
+    devicesHost(v);
+    assert.equal(hasCallDevices(), false, JSON.stringify(v));
+  }
+  delete (globalThis as any).__radicaNative;
+  assert.equal(hasCallDevices(), false, "a browser");
+  assert.equal(SETUP_CALL, "setup");
+});
+
+test("calls 106: open carries devices only when the deps give an object, parsed, on both sides", (t) => {
+  // no dep (Android, older desktops through the glue): no field, byte for byte as before
+  let r = rig(t);
+  r.calls.start(PEER, "video");
+  assert.equal("devices" in r.host[0], false);
+  r.calls.end();
+  t.mock.timers.reset();
+
+  r = rig(t, { devices: () => undefined });
+  r.calls.start(PEER, "video");
+  assert.equal("devices" in r.host[0], false, "undefined: none");
+  r.calls.end();
+  t.mock.timers.reset();
+
+  r = rig(t, { devices: () => ({}) });
+  r.calls.start(PEER, "audio");
+  assert.deepEqual((r.host[0] as any).devices, {}, "{} is sent: the window shows its menu with the defaults");
+  r.calls.end();
+  t.mock.timers.reset();
+
+  let choice: unknown = { videoIn: { ...CAM2, node: "ws://evil" }, audioIn: MIC2, bogus: 1 };
+  r = rig(t, { devices: () => choice as CallDevices });
+  r.calls.start(PEER, "video");
+  assert.deepEqual((r.host[0] as any).devices, { videoIn: CAM2, audioIn: MIC2 }, "parsed before it leaves");
+  r.calls.end();
+  t.mock.timers.reset();
+
+  // the callee's open too, read at the time of the open
+  r = rig(t, { devices: () => choice as CallDevices });
+  choice = { audioOut: { label: "Speakers" } };
+  r.ring();
+  const open = r.host.find((m) => m.op === "open") as any;
+  assert.deepEqual([open.role, open.devices], ["callee", { audioOut: { label: "Speakers" } }]);
+  r.calls.end();
+});
+
+test("calls 106 glue: devices with the capability only; ev devices is saved; setup events never reach the controller", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "log", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const [me, peer] = [await person(), await person()];
+  const toHost: any[] = [];
+  const toasts: string[] = [];
+  devicesHost(true, { call: (json: string) => toHost.push(JSON.parse(json)) });
+  callsOn(true);
+  safeStorage.removeItem("radica_call_devices");
+
+  let listener: (e: unknown) => void = () => {};
+  const shell = {};
+  (globalThis as any).window = { parent: shell, addEventListener: (_: string, f: typeof listener) => (listener = f) };
+  const el = () => ({ appendChild() {}, setAttribute() {}, addEventListener() {}, remove() {}, classList: { add() {}, remove() {} }, style: {}, dataset: {}, textContent: "" });
+  const status = { appendChild: (e: { textContent: string }) => toasts.push(e.textContent) };
+  (globalThis as any).document = { hidden: true, baseURI: "https://radica.localhost/", getElementById: (id: string) => (id === "toast-status" ? status : id.startsWith("toast-") ? el() : null), createElement: el, body: el() };
+  const sent: CallSignal[] = [];
+  let onSignal: (s: CallSignal, author: string, ts: number) => void = () => {};
+  Object.assign(freenet, {
+    canRingMe: () => true,
+    isBlocked: () => false,
+    sendCallSignal: async (_: unknown, __: string, s: CallSignal) => void sent.push(s),
+    onCallSignal: (cb: typeof onSignal) => ((onSignal = cb), () => {}),
+    refreshLog: async () => {},
+  });
+  initCalls({ identity: () => me.identity, peerName: () => "Bob", isHidden: () => false, hideAuthor: () => {} });
+  toHost.length = 0;
+  const fromWindow = (msg: object, source: unknown = shell) => listener({ data: { type: "radica_call", msg: { v: 1, ...msg } }, source });
+  const heard: CallDevices[] = [];
+  const off = onCallDevicesChange((d) => heard.push(d));
+  t.after(off);
+
+  // Settings' Choose…: the setup window with the current choice
+  setCallDevices({ videoIn: CAM2 });
+  heard.length = 0;
+  assert.equal(openDeviceSetup(), true);
+  assert.deepEqual(toHost.splice(0), [{ v: 1, op: "setup", devices: { videoIn: CAM2 } }]);
+
+  // its Save: the page keeps the choice (parsed), listeners told; nothing goes to the host or the controller
+  fromWindow({ ev: "devices", call: SETUP_CALL, devices: { audioIn: MIC2, videoIn: { label: "" }, extra: 1 } });
+  assert.deepEqual([getCallDevices(), heard, toHost], [{ audioIn: MIC2 }, [{ audioIn: MIC2 }], []]);
+  fromWindow({ ev: "devices", call: SETUP_CALL, devices: { videoIn: CAM2 } }, {}); // not from the page or its shell
+  assert.deepEqual(getCallDevices(), { audioIn: MIC2 });
+  fromWindow({ ev: "closed", call: SETUP_CALL });
+  fromWindow({ ev: "hangup", call: SETUP_CALL });
+  fromWindow({ ev: "error", call: SETUP_CALL, code: "busy" });
+  assert.deepEqual([toHost, sent], [[], []], "setup events are not a call's");
+  assert.deepEqual(toasts.splice(0), ["Hang up first: during a call, choose devices in the call window's Devices menu."]);
+
+  // a call: its open carries the saved choice
+  await startCall(peer.pk, "video");
+  const open = toHost.splice(0).find((m) => m.op === "open");
+  assert.deepEqual(open.devices, { audioIn: MIC2 });
+  const call = open.call;
+
+  // during the call: Choose… is refused with a toast and nothing sent; setup events still do not touch the call
+  assert.equal(openDeviceSetup(), false);
+  assert.deepEqual([toHost, toasts.splice(0).length], [[], 1]);
+  fromWindow({ ev: "hangup", call: SETUP_CALL });
+  fromWindow({ ev: "error", call: SETUP_CALL, code: "failed" });
+  assert.deepEqual(toHost, [], "the current call goes on");
+
+  // the call window's Devices menu: saved, the call goes on
+  fromWindow({ ev: "devices", call, devices: { videoIn: CAM2 } });
+  assert.deepEqual([getCallDevices(), heard.at(-1), toHost], [{ videoIn: CAM2 }, { videoIn: CAM2 }, []]);
+  fromWindow({ ev: "hangup", call });
+  assert.equal(openDeviceSetup(), true, "after the call: allowed again");
+  toHost.length = 0;
+
+  // a host without the capability: no devices in open, no setup
+  devicesHost(undefined, { call: (json: string) => toHost.push(JSON.parse(json)) });
+  assert.equal(openDeviceSetup(), false);
+  assert.deepEqual([toHost, toasts], [[], []], "nothing sent, no toast");
+  await startCall(peer.pk, "audio");
+  const plain = toHost.find((m) => m.op === "open");
+  assert.equal("devices" in plain, false);
+  fromWindow({ ev: "hangup", call: plain.call });
+  setCallDevices({});
 });

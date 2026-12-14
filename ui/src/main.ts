@@ -103,7 +103,25 @@ import {
   setTrustedCurator,
   submitContentReport,
   type ModerationPolicy,
+  type ReportExtra,
 } from "./moderationPolicy.ts";
+import { mergeTimeline, visibleFediItems, type TimelineEntry } from "./fediFeed.ts";
+import { isFediKey, splitReportTarget } from "./fediKeys.ts";
+/** A fediverse author key (`fedi:<actor>`), as a plain boolean (`isFediKey` narrows its argument away). */
+const isRemoteKey = (k: string): boolean => isFediKey(k);
+import {
+  initFediGlue,
+  fediSignedIn,
+  fediItems,
+  fediFeedEntry,
+  fediBeforeRender,
+  fillFediCards,
+  fediAuthorLabel,
+  fediActorOf,
+  fediHiddenRow,
+  fediReportRow,
+} from "./fediGlue.ts";
+import { fediHash, setFediLink } from "./fediCard.ts";
 import { commentsBy, type CommentEntry } from "./commentHistory.ts";
 import { buildCommentTree, flattenCommentTree, parseCommentReply } from "./commentThread.ts";
 import { likesBy, type LikeEntry } from "./likeHistory.ts";
@@ -1839,26 +1857,44 @@ function renderBlocklists() {
   setHtmlIfChanged(document.getElementById("blocklists-mine")!,
     [...freenet.blockedBy(me)].map((t) => row(t, "", "unblock")).join("") || "<small>Empty.</small>");
 
+  // fediverse authors and notes (TASK-105) get DOM rows (handle as text, no profile link) in a slot after the HTML rows
+  const fediSlot = (el: HTMLElement, rows: HTMLElement[]) => {
+    let slot = el.querySelector<HTMLElement>(":scope > [data-fedi-rows]");
+    if (!slot && rows.length) {
+      slot = document.createElement("div");
+      slot.dataset.fediRows = "";
+      slot.setAttribute("style", "display: contents;");
+      el.append(slot);
+    }
+    slot?.replaceChildren(...rows);
+  };
   const hiddenEl = document.getElementById("blocklists-hidden");
   if (hiddenEl) {
     const hidden = hiddenUsers();
-    setHtmlIfChanged(hiddenEl, hidden.map((pk) => row(pk, "", "unhide-user")).join("") || "<small>None.</small>");
+    const local = hidden.filter((pk) => !isRemoteKey(pk));
+    const remote = hidden.filter(isRemoteKey);
+    setHtmlIfChanged(hiddenEl, local.map((pk) => row(pk, "", "unhide-user")).join("") || (remote.length ? "" : "<small>None.</small>"));
+    fediSlot(hiddenEl, remote.map(fediHiddenRow));
   }
 
   const reportsEl = document.getElementById("blocklists-reports");
   if (reportsEl) {
-    const myReports = [...freenet.reportedBy(me).entries()];
+    const all = [...freenet.reportedBy(me).entries()];
+    const myReports = all.filter(([target]) => !isRemoteKey(splitReportTarget(target).author));
+    const remoteReports = all.filter(([target]) => isRemoteKey(splitReportTarget(target).author));
     setHtmlIfChanged(reportsEl, myReports.map(([target, reason]) => {
-      const colon = target.indexOf(":");
-      const author = colon > 0 ? target.slice(0, colon) : target;
-      const postId = colon > 0 ? target.slice(colon + 1) : "";
+      const { author, id: postId } = splitReportTarget(target);
       const authorName = getAuthorDisplayName(author);
       const reasonNote = reason ? `: "${reason.slice(0, 40)}"` : "";
       return `<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
         <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${postId.startsWith("comm_") ? "Comment" : "Post"} by <b>${escapeHtml(authorName)}</b> <small style="color: var(--text-muted);">${escapeHtml(reasonNote)}</small></span>
         <button class="btn-secondary btn-sm" data-act="unreport" data-author="${escapeHtml(author)}" data-post-id="${escapeHtml(postId)}">Unreport</button>
       </div>`;
-    }).join("") || "<small>None yet.</small>");
+    }).join("") || (remoteReports.length ? "" : "<small>None yet.</small>"));
+    fediSlot(reportsEl, remoteReports.map(([target, reason]) => {
+      const { author, id } = splitReportTarget(target);
+      return fediReportRow(author, id, reason);
+    }));
   }
 }
 document.getElementById("blocklists-open-btn")!.addEventListener("click", () => {
@@ -1915,7 +1951,7 @@ blocklistsModal.addEventListener("click", async (e) => {
   }
   if (!amGlobalMod()) return;
   e.preventDefault();
-  if (act === "remove") await globalRemove(author, postId, media || null);
+  if (act === "remove") await globalRemove(author, postId, media || null, isRemoteKey(author) ? fediExtraOf(btn, author, postId) : undefined);
   else if (act === "dismiss") {
     await refreshAllGlobalModLogs();
     if (!(await guardDuplicateModeration(target, "dismiss"))) {
@@ -1925,8 +1961,8 @@ blocklistsModal.addEventListener("click", async (e) => {
     }
     await freenet.dismissReport(target);
     showToast("Report dismissed.", "info");
-    const colon = target.indexOf(":");
-    if (colon > 0) notifyOtherGlobalMods(target.slice(0, colon), target.slice(colon + 1), "dismissed");
+    const { author: dismissedAuthor, id: dismissedId } = splitReportTarget(target); // a fedi: target holds colons of its own
+    if (dismissedAuthor && dismissedId) notifyOtherGlobalMods(dismissedAuthor, dismissedId, "dismissed");
   } else if (act === "undo-mod-decision") {
     const decision = btn.dataset.action;
     if (decision === "removed") await freenet.unreportPost(author, postId);
@@ -2028,20 +2064,24 @@ function notifyOtherGlobalMods(author: string, postId: string, action: "removed"
   if (!me || !amGlobalMod()) return;
   const peers = freenet.globalModerators().filter((m) => m !== me);
   if (!peers.length) return;
-  const authorLabel = author === me ? "their own" : `@${getAuthorDisplayName(author)}'s`;
+  // a fediverse author has no Radica post to link: the text names the handle, the notification links nothing
+  const remote = isRemoteKey(author);
+  const name = getAuthorDisplayName(author);
+  const at = remote && (name.startsWith("@") || /^https?:\/\//i.test(name)) ? name : `@${name}`;
+  const authorLabel = author === me ? "their own" : remote ? `${at}'s fediverse` : `${at}'s`;
   const text =
     action === "removed"
       ? `removed ${authorLabel} post (already moderated)`
       : action === "dismissed"
         ? `dismissed the report on ${authorLabel} post (already moderated)`
-        : `banned @${getAuthorDisplayName(author)} (already moderated)`;
+        : `banned ${at} (already moderated)`;
   for (const peer of peers) {
     void freenet.addNotification(peer, {
       type: "report",
       from: me,
       text,
-      ...(postId ? { linkPostId: postId } : {}),
-      ...(author ? { linkPostOwner: author } : {}),
+      ...(postId && !remote ? { linkPostId: postId } : {}),
+      ...(author && !remote ? { linkPostOwner: author } : {}),
     }).catch(() => {});
   }
 }
@@ -2120,6 +2160,55 @@ async function refreshBlocklistsAndModeration(triggerBtn?: HTMLButtonElement | n
 }
 
 blocklistsRefreshBtn?.addEventListener("click", () => void refreshBlocklistsAndModeration(blocklistsRefreshBtn));
+
+/** A reported or handled fediverse note in the Moderation tab (TASK-105): who, where, which buttons it drives. */
+interface FediModFill {
+  author: string;
+  id: string;
+  target: string;
+  url?: string;
+  handle?: string;
+}
+/** What a fediverse moderation row shows, hashed: the skeleton changes (and is refilled) when any of it changes. */
+const fediModSig = (f: FediModFill): string => fediHash(JSON.stringify([f, fediPreviewOf(f.author, f.id)]));
+/** The note's text when this device has it as a card (masked as cards are), else a pointer to the original. */
+function fediPreviewOf(author: string, id: string): string {
+  const item = fediItems().find((i) => i.authorKey === author && i.object === id);
+  if (!item) return "(fediverse post: not in your feed here, open the original)";
+  const text = item.summary ? `Content warning: ${item.summary}\n${item.text}` : item.text;
+  return `${item.attachments.length ? "🖼 " : ""}${text.slice(0, 200)}`;
+}
+/** Fill fediverse moderation rows: remote values by textContent, button targets by dataset (never through HTML). */
+function fillFediModRows(root: HTMLElement, fills: FediModFill[]): void {
+  root.querySelectorAll<HTMLElement>("[data-fedi-mod]").forEach((row) => {
+    const f = fills[Number(row.dataset.fediMod)];
+    if (!f) return;
+    const who = row.querySelector<HTMLElement>('[data-fedi-slot="who"]');
+    if (who) {
+      who.textContent = f.handle ?? getAuthorDisplayName(f.author);
+      who.title = f.author.slice("fedi:".length);
+    }
+    const preview = row.querySelector<HTMLElement>('[data-fedi-slot="preview"]');
+    if (preview) preview.textContent = fediPreviewOf(f.author, f.id);
+    const open = row.querySelector<HTMLAnchorElement>('[data-fedi-slot="open"]');
+    setFediLink(open, f.url ?? f.id);
+    if (open && !open.hasAttribute("href")) open.hidden = true;
+    row.querySelectorAll<HTMLElement>("button[data-act]").forEach((b) => {
+      b.dataset.author = f.author;
+      b.dataset.postId = f.id;
+      b.dataset.target = f.target;
+      b.dataset.media = "";
+      if (f.url) b.dataset.fediUrl = f.url;
+      if (f.handle) b.dataset.fediHandle = f.handle;
+    });
+  });
+}
+/** The report body field a moderator's Remove of a fediverse note carries (checked again by `reportExtraFor`). */
+function fediExtraOf(btn: HTMLElement, author: string, id: string): ReportExtra {
+  const actor = fediActorOf(author);
+  return { fedi: { url: btn.dataset.fediUrl ?? id, handle: btn.dataset.fediHandle ?? actor?.handle ?? author.slice("fedi:".length) } };
+}
+
 function renderModDashboard() {
   const me = currentIdentity!.pubkey;
   const btn = (act: string, label: string, attrs: string, cls = "btn-secondary") =>
@@ -2137,11 +2226,13 @@ function renderModDashboard() {
 
   // Warm peers for all reporters, moderators, and authors so display names and avatars resolve (only warm unseen peers to prevent infinite re-render loops)
   const peersToWarm = [
-    ...queue.map((it) => it.target.slice(0, it.target.indexOf(":"))),
+    ...queue.map((it) => splitReportTarget(it.target).author),
     ...queue.flatMap((it) => it.reporterKeys ?? []),
-    ...handled.map((h) => h.target.slice(0, h.target.indexOf(":"))),
+    ...handled.map((h) => splitReportTarget(h.target).author),
     ...handled.map((h) => h.moderator),
-  ].filter((pk) => pk && !warmedModPeers.has(pk));
+  ].filter((pk) => pk && !isRemoteKey(pk) && !warmedModPeers.has(pk)); // a fediverse author has no Radica feed to fetch
+  // fediverse notes (TASK-105): skeleton rows here, handle/link/preview/button data filled in by textContent and dataset
+  const fediFills: FediModFill[] = [];
 
   if (peersToWarm.length) {
     for (const pk of peersToWarm) warmedModPeers.add(pk);
@@ -2153,10 +2244,9 @@ function renderModDashboard() {
   const itemHtml = (items: typeof queue) =>
     items
       .map((it) => {
-        const colon = it.target.indexOf(":");
-        const author = it.target.slice(0, colon);
-        const postId = it.target.slice(colon + 1);
-        const post = timelinePosts.find((p) => p.author === author && p.id === postId);
+        const { author, id: postId } = splitReportTarget(it.target);
+        const remote = isRemoteKey(author);
+        const post = remote ? undefined : timelinePosts.find((p) => p.author === author && p.id === postId);
         const media = post ? postMediaHash(post) : null;
         const postCaption = post ? (freenet.postEdit(author, postId)?.caption ?? post.caption) : "";
         const preview = post ? `${post.media_uri ? "🖼 " : ""}${postCaption.slice(0, 200)}` : "(post not loaded here)";
@@ -2179,6 +2269,16 @@ function renderModDashboard() {
             </div>`
           : (it.reasons.length ? `<small style="color: var(--text-muted);">${it.reasons.map((r) => `“${escapeHtml(r)}”`).join(" · ")}</small>` : "");
 
+        if (remote) {
+          const n = fediFills.push({ author, id: postId, target: it.target, url: it.url, handle: it.handle }) - 1;
+          return `<div data-fedi-mod="${n}" data-fedi-sig="${fediModSig(fediFills[n])}" style="border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;">
+          <div style="font-size: 0.8rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">${held.has(it.target) ? `<span title="Hidden on its own: Dismiss shows it again, Remove removes it" style="color: var(--primary); font-weight: 600;">⏸ held by the AI helper</span> · ` : ""}<b data-fedi-slot="who"></b><span class="fedi-badge">${renderIcon("globe", { className: "icon-xs" })}<span>Fediverse</span></span>
+            <small style="color: var(--text-muted);">· ${it.reporters} report${it.reporters === 1 ? "" : "s"}${it.trusted ? `, ${it.trusted} from people you trust` : ""}</small></div>
+          <div style="font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere;" data-fedi-slot="preview"></div>
+          ${reportersHtml}
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">${btn("remove", "Remove", "", "btn-primary")}${btn("ban", "Ban author", "")}${btn("dismiss", "Dismiss", "")}<a class="btn-secondary btn-sm" data-fedi-slot="open" target="_blank" rel="noopener noreferrer nofollow">Open original</a></div>
+        </div>`;
+        }
         return `<div style="border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;">
           <div style="font-size: 0.8rem;">${held.has(it.target) ? `<span title="Hidden on its own: Dismiss shows it again, Remove removes it" style="color: var(--primary); font-weight: 600;">⏸ held by the AI helper</span> · ` : ""}<a href="#" data-act="profile" data-author="${escapeHtml(author)}"><b>${escapeHtml(getAuthorDisplayName(author))}</b></a>
             <small style="color: var(--text-muted);">· ${it.reporters} report${it.reporters === 1 ? "" : "s"}${it.trusted ? `, ${it.trusted} from people you trust` : ""}${postId.startsWith("comm_") ? " · comment" : ""}</small></div>
@@ -2189,11 +2289,13 @@ function renderModDashboard() {
       })
       .join("");
   // skipped when unchanged: a sync redraws this on every update, which would close the open <details> under the reader
-  setHtmlIfChanged(document.getElementById("mod-queue")!,
+  const modQueueEl = document.getElementById("mod-queue")!;
+  setHtmlIfChanged(modQueueEl,
     (itemHtml(heard) || (strangers.length ? "" : "<small>Nothing reported.</small>")) +
     (strangers.length
       ? `<details style="margin-top: 8px;"><summary style="cursor: pointer; font-size: 0.8rem; color: var(--text-muted);">Reported only by people outside your network (${strangers.length}): anyone can make a key, so these wait here</summary><div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">${itemHtml(strangers)}</div></details>`
       : ""));
+  fillFediModRows(modQueueEl, fediFills);
 
   const handledSection = document.getElementById("mod-handled-section") as HTMLElement | null;
   const handledEl = document.getElementById("mod-handled") as HTMLElement | null;
@@ -2202,10 +2304,9 @@ function renderModDashboard() {
     handledSection.style.display = handled.length ? "" : "none";
     if (handledCountEl) handledCountEl.textContent = handled.length ? `(${handled.length})` : "";
     const handledRowHtml = (h: (typeof handled)[number]) => {
-      const colon = h.target.indexOf(":");
-      const author = h.target.slice(0, colon);
-      const postId = h.target.slice(colon + 1);
-      const post = timelinePosts.find((p) => p.author === author && p.id === postId);
+      const { author, id: postId } = splitReportTarget(h.target);
+      const remote = isRemoteKey(author);
+      const post = remote ? undefined : timelinePosts.find((p) => p.author === author && p.id === postId);
       const postCaption = post ? (freenet.postEdit(author, postId)?.caption ?? post.caption) : "";
       const preview = post ? `${post.media_uri ? "🖼 " : ""}${postCaption.slice(0, 140)}` : "(post not loaded here)";
       const isRemoved = h.action === "removed";
@@ -2215,6 +2316,20 @@ function renderModDashboard() {
         h.reason && h.reason !== "Removed by Radica's moderators" ? `Reason: “${escapeHtml(h.reason)}”` : "",
         h.reporters ? `${h.reporters} report${h.reporters === 1 ? "" : "s"}${h.reasons.length ? ` (${h.reasons.map((r) => `“${escapeHtml(r)}”`).join(" · ")})` : ""}` : "",
       ].filter(Boolean).join(" · ");
+      if (remote) {
+        const n = fediFills.push({ author, id: postId, target: h.target, url: h.url, handle: h.handle }) - 1;
+        return `<div data-fedi-mod="${n}" data-fedi-sig="${fediModSig(fediFills[n])}" style="border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; opacity: 0.9;">
+        <div style="font-size: 0.8rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline;">
+          <span style="font-weight: 600; color: ${isRemoved ? "var(--danger, #c62828)" : "var(--primary)"};">${isRemoved ? "Removed" : "Dismissed"}</span>
+          <span>by <a href="#" data-act="profile" data-author="${escapeHtml(h.moderator)}" style="font-weight: 600; text-decoration: none;">${escapeHtml(modLabel)}</a></span>
+          <small style="color: var(--text-muted);">· ${escapeHtml(formatTimeAgo(h.ts))}</small>
+          <span style="margin-left: auto;"><b data-fedi-slot="who"></b> <small style="color: var(--text-muted);">· fediverse</small></span>
+        </div>
+        <div style="font-size: 0.82rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted);" data-fedi-slot="preview"></div>
+        ${reasonLine ? `<div style="font-size: 0.76rem; color: var(--text-muted);">${reasonLine}</div>` : ""}
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;"><a class="btn-secondary btn-sm" data-fedi-slot="open" target="_blank" rel="noopener noreferrer nofollow">Open original</a>${h.moderator === me ? btn("undo-mod-decision", "Undo", `data-action="${h.action}"`) : ""}</div>
+      </div>`;
+      }
       return `<div style="border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; opacity: 0.9;">
         <div style="font-size: 0.8rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline;">
           <span style="font-weight: 600; color: ${isRemoved ? "var(--danger, #c62828)" : "var(--primary)"};">${isRemoved ? "Removed" : "Dismissed"}</span>
@@ -2234,6 +2349,7 @@ function renderModDashboard() {
       (older.length
         ? `<details style="margin-top: 4px;"><summary style="cursor: pointer; font-size: 0.8rem; color: var(--text-muted);">Show ${older.length} older decision${older.length === 1 ? "" : "s"}</summary><div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">${older.map(handledRowHtml).join("")}</div></details>`
         : ""));
+    fillFediModRows(handledEl, fediFills);
   }
 
   const banned: string[] = [];
@@ -2308,6 +2424,8 @@ const notifsSoundBtn = document.getElementById("notifs-sound-btn") as HTMLButton
 
 function getAuthorDisplayName(pubkey: string): string {
   if (!pubkey) return "";
+  // a fediverse author (TASK-105): name or handle from the inbox, else @user@host from the actor URL. Plain text.
+  if (isRemoteKey(pubkey)) return fediAuthorLabel(pubkey) ?? pubkey;
   if (pubkey.includes("<") && pubkey.includes(">")) {
     const match = pubkey.match(/^(.*?)\s*<.*?>$/);
     if (match && match[1].trim()) return match[1].trim();
@@ -2329,6 +2447,8 @@ function getAuthorDisplayName(pubkey: string): string {
 setFreetreeNames(getAuthorDisplayName); // a Freetree link made of a persona key shows that persona's name
 
 function getAuthorAvatarUrl(pubkey: string): string {
+  // never a remote server's picture for a fediverse author: those load only through the card's picture gate
+  if (isRemoteKey(pubkey)) return generateDefaultAvatar(pubkey);
   if (currentIdentity && pubkey === currentIdentity.pubkey && currentProfile?.avatar_url) {
     return currentProfile.avatar_url;
   }
@@ -3580,7 +3700,18 @@ function renderTimeline() {
     return;
   }
 
-  if (filtered.length === 0) {
+  // fediverse cards (TASK-105): followed accounts' notes, merged by time in Explore/Following (All or Thought, Recent);
+  // hidden or blocked remote authors and reported, removed or AI-held notes are dropped by the same policy
+  const timeline: TimelineEntry<Post>[] = mergeTimeline(filtered, visibleFediItems(fediItems(), policy), {
+    scope: currentFeedScope,
+    category: currentCategory,
+    sort: currentFeedSort,
+    community: Boolean(activeCommunity),
+    search: searchQuery,
+    tag: activeTagFilter,
+  });
+
+  if (timeline.length === 0) {
     if (currentFeedScope === "saved") {
       postsContainer.innerHTML = `<div class="empty-state"><p>Nothing saved yet. Press Save under a post to keep it here.</p></div>`;
     } else if (currentFeedScope === "myposts" && !feedAuthor) {
@@ -3614,26 +3745,30 @@ function renderTimeline() {
     visiblePosts = POSTS_PER_PAGE;
   }
   const moreHtml =
-    filtered.length > visiblePosts
-      ? `<div class="load-more"><button type="button" class="btn-secondary" id="load-more-btn">Show more (${filtered.length - visiblePosts} left)</button></div>`
+    timeline.length > visiblePosts
+      ? `<div class="load-more"><button type="button" class="btn-secondary" id="load-more-btn">Show more (${timeline.length - visiblePosts} left)</button></div>`
       : "";
 
   const { allKnownPosts, repostCounts } = collectKnownPosts();
 
-  const items = filtered
+  const items = timeline
     .slice(0, visiblePosts)
-    .filter((post) => SAFE_ID.test(post.id) && HEX64.test(post.author))
-    .map((post) => ({
-      key: `card-${post.id}`,
-      html: buildPostCardHtml(post, {
-        allKnownPosts,
-        repostCounts,
-        mod,
-        me,
-        topWot,
-        singleView: false,
-      }),
-    }));
+    .filter((e) => e.kind === "fedi" || (SAFE_ID.test(e.post.id) && HEX64.test(e.post.author)))
+    .map((e) =>
+      e.kind === "fedi"
+        ? fediFeedEntry(e.item)
+        : {
+            key: `card-${e.post.id}`,
+            html: buildPostCardHtml(e.post, {
+              allKnownPosts,
+              repostCounts,
+              mod,
+              me,
+              topWot,
+              singleView: false,
+            }),
+          },
+    );
   if (moreHtml) items.push({ key: "load-more", html: moreHtml });
   // a changed card is rebuilt (a new comment, "12m ago" turning "13m ago"): what is being typed in its comment box stays
   const typing = Array.from(postsContainer.querySelectorAll<HTMLTextAreaElement>(".comment-input")).filter((i) => i.value);
@@ -3648,8 +3783,10 @@ function renderTimeline() {
   // Scroll Pinning: if reading down the feed (or focused on a post/input), anchor to the card currently in view
   // so incoming posts above or older posts loaded below do not cause layout shifts.
   const anchor = isFeedSwitch ? null : findFeedScrollAnchor(postsContainer);
+  fediBeforeRender(); // a fediverse reply box being typed in keeps its focus and caret when its card is rebuilt
   // sync passes redraw the feed every few seconds: only new or changed cards are built and touch the DOM
   reconcileItems(postsContainer, items, (el) => el.id || (el.classList.contains("load-more") ? "load-more" : undefined));
+  fillFediCards(postsContainer); // remote data goes into fediverse cards by textContent only, after they are in place
   if (openMenuCardId) {
     const card = document.getElementById(openMenuCardId);
     card?.querySelector("details.post-more")?.setAttribute("open", "");
@@ -4867,7 +5004,7 @@ initPostActions({
 });
 
 /** Emergency moderation of the public timeline: a report on my blocklist, which everyone following the maintainer's follows. */
-async function globalRemove(author: string, id: string, media?: string | null) {
+async function globalRemove(author: string, id: string, media?: string | null, extra?: ReportExtra) {
   try {
     await refreshAllGlobalModLogs();
     if (!(await guardDuplicateModeration(`${author}:${id}`, "remove"))) {
@@ -4875,7 +5012,9 @@ async function globalRemove(author: string, id: string, media?: string | null) {
       renderTimeline();
       return;
     }
-    await freenet.reportPost(author, id, "Removed by Radica's moderators", media);
+    // a fediverse note (`fedi:` author) carries its page and handle, so the moderation queue can show and link it
+    if (extra) await freenet.reportPost(author, id, "Removed by Radica's moderators", media ?? null, false, extra);
+    else await freenet.reportPost(author, id, "Removed by Radica's moderators", media);
     notifyOtherGlobalMods(author, id, "removed");
     showToast("Removed for everyone who follows Radica's moderation.", "info");
   } catch (e) {
@@ -7466,6 +7605,9 @@ async function notifCounts(): Promise<(n: NotificationItem) => boolean> {
       const mine = freenet.eventRsvps(n.from, n.linkPostId).get(currentIdentity!.pubkey)?.status;
       return mine === "going" || mine === "interested";
     }
+    // fediverse activity (TASK-105, recorded on this device from my bridge inbox): replies, likes, boosts and follows
+    // count; a mention comes from someone I do not follow, so it waits under "Others" like a stranger's
+    if (isRemoteKey(n.from)) return n.type !== "mention";
     if (isKnownSender(n.from)) return true;
     if (n.type === "report") return true;
     if (n.type === "mail") return true;
@@ -7489,7 +7631,7 @@ openNotifsBtn.addEventListener("click", async () => {
   const notifs = [...main.slice(0, NOTIFS_SHOWN), ...others.slice(0, NOTIFS_SHOWN)];
   await renderNotifs(notifs);
   // only senders with no known name or avatar are fetched (at most every 10 min, parsed in a worker); redraw once they are
-  void freenet.warmPeers(notifs.map((n) => n.from)).then(() => { if (notifsModal.style.display !== "none") void renderNotifs(notifs); });
+  void freenet.warmPeers(notifs.map((n) => n.from).filter((k) => !isRemoteKey(k))).then(() => { if (notifsModal.style.display !== "none") void renderNotifs(notifs); });
 });
 
 async function renderNotifs(notifs: NotificationItem[]) {
@@ -7506,12 +7648,19 @@ async function renderNotifs(notifs: NotificationItem[]) {
   };
 
   const icon = (paths: string) => `<svg viewBox="0 0 24 24" class="svg-icon icon-md" aria-hidden="true">${paths}</svg>`;
+  // a fediverse row (TASK-105) carries no remote text in its HTML: name, text and id are filled in below
+  const remoteRows: NotificationItem[] = [];
   const row = (n: NotificationItem) => `
-      <div class="notif-item ${n.read ? "" : "unread"}" data-notif-id="${escapeHtml(n.id)}">
+      <div class="notif-item ${n.read ? "" : "unread"}" ${isRemoteKey(n.from) ? `data-fedi-notif="${remoteRows.push(n) - 1}"` : `data-notif-id="${escapeHtml(n.id)}"`}>
         <div class="notif-text">
           ${n.type === "event" ? renderIcon("calendar", { className: "icon-xs", ariaLabel: "Event reminder" }) : ""}
-          <span style="font-weight: 700;" title="${escapeHtml(n.from)}">${escapeHtml(getAuthorDisplayName(n.from))}</span>
-          <span>${escapeHtml(n.text)}</span>
+          ${
+            isRemoteKey(n.from)
+              ? `<span style="font-weight: 700;" data-fedi-slot="from"></span> <span class="fedi-badge">${renderIcon("globe", { className: "icon-xs" })}<span>Fediverse</span></span>
+          <span data-fedi-slot="text"></span>`
+              : `<span style="font-weight: 700;" title="${escapeHtml(n.from)}">${escapeHtml(getAuthorDisplayName(n.from))}</span>
+          <span>${escapeHtml(n.text)}</span>`
+          }
           ${aboutPost(n.linkPostId)}
         </div>
         <span class="notif-time">${formatTimeAgo(n.timestamp)}</span>
@@ -7531,6 +7680,18 @@ async function renderNotifs(notifs: NotificationItem[]) {
       (others.length
         ? `<details class="notif-others"><summary>Others (${others.length}): from people outside your network, they do not count as unread</summary>${others.map(row).join("")}</details>`
         : "");
+    notifsList.querySelectorAll<HTMLElement>("[data-fedi-notif]").forEach((el) => {
+      const n = remoteRows[Number(el.dataset.fediNotif)];
+      if (!n) return;
+      el.dataset.notifId = n.id;
+      const from = el.querySelector<HTMLElement>('[data-fedi-slot="from"]');
+      if (from) {
+        from.textContent = getAuthorDisplayName(n.from);
+        from.title = n.from.slice("fedi:".length);
+      }
+      const text = el.querySelector<HTMLElement>('[data-fedi-slot="text"]');
+      if (text) text.textContent = n.text;
+    });
   }
 }
 
@@ -7657,7 +7818,7 @@ async function showMyPost(postId: string, author = currentIdentity?.pubkey, fres
 
 /** Whether a notification points anywhere: a post, a profile, a chat or a mail. */
 function notificationHasTarget(n: NotificationItem): boolean {
-  return !!(n.linkPostId || n.type === "follow" || n.type === "chat" || n.linkRoomId || n.type === "mail" || n.linkMailId);
+  return !!(n.linkPostId || n.linkUrl || (n.type === "follow" && !isRemoteKey(n.from)) || n.type === "chat" || n.linkRoomId || n.type === "mail" || n.linkMailId);
 }
 
 /** Go to what a notification is about; opening it also marks it read. */
@@ -7699,9 +7860,13 @@ async function openNotification(n: NotificationItem) {
       const repName = getAuthorDisplayName(n.from);
       showToast(`Report from @${repName}: ${n.text}`, "info");
     }
+  } else if (n.linkUrl && (n.type === "comment" || n.type === "mention" || !n.linkPostId)) {
+    // fediverse activity (only this device writes linkUrl): a reply or mention lives on its server, as does the
+    // profile of someone who followed me; checked before "follow", whose `from` is a fedi: key and not a persona
+    openExternalUrl(n.linkUrl, { fallbackWindowOpen: true });
   } else if (n.linkPostId) {
     await showMyPost(n.linkPostId, n.linkPostOwner, true);
-  } else if (n.type === "follow") {
+  } else if (n.type === "follow" && !isRemoteKey(n.from)) {
     await openUserProfile(n.from);
   } else if (n.type === "chat" || n.linkRoomId) {
     const isSecret = !!(
@@ -8590,6 +8755,24 @@ initMailGlue({
   mailUserAddressDisplay,
 });
 
+// Fediverse (TASK-105): Settings → Fediverse bridge, Identity → Fediverse, fediverse cards in the feed and Activity
+initFediGlue({
+  me: () => currentIdentity?.pubkey ?? null,
+  policy: () => getModerationPolicy(),
+  amGlobalMod,
+  formatTimeAgo,
+  renderTimeline: scheduleRenderTimeline,
+  refreshNotifications: () => void updateNotificationsBadge(),
+  moderationChanged: () => {
+    updateBlocklistsBadge();
+    if (!isOpen(blocklistsModal)) return;
+    if (paneModeration && paneModeration.style.display !== "none") renderModDashboard();
+    else renderBlocklists();
+  },
+  globalRemove: (author, id, extra) => globalRemove(author, id, null, extra),
+  requireIdentity,
+});
+
 initGreenhouse({
   whoAmI: () => currentIdentity?.pubkey ?? null,
   displayName: getAuthorDisplayName,
@@ -8979,6 +9162,7 @@ async function init() {
   refreshOpenProfileExtrasUI();
   renderIdentityModal();
   updateNotificationsBadge();
+  void fediSignedIn(); // talks to the fediverse bridge only if this persona claimed a handle on this device before
   void maybeShowWelcome();
   if (!isMessengerMode()) void refreshSupporters();
   // a post I was writing when the page closed

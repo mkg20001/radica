@@ -4,7 +4,7 @@
 // imports nothing from calls.ts (which imports this). No DOM beyond `message` events; `ui/tests` drives it with fakes.
 import { getNativeBridge } from "./platformBridge.ts";
 
-type Backend = "auto" | "webview" | "rust" | "libp2p"; // calls.ts `CallBackend`
+type Backend = "auto" | "webview" | "rust" | "libp2p"; // the wire value: calls.ts `hostConfig` (libp2p switch, else the WebRTC engine)
 
 /** Page -> host, through `__radicaNative.rtc`. */
 export type RtcHostMessage = { v: 1 } & (

@@ -1,0 +1,27 @@
+# TASK-105 core-1: test vectors for Radica's TypeScript port of fedlink's portal protocol (`ui/src/fedlinkWire.ts`),
+# made by fedlink's own Rust at a pinned rev. A dev tool only: never built by CI, never bundled (fedlink-meta-contract
+# is AGPL through viso-auth). Regenerate: `cargo run -- --write ..` from this directory (in `nix develop`), then commit
+# the JSON files next to it. Bump `rev` together with `ui/testnet/fedlink/clover-pins.json` and the flake input.
+[package]
+name = "radica-fedlink-fixtures"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[[bin]]
+name = "radica-fedlink-fixtures"
+path = "src/main.rs"
+
+[dependencies]
+fedlink-core = { package = "freenet-fedlink-core", git = "https://github.com/free-network/fedlink", rev = "b30cb92cf0f3f334952c960fd3233fa997fafdef", features = ["publisher"] }
+fedlink-meta-contract = { git = "https://github.com/free-network/fedlink", rev = "b30cb92cf0f3f334952c960fd3233fa997fafdef", default-features = false }
+ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
+serde = "1"
+serde_json = "1"
+# fedlink_core::write signs with it. No rev here on purpose: the same source as fedlink's workspace dependency, so it is
+# one crate; Cargo.lock (seeded from fedlink's at the pinned rev) pins it to 0a03cbe.
+signed-shard-contract = { git = "https://github.com/free-network/freenet-shared", default-features = false, features = ["publisher"] }
+bs58 = "0.5"
+
+[workspace]

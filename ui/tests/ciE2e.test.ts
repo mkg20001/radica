@@ -18,8 +18,10 @@ import {
   SECRET_ENV,
   SKIP_FILE,
   STEPS,
+  CALL_STEPS,
   blockedBy,
   checkTools,
+  missingStepTools,
   classify,
   exitCodeOf,
   failureLine,
@@ -32,8 +34,11 @@ import {
   renderSummary,
   secretsFrom,
   statusText,
+  stepEnv,
 } from "../scripts/ci-e2e-lib.mjs";
 import { SKIP_FILE as LIB_SKIP_FILE, skip } from "../testnet/e2e/lib.mjs";
+import { matrixE2ePaths } from "../scripts/matrix-e2e-lib.mjs";
+import { scrubDir } from "../scripts/scrub.mjs";
 
 const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = path.resolve(UI, "..");
@@ -57,7 +62,14 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     "e2e-signin",
     "e2e-two-users",
     "e2e-close-b",
+    "e2e-fedi-nobridge",
     "e2e-call",
+    "e2e-call-matrix",
+    "e2e-call-video",
+    "e2e-call-devices",
+    "e2e-call-hangup",
+    "e2e-matrix",
+    "e2e-fedlink",
     "no-testnet-after",
   ]);
   assert.equal(new Set(IDS).size, IDS.length);
@@ -66,8 +78,9 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     assert.ok(s.timeoutMin > 0 && s.timeoutMin <= 30, s.id);
     for (const n of s.needs) assert.ok(IDS.indexOf(n) < IDS.indexOf(s.id), `${s.id} needs ${n}, which runs later`);
   }
-  // only the call is best-effort
-  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call"]);
+  // only the calls and the fediverse step (TASK-105) are best-effort
+  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
+  assert.deepEqual(CALL_STEPS, ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"]);
   assert.equal(STEPS.find((s) => s.id === "tools").cmd, null);
   assert.equal(GRACE_MS, 60_000);
   assert.equal(CI_DIR, ".testnet-harness/ci");
@@ -75,7 +88,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
 
 test("STEPS: harness steps run the headless harness on existing e2e scripts, the first one fresh", () => {
   const harness = STEPS.filter((s) => s.harness);
-  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-call"]);
+  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-fedi-nobridge", "e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
   for (const s of harness) {
     assert.deepEqual(s.cmd.slice(0, 3), ["node", "ui/scripts/testnet-headless.mjs", "run"]);
     assert.equal(s.cmd.at(-1), s.script);
@@ -85,9 +98,56 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   assert.ok(harness[0].cmd.includes("--fresh"));
   for (const s of harness.slice(1)) {
     assert.ok(!s.cmd.includes("--fresh"), `${s.id} reuses the testnet`);
-    assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
+    // e2e-fedlink (TASK-105) and e2e-fedi-nobridge (TASK-102) run A alone
+    if (s.id !== "e2e-fedlink" && s.id !== "e2e-fedi-nobridge") assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
+    // TASK-102: fedlink is on by default; every harness step but e2e-fedlink keeps it off, right after `run`
+    if (s.id === "e2e-fedlink") assert.ok(!s.cmd.includes("--no-fedlink") && !s.cmd.includes("--fedlink"), "e2e-fedlink proves the default");
+    else {
+      assert.equal(s.cmd[3], "--no-fedlink", `${s.id} runs --no-fedlink`);
+      assert.ok(!s.cmd.includes("--fedlink"), s.id);
+    }
   }
+  const fed = STEPS.find((s) => s.id === "e2e-fedlink");
+  assert.deepEqual(fed.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--script", "ui/testnet/e2e/fedlink.mjs"]);
+  assert.ok(!fed.cmd.includes("--b"));
+  // TASK-102: the no-bridge step: required, A alone, right after e2e-close-b, no extra tools
+  const nob = STEPS.find((s) => s.id === "e2e-fedi-nobridge");
+  assert.deepEqual(nob.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--no-fedlink", "--script", "ui/testnet/e2e/fedi-nobridge.mjs"]);
+  assert.equal(nob.script, "ui/testnet/e2e/fedi-nobridge.mjs");
+  assert.equal(nob.kind, "required");
+  assert.equal(nob.timeoutMin, 10);
+  assert.deepEqual(nob.needs, ["build", "tools", "desktop-build"]);
+  assert.equal(nob.harness, true);
+  assert.ok(!("tools" in nob) && !("env" in nob));
+  assert.equal(IDS.indexOf("e2e-fedi-nobridge"), IDS.indexOf("e2e-close-b") + 1, "right after e2e-close-b");
+  // the Matrix bridge e2e starts its testnet with --no-fedlink and never passes RADICA_TESTNET_FEDLINK on
+  const mx = fs.readFileSync(path.join(ROOT, "ui/scripts/matrix-bridge-e2e.mjs"), "utf8");
+  assert.match(mx, /testnet\.mjs"\), "--no-app", "--no-fedlink"/);
+  assert.match(mx, /childEnv\(process\.env, \{[^}]*\}, \[[^\]]*"RADICA_TESTNET_FEDLINK"/, "RADICA_TESTNET_FEDLINK dropped from the runner's env");
+  assert.deepEqual(fed.tools, ["fedlink-bridge", "gotosocial"]);
+  assert.ok(IDS.indexOf("e2e-fedlink") === IDS.indexOf("no-testnet-after") - 1, "right before no-testnet-after");
   assert.equal(STEPS.find((s) => s.id === "e2e-call").script, "ui/testnet/e2e/call.mjs");
+  // TASK-095: the call matrix needs the debug build's fake audio device (no sound card on the harness)
+  const matrix = STEPS.find((s) => s.id === "e2e-call-matrix");
+  assert.equal(matrix.script, "ui/testnet/e2e/call-matrix.mjs");
+  assert.deepEqual(matrix.env, { RADICA_CALL_FAKE_AUDIO: "1" });
+  // TASK-096: the libp2p video call too (the native engine carries its audio)
+  const video = STEPS.find((s) => s.id === "e2e-call-video");
+  assert.equal(video.script, "ui/testnet/e2e/call-video.mjs");
+  assert.deepEqual(video.env, { RADICA_CALL_FAKE_AUDIO: "1" });
+  // TASK-106: device choice, the fake native microphones and speakers ("Fake microphone 1/2", "Fake speaker 1/2")
+  const dev = STEPS.find((s) => s.id === "e2e-call-devices");
+  assert.equal(dev.script, "ui/testnet/e2e/call-devices.mjs");
+  assert.deepEqual(dev.env, { RADICA_CALL_FAKE_AUDIO: "1" });
+  assert.equal(dev.kind, "best-effort");
+  assert.equal(IDS.indexOf("e2e-call-devices"), IDS.indexOf("e2e-call-video") + 1, "after the video call");
+  // TASK-103: Window release, the hang-up rounds (the native engine needs the fake audio too)
+  const hangup = STEPS.find((s) => s.id === "e2e-call-hangup");
+  assert.equal(hangup.script, "ui/testnet/e2e/call-hangup.mjs");
+  assert.deepEqual(hangup.env, { RADICA_CALL_FAKE_AUDIO: "1" });
+  assert.equal(hangup.kind, "best-effort");
+  assert.equal(IDS.indexOf("e2e-call-hangup"), IDS.indexOf("e2e-call-devices") + 1, "after the device choice");
+  assert.deepEqual(STEPS.filter((s) => s.env).map((s) => s.id), ["e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"], "no other step changes the environment");
   // desktop-test needs ui/dist (build.rs embeds it); the --locked cargo commands
   for (const id of ["desktop-test", "desktop-build"]) {
     const s = STEPS.find((x) => x.id === id);
@@ -100,6 +160,81 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
 test("root package.json runs ci:e2e with the runner", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.equal(pkg.scripts["ci:e2e"], "node ui/scripts/ci-e2e.mjs");
+});
+
+// TASK-100 test-2: the Matrix bridge e2e step
+test("STEPS: e2e-matrix runs the Matrix bridge e2e on the harness testnet, required, no harness, after the call", () => {
+  const s = STEPS.find((x) => x.id === "e2e-matrix");
+  assert.ok(s, "e2e-matrix is a step");
+  assert.equal(IDS.indexOf("e2e-matrix"), IDS.indexOf("e2e-call-hangup") + 1, "right after the call steps (e2e-call, e2e-call-matrix, e2e-call-video, e2e-call-devices, e2e-call-hangup)");
+  assert.equal(IDS.indexOf("e2e-fedlink"), IDS.indexOf("e2e-matrix") + 1, "right before e2e-fedlink (TASK-105), then no-testnet-after");
+  assert.equal(s.kind, "required");
+  assert.deepEqual([...s.needs].sort(), ["build", "tools"]);
+  assert.ok(!s.needs.includes("desktop-build"), "no desktop app, no display");
+  assert.deepEqual(s.cmd, ["node", "ui/scripts/matrix-bridge-e2e.mjs"]);
+  assert.equal(s.script, "ui/scripts/matrix-bridge-e2e.mjs");
+  assert.ok(fs.existsSync(path.join(ROOT, s.script)), `${s.script} exists`);
+  assert.ok(!s.cmd.includes("--fresh"), "reuses the harness testnet the harness steps left");
+  assert.equal(s.timeoutMin, 15);
+  assert.equal(s.testnet, true);
+  assert.equal(s.runs, ".testnet-harness/matrix/runs");
+  assert.ok(!s.harness, "not a harness step (no Xvfb, no Linux-only preset)");
+  assert.match(s.title, /Matrix/);
+  // the runs dir is the one the e2e script writes (matrix-e2e-lib.mjs)
+  assert.equal(path.relative(ROOT, matrixE2ePaths(ROOT).runs), s.runs);
+  // e2e-matrix is the only step with explicit testnet/runs fields (harness steps imply both)
+  assert.deepEqual(STEPS.filter((x) => x.testnet || x.runs).map((x) => x.id), ["e2e-matrix"]);
+  assert.ok(CI_USAGE.includes("e2e-matrix"));
+});
+
+test("planSteps: e2e-matrix has no platform preset (darwin/win32, local or CI), unlike the harness steps", () => {
+  for (const platform of ["linux", "darwin", "win32"]) {
+    for (const ci of [false, true]) {
+      const s = planSteps(STEPS, { platform, ci }).find((x) => x.id === "e2e-matrix");
+      assert.equal(s.preset, null, `${platform} ci=${ci}`);
+      assert.equal(s.kind, "required");
+    }
+  }
+  // the call's opt-in does not touch it
+  assert.equal(planSteps(STEPS, { env: { RADICA_E2E_CALL_REQUIRED: "1" } }).find((x) => x.id === "e2e-matrix").kind, "required");
+  // --only keeps it runnable alone with what it needs
+  assert.deepEqual(planSteps(STEPS, { only: ["e2e-matrix", "build", "tools"] }).map((s) => s.id), ["tools", "build", "e2e-matrix"]);
+});
+
+test("blockedBy: e2e-matrix waits for build and tools, not for the desktop or harness steps", () => {
+  const s = STEPS.find((x) => x.id === "e2e-matrix");
+  const done = (ids) => ids.map((id) => ({ id, status: "passed" }));
+  const plan = planSteps(STEPS).map((x) => x.id);
+  // the harness steps and the desktop ones failed: e2e-matrix still runs
+  const others = ["desktop-test", "desktop-build", "e2e-signin", "e2e-two-users", "e2e-close-b"].map((id) => ({ id, status: "failed" }));
+  assert.equal(blockedBy(s, [...done(["tools", "build"]), ...others, { id: "e2e-call", status: "failed (best-effort)" }], plan), null);
+  assert.deepEqual(blockedBy(s, done(["tools"]), plan), { status: "not run", reason: "build has not run" });
+  assert.deepEqual(blockedBy(s, [{ id: "tools", status: "passed" }, { id: "build", status: "failed" }], plan), { status: "not run", reason: "build failed" });
+  // run alone (--only e2e-matrix): its needs are outside the plan and count as done
+  assert.equal(blockedBy(s, [], ["e2e-matrix"]), null);
+});
+
+test("root package.json runs e2e:matrix with the Matrix bridge e2e", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.scripts["e2e:matrix"], "node ui/scripts/matrix-bridge-e2e.mjs");
+});
+
+test("ci-e2e.mjs: run dir, skip file and scrub for step.runs; node kill and log copy for step.testnet", () => {
+  const src = fs.readFileSync(path.join(UI, "scripts/ci-e2e.mjs"), "utf8");
+  assert.match(src, /import \{ scrubDir \} from "\.\/scrub\.mjs"/);
+  assert.ok(!/function scrubDir/.test(src), "scrubDir lives in scrub.mjs only");
+  assert.match(src, /step\.harness \? H\.runs : step\.runs \?/);
+  assert.match(src, /if \(step\.harness \|\| step\.testnet\) killHarnessNode\(\)/);
+  assert.match(src, /if \(step\.harness \|\| step\.testnet\) \{\s*copyNodeLogs\(step\.id\)/);
+});
+
+test("e2e workflow: runs on bridge changes and uploads the Matrix runs", () => {
+  const wf = fs.readFileSync(path.join(ROOT, ".github/workflows/e2e.yml"), "utf8");
+  for (const p of ["bridge-matrix/**", "shared/**", "attester/src/**", "attester/package*.json", "donate-app/src/**"]) {
+    assert.ok(wf.includes(`"${p}"`), `paths has ${p}`);
+  }
+  assert.ok(wf.includes(".testnet-harness/matrix/runs/"), "artifact path");
+  assert.ok(wf.includes("npm ci --prefix attester"), "the bridge needs attester/node_modules");
 });
 
 // ---------- arguments ----------
@@ -176,16 +311,58 @@ test("planSteps: non-Linux harness steps skipped locally, failed in CI", () => {
   assert.ok(planSteps(STEPS, { platform: "linux", ci: true }).every((s) => s.preset === null));
 });
 
-test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes the call required", () => {
-  const kind = (env) => planSteps(STEPS, { env }).find((s) => s.id === "e2e-call").kind;
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "1" }), "required");
-  assert.equal(kind({}), "best-effort");
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "0" }), "best-effort");
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "" }), "best-effort");
-  assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "true" }), "best-effort");
-  // nothing else changes kind
+test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes every call step required", () => {
+  for (const id of ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"]) {
+    const kind = (env) => planSteps(STEPS, { env }).find((s) => s.id === id).kind;
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "1" }), "required", id);
+    assert.equal(kind({}), "best-effort", id);
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "0" }), "best-effort", id);
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "" }), "best-effort", id);
+    assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "true" }), "best-effort", id);
+  }
+  // nothing else changes kind: the fediverse step stays best-effort
   const req = planSteps(STEPS, { env: { RADICA_E2E_CALL_REQUIRED: "1" } });
-  assert.ok(req.every((s) => s.kind === "required"));
+  assert.deepEqual(req.filter((s) => s.kind !== "required").map((s) => s.id), ["e2e-fedlink"]);
+});
+
+test("missingStepTools / planSteps hasTool: e2e-fedlink skipped outside the e2e-fedlink shell (TASK-105)", () => {
+  const fed = STEPS.find((s) => s.id === "e2e-fedlink");
+  const why = "fedlink-bridge/gotosocial not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink / nix develop .#testnet)";
+  assert.equal(missingStepTools(fed), null, "default: every tool present");
+  assert.equal(missingStepTools(fed, () => true), null);
+  assert.equal(missingStepTools(fed, () => false), why);
+  assert.match(missingStepTools(fed, (t) => t !== "gotosocial"), /^gotosocial not in this shell/);
+  assert.equal(missingStepTools(STEPS.find((s) => s.id === "e2e-call"), () => false), null, "a step without tools never misses any");
+  // only e2e-fedlink names tools
+  assert.deepEqual(STEPS.filter((s) => s.tools).map((s) => s.id), ["e2e-fedlink"]);
+  // outside the shell: preset skipped (best-effort), every other step untouched
+  const plan = planSteps(STEPS, { hasTool: (t) => !["fedlink-bridge", "gotosocial"].includes(t) });
+  for (const s of plan) assert.deepEqual(s.preset, s.id === "e2e-fedlink" ? { status: "skipped", reason: why } : null, s.id);
+  // the default hasTool leaves every preset null (as before TASK-105)
+  assert.ok(planSteps(STEPS).every((s) => s.preset === null));
+  // off Linux the platform reason wins over the tools
+  assert.deepEqual(planSteps(STEPS, { platform: "darwin", hasTool: () => false }).find((s) => s.id === "e2e-fedlink").preset, { status: "skipped", reason: "harness is Linux only" });
+  // a required step with missing tools would fail, not skip
+  const req = planSteps([{ ...fed, kind: "required" }], { hasTool: () => false });
+  assert.deepEqual(req[0].preset, { status: "failed", reason: why });
+  // the CI job's selection
+  assert.deepEqual(planSteps(STEPS, { only: ["tools", "build", "desktop-build", "e2e-fedlink"] }).map((s) => s.id), ["tools", "build", "desktop-build", "e2e-fedlink"]);
+  assert.match(CI_USAGE, /RADICA_E2E_SHELL=e2e-fedlink/);
+  assert.match(CI_USAGE, /--no-fedlink except e2e-fedlink/);
+  // the main job's selection (TASK-102 test-5): the no-bridge step runs in the plain e2e shell, nothing preset
+  const main = planSteps(STEPS, { only: ["tools", "build", "desktop-build", "e2e-signin", "e2e-fedi-nobridge", "e2e-matrix"], hasTool: (t) => !["fedlink-bridge", "gotosocial"].includes(t) });
+  assert.deepEqual(main.map((s) => [s.id, s.kind, s.preset]), [["tools", "required", null], ["build", "required", null], ["desktop-build", "required", null], ["e2e-signin", "required", null], ["e2e-fedi-nobridge", "required", null], ["e2e-matrix", "required", null]]);
+});
+
+test("stepEnv: the runner's environment plus the step's own, which wins; untouched without one", () => {
+  const base = { PATH: "/bin", RADICA_CALL_FAKE_AUDIO: "0", HOME: "/h" };
+  const matrix = STEPS.find((s) => s.id === "e2e-call-matrix");
+  assert.deepEqual(stepEnv(matrix, base), { PATH: "/bin", RADICA_CALL_FAKE_AUDIO: "1", HOME: "/h" });
+  assert.deepEqual(base.RADICA_CALL_FAKE_AUDIO, "0", "the base is not changed");
+  const call = STEPS.find((s) => s.id === "e2e-call");
+  assert.deepEqual(stepEnv(call, base), base);
+  assert.notEqual(stepEnv(call, base), base, "a copy");
+  assert.deepEqual(stepEnv(null, base), base);
 });
 
 // ---------- needs ----------
@@ -553,6 +730,59 @@ test("skip(h, reason): writes the reason to the run dir's skip file and throws",
     // the runner then classifies it as a skip
     const reason = fs.readFileSync(path.join(h.paths.run, SKIP_FILE), "utf8").trim();
     assert.deepEqual(classify({ kind: "best-effort", code: 1, skipReason: reason }), { status: "skipped", reason });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------- artifact scrub (scripts/scrub.mjs, moved out of ci-e2e.mjs by TASK-100) ----------
+
+test("scrubDir: every secret in every file under the dir replaced, other files untouched, each change logged", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-e2e-scrub-"));
+  try {
+    const run = path.join(dir, "run");
+    fs.mkdirSync(path.join(run, "node", "logs"), { recursive: true });
+    const files = {
+      "a.log": "Bearer ghs_SeCrEt123 then ghs_SeCrEt123\n",
+      "node/logs/b.txt": "reg_tok_9 and syt_bot ghs_SeCrEt123",
+      "clean.json": '{"ok":true}',
+      "bin.dat": Buffer.from([0, 1, 2, ...Buffer.from("syt_bot"), 255]),
+    };
+    for (const [f, c] of Object.entries(files)) fs.writeFileSync(path.join(run, f), c);
+    const before = fs.statSync(path.join(run, "clean.json")).mtimeMs;
+    const logs = [];
+    scrubDir(run, ["ghs_SeCrEt123", "reg_tok_9", "syt_bot", ""], (m) => logs.push(m), dir);
+    assert.equal(fs.readFileSync(path.join(run, "a.log"), "utf8"), `Bearer ${REDACTED} then ${REDACTED}\n`);
+    assert.equal(fs.readFileSync(path.join(run, "node/logs/b.txt"), "utf8"), `${REDACTED} and ${REDACTED} ${REDACTED}`);
+    assert.equal(fs.readFileSync(path.join(run, "clean.json"), "utf8"), '{"ok":true}');
+    assert.equal(fs.statSync(path.join(run, "clean.json")).mtimeMs, before, "a clean file is not rewritten");
+    assert.deepEqual([...fs.readFileSync(path.join(run, "bin.dat"))], [0, 1, 2, ...Buffer.from(REDACTED), 255], "bytes around a secret kept");
+    assert.deepEqual(logs.sort(), ["redacted a secret in run/a.log", "redacted a secret in run/bin.dat", "redacted a secret in run/node/logs/b.txt"]);
+    for (const m of logs) for (const sec of ["ghs_SeCrEt123", "reg_tok_9", "syt_bot"]) assert.ok(!m.includes(sec), "the log names files, never secrets");
+    // longest first matters: a secret that contains another is still replaced whole
+    fs.writeFileSync(path.join(run, "c.log"), "[ tok ]");
+    scrubDir(run, secretsFrom({ RADICA_GITHUB_TOKEN: " tok " }), () => {}, dir);
+    assert.equal(fs.readFileSync(path.join(run, "c.log"), "utf8"), `[${REDACTED}]`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scrubDir: no secrets, no dir or a missing dir → nothing happens", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-e2e-scrub-"));
+  try {
+    fs.writeFileSync(path.join(dir, "a.log"), "ghs_x");
+    const logs = [];
+    scrubDir(dir, [], (m) => logs.push(m));
+    scrubDir(dir, undefined, (m) => logs.push(m));
+    scrubDir(dir, ["", null], (m) => logs.push(m));
+    scrubDir(null, ["ghs_x"], (m) => logs.push(m));
+    scrubDir(path.join(dir, "missing"), ["ghs_x"], (m) => logs.push(m));
+    assert.deepEqual(logs, []);
+    assert.equal(fs.readFileSync(path.join(dir, "a.log"), "utf8"), "ghs_x");
+    // the default log is silent
+    scrubDir(dir, ["ghs_x"]);
+    assert.equal(fs.readFileSync(path.join(dir, "a.log"), "utf8"), REDACTED);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

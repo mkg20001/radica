@@ -1,5 +1,5 @@
 // Fails when a build directory holds testnet settings (TASK-093): the marker string, or the mock Viso key / test PoH issuer
-// key of every testnet config of this checkout that exists: `.testnet/build/config.json` (interactive testnet) and
+// key / local fedlink bridge key (TASK-105) of every testnet config of this checkout that exists: `.testnet/build/config.json` (interactive testnet) and
 // `.testnet-harness/testnet/build/config.json` (the headless harness's testnet, TASK-094). Run on the normal `ui/dist` after `npm run build`.
 // Usage: node ui/scripts/check-no-testnet.mjs [dir]   (default: ui/dist)
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -17,6 +17,8 @@ export function forbiddenNeedles(configText) {
       const c = JSON.parse(configText);
       if (typeof c.visoKey === "string" && c.visoKey) needles.push(c.visoKey);
       for (const i of Array.isArray(c.pohIssuers) ? c.pohIssuers : []) if (typeof i?.spkiDerHex === "string" && i.spkiDerHex) needles.push(i.spkiDerHex);
+      // the local fedlink bridge's key (a normal build carries only the default bridge's key, fedlinkConfig.ts)
+      if (typeof c.fedlink?.bridgeKey === "string" && c.fedlink.bridgeKey) needles.push(c.fedlink.bridgeKey);
     } catch {}
   }
   return needles;

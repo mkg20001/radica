@@ -87,10 +87,19 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-083` | Music waveform invisible (bars drawn as lines, painted with fill) | 🟢 DONE (2026-12-09) | High | [`tasks/083-wave-bars-invisible.md`](tasks/083-wave-bars-invisible.md) |
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
+| `TASK-106` | Choose the camera and microphone for calls | 🟢 DONE (2026-12-13) | Medium | [`tasks/106-call-device-choice.md`](tasks/106-call-device-choice.md) |
+| `TASK-107` | No credential-shaped literals in tests (GitGuardian) | 🟢 DONE (2026-12-14) | Low | [`tasks/107-runtime-test-secrets.md`](tasks/107-runtime-test-secrets.md) |
+| `TASK-105` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟢 DONE (2026-12-13) | High | [`tasks/105-fedlink-mastodon.md`](tasks/105-fedlink-mastodon.md) |
+| `TASK-104` | Fediverse tab's disabled buttons look enabled; gerda hint outdated | 🟢 DONE (2026-12-13) | Low | [`tasks/104-fedi-disabled-buttons.md`](tasks/104-fedi-disabled-buttons.md) |
+| `TASK-103` | A callee's video rtc-node session can outlive the call | 🟢 DONE (2026-12-13) | Medium | [`tasks/103-callee-window-cleanup.md`](tasks/103-callee-window-cleanup.md) |
+| `TASK-102` | Testnet Fediverse tab says not supported (testnet uses the production bridge; fedlink off by default) | 🟢 DONE (2026-12-13) | High | [`tasks/102-testnet-fedlink-default.md`](tasks/102-testnet-fedlink-default.md) |
+| `TASK-101` | The Matrix bridge rejects room version 12 room ids | 🟢 DONE (2026-12-13) | Medium | [`tasks/101-bridge-room-v12.md`](tasks/101-bridge-room-v12.md) |
+| `TASK-100` | E2E test of the Matrix bridge against a real continuwuity | 🟢 DONE (2026-12-13) | Medium | [`tasks/100-matrix-bridge-e2e.md`](tasks/100-matrix-bridge-e2e.md) |
 | `TASK-097` | End-to-end tests in CI (testnet + headless harness) | 🟢 DONE (2026-12-13) | High | [`tasks/097-e2e-ci.md`](tasks/097-e2e-ci.md) |
 | `TASK-098` | Support page lists the libp2p-rtc relay; guide and updates check | 🟢 DONE (2026-12-13) | Low | [`tasks/098-support-libp2p-relay.md`](tasks/098-support-libp2p-relay.md) |
 | `TASK-099` | Founder creates and links a community chat from the banner | 🟢 DONE (2026-12-13) | Medium | [`tasks/099-community-chat-button.md`](tasks/099-community-chat-button.md) |
-| `TASK-095` | WebRTC and libp2p calls side by side (invite offers both, enable-and-answer, debug PeerIds) | 🟡 IN_PROGRESS | High | [`tasks/095-multi-backend-calls.md`](tasks/095-multi-backend-calls.md) |
+| `TASK-096` | Video in libp2p calls on Linux and macOS (WebCodecs in the call window) | 🟢 DONE (2026-12-13) | High | [`tasks/096-libp2p-video.md`](tasks/096-libp2p-video.md) |
+| `TASK-095` | WebRTC and libp2p calls side by side (invite offers both, enable-and-answer, debug PeerIds) | 🟢 DONE (2026-12-13) | High | [`tasks/095-multi-backend-calls.md`](tasks/095-multi-backend-calls.md) |
 | `TASK-094` | Headless desktop test harness (Xvfb) | 🟢 DONE (2026-12-13) | Medium | [`tasks/094-xvfb-harness.md`](tasks/094-xvfb-harness.md) |
 | `TASK-093` | Seeded local Radica testnet with a mock Viso, `nix run .#desktop-testnet` and a second user `desktop-testnet-b` | 🟢 DONE (2026-12-13) | Medium | [`tasks/093-local-testnet.md`](tasks/093-local-testnet.md) |
 | `TASK-092` | libp2p calls on every desktop OS, rtc-node protocol v3, local node, Debug view | 🟢 DONE (2026-12-13) | High | [`tasks/092-libp2p-cross-platform-debug.md`](tasks/092-libp2p-cross-platform-debug.md) |

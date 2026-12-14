@@ -7,11 +7,21 @@ import {
   getCallsEnabled,
   inboxPollMs,
   readCallEvent,
-  setCallsEnabled,
+  callCaps,
+  defaultCallTransport,
+  getCallSettings,
+  getCallDevices,
+  hasCallDevices,
+  setCallDevices,
+  setCallTransportEnabled,
   syncHostConfig,
+  SETUP_CALL,
   type CallController,
   type CallMediaKind,
+  type CallTransport,
 } from "./calls.ts";
+import { ENABLE_SETTING, enableConfirmText } from "./callPrivacy.ts";
+import { getDebugMode, onDebugModeChange, type DebugCall } from "./debugInfo.ts";
 import { confirmDialog, showToast } from "./dialogs.ts";
 import { freenet } from "./freenet";
 import { isFrameBlocked } from "./mediaStream.ts";
@@ -54,28 +64,61 @@ function calls(): CallController | null {
         canRing: (peer) => freenet.canRingMe(peer),
         peerName: (peer) => deps.peerName(peer),
         notify: (text) => showToast(text, "info"),
+        debug: getDebugMode,
+        // TASK-106: only a host that knows the field gets it (Android and older desktops: defaults, as before)
+        devices: () => (hasCallDevices() ? getCallDevices() : undefined),
       }),
     };
   }
   return controller.calls;
 }
 
-/** The privacy warning; true when calls are now on. */
-export async function enableCalls(): Promise<boolean> {
-  const ok = await confirmDialog(
-    "Turn on voice and video calls?\n\nCalls connect your two devices directly: the other person sees your IP address, and Google's STUN server sees it too (with the libp2p backend, relays see it as well). They ring only while Radica is open, and only people you have written to can ring you.",
-    { okLabel: "Turn on calls" },
-  );
+/** The privacy warning for `t` (by default the one a call button turns on: WebRTC if this device has it, else libp2p);
+ *  true when that transport is now on. It sticks, like the Settings switch, which follows. */
+export async function enableCalls(t: CallTransport = defaultCallTransport(callCaps())): Promise<boolean> {
+  const ok = await confirmDialog(enableConfirmText(t), { okLabel: ENABLE_SETTING[t] });
   if (!ok) return false;
-  setCallsEnabled(true);
-  const toggle = document.getElementById("calls-toggle") as HTMLInputElement | null;
+  setCallTransportEnabled(t, true);
+  const toggle = document.getElementById(`calls-${t}-toggle`) as HTMLInputElement | null;
   if (toggle) toggle.checked = true;
   return true;
 }
 
+/** Call `peer`; with calls off, asks to turn the default transport on first. */
 export async function startCall(peer: string, media: CallMediaKind): Promise<void> {
   if (!getCallsEnabled() && !(await enableCalls())) return;
   calls()?.start(peer, media);
+}
+
+export { onCallDevicesChange } from "./calls.ts";
+
+const BUSY_SETUP = "Hang up first: during a call, choose devices in the call window's Devices menu.";
+
+/** Settings' **Choose…** (TASK-106): opens the call window in device setup mode with the current choice. False, and
+ *  nothing sent, without the host's `devices` capability or while a call is on (a toast says why). */
+export function openDeviceSetup(): boolean {
+  if (!hasCallDevices()) return false;
+  if (current) {
+    showToast(BUSY_SETUP, "info");
+    return false;
+  }
+  callHost({ v: 1, op: "setup", devices: getCallDevices() });
+  return true;
+}
+
+/** The call on now, for the Debug view's "Current call" (transport, libp2p PeerIds); null without one. */
+export function currentCallDebug(): DebugCall | null {
+  const d = controller?.calls.debug();
+  return d ? { ...d, peerName: deps.peerName(d.peerKey) } : null;
+}
+
+/** Settings' switches follow a transport turned on from the call window ("Enable … and answer"). */
+function syncCallToggles(): void {
+  const s = getCallSettings();
+  for (const t of ["webrtc", "libp2p"] as const) {
+    const toggle = document.getElementById(`calls-${t}-toggle`) as HTMLInputElement | null;
+    if (toggle) toggle.checked = s[t];
+  }
 }
 
 /** Layer 1: the on-device filter on one frame of the other side's video. Frames arriving during a scan are skipped. */
@@ -106,7 +149,21 @@ export function initCalls(d: CallGlueDeps): void {
   window.addEventListener("message", (e) => {
     const m = readCallEvent(e, window);
     if (!m) return;
-    if (m.ev !== "frame" && m.ev !== "report" && m.ev !== "hide") return calls()?.onWindowEvent(m);
+    // TASK-106: a new device choice from any call window (setup included) is the page's to keep, never the controller's
+    if (m.ev === "devices") {
+      setCallDevices(m.devices);
+      return;
+    }
+    // the device setup window is not a call: its refusal and its close never reach the controller
+    if (m.call === SETUP_CALL) {
+      if (m.ev === "error" && m.code === "busy") showToast(BUSY_SETUP, "info");
+      return;
+    }
+    if (m.ev !== "frame" && m.ev !== "report" && m.ev !== "hide") {
+      calls()?.onWindowEvent(m);
+      if (m.ev === "enable") syncCallToggles();
+      return;
+    }
     if (!current || m.call !== current.call) return;
     const { peer } = current;
     if (m.ev === "frame") {
@@ -123,6 +180,8 @@ export function initCalls(d: CallGlueDeps): void {
     }
   });
   freenet.onCallSignal((signal, author, ts) => calls()?.onSignal(signal, author, ts));
+  // the call window's debug line follows Debug mode, mid-call too
+  onDebugModeChange(() => controller?.calls.debugModeChanged());
 
   let lastPoll = 0;
   // hidden or blocked while on the line, from here or another device: the call ends

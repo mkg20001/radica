@@ -13,11 +13,18 @@ export const SKIP_FILE = "e2e-skip.txt";
 export const GRACE_MS = 60_000;
 
 const HEADLESS = ["node", "ui/scripts/testnet-headless.mjs", "run"];
+/** Harness steps other than e2e-fedlink (TASK-102): fedlink is on by default, these runs keep it off (deterministic, nothing
+ *  started beyond the testnet, no fedlink tools needed in the e2e shell). */
+const HEADLESS_NO_FEDLINK = [...HEADLESS, "--no-fedlink"];
 
 /** The sequence, in order. `cmd`: argv ("node" = the runner's own node; null for `tools`, which the runner checks itself);
  *  `timeoutMin`: per step; `kind`: "required" (a failure fails the run) or "best-effort" (reported, never fails it);
  *  `needs`: steps that must have passed (when they are part of the run) for this one to run; `harness`: a run of the
- *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs. */
+ *  headless harness (run dir, node log copy, Linux only); `script`: the e2e script it runs; `env`: variables added to the
+ *  step's environment (`stepEnv`); `testnet`: uses the harness testnet without the harness (node kill after the grace,
+ *  node log copy); `runs`: where its run dirs appear (checkout-relative: recorded in the summary, skip file read,
+ *  scrubbed). `harness: true` implies both, with the harness's own runs dir. `tools`: programs it needs on PATH beyond
+ *  the e2e shell's (missing: skipped, see `planSteps`). */
 export const STEPS = [
   { id: "tools", title: "Pinned freenet and fdev", cmd: null, timeoutMin: 1, kind: "required", needs: [] },
   { id: "unit", title: "UI unit tests", cmd: ["npm", "run", "test:ui"], timeoutMin: 10, kind: "required", needs: [] },
@@ -51,7 +58,7 @@ export const STEPS = [
   {
     id: "e2e-signin",
     title: "E2E: sign in as Alice (fresh testnet)",
-    cmd: [...HEADLESS, "--fresh", "--script", "ui/testnet/e2e/signin-alice.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--fresh", "--script", "ui/testnet/e2e/signin-alice.mjs"],
     script: "ui/testnet/e2e/signin-alice.mjs",
     timeoutMin: 15,
     kind: "required",
@@ -61,7 +68,7 @@ export const STEPS = [
   {
     id: "e2e-two-users",
     title: "E2E: two users (follow, DM)",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/two-users.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/two-users.mjs"],
     script: "ui/testnet/e2e/two-users.mjs",
     timeoutMin: 15,
     kind: "required",
@@ -71,8 +78,20 @@ export const STEPS = [
   {
     id: "e2e-close-b",
     title: "E2E: closing B",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/close-b.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/close-b.mjs"],
     script: "ui/testnet/e2e/close-b.mjs",
+    timeoutMin: 10,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    // TASK-102: A alone on a testnet without a fedlink bridge: Identity → Fediverse says the testnet has no bridge
+    // (TESTNET_NO_BRIDGE_TEXT), never the production bridge's domain
+    id: "e2e-fedi-nobridge",
+    title: "E2E: testnet without a fediverse bridge",
+    cmd: [...HEADLESS_NO_FEDLINK, "--script", "ui/testnet/e2e/fedi-nobridge.mjs"],
+    script: "ui/testnet/e2e/fedi-nobridge.mjs",
     timeoutMin: 10,
     kind: "required",
     needs: ["build", "tools", "desktop-build"],
@@ -81,13 +100,97 @@ export const STEPS = [
   {
     id: "e2e-call",
     title: "E2E: call A to B (libp2p, rtc-node)",
-    cmd: [...HEADLESS, "--b", "--script", "ui/testnet/e2e/call.mjs"],
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call.mjs"],
     script: "ui/testnet/e2e/call.mjs",
     timeoutMin: 12,
     // networked (rtc-node from the nightly release): RADICA_E2E_CALL_REQUIRED=1 makes it required
     kind: "best-effort",
     needs: ["build", "tools", "desktop-build"],
     harness: true,
+  },
+  {
+    // TASK-095 test-6: both ↔ both (libp2p), WebRTC-only ↔ both (WebRTC both ways), the libp2p enable prompt, Debug
+    // mode's PeerIds; the Rust WebRTC and native libp2p engines need the debug build's fake audio device on the harness
+    id: "e2e-call-matrix",
+    title: "E2E: call matrix (WebRTC and libp2p side by side)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-matrix.mjs"],
+    script: "ui/testnet/e2e/call-matrix.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 25,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    // TASK-096 test-5: a libp2p video call A ↔ B, window video (VP8 in each call window, WebKit's mock camera) beside the
+    // native engine's audio (the debug build's fake audio device): frames decoded both ways, unblur, camera off, hang up
+    id: "e2e-call-video",
+    title: "E2E: libp2p video call (window video)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-video.mjs"],
+    script: "ui/testnet/e2e/call-video.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 20,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    // TASK-106 test-5: device choice: Settings' device setup window (mock cameras, the fake native microphones and
+    // speakers), a libp2p video call with the chosen devices, switching camera and microphone mid-call, a device that is
+    // gone falling back to the default with the notice, hang up; the native engine needs the debug build's fake audio
+    id: "e2e-call-devices",
+    title: "E2E: call device choice (setup, switch, fallback)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-devices.mjs"],
+    script: "ui/testnet/e2e/call-devices.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 20,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    // TASK-103 test-4: Window release: 10× A hangs up, 3× B hangs up, 2× B declines a libp2p video call; both call
+    // windows closed ≤ 2 s and both sides' rtc-node sessions/channels back ≤ 5 s each round (native audio: fake device)
+    id: "e2e-call-hangup",
+    title: "E2E: call hang-up releases rtc-node sessions (15 rounds)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-hangup.mjs"],
+    script: "ui/testnet/e2e/call-hangup.mjs",
+    env: { RADICA_CALL_FAKE_AUDIO: "1" },
+    timeoutMin: 25,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
+    id: "e2e-matrix",
+    title: "E2E: Matrix bridge with continuwuity (no display)",
+    cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"],
+    script: "ui/scripts/matrix-bridge-e2e.mjs",
+    timeoutMin: 15,
+    // TASK-100: nothing networked at run time (continuwuity from the Nix store, federation off, the local testnet)
+    kind: "required",
+    needs: ["build", "tools"],
+    testnet: true,
+    runs: ".testnet-harness/matrix/runs",
+  },
+  {
+    // TASK-105: the testnet fediverse (fedlink bridge + GoToSocial on harness port + 201..203). Only the e2e-fedlink shell
+    // has the tools (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e); elsewhere it is skipped. No --fresh: the harness
+    // testnet of the steps before is reused (the runner rebuilds Radica with the local bridge either way). No fedlink
+    // flag (TASK-102): it proves the default.
+    id: "e2e-fedlink",
+    title: "E2E: follow a GoToSocial account through fedlink",
+    cmd: [...HEADLESS, "--script", "ui/testnet/e2e/fedlink.mjs"],
+    script: "ui/testnet/e2e/fedlink.mjs",
+    timeoutMin: 25,
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+    tools: ["fedlink-bridge", "gotosocial"],
   },
   {
     id: "no-testnet-after",
@@ -102,13 +205,17 @@ export const STEPS = [
 export const CI_USAGE = `Usage: node ui/scripts/ci-e2e.mjs [--only id,…] [--skip id,…] [--list]
   (also: npm run ci:e2e -- …, nix run .#ci-e2e -- …)
 Runs the CI end-to-end sequence: pinned tools, UI unit tests and build, check-no-testnet, desktop tests and build, the
-headless harness e2e scripts on a fresh testnet (.testnet-harness/), check-no-testnet again. Same as the GitHub workflow.
+headless harness e2e scripts on a fresh testnet (.testnet-harness/; --no-fedlink except e2e-fedlink, which runs the
+default with the testnet fediverse), the Matrix bridge e2e against a throwaway
+continuwuity on the same testnet (no display), check-no-testnet again. Same as the GitHub workflow.
   --only id,…  run only these steps (their needs outside the selection count as done)
   --skip id,…  leave these steps out
   --list       print the plan and exit
 Steps: ${STEPS.map((s) => s.id).join(", ")}
-Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call step fails the run), RADICA_E2E_* (scripts).
-Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/.
+Env: RADICA_HARNESS_PORT (harness port), RADICA_E2E_CALL_REQUIRED=1 (the call steps fail the run), RADICA_E2E_* (scripts),
+     RADICA_E2E_SHELL=e2e-fedlink (nix run .#ci-e2e: the shell with fedlink-bridge and gotosocial for e2e-fedlink).
+Output: ${CI_DIR}/<step>.log, ${CI_DIR}/<step>/node/ (node logs), ${CI_DIR}/summary.{json,md}; runs in .testnet-harness/runs/
+and .testnet-harness/matrix/runs/.
 Exit: 0 every required step passed, 1 a required step failed or did not run, 2 bad arguments, 130/143 interrupted.`;
 
 /** CLI arguments → `{ only: string[] | null, skip: string[], list, help }`. `--only`/`--skip` take a comma list (also
@@ -145,19 +252,38 @@ export function parseCiArgs(argv, ids = STEPS.map((s) => s.id)) {
 /** Why the harness cannot run on `platform` (`process.platform`), or null on Linux. */
 const harnessPlatformError = (platform) => (platform === "linux" ? null : "harness is Linux only");
 
+/** Why a step with `tools` cannot run in this shell (some not on PATH per `hasTool`), or null. */
+export function missingStepTools(step, hasTool = () => true) {
+  const missing = (step.tools ?? []).filter((t) => !hasTool(t));
+  return missing.length
+    ? `${missing.join("/")} not in this shell (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e, or nix develop .#e2e-fedlink / nix develop .#testnet)`
+    : null;
+}
+
 /** The steps of this run, in order: `[{ ...step, kind, preset }]`. `preset`: null (run it) or `{ status, reason }`
- *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`). `only`/`skip` drop steps
- *  (dropped steps are not in the plan and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call
- *  step required. */
-export function planSteps(steps = STEPS, { only = null, skip = [], platform = "linux", ci = false, env = {} } = {}) {
+ *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`; a step whose `tools` are not
+ *  on PATH (`hasTool(name)` false): skipped, it is best-effort). `only`/`skip` drop steps (dropped steps are not in the plan
+ *  and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call steps (`e2e-call`, `e2e-call-matrix`,
+ *  `e2e-call-video`, `e2e-call-devices`, `e2e-call-hangup`) required. */
+/** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"];
+
+/** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
+export function stepEnv(step, base) {
+  return { ...base, ...(step?.env ?? {}) };
+}
+
+export function planSteps(steps = STEPS, { only = null, skip = [], platform = "linux", ci = false, env = {}, hasTool = () => true } = {}) {
   const callRequired = env.RADICA_E2E_CALL_REQUIRED === "1";
   return steps
     .filter((s) => (only === null || only.includes(s.id)) && !skip.includes(s.id))
     .map((s) => {
-      const kind = s.id === "e2e-call" && callRequired ? "required" : s.kind;
+      const kind = CALL_STEPS.includes(s.id) && callRequired ? "required" : s.kind;
       let preset = null;
       const pErr = s.harness ? harnessPlatformError(platform) : null;
       if (pErr) preset = ci ? { status: "failed", reason: `${pErr} (CI must run on Linux)` } : { status: "skipped", reason: pErr };
+      const tErr = pErr ? null : missingStepTools(s, hasTool);
+      if (tErr) preset = kind === "best-effort" ? { status: "skipped", reason: tErr } : { status: "failed", reason: tErr };
       return { ...s, needs: [...s.needs], kind, preset };
     });
 }

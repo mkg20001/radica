@@ -5,6 +5,24 @@
   color: var(--danger);
 }
 
+/* Settings → Voice & Video Calls (TASK-095): one block per transport, a rule between them */
+.settings-call-transport + .settings-call-transport {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Settings → Voice & Video Calls → Camera and microphone (TASK-106): long device names wrap, never widen the panel */
+.settings-calls-devices-label {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+#calls-devices-summary {
+  overflow-wrap: anywhere;
+}
+
 /* Rail: the Debug entry shows only with Debug mode on (`.rail-btn` sets display, which would beat [hidden]) */
 .rail-btn[hidden] {
   display: none !important;
@@ -68,6 +86,12 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* a full id (Current call PeerIds) selected in one click, to copy it */
+.debug-select {
+  user-select: all;
+  -webkit-user-select: all;
 }
 
 .debug-mono,

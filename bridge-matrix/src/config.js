@@ -4,12 +4,19 @@
 import { join } from "node:path";
 
 const RADICA_ROOM = /^privroom_[A-Za-z0-9_]+$/;
-// Matrix room id `!opaque:server` or alias `#local:server` (server may carry a port).
-const MATRIX_ROOM = /^[!#][^:\s,=]+:[^\s,=]+$/;
+// Matrix room ids (spec v1.16+ Appendices, Room IDs; tasks/101-bridge-room-v12.md). Room versions 1-11: `!opaque:server`.
+// Room version 12+ (MSC4291): no server, the id is the m.room.create event id with `!` instead of `$`, and event ids since
+// room version 4 are the SHA-256 reference hash in URL-safe unpadded base64: exactly 43 characters of [A-Za-z0-9_-].
+// Strict 43 on purpose: a v11 id pasted without its `:server` stays a "pair ignored" warning, not a failing join.
+export const MATRIX_ROOM_ID_V12 = /^![A-Za-z0-9_-]{43}$/;
+// Room id `!opaque:server` (v1-11) or alias `#local:server` (server may carry a port).
+const MATRIX_ROOM_SERVER = /^[!#][^:\s,=]+:[^\s,=]+$/;
+// Either form; still one RegExp so parseBridgeRooms(value, name, right, what) callers are unchanged. Ids stay opaque strings.
+const MATRIX_ROOM = new RegExp(`${MATRIX_ROOM_SERVER.source}|${MATRIX_ROOM_ID_V12.source}`);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** "privroom_a=!x:server, privroom_b=#alias:server" -> {privroom_a: "!x:server", …}. 1:1, duplicates on either side rejected. */
-export function parseBridgeRooms(value = "", name = "BRIDGE_ROOMS", right = MATRIX_ROOM, what = "a Matrix room id (!id:server) or alias (#alias:server)") {
+/** "privroom_a=!x:server, privroom_b=#alias:server, privroom_c=!<43 chars>" -> {privroom_a: "!x:server", …}. 1:1, duplicates on either side rejected. */
+export function parseBridgeRooms(value = "", name = "BRIDGE_ROOMS", right = MATRIX_ROOM, what = "a Matrix room id (!id:server, or !id for room version 12+) or alias (#alias:server)") {
   const rooms = {};
   const errors = [];
   const taken = new Set();

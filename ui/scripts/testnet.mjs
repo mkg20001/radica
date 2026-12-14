@@ -1,37 +1,60 @@
 // The local Radica testnet (TASK-093): an isolated `freenet local` node on 127.0.0.1:7510 with all its state in
 // <checkout>/.testnet/ (or RADICA_TESTNET_DIR), this checkout's Radica and a mock Viso published to it, test data seeded, then the desktop app
 // opened on it. Never touches the real node (7509), the real fdev keys or the real Radica profile.
-//   node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger]      (npm run app:testnet / npm run testnet)
+//   node ui/scripts/testnet.mjs [--fresh] [--no-app] [--messenger] [--fedlink | --no-fedlink]   (npm run app:testnet / npm run testnet)
 //   node ui/scripts/testnet.mjs --attach [--messenger]                   (npm run app:testnet-b)
 // --attach opens a second app (instance B, its own profile .testnet/desktop-b) on the testnet a runner without --attach
 // already started on the same port: it starts no node, writes nothing of A's (no node.pid, keys, build, publish, seed)
 // and on every way out stops only its own app.
+// fedlink (TASK-105; on by default since TASK-102, --no-fedlink or RADICA_TESTNET_FEDLINK=0 turns it off): a local fedlink
+// bridge (approval mode "allow": requests are carried out at once) and a GoToSocial on loopback, best-effort: whatever
+// fails, the testnet runs on and <state>/fedlink/status.json says why. Missing tools (outside `nix run .#desktop-testnet` /
+// `nix develop .#testnet`) or a clash of the default fedlink ports give one line and a build without a bridge (Identity →
+// Fediverse says so). Order: keys → node → bridge (its key, approval mode) → build (with the bridge) → publish → seed →
+// the bridge mirrors the directory log → GoToSocial with gerda. A failure before the build: no bridge in the build, the
+// bridge stopped. A failure after it ("partly off"): GoToSocial stopped, the bridge the build points at keeps running
+// (status.json `{ ok: false, reason, bridge }`). Stopped at exit: bridge, GTS, node.
 // Cross-platform: path.join everywhere, children spawned without a shell. The node is stopped on every way out (app
 // closed, Ctrl-C, SIGTERM/SIGHUP, any failure); only a SIGKILL of this script leaves it running, and the next run says so.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  CLOVER_PINS_FILE,
+  FEDLINK_SOURCE,
+  bridgeLogProblem,
+  GERDA,
   NODE_ENV_DROP,
   USAGE,
   attachPlan,
   buildConfig,
   childEnv,
+  cloverPinProblem,
   fdevEnv,
   fdevKeyTargets,
   fdevKeyToml,
+  fedlinkDomain,
+  fedlinkStatus,
+  fedlinkToml,
+  fedlinkToolsMissingText,
+  gtsConfigYaml,
+  gtsWebDir,
   isVersionRace,
   newFdevKey,
   newPohIssuer,
   noTestnetMessage,
   parseFdevList,
   parseOptions,
+  parseCloverPins,
   parsePublishOutput,
+  radicaWasmHashes,
   seedIsCurrent,
   tailLines,
   testnetPaths,
   webUrl,
 } from "./testnet-lib.mjs";
+import { adminUrl, bridgeUrl, ensureApprovalMode, ensureRadicaSource, syncNow, waitForBridge, waitForMirror } from "../testnet/fedlink/bridge.mjs";
+import { GtsSignInError, gtsApi, gtsUrl, resolveAccount, seedGerda, waitForGts } from "../testnet/fedlink/gts.mjs";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const say = (msg) => console.log(`[testnet] ${msg}`);
@@ -62,20 +85,46 @@ const fdevChildEnv = childEnv(process.env, fdevView.env, NODE_ENV_DROP);
 // ---- cleanup: once, from every way out ----
 let node = null;
 let app = null;
+let bridge = null; // fedlink-bridge (fedlink on)
+let gts = null; // gotosocial (fedlink on)
 let cleaning = false;
 
 function exited(child) {
   return !child || child.exitCode !== null || child.signalCode !== null;
 }
 
-async function stopNode() {
-  if (exited(node)) return;
-  const gone = new Promise((r) => node.once("exit", r));
-  node.kill(); // SIGTERM (TerminateProcess on Windows)
+/** SIGTERM, then SIGKILL after 10 s. */
+async function stopChild(child, name) {
+  if (exited(child)) return;
+  child.expectedStop = true;
+  const gone = new Promise((r) => child.once("exit", r));
+  child.kill(); // SIGTERM (TerminateProcess on Windows)
   if (await Promise.race([gone.then(() => true), sleep(10_000).then(() => false)])) return;
-  say("the node did not stop within 10 s: killing it");
-  node.kill("SIGKILL");
+  say(`${name} did not stop within 10 s: killing it`);
+  child.kill("SIGKILL");
   await Promise.race([gone, sleep(5_000)]);
+}
+
+const stopNode = () => stopChild(node, "the node");
+
+/** Stop GoToSocial if this runner started it. */
+async function stopGts() {
+  if (gts && !exited(gts)) {
+    await stopChild(gts, "GoToSocial");
+    say("GoToSocial stopped");
+  }
+}
+
+/** Stop the fedlink processes this runner started: the bridge, then GoToSocial. */
+async function stopFedlink() {
+  if (bridge && !exited(bridge)) {
+    await stopChild(bridge, "the fedlink bridge");
+    say("fedlink bridge stopped");
+  }
+  if (gts && !exited(gts)) {
+    await stopChild(gts, "GoToSocial");
+    say("GoToSocial stopped");
+  }
 }
 
 async function cleanup(code) {
@@ -83,6 +132,7 @@ async function cleanup(code) {
   cleaning = true;
   try {
     if (!exited(app)) app.kill();
+    await stopFedlink().catch((e) => say(`stopping fedlink: ${e.message}`));
     if (node) {
       say("stopping the testnet node…");
       await stopNode();
@@ -224,9 +274,10 @@ async function ensureKeys() {
   return keys;
 }
 
-async function buildAll(keys) {
+async function buildAll(keys, fedlink = null) {
   const issuer = JSON.parse(fs.readFileSync(P.pohKey, "utf8")).issuer;
-  fs.writeFileSync(P.buildConfig, JSON.stringify(buildConfig(keys.mock, issuer), null, 2) + "\n");
+  // with --fedlink (and a bridge that started): the local bridge's domain and key, never the production bridge
+  fs.writeFileSync(P.buildConfig, JSON.stringify(buildConfig(keys.mock, issuer, fedlink), null, 2) + "\n");
   say("building Radica (testnet settings)…");
   await node22(path.join(P.ui, "node_modules", "vite", "bin", "vite.js"), ["build", "--outDir", P.radicaDist, "--emptyOutDir"], {
     cwd: P.ui,
@@ -234,6 +285,244 @@ async function buildAll(keys) {
   });
   await node22(path.join(P.ui, "scripts", "split-freenet-dist.mjs"), ["app", "--testnet", "--dist", P.radicaDist, "--out", P.webRadica]);
   await node22(path.join(P.ui, "testnet", "build.mjs"), [P.T]);
+}
+
+// ---- fedlink (TASK-105, on by default since TASK-102): best-effort ----
+
+const FEDLINK_BRIDGE = process.env.FEDLINK_BRIDGE_BIN || "fedlink-bridge";
+const GOTOSOCIAL = process.env.GOTOSOCIAL_BIN || "gotosocial";
+const FL = opts.fedlink; // { base, bridge, admin, gts } or undefined
+
+/** Why fedlink goes off. `line`: the whole line to print in place of `fedlink off: <message>` (missing tools). */
+class FedlinkOff extends Error {
+  constructor(message, line = undefined) {
+    super(message);
+    this.line = line;
+  }
+}
+
+function writeFedlinkStatus(ok, fields, extra = undefined) {
+  fs.mkdirSync(P.fedlink, { recursive: true });
+  fs.writeFileSync(P.fedlinkStatus, JSON.stringify(fedlinkStatus(ok, fields, extra), null, 2) + "\n");
+}
+
+/** Turn fedlink off for this run: status.json says why, its processes stop, the testnet goes on. */
+async function fedlinkOff(reason, line = undefined) {
+  say(line ?? `fedlink off: ${reason}`);
+  writeFedlinkStatus(false, reason);
+  await stopFedlink().catch(() => {});
+  return null;
+}
+
+/** After the build carries the bridge: GoToSocial stops, the bridge keeps running (the build points at it; cleanup stops
+ *  it at exit), status.json `{ ok: false, reason, bridge }`. A bridge that is gone already: fedlink off as before. */
+async function fedlinkPartlyOff(reason, flConfig) {
+  if (!bridge || exited(bridge)) return fedlinkOff(reason);
+  // the note first: a reason may end in a log tail
+  say(`fedlink partly off, the bridge keeps running (claims work, GoToSocial does not): ${reason}`);
+  writeFedlinkStatus(false, reason, { bridge: { domain: flConfig.domain, key: flConfig.bridgeKey, url: bridgeUrl(FL), admin: adminUrl(FL) } });
+  await stopGts().catch(() => {});
+  return null;
+}
+
+/** Resolve `bin` on PATH (or as given) to its real file, or null. */
+function resolveBin(bin) {
+  const candidates = bin.includes(path.sep) ? [bin] : (process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map((d) => path.join(d, bin));
+  for (const c of candidates) {
+    try {
+      fs.accessSync(c, fs.constants.X_OK);
+      return fs.realpathSync(c);
+    } catch {}
+  }
+  return null;
+}
+
+async function portBusy(p) {
+  const r = await probe(`http://127.0.0.1:${p}/`, 1000);
+  return !(r.error && /ECONNREFUSED/.test(String(r.error.cause?.code ?? r.error.cause ?? r.error)));
+}
+
+/** Before anything starts: the clover pins, the tools, GoToSocial's web dir, free ports. → `{ gtsBin, webDir }` or throws FedlinkOff. */
+async function fedlinkPreflight() {
+  let pins;
+  try {
+    pins = parseCloverPins(fs.readFileSync(path.join(root, CLOVER_PINS_FILE), "utf8"));
+  } catch (e) {
+    throw new FedlinkOff(`${CLOVER_PINS_FILE}: ${e.message}`);
+  }
+  const problem = cloverPinProblem(await radicaWasmHashes(P.ui), pins);
+  if (problem) throw new FedlinkOff(problem);
+  const missing = [];
+  for (const [bin, env] of [[FEDLINK_BRIDGE, "FEDLINK_BRIDGE_BIN"], [GOTOSOCIAL, "GOTOSOCIAL_BIN"]]) {
+    const r = await runCapture(bin, ["--version"]);
+    if (r.code !== 0) missing.push(`${bin} (${env}${r.missing ? "" : `: --version exited ${r.code}`})`);
+    else say(r.stdout.trim().split(/\r?\n/)[0] || bin);
+  }
+  if (missing.length) {
+    const line = fedlinkToolsMissingText(missing);
+    throw new FedlinkOff(line.replace(/^fedlink off: /, ""), line);
+  }
+  const gtsBin = resolveBin(GOTOSOCIAL);
+  const webDir = gtsWebDir(gtsBin ?? GOTOSOCIAL, process.env);
+  if (!fs.existsSync(path.join(webDir, "template"))) throw new FedlinkOff(`GoToSocial's web templates are not in ${webDir} (set GOTOSOCIAL_WEB_DIR)`);
+  for (const [what, p] of [["bridge", FL.bridge], ["bridge admin", FL.admin], ["GoToSocial", FL.gts]])
+    if (await portBusy(p)) throw new FedlinkOff(`the fedlink ${what} port 127.0.0.1:${p} is in use (set RADICA_TESTNET_FEDLINK_PORT)`);
+  return { gtsBin: gtsBin ?? GOTOSOCIAL, webDir };
+}
+
+function spawnLogged(cmd, args, outFile, label, env) {
+  const out = fs.openSync(outFile, "a");
+  fs.writeSync(out, `\n--- ${new Date().toISOString()} testnet runner starts ${label}\n`);
+  const child = spawn(cmd, args, {
+    shell: false,
+    windowsHide: true,
+    detached: process.platform !== "win32", // as the node: a terminal Ctrl-C reaches only this script
+    stdio: ["ignore", out, out],
+    env,
+  });
+  fs.closeSync(out);
+  child.on("error", (e) => say(`${label}: ${e.message}`));
+  child.on("exit", (code, signal) => {
+    if (!cleaning && !child.expectedStop) say(`${label} stopped on its own (${signal ?? `exit ${code}`}); see ${shown(outFile)}`);
+  });
+  return child;
+}
+
+/** A path as shown: relative to the checkout when inside it. */
+const shown = (file) => {
+  const rel = path.relative(root, file);
+  return rel.startsWith("..") || path.isAbsolute(rel) ? file : rel;
+};
+
+const logTail = (file) => {
+  try {
+    return tailLines(fs.readFileSync(file, "utf8"), 15);
+  } catch {
+    return "(no output)";
+  }
+};
+
+/** After the node is up: write fedlink.toml, start the bridge, read its key, set its approval mode to "allow" (TASK-102:
+ *  nothing waits on an admin). → `{ domain, bridgeKey }` or throws FedlinkOff. */
+async function startBridge(keys) {
+  for (const d of [P.fedlinkBridge, P.fedlinkPortal]) fs.mkdirSync(d, { recursive: true });
+  fs.copyFileSync(path.join(P.ui, "testnet", "fedlink", "portal-stub", "index.html"), path.join(P.fedlinkPortal, "index.html"));
+  fs.writeFileSync(P.fedlinkToml, fedlinkToml({ ports: FL, nodePort: port, database: P.fedlinkDb, portal: P.fedlinkPortal, radicaKey: keys.radica }));
+  say(`starting the fedlink bridge on http://${fedlinkDomain(FL)} (admin 127.0.0.1:${FL.admin})…`);
+  bridge = spawnLogged(FEDLINK_BRIDGE, ["-c", P.fedlinkToml], P.bridgeOut, "the fedlink bridge", childEnv(process.env, { RUST_LOG: process.env.RUST_LOG || "info" }, NODE_ENV_DROP));
+  let flConfig;
+  try {
+    const status = await waitForBridge(adminUrl(FL), { alive: () => !exited(bridge) });
+    say(`fedlink bridge up: ${status.domain}, key ${status.bridge_key}`);
+    flConfig = { domain: fedlinkDomain(FL), bridgeKey: status.bridge_key };
+  } catch (e) {
+    throw new FedlinkOff(`${e.message}. Last lines of ${shown(P.bridgeOut)}:\n${logTail(P.bridgeOut)}`);
+  }
+  try {
+    const a = await ensureApprovalMode(adminUrl(FL));
+    say(`fedlink approval mode: ${a.mode}${a.changed ? " (set)" : " (already)"}${a.approved ? `, ${a.approved} waiting requests approved` : ""}`);
+  } catch (e) {
+    throw new FedlinkOff(`setting the bridge's approval mode: ${e.message}`);
+  }
+  return flConfig;
+}
+
+async function startGts(pre) {
+  for (const d of [P.fedlinkGts, P.gtsStorage]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(P.gtsConfig, gtsConfigYaml({ port: FL.gts, db: P.gtsDb, storage: P.gtsStorage, webDir: pre.webDir }));
+  say(`starting GoToSocial on ${gtsUrl(FL)}…`);
+  gts = spawnLogged(pre.gtsBin, ["--config-path", P.gtsConfig, "server", "start"], P.gtsOut, "GoToSocial", childEnv(process.env, { GIN_MODE: "release" }));
+  try {
+    await waitForGts(gtsUrl(FL), { alive: () => !exited(gts) });
+  } catch (e) {
+    throw new FedlinkOff(`${e.message}. Last lines of ${shown(P.gtsOut)}:\n${logTail(P.gtsOut)}`);
+  }
+}
+
+/** After seeding: the bridge mirrors the directory log, GoToSocial runs with gerda. → status.json ok, or throws FedlinkOff. */
+async function finishFedlink(pre, flConfig, radicaUrl) {
+  const t0 = Date.now();
+  const d = await runCapture(process.execPath, [P.seedBundle, "--directory-id"], { env: childEnv(process.env, { RADICA_WEB_URL: radicaUrl }) });
+  const directory = d.stdout.trim();
+  if (d.code !== 0 || !directory) throw new FedlinkOff(`the seed bundle gave no directory log id: ${(d.stderr || d.stdout).trim()}`);
+  const admin = adminUrl(FL);
+  try {
+    const how = await ensureRadicaSource(admin, directory);
+    say(`fedlink source ${FEDLINK_SOURCE} (${directory}): ${how}`);
+  } catch (e) {
+    throw new FedlinkOff(e.message);
+  }
+  await syncNow(admin);
+  await startGts(pre);
+  const seedOnce = () => seedGerda({ bin: pre.gtsBin, config: P.gtsConfig, base: gtsUrl(FL), tokenFile: P.gtsToken, passwordFile: P.gtsPassword, log: say });
+  let gerda;
+  try {
+    gerda = await seedOnce();
+  } catch (e) {
+    if (!(e instanceof GtsSignInError)) throw new FedlinkOff(`seeding GoToSocial: ${e.message}`);
+    say(`${e.message}: wiping GoToSocial's state and trying once more`);
+    await stopChild(gts, "GoToSocial");
+    fs.rmSync(P.fedlinkGts, { recursive: true, force: true });
+    await startGts(pre);
+    try {
+      gerda = await seedOnce();
+    } catch (e2) {
+      throw new FedlinkOff(`seeding GoToSocial: ${e2.message}`);
+    }
+  }
+  say(`GoToSocial: @${GERDA.username}@localhost:${FL.gts} ready (unlocked)`);
+  // the open risk (TASK-105 reality check 2, 12): GTS is Go; can it reach the extractor subdomain radica.localhost:<b>?
+  // The source's group account lives there as soon as the bridge has read the directory log.
+  const group = `@${FEDLINK_SOURCE}@${FEDLINK_SOURCE}.${flConfig.domain}`;
+  const api = gtsApi(gtsUrl(FL), gerda.token);
+  let found = null;
+  let why = "";
+  for (const end = Date.now() + 90_000; !found && Date.now() < end; ) {
+    found = await resolveAccount(api, group).catch((e) => ((why = e.message), null));
+    if (!found) await sleep(3000);
+  }
+  if (!found) {
+    const dns = /no such host|lookup .*localhost/i.test(`${why}\n${logTail(P.gtsOut)}`);
+    throw new FedlinkOff(
+      dns
+        ? `GoToSocial cannot resolve ${FEDLINK_SOURCE}.localhost (the bridge's extractor subdomain): Go's own resolver does not map *.localhost to loopback. ` +
+            `It works where GoToSocial's cgo resolver uses glibc's myhostname (NixOS) or /etc/resolv.conf points at systemd-resolved (127.0.0.53 maps *.localhost)`
+        : `GoToSocial could not resolve the bridge's account ${group}${why ? ` (${why})` : ""}. Last lines of ${shown(P.gtsOut)}:\n${logTail(P.gtsOut)}`
+    );
+  }
+  say(`GoToSocial resolves ${group} (WebFinger and actor over http on the extractor subdomain) after ${Math.round((Date.now() - t0) / 1000)} s`);
+  const bridgeLog = () => {
+    try {
+      const text = fs.readFileSync(P.bridgeOut, "utf8");
+      return text.slice(text.lastIndexOf("testnet runner starts the fedlink bridge")); // this run's part only
+    } catch {
+      return "";
+    }
+  };
+  let mirrored;
+  try {
+    mirrored = await waitForMirror(admin, { alive: () => !exited(bridge), problem: () => bridgeLogProblem(bridgeLog()) });
+  } catch (e) {
+    throw new FedlinkOff(bridgeLogProblem(bridgeLog()) ?? `${e.message}. Last lines of ${shown(P.bridgeOut)}:\n${logTail(P.bridgeOut)}`);
+  }
+  say(`fedlink mirrors ${mirrored.length} personas (${mirrored.slice(0, 3).join(", ")}${mirrored.length > 3 ? ", …" : ""}) in ${Math.round((Date.now() - t0) / 1000)} s`);
+  writeFedlinkStatus(true, {
+    bridge: { domain: flConfig.domain, key: flConfig.bridgeKey, url: bridgeUrl(FL), admin, ports: FL, source: FEDLINK_SOURCE, directory, mirrored },
+    gts: { url: gtsUrl(FL), port: FL.gts, config: P.gtsConfig },
+    gerda: { handle: `@${GERDA.username}@localhost:${FL.gts}`, acct: gerda.account.acct, url: gerda.account.url, id: gerda.account.id, tokenFile: P.gtsToken },
+  });
+  console.log(`\n  fedlink bridge:    ${bridgeUrl(FL)} (key ${flConfig.bridgeKey})\n  GoToSocial:        ${gtsUrl(FL)} (@${GERDA.username}@localhost:${FL.gts})\n`);
+}
+
+/** Run a fedlink step; a FedlinkOff turns fedlink off (status.json, its processes stopped) and resolves null. With
+ *  `keepBridge` (the build's `{ domain, bridgeKey }`: a step after the build) only partly: the bridge keeps running. */
+async function fedlinkStep(fn, keepBridge = null) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!(e instanceof FedlinkOff)) throw e;
+    return keepBridge ? fedlinkPartlyOff(e.message, keepBridge) : fedlinkOff(e.message, e.line);
+  }
 }
 
 function startNode() {
@@ -394,8 +683,13 @@ async function main() {
   await checkPortFree();
   freshStart();
   makeLayout();
+  fs.rmSync(P.fedlinkStatus, { force: true }); // an old run's verdict never stands for this one
+  // default mode with a fedlink port clash (parseOptions): fedlink off, the testnet runs on
+  if (opts.fedlinkSkip) await fedlinkOff(opts.fedlinkSkip);
   const keys = await ensureKeys();
-  await buildAll(keys);
+  // fedlink on: the node first (the bridge needs it), the bridge's key goes into the build
+  let pre = FL ? await fedlinkStep(fedlinkPreflight) : null;
+  if (!pre) await buildAll(keys);
   startNode();
   node.on("exit", (code, signal) => {
     if (!cleaning) {
@@ -404,6 +698,12 @@ async function main() {
     }
   });
   await waitForNode();
+  let flConfig = null;
+  if (pre) {
+    flConfig = await fedlinkStep(() => startBridge(keys));
+    if (!flConfig) pre = null;
+    await buildAll(keys, flConfig);
+  }
   await publish(fdevView.names.mock, P.webMock, keys.mock);
   await publish(fdevView.names.radica, P.webRadica, keys.radica);
   const radicaUrl = webUrl(port, keys.radica);
@@ -411,6 +711,8 @@ async function main() {
   const res = await probe(radicaUrl, 30_000);
   if (res.status !== 200) throw new Fail(`the node does not serve Radica at ${radicaUrl} (${res.status ?? res.error?.message})`);
   await seed(radicaUrl, keys.radica);
+  // after the build: a failure stops GoToSocial only, the bridge the build points at keeps running
+  if (pre) await fedlinkStep(() => finishFedlink(pre, flConfig, radicaUrl), flConfig);
   console.log(`\n  Radica (testnet):  ${radicaUrl}\n  Mock Viso:         ${mockUrl}\n`);
   if (opts.noApp) {
     say("node running; Ctrl-C stops it");

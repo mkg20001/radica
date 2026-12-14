@@ -23,7 +23,11 @@ announcement in the group when the bridge joins, so members know. Only bridge gr
    messages would silently not reach Radica; the log warns about this:
    `[bridge] warning: messages sent from <mxid> itself are never relayed (loop guard): use a dedicated Matrix account for the bot`.
 2. **Matrix room.** Create an **unencrypted** room (v1 refuses encrypted rooms) and invite the bot, or note an
-   existing room's id (`!id:server`) or alias (`#alias:server`). The bot joins it itself.
+   existing room's id or alias. The bot joins it itself. A room id is `!id:server` (room version 1-11) or, for room
+   version 12+ (the default on current homeservers), `!` followed by 43 characters with no `:server`
+   (e.g. `!vQPsguz6Wj4nzqcBN51clSoW-L9YXlso_dE5nhJRksE`; Element: Room settings -> Advanced). An alias is
+   `#alias:server`. A version 12 id names no server, so for a room on another homeserver invite the bot (or use the
+   alias): its homeserver cannot join such a room by id alone.
 3. **Configure.** From the repository root:
    ```bash
    cp bridge-matrix/.env.example bridge-matrix/.env
@@ -49,6 +53,7 @@ announcement in the group when the bridge joins, so members know. Only bridge gr
    ```
    BRIDGE_ROOMS=privroom_xxxx=!roomid:matrix.example.org
    ```
+   (or `privroom_xxxx=!<43 chars>` for a room version 12+ room, or `privroom_xxxx=#alias:matrix.example.org`)
    ```bash
    docker compose -f bridge-matrix/docker-compose.yml up -d
    ```
@@ -98,7 +103,8 @@ account and Matrix room), then pick one way.
 5. App -> Deployment -> View app logs shows `services: freenet bridge`, then
    `[bridge] … Radica bridge key (…): <64 hex>`. The secret half is `/data/bridge/bridge.key`.
 6. In Radica: group -> **Info** -> **Add bridge**, paste the key, copy the **Group ID**.
-7. Add `BRIDGE_ROOMS=privroom_x=!room:server` to the variables and save (the app restarts).
+7. Add `BRIDGE_ROOMS=privroom_x=!room:server` (or `privroom_x=!<43 chars>` for room version 12+, or
+   `privroom_x=#alias:server`) to the variables and save (the app restarts).
 
 **Plain Docker (one container: Freenet node + bridge, no attester).** From the repository root (on Windows, clone with
 `git clone -c core.autocrlf=false` so the start script keeps Unix line endings):
@@ -169,9 +175,41 @@ encrypt portals; v1 of this bridge refuses those).
 
 ## Testing
 
-Unit tests: see Development below. The manual end-to-end checklist (local homeserver + Freenet node: consent, both
-directions, no echo, moderation, rate limits, encrypted room refused, removal) is in
-[`tasks/026-matrix-bridge.md`](../tasks/026-matrix-bridge.md#manual-integration-checklist-real-homeserver--node).
+Unit tests: see Development below.
+
+**Automated end-to-end test** (TASK-100, no display; checked on Linux): the real `src/main.js` between a throwaway
+[continuwuity](https://continuwuity.org) homeserver and a local Freenet testnet. From the repository root:
+
+```bash
+nix develop .#e2e -c npm run e2e:matrix               # reuses the harness testnet (.testnet-harness/testnet)
+nix develop .#e2e -c npm run e2e:matrix -- --fresh    # wipes it first
+RADICA_HARNESS_PORT=7690 RADICA_MATRIX_PORT=7695 nix develop .#e2e -c npm run e2e:matrix   # own ports
+```
+
+- The e2e shell has `conduwuit` (nixpkgs `matrix-continuwuity`); another binary: `CONDUWUIT_BIN`. `attester/node_modules`
+  must exist (`npm ci --prefix attester`).
+- continuwuity runs on `127.0.0.1` only, federation off, registration only with a random per-run token; the test
+  registers a tester and a bot account and creates the rooms itself. No real Matrix account or token is used.
+- A test persona (Alice, through the persona driver) creates four groups and adds the bridge key to three; the bridge
+  gets three of them in `BRIDGE_ROOMS`. Checked: the bridge key and app path it prints, the announcement and the
+  Bridged state in the group, Matrix -> Radica (`[Matrix] tester: …`, shown "via Matrix") and Radica -> Matrix
+  (`Alice (testnet): …`, or the key prefix while Alice's profile has no verifiable name), the loop guard (the bot's own
+  messages, `m.notice` and the bridge's own lines are not relayed back), two-party consent (a group not listed, a group
+  listed but not added and a Matrix room not listed: nothing relayed), an encrypted Matrix room refused, and that no
+  token or password reaches a log.
+- Output: `.testnet-harness/matrix/runs/<run>/` (`bridge.log`, `continuwuity.log`, `persona.log`, `testnet-runner.log`,
+  `matrix-rooms.json`, `radica-groups.json`, `result.json`), tokens redacted; the homeserver DB, `bridge.key` and the
+  persona's store are wiped. Exit 0 all checks passed, 1 a check failed (the last line names it), 2 refused.
+- The same test is the `e2e-matrix` step of `npm run ci:e2e` / `nix run .#ci-e2e` and of the E2E GitHub workflow.
+- The rooms use the homeserver's default room version (12 on continuwuity, ids without `:server`); the checks
+  `matrix-room-v12` (every created id is a version 12 id) and `bridge-config` (no `pair ignored` warning) prove the
+  bridge takes them. The older `!id:server` form is covered by the unit tests only.
+
+**Still manual** (checklist in
+[`tasks/026-matrix-bridge.md`](../tasks/026-matrix-bridge.md#manual-integration-checklist-real-homeserver--node)): the
+Docker/compose setup, the desktop UI (Add bridge tile, badge rendering), media placeholders, replies, emotes, edits and
+redactions, moderation (Report, Hide bridge, profanity masking), spoofing, rate limits and restart, and removal (kick +
+key rotation).
 
 ## Development
 

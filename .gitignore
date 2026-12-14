@@ -87,6 +87,7 @@ ui/translation-models/
 params.bin
 state*.json
 inbox.json
+!ui/tests/fixtures/fedlink/inbox.json
 delegate/target/
 
 # Moderation model, fetched by ui/scripts/fetch-moderation-model.mjs

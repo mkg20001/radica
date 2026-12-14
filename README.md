@@ -214,6 +214,8 @@ radica/
   rustup target add wasm32-unknown-unknown
   ```
 
+> Running your own Radica infrastructure (node, published web app, attester, donation contract, bridges)? See the [Self-hosting guide](docs/SELF-HOSTING.md): the order to bring each piece up, how they connect, and what to back up.
+
 ---
 
 ### 1. Installation

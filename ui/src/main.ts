@@ -68,7 +68,7 @@ import {
 } from "./mailClient.ts";
 import { imeComposing, shouldDeferBackgroundRender } from "./messengerLogic.ts";
 import { feedEmptyText } from "./feedEmpty.ts";
-import { escapeHtml, safeUrl, shortenKey } from "./html.ts";
+import { escapeHtml, richText, safeUrl, shortenKey } from "./html.ts";
 import {
   canUseLiveMediaCapture,
   fileExtensionIcon,
@@ -737,7 +737,7 @@ function renderUpdatesList(all: boolean) {
   if (!listEl) return;
   const list = all ? UPDATES : UPDATES.slice(0, RECENT_UPDATES_LIMIT);
   listEl.innerHTML = list.map(
-    (u) => `<div><strong>${escapeHtml(u.date)}</strong><div>${escapeHtml(u.text)}</div></div>`
+    (u) => `<div><strong>${escapeHtml(u.date)}</strong><div>${richText(u.text)}</div></div>`
   ).join("");
   if (updatesLoadMoreBtn) {
     if (all || UPDATES.length <= RECENT_UPDATES_LIMIT) {

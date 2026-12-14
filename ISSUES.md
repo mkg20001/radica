@@ -90,6 +90,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-106` | Choose the camera and microphone for calls | 🟢 DONE (2026-12-13) | Medium | [`tasks/106-call-device-choice.md`](tasks/106-call-device-choice.md) |
 | `TASK-107` | No credential-shaped literals in tests (GitGuardian) | 🟢 DONE (2026-12-14) | Low | [`tasks/107-runtime-test-secrets.md`](tasks/107-runtime-test-secrets.md) |
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
+| `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
 | `TASK-105` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟢 DONE (2026-12-13) | High | [`tasks/105-fedlink-mastodon.md`](tasks/105-fedlink-mastodon.md) |
 | `TASK-104` | Fediverse tab's disabled buttons look enabled; gerda hint outdated | 🟢 DONE (2026-12-13) | Low | [`tasks/104-fedi-disabled-buttons.md`](tasks/104-fedi-disabled-buttons.md) |
 | `TASK-108` | Two clients on one node share a Secret Chat device key, messages unreadable | 🟢 DONE (2026-12-14) | High | [`tasks/108-secret-chat-shared-device.md`](tasks/108-secret-chat-shared-device.md) |

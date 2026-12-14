@@ -3,7 +3,7 @@
 // It also checks GitHub Releases for native desktop and Android app updates, offering 1-click downloads.
 
 import { UPDATES } from "./updates.ts";
-import { escapeHtml } from "./html.ts";
+import { escapeHtml, richText } from "./html.ts";
 import { getNativeAppVersion, hasNativeBridge, openExternalUrl } from "./platformBridge.ts";
 import { restart } from "./whoiam.ts";
 
@@ -94,7 +94,7 @@ function showReloadModal(build: string, notes: string[]): void {
   el.setAttribute("aria-labelledby", "version-modal-title");
   el.innerHTML = `<div class="modal-card" style="max-width: 440px;">
     <h3 id="version-modal-title" style="margin: 0 0 12px;">🌱 New version of Radica</h3>
-    ${notes.length ? `<ul style="margin: 0 0 16px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem;">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
+    ${notes.length ? `<ul style="margin: 0 0 16px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem;">${notes.map((n) => `<li>${richText(n)}</li>`).join("")}</ul>` : ""}
     <p style="margin: 0 0 16px; font-size: 0.85rem; opacity: 0.8;">Reload when you are ready. Until then some features may not work with the network.</p>
     <div style="display: flex; gap: 8px; justify-content: flex-end;">
       <button type="button" class="btn-secondary" id="version-modal-later">Later</button>

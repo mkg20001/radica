@@ -2,7 +2,7 @@
 // behaviour, and fedlink's meta pointer (`pointerKey(bridge, "fedlink.meta")`) matches fedlink's own fixture.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { fx } from "./fedlinkFixtures.ts";
 import * as ed from "@noble/ed25519";
 import { POINTER_CODE, pointerKey, pointerParams, verifyPointer } from "../src/pointer.ts";
 import { pointerKey as deltaPointerKey, verifyPointer as deltaVerifyPointer } from "../src/delta.ts";
@@ -10,7 +10,6 @@ import { bytesToHex, hexToBytes } from "../src/crypto.ts";
 import { toBase58 } from "../src/base58.ts";
 import "../src/fedlinkWire.ts"; // sets noble's sync sha512 (as the app does)
 
-const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/fedlink/${name}.json`, import.meta.url), "utf8"));
 const keys = fx("keys");
 const meta = fx("meta");
 

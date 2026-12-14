@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fx } from "./fedlinkFixtures.ts";
 import * as ed from "@noble/ed25519";
 import {
   BAN,
@@ -81,7 +82,6 @@ import { toBase58 } from "../src/base58.ts";
 import { verifyProof } from "../src/whoiam.ts";
 import { connectMessage as sharedConnectMessage } from "../../shared/protocol.js";
 
-const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/fedlink/${name}.json`, import.meta.url), "utf8"));
 const keys = fx("keys");
 const shard = fx("shard");
 const sealed = fx("sealed");

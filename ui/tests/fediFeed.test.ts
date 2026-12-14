@@ -6,7 +6,7 @@
 // the picture gate (verdicts, fail closed, the fetch rules). Inbox data from fedlink's own fixture where it exists.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { fx } from "./fedlinkFixtures.ts";
 import {
   FEDI_FEED_MAX,
   FEDI_FUTURE_SKEW_SEC,
@@ -53,8 +53,7 @@ import { foldBlocklist, type LogEntry } from "../src/logfold.ts";
 import { NSFW_BLOCK, NSFW_SENSITIVE, maskProfanity } from "../src/moderation.ts";
 import { RADICA_MAINTAINER } from "../src/types.ts";
 
-const FIX = new URL("./fixtures/fedlink/", import.meta.url);
-const INBOX = JSON.parse(readFileSync(new URL("inbox.json", FIX), "utf8"));
+const INBOX = fx("inbox");
 const FIXTURE_ENTRIES: InboxEntry[] = parseInbox(INBOX.log)!;
 const byId = (id: string) => FIXTURE_ENTRIES.find((e) => e.id === id)!;
 

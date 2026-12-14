@@ -6,7 +6,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
+import { createAccount, gerdaPassword, oauthToken } from "../testnet/fedlink/gts.mjs";
 import {
   CLOVER_PINS_FILE,
   DEFAULT_PORT,
@@ -193,10 +195,11 @@ test("testnetPaths: fedlink state under <state>/fedlink, logs next to the node's
   assert.equal(p.gtsDb, path.join("/s", "fedlink", "gts", "gts.db"));
   assert.equal(p.gtsStorage, path.join("/s", "fedlink", "gts", "storage"));
   assert.equal(p.gtsToken, path.join("/s", "fedlink", "gts", "token.json"));
+  assert.equal(p.gtsPassword, path.join("/s", "fedlink", "gts", "password.json"));
   assert.equal(path.dirname(p.bridgeOut), p.node);
   assert.equal(path.dirname(p.gtsOut), p.node);
   // every fedlink path lies in the state dir (so --fresh wipes it and nothing lands in .testnet/ of another run)
-  for (const k of ["fedlink", "fedlinkStatus", "fedlinkBridge", "fedlinkToml", "fedlinkDb", "fedlinkPortal", "fedlinkGts", "gtsConfig", "gtsDb", "gtsStorage", "gtsToken", "bridgeOut", "gtsOut"] as const) {
+  for (const k of ["fedlink", "fedlinkStatus", "fedlinkBridge", "fedlinkToml", "fedlinkDb", "fedlinkPortal", "fedlinkGts", "gtsConfig", "gtsDb", "gtsStorage", "gtsToken", "gtsPassword", "bridgeOut", "gtsOut"] as const) {
     assert.ok(!path.relative("/s", p[k]).startsWith(".."), k);
   }
 });
@@ -349,6 +352,26 @@ test("fedlinkStatus and the GoToSocial test user", () => {
   assert.equal(GERDA.username, "gerda");
   assert.match(GERDA.email, /@gts\.test$/, "a reserved test domain");
   assert.ok(Object.isFrozen(GERDA));
+  assert.equal("password" in GERDA, false, "no committed password");
+});
+
+test("gerdaPassword: made at runtime, saved 0600, reused, remade when unreadable; helpers refuse a passwordless user", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "gerda-pw-"));
+  try {
+    const file = path.join(dir, "gts", "password.json");
+    const a = gerdaPassword(file);
+    assert.ok(a.length >= 16);
+    assert.equal(gerdaPassword(file), a, "reused");
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+    const other = path.join(dir, "other.json");
+    assert.notEqual(gerdaPassword(other), a, "random per testnet");
+    rmSync(file);
+    assert.notEqual(gerdaPassword(file), a, "remade after a wipe");
+    assert.throws(() => createAccount("gotosocial", "c.yaml", GERDA), /password is required/);
+    await assert.rejects(oauthToken("http://127.0.0.1:1", GERDA), /password is required/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // TASK-102 test-2: partly off (the bridge keeps running after the build), and the missing-tools line

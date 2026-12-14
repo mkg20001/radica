@@ -454,7 +454,7 @@ async function finishFedlink(pre, flConfig, radicaUrl) {
   }
   await syncNow(admin);
   await startGts(pre);
-  const seedOnce = () => seedGerda({ bin: pre.gtsBin, config: P.gtsConfig, base: gtsUrl(FL), tokenFile: P.gtsToken, log: say });
+  const seedOnce = () => seedGerda({ bin: pre.gtsBin, config: P.gtsConfig, base: gtsUrl(FL), tokenFile: P.gtsToken, passwordFile: P.gtsPassword, log: say });
   let gerda;
   try {
     gerda = await seedOnce();

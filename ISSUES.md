@@ -88,6 +88,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-082` | Timed comments on the real waveform (avatars + tooltip), Radica-only log | 🟢 DONE (2026-12-09) | Medium | [`tasks/082-wave-timed-comments.md`](tasks/082-wave-timed-comments.md) |
 | `TASK-081` | The attester seeds FreeTunes releases (backup copy on its node) | 🟡 IN_PROGRESS | Medium | [`tasks/081-ft-seeding.md`](tasks/081-ft-seeding.md) |
 | `TASK-106` | Choose the camera and microphone for calls | 🟢 DONE (2026-12-13) | Medium | [`tasks/106-call-device-choice.md`](tasks/106-call-device-choice.md) |
+| `TASK-107` | No credential-shaped literals in tests (GitGuardian) | 🟢 DONE (2026-12-14) | Low | [`tasks/107-runtime-test-secrets.md`](tasks/107-runtime-test-secrets.md) |
 | `TASK-105` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟢 DONE (2026-12-13) | High | [`tasks/105-fedlink-mastodon.md`](tasks/105-fedlink-mastodon.md) |
 | `TASK-104` | Fediverse tab's disabled buttons look enabled; gerda hint outdated | 🟢 DONE (2026-12-13) | Low | [`tasks/104-fedi-disabled-buttons.md`](tasks/104-fedi-disabled-buttons.md) |
 | `TASK-103` | A callee's video rtc-node session can outlive the call | 🟢 DONE (2026-12-13) | Medium | [`tasks/103-callee-window-cleanup.md`](tasks/103-callee-window-cleanup.md) |

@@ -450,9 +450,25 @@ fn main() {
     }
     match arg("--write") {
         Some(dir) => {
+            // public keys as `{{who.form}}` placeholders (tests/fedlinkFixtures.ts expands them from keys.json): no
+            // key-shaped literals for secret scanners
+            let mut keys: Vec<(String, String)> = Vec::new();
+            for (who, k) in out["keys"].as_object().unwrap() {
+                for form in ["base58", "public"] {
+                    if let Some(v) = k.get(form).and_then(Value::as_str) {
+                        keys.push((v.to_string(), format!("{{{{{who}.{form}}}}}")));
+                    }
+                }
+            }
             for (name, value) in &out {
                 let path = format!("{dir}/{name}.json");
-                std::fs::write(&path, serde_json::to_string_pretty(value).unwrap() + "\n").expect("writes");
+                let mut text = serde_json::to_string_pretty(value).unwrap() + "\n";
+                if name != "keys" {
+                    for (v, placeholder) in &keys {
+                        text = text.replace(v.as_str(), placeholder);
+                    }
+                }
+                std::fs::write(&path, text).expect("writes");
                 eprintln!("wrote {path}");
             }
         }

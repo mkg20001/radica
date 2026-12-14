@@ -5,6 +5,7 @@
 // plus the driver's build entry and its refusals before any client code loads.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -258,9 +259,13 @@ test("BRIDGE_ENV_KEYS: every env variable bridge-matrix/src/config.js reads", ()
   assert.equal(new Set(BRIDGE_ENV_KEYS).size, BRIDGE_ENV_KEYS.length);
 });
 
+// secrets made at runtime: no credential-shaped literal in the repo (secret scanners)
+const fakeSecret = (prefix: string) => prefix + randomBytes(12).toString("hex");
+const [REG, BOT_TOKEN, PW] = [fakeSecret("reg_"), fakeSecret("syt_"), fakeSecret("pw-")];
+
 const bridgeOpts = {
   homeserver: "http://127.0.0.1:7695",
-  botToken: "syt_xxxxxxxxxxxxxxxxxxxxxxxx",
+  botToken: fakeSecret("syt_"),
   rooms: { [G1]: R1, [G3]: R3, [G4]: R4 },
   freenetWs: freenetWsUrl(7690),
   appPath: appPathOf(WEB),
@@ -474,10 +479,10 @@ test("ANNOUNCEMENT is the bridge's own text (the test compares against relay.js,
 // ---------- leaks ----------
 
 test("findLeaks: names of files and secrets only, never values; empty secrets ignored", () => {
-  const secrets = { registrationToken: "reg_xxxxxx", botToken: "syt_bot_xxx", tester: "pw-tester-xxx", empty: "", notString: 42 };
+  const secrets = { registrationToken: REG, botToken: BOT_TOKEN, testerPassword: PW, empty: "", notString: 42 };
   const texts = {
-    "bridge.log": "2026 [bridge] Matrix bot account: @radicabot:x\nAuthorization: Bearer syt_bot_xxx\n",
-    "continuwuity.log": "registered tester with reg_xxxxxx and reg_xxxxxx again",
+    "bridge.log": `2026 [bridge] Matrix bot account: @radicabot:x\nAuthorization: Bearer ${BOT_TOKEN}\n`,
+    "continuwuity.log": `registered tester with ${REG} and ${REG} again`,
     "persona.log": "clean",
     "runner.log": "",
   };
@@ -487,7 +492,7 @@ test("findLeaks: names of files and secrets only, never values; empty secrets ig
     { file: "continuwuity.log", secret: "registrationToken" },
   ]);
   const flat = JSON.stringify(hits);
-  for (const v of ["reg_xxxxxx", "syt_bot_xxx", "pw-tester-xxx"]) assert.ok(!flat.includes(v), "a value in the result");
+  for (const v of [REG, BOT_TOKEN, PW]) assert.ok(!flat.includes(v), "a value in the result");
   for (const h of hits) assert.deepEqual(Object.keys(h).sort(), ["file", "secret"]);
   assert.deepEqual(findLeaks(texts, {}), []);
   assert.deepEqual(findLeaks({}, secrets), []);
@@ -496,7 +501,7 @@ test("findLeaks: names of files and secrets only, never values; empty secrets ig
   // arrays: the index is the name
   assert.deepEqual(findLeaks(["no", "has s3cr3t"], ["s3cr3t"]), [{ file: "1", secret: "0" }]);
   // one file with two secrets → two hits
-  assert.equal(findLeaks({ f: "syt_bot_xxx pw-tester-xxx" }, secrets).length, 2);
+  assert.equal(findLeaks({ f: `${BOT_TOKEN} ${PW}` }, secrets).length, 2);
 });
 
 test("secretValues: non-empty strings, deduplicated, longest first; redact replaces each", () => {

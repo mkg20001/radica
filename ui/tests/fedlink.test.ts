@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fx } from "./fedlinkFixtures.ts";
 import * as ed from "@noble/ed25519";
 import type { ContractKey } from "@freenetorg/freenet-stdlib";
 import {
@@ -60,7 +61,6 @@ import { fedlinkCacheKey, dropFedlinkCache } from "../src/fedlinkConfig.ts";
 import { safeStorage } from "../src/storage.ts";
 import { verifyProof } from "../src/whoiam.ts";
 
-const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/fedlink/${name}.json`, import.meta.url), "utf8"));
 const keys = fx("keys");
 const shardFx = fx("shard");
 const meta = fx("meta");

@@ -182,6 +182,7 @@ export function testnetPaths(root, dir = path.join(root, ".testnet")) {
     gtsDb: path.join(gts, "gts.db"),
     gtsStorage: path.join(gts, "storage"),
     gtsToken: path.join(gts, "token.json"),
+    gtsPassword: path.join(gts, "password.json"),
     bridgeOut: path.join(node, "fedlink-bridge.out"),
     gtsOut: path.join(node, "gotosocial.out"),
   };
@@ -311,7 +312,7 @@ export const PRODUCTION_FEDLINK_KEY = "DCm9tzWRvkxzho3tqFExfCVmjx756P1i1uQuiY9N7
 export const FEDLINK_SOURCE = "radica";
 /** clover-extract's kind for Radica's directory log. */
 export const RADICA_LOG_KIND = "radica-log";
-/** The GoToSocial test user (fixed test password: a loopback-only server with throwaway state). */
+/** The GoToSocial test user. Her password is made per testnet at runtime (`gts/password.json`, `gerdaPassword`). */
 export const GERDA = Object.freeze({ username: "gerda", email: "gerda@gts.test", displayName: "Gerda (GoToSocial)" });
 /** The clover-extract pins file (checkout-relative). */
 export const CLOVER_PINS_FILE = "ui/testnet/fedlink/clover-pins.json";

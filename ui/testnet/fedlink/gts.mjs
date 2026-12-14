@@ -2,7 +2,9 @@
 // OAuth pages with an out-of-band code, unlocked so follows need no approval) and API helpers for the runner
 // (scripts/testnet.mjs --fedlink) and e2e scripts. As fedlink's scripts/local-federation.sh (b30cb92), in Node.
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { GERDA } from "../../scripts/testnet-lib.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,7 +31,8 @@ export async function waitForGts(base, { timeoutMs = 120_000, alive = () => true
 }
 
 /** `gotosocial --config-path <config> admin account create …`: `{ code, out }` (an existing account fails: fine). */
-export function createAccount(bin, config, user = GERDA, env = process.env) {
+export function createAccount(bin, config, user, env = process.env) {
+  if (!user?.password) throw new Error("createAccount: user.password is required");
   return new Promise((resolve) => {
     execFile(
       bin,
@@ -59,7 +62,8 @@ function cookieFetch() {
 const form = (o) => new URLSearchParams(o);
 
 /** An API token for `user` through GTS's OAuth pages: app → authorize → sign in → authorize → oob code → token. */
-export async function oauthToken(base, user = GERDA) {
+export async function oauthToken(base, user) {
+  if (!user?.password) throw new Error("oauthToken: user.password is required");
   const f = cookieFetch();
   const appRes = await f(`${base}/api/v1/apps`, { method: "POST", body: form({ client_name: "radica-testnet", redirect_uris: OOB, scopes: "read write" }) });
   if (!appRes.ok) throw new Error(`GTS POST /api/v1/apps: HTTP ${appRes.status}`);
@@ -107,9 +111,21 @@ export function readToken(file) {
   }
 }
 
+/** gerda's password for this testnet: read from `file`, or made (random) and saved there 0600. Never committed. */
+export function gerdaPassword(file) {
+  try {
+    const p = JSON.parse(fs.readFileSync(file, "utf8"))?.password;
+    if (typeof p === "string" && p.length >= 16) return p;
+  } catch {}
+  const password = randomBytes(24).toString("base64url");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ password }) + "\n", { mode: 0o600 });
+  return password;
+}
+
 /** gerda, ready for e2e: account created (idempotent), a working token (cached in `tokenFile`, 0600), unlocked and
  *  named. Resolves with `{ token, account: { id, acct, url, locked } }`; throws GtsSignInError when she cannot sign in. */
-export async function seedGerda({ bin, config, base, tokenFile, user = GERDA, env = process.env, log = () => {} }) {
+export async function seedGerda({ bin, config, base, tokenFile, passwordFile, user = { ...GERDA, password: gerdaPassword(passwordFile) }, env = process.env, log = () => {} }) {
   let token = readToken(tokenFile);
   let me = null;
   if (token) me = await gtsApi(base, token)("GET", "/v1/accounts/verify_credentials").catch(() => null);

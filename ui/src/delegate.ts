@@ -162,10 +162,15 @@ export async function nodeReplaceAppKey(sk: string): Promise<boolean> {
 // the delegate takes only [A-Za-z0-9:-] keys; room ids carry '_' (never '-'), so this mapping cannot collide
 const kvKey = (key: string) => key.replace(/_/g, "-");
 
+/** `nodeGet` that tells a missing value (null) from a node that did not answer (throws): for read-before-overwrite. */
+export async function nodeRead(key: string): Promise<string | null> {
+  return ((await call({ op: "get", key: kvKey(key) })).value as string | null) ?? null;
+}
+
 /** A small private value kept by the node for this app (the delegate's key/value store); null when it is missing or no delegate answers. */
 export async function nodeGet(key: string): Promise<string | null> {
   try {
-    return ((await call({ op: "get", key: kvKey(key) })).value as string | null) ?? null;
+    return await nodeRead(key);
   } catch (e) {
     console.warn("identity delegate unavailable:", e);
     return null;

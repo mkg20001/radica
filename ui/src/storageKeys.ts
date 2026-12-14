@@ -1,6 +1,7 @@
 // Single authoritative registry for page-storage key classification:
 // - `sensitive`: MUST never travel in `#auth_state=` or `window.name` (nor be accepted from them).
 // - `durable`: backed up to the node delegate package per persona (`durable:<persona>`).
+// - `perDevice`: durable, but in its own package (`durable:<persona>:device`), for clients without own storage only.
 // - `hashSafe`: non-secret UI/cache prefixes allowed to ride in `#auth_state=` inside opaque-origin sandboxes.
 
 export const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -9,6 +10,7 @@ export interface StorageKeyRule {
   prefix: string;
   sensitive?: boolean;
   durable?: boolean;
+  perDevice?: boolean;
   hashSafe?: "soft" | "optional";
 }
 
@@ -30,14 +32,14 @@ export const STORAGE_KEY_RULES: readonly StorageKeyRule[] = [
   { prefix: "river_join_", sensitive: true, durable: true },
   { prefix: "freenet_room_key_", sensitive: true, durable: true },
   { prefix: "radica_secret_", sensitive: true },
-  { prefix: "radica_secret_sessions", sensitive: true, durable: true },
+  { prefix: "radica_secret_sessions", sensitive: true, durable: true, perDevice: true },
   { prefix: "radica_secret_active_ttl_", sensitive: true, durable: true },
   { prefix: "radica_secret_peers_", sensitive: true, durable: true },
   { prefix: "radica_secret_removed_", sensitive: true, durable: true },
-  { prefix: "radica_secret_plain_", sensitive: true, durable: true },
+  { prefix: "radica_secret_plain_", sensitive: true, durable: true, perDevice: true },
   { prefix: "radica_secret_burned_", sensitive: true, durable: true },
-  { prefix: "radica_secret_failed_", sensitive: true, durable: true },
-  { prefix: "radica_secret_device_", sensitive: true, durable: true }, // restored with the sessions it made; never in a backup file
+  { prefix: "radica_secret_failed_", sensitive: true, durable: true, perDevice: true },
+  { prefix: "radica_secret_device_", sensitive: true, durable: true, perDevice: true }, // restored with the sessions it made; never in a backup file
   { prefix: "radica_profile_extras_", sensitive: true, durable: true },
   { prefix: "radica_hidden_users", sensitive: true, durable: true },
   { prefix: "radica_trusted_blocklists", sensitive: true, durable: true },
@@ -107,6 +109,10 @@ export const isSensitiveStorageKey = (k: string): boolean =>
 
 export const isDurableStorageKey = (k: string): boolean =>
   DURABLE_PREFIXES.some((p) => k.startsWith(p));
+
+const PER_DEVICE_PREFIXES: readonly string[] = STORAGE_KEY_RULES.filter((r) => r.perDevice).map((r) => r.prefix);
+export const isPerDeviceStorageKey = (k: string): boolean =>
+  PER_DEVICE_PREFIXES.some((p) => k.startsWith(p));
 
 export const isHashSafeStorageKey = (k: string): boolean =>
   !isSensitiveStorageKey(k) &&

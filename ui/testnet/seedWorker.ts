@@ -96,6 +96,14 @@ async function act(me: UserIdentity, a: SeedAction, out: { posts: PostIds; commu
       await freenet.announceIdentity(me, profile ?? null); // appends only when the directory lacks my current name
       return true;
     }
+    case "handle": {
+      await freenet.refreshLog("handles", true);
+      if (freenet.handleOf(me.pubkey) === a.handle) return false;
+      logs.add("handles");
+      const res = await freenet.claimHandle(me, a.handle);
+      if (!res.success) throw new Error(`claiming @${a.handle}: ${res.error}`);
+      return true;
+    }
     case "post":
     case "community-post": {
       const cid = a.kind === "community-post" ? a.id : undefined;

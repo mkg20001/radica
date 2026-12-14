@@ -18,6 +18,7 @@ import {
 } from "../testnet/personas.ts";
 import { phase1, phase2, phase2Targets, validatePersonas, type SeedAction } from "../testnet/seedPlan.ts";
 import { analyzeTextContent, personalDataIn } from "../src/moderation.ts";
+import { isValidHandle, RESERVED_HANDLES } from "../src/handles.ts";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -56,6 +57,7 @@ test("personas: personaPubkey is the ed25519 public key of the seed, distinct pe
 
 test("validatePersonas: the shipped data is consistent", () => {
   assert.deepEqual(validatePersonas(), []);
+  for (const p of PERSONAS) assert.ok(isValidHandle(p.id) && !RESERVED_HANDLES.has(p.id), `@${p.id} is a claimable handle`);
 });
 
 test("community: id as createCommunity makes it; creator and members are personas", () => {
@@ -69,6 +71,7 @@ test("phase1: profile, hello, own feed posts, PoH only when attested, community 
     const a = phase1(p.id);
     assert.deepEqual(a[0], { kind: "profile", name: p.name, bio: p.bio });
     assert.deepEqual(a[1], { kind: "hello", name: p.name });
+    assert.deepEqual(a[2], { kind: "handle", handle: p.id }, `${p.id} claims @${p.id}`);
     const posts = a.filter((x) => x.kind === "post").map((x) => (x as { key: string }).key);
     assert.deepEqual(posts, ACTIONS.posts.filter((x) => x.author === p.id && !x.community).map((x) => x.key));
     assert.equal(a.some((x) => x.kind === "poh"), p.poh, `${p.id} poh`);

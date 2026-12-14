@@ -1,11 +1,13 @@
 // What each test persona does on the testnet, as a list of typed actions (TASK-093). Pure: seed.ts carries them out
 // with Radica's own client calls. Phase 1 needs nothing from the others (profile, posts, PoH, the community); phase 2
 // refers to other personas' posts by the ids phase 1 gave them (follows, joins, community post, comments, likes).
+import { isValidHandle, RESERVED_HANDLES } from "../src/handles.ts";
 import { ACTIONS, COMMUNITY, PERSONAS, communityId, personaById, type PersonaId } from "./personas.ts";
 
 export type SeedAction =
   | { kind: "profile"; name: string; bio: string }
   | { kind: "hello"; name: string }
+  | { kind: "handle"; handle: string }
   | { kind: "post"; key: string; caption: string }
   | { kind: "poh" }
   | { kind: "community"; slug: string; id: string; name: string; description: string }
@@ -24,10 +26,10 @@ const need = (id: string) => {
   return p;
 };
 
-/** Profile, directory hello, own (non-community) posts, the PoH entry if attested, the community if its creator. */
+/** Profile, directory hello, the @handle (the persona id), own (non-community) posts, the PoH entry if attested, the community if its creator. */
 export function phase1(personaId: string): SeedAction[] {
   const p = need(personaId);
-  const out: SeedAction[] = [{ kind: "profile", name: p.name, bio: p.bio }, { kind: "hello", name: p.name }];
+  const out: SeedAction[] = [{ kind: "profile", name: p.name, bio: p.bio }, { kind: "hello", name: p.name }, { kind: "handle", handle: p.id }];
   for (const post of ACTIONS.posts) if (post.author === p.id && !post.community) out.push({ kind: "post", key: post.key, caption: post.caption });
   if (p.poh) out.push({ kind: "poh" });
   if (COMMUNITY.creator === p.id)
@@ -71,6 +73,7 @@ export function validatePersonas(): string[] {
   const seeds = new Set(PERSONAS.map((p) => p.seed));
   if (seeds.size !== PERSONAS.length) errors.push("persona seeds are not unique");
   for (const p of PERSONAS) if (!/^[0-9a-f]{64}$/.test(p.seed)) errors.push(`${p.id}: seed is not 32 bytes of hex`);
+  for (const p of PERSONAS) if (!isValidHandle(p.id) || RESERVED_HANDLES.has(p.id)) errors.push(`${p.id}: not a claimable @handle`);
   if (!known.has(COMMUNITY.creator)) errors.push(`community creator ${COMMUNITY.creator} is not a persona`);
   for (const m of COMMUNITY.members) {
     if (!known.has(m)) errors.push(`community member ${m} is not a persona`);

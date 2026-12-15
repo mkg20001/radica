@@ -22,6 +22,7 @@ exec ${REAL_SLEEP} 30`);
   stub("node", `
 if [ "$1" = "src/main.js" ]; then
   echo "attester DATA_DIR=$DATA_DIR"
+  echo "role=\${RADICA_ROLE:-all}"
   [ -n "$ATTESTER_EXIT_AFTER" ] && { ${REAL_SLEEP} "$ATTESTER_EXIT_AFTER"; exit 3; }
   exec ${REAL_SLEEP} 30
 fi
@@ -147,7 +148,7 @@ test("start.sh: unknown service -> exit 2, error names it and the valid values, 
   let runs = -1;
   const { out, code } = await run(dir, { ...MATRIX, RADICA_SERVICES: "attester,foo" }, (d) => { runs = lines(d, "bridge.runs").length; return false; });
   assert.equal(code, 2);
-  assert.match(out, /RADICA_SERVICES: unknown service 'foo' \(valid: attester, bridge, telegram\)/);
+  assert.match(out, /RADICA_SERVICES: unknown service 'foo' \(valid: attester, gardener, bridge, telegram\)/);
   assert.doesNotMatch(out, /attester DATA_DIR|\[bridge\]|^services:/m);
   assert.ok(runs <= 0);
   assert.ok(!out.includes(TOKEN), "token never in output");
@@ -156,7 +157,7 @@ test("start.sh: unknown service -> exit 2, error names it and the valid values, 
 test("start.sh: list with no service (',,') -> exit 2", async () => {
   const { out, code } = await run(setup(), { RADICA_SERVICES: " , ," });
   assert.equal(code, 2);
-  assert.match(out, /RADICA_SERVICES: no service listed .*\(valid: attester, bridge, telegram\)/);
+  assert.match(out, /RADICA_SERVICES: no service listed .*\(valid: attester, gardener, bridge, telegram\)/);
 });
 
 test("start.sh: RADICA_SERVICES=bridge without MATRIX_ACCESS_TOKEN -> exit 2, clear error", async () => {
@@ -255,3 +256,23 @@ for (const ws of ["ws://127.0.0.1:7509/v1/contract/command", "ws://localhost:750
     assert.ok(out.includes("update ran"), out);
   });
 }
+
+test("start.sh: RADICA_SERVICES=gardener -> main.js as RADICA_ROLE=gardener, its exit exits 1", async () => {
+  const { out, code } = await run(setup(), { RADICA_SERVICES: "gardener", OPENROUTER_API_KEY: "k", ATTESTER_EXIT_AFTER: "0.3" });
+  assert.equal(code, 1, out);
+  assert.match(out, /^services: freenet gardener$/m);
+  assert.match(out, /^role=gardener$/m);
+});
+
+test("start.sh: RADICA_SERVICES=attester,gardener -> one main.js doing both", async () => {
+  const { out } = await run(setup(), { RADICA_SERVICES: "attester,gardener", OPENROUTER_API_KEY: "k" }, (_d, o) => o.includes("role="));
+  assert.match(out, /^role=all$/m);
+  assert.equal(out.match(/attester DATA_DIR/g).length, 1, out);
+});
+
+test("start.sh: RADICA_SERVICES=gardener without OPENROUTER_API_KEY -> exit 2, nothing started", async () => {
+  const { out, code } = await run(setup(), { RADICA_SERVICES: "gardener" });
+  assert.equal(code, 2);
+  assert.match(out, /gardener but OPENROUTER_API_KEY is not set/);
+  assert.doesNotMatch(out, /attester DATA_DIR/);
+});

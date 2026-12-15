@@ -53,7 +53,7 @@ Settings (environment): `FREENET_WS`, `RADICA_APP` (Radica's app path), `RPC_URL
 The same app can also run the Matrix bridge (opt-in, off by default): see
 [`bridge-matrix/README.md`](../bridge-matrix/README.md#run-on-caprover-same-container-as-the-attester).
 It can run the Telegram bridge too: see [`bridge-telegram/README.md`](../bridge-telegram/README.md).
-Pick the services with `RADICA_SERVICES` (any of `attester`, `bridge`, `telegram`, comma separated; unset = attester,
+Pick the services with `RADICA_SERVICES` (any of `attester`, `gardener`, `bridge`, `telegram`, comma separated; unset = attester,
 plus the Matrix bridge if `MATRIX_*` is set and the Telegram bridge if `TELEGRAM_BOT_TOKEN` is set).
 
 To run your own bridge **without the attester** (CapRover or plain Docker), follow
@@ -69,6 +69,13 @@ reports start with `[AI]`.
 
 Its key (`/data/moderator.key`, printed at start as `reports as <pubkey>`) is separate from the attester's, is no
 moderator and sits on nobody's blocklist. Do not name this key a moderator. It never reads chats or private rooms.
+
+**As its own app.** So that slow model calls never delay receipts, run the helper in a second CapRover app from the same
+image: `RADICA_SERVICES=gardener`, `OPENROUTER_API_KEY` and its other settings, `FREENET_WS` pointing to the shared node,
+persistent `/data`. It then runs only the helper (no receipts, handles, sweep or FreeTunes, no `attester.key`), and
+spares every key in `RECEIPT_ISSUERS`. Remove `OPENROUTER_API_KEY` from the attester app, so the helper runs once.
+Before the first start, copy `moderator.key` and `moderated.json` from the attester's `/data` to the new app's `/data`:
+a new key would not be in `AI_REPORTERS`, and without the state the holds it placed would never be resolved.
 
 For `threat`, `illegal` and `doxxing` (and `scam` only when the model says `confidence: high`), its report also
 **holds** the post: hidden at once, no timeout, for everyone following Radica's moderation (same reach as a

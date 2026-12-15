@@ -45,6 +45,10 @@ const MEDIA_WASM = env.MEDIA_WASM || new URL("../../ui/src/wasm/media.wasm", imp
 // Image check of the AI helper (see imageScan.js): on unless IMAGE_SCAN=0 (a native crash cannot be caught).
 const IMAGE_SCAN = env.IMAGE_SCAN !== "0";
 const POLL_MS = Number(env.POLL_MS || 60_000);
+// RADICA_ROLE=gardener (start.sh, RADICA_SERVICES=gardener): only the AI helper, no receipts, handles, sweep or FreeTunes.
+const ROLE = env.RADICA_ROLE || "";
+if (!["", "gardener"].includes(ROLE)) throw new Error(`RADICA_ROLE: unknown role '${ROLE}' (valid: gardener)`);
+const RUN_ATTESTER = ROLE !== "gardener";
 // AI moderation helper (see moderator.js): off unless OPENROUTER_API_KEY is set
 const FEED_WASM = env.FEED_WASM || new URL("../../ui/src/wasm/contract.wasm", import.meta.url).pathname;
 const MOD_KEY = env.OPENROUTER_API_KEY || "";
@@ -730,16 +734,19 @@ async function ftPass(api, antSk) {
   log(`[ft] ${releases.length} releases, ${looked} lookups, ${filed} reported, ${used.lookups}/${FT_DAILY_LOOKUPS} lookups today`);
 }
 
-const sk = await loadKey();
-const attesterPk = bytesToHex(await ed.getPublicKeyAsync(sk));
-log("attester key (add to RECEIPT_ISSUERS):", attesterPk);
-const st = await loadState();
+const sk = RUN_ATTESTER ? await loadKey() : null;
+const attesterPk = sk ? bytesToHex(await ed.getPublicKeyAsync(sk)) : "";
+if (sk) log("attester key (add to RECEIPT_ISSUERS):", attesterPk);
+const st = RUN_ATTESTER ? await loadState() : null;
 const modSk = MOD_KEY ? await loadKey("moderator.key") : null;
+if (ROLE === "gardener" && !modSk) throw new Error("RADICA_ROLE=gardener needs OPENROUTER_API_KEY");
+// the gardener alone has no attester key: it spares every receipt issuer, the attester's own key included
+const modProtected = sk ? [attesterPk] : [...HANDLE_ISSUERS];
 const modPk = modSk ? bytesToHex(await ed.getPublicKeyAsync(modSk)) : "";
 if (modSk) log("The Gardener (AI helper) on, model", MOD_MODEL, "- reports/mods as", modPk);
-const antSk = FT_CHECK ? await loadKey("ante.key") : null; // its own ante identity: FreeTunes counts one report per identity
+const antSk = FT_CHECK && RUN_ATTESTER ? await loadKey("ante.key") : null; // its own ante identity: FreeTunes counts one report per identity
 if (antSk) log("FreeTunes check on, reports as ante identity", bytesToHex(await ed.getPublicKeyAsync(antSk)));
-if (FT_SEED) log(`FreeTunes seeding on, up to ${FT_SEED_MAX_MB} MB`);
+if (FT_SEED && RUN_ATTESTER) log(`FreeTunes seeding on, up to ${FT_SEED_MAX_MB} MB`);
 let modNext = 0, ghNext = 0, ftNext = 0, seedNext = 0;
 for (;;) {
   try {
@@ -747,24 +754,26 @@ for (;;) {
     log("connected to", NODE_WS);
     for (;;) {
       if (api.closed) throw new Error("Freenet WebSocket closed");
-      await pass(api, sk, st);
-      if (api.closed) throw new Error("Freenet WebSocket closed");
-      // not over a partly carried handles log: a taken handle would go to a new claimant
-      if (!SWEEP || !legacyOf.log.length || sweepDone.has("log:handles"))
-        await handlesPass(api, sk, attesterPk, st).catch((e) => log("[handles] pass failed:", e.message || e)); // never in the way of receipts
-      if (api.closed) throw new Error("Freenet WebSocket closed");
-      if (SWEEP) void sweepPass(api).catch((e) => log("[sweep] pass failed:", e.message || e)); // in the background: lookups can take 45 s each
+      if (RUN_ATTESTER) {
+        await pass(api, sk, st);
+        if (api.closed) throw new Error("Freenet WebSocket closed");
+        // not over a partly carried handles log: a taken handle would go to a new claimant
+        if (!SWEEP || !legacyOf.log.length || sweepDone.has("log:handles"))
+          await handlesPass(api, sk, attesterPk, st).catch((e) => log("[handles] pass failed:", e.message || e)); // never in the way of receipts
+        if (api.closed) throw new Error("Freenet WebSocket closed");
+      }
+      if (SWEEP && RUN_ATTESTER) void sweepPass(api).catch((e) => log("[sweep] pass failed:", e.message || e)); // in the background: lookups can take 45 s each
       if (modSk && Date.now() >= modNext) {
         modNext = Date.now() + MOD_POLL_MS;
         const doGh = Date.now() >= ghNext;
         if (doGh) ghNext = Date.now() + GH_POLL_MS;
-        await modPass(api, modSk, modPk, [attesterPk], doGh).catch((e) => log("[mod] pass failed:", e.message || e)); // never in the way of receipts
+        await modPass(api, modSk, modPk, modProtected, doGh).catch((e) => log("[mod] pass failed:", e.message || e)); // never in the way of receipts
       }
       if (antSk && Date.now() >= ftNext) {
         ftNext = Date.now() + FT_POLL_MS;
         await ftPass(api, antSk).catch((e) => log("[ft] pass failed:", e.message || e)); // never in the way of receipts
       }
-      if (FT_SEED && Date.now() >= seedNext && !seeding) {
+      if (FT_SEED && RUN_ATTESTER && Date.now() >= seedNext && !seeding) {
         seedNext = Date.now() + FT_SEED_POLL_MS;
         void ftSeedPass(api).catch((e) => log("[ft-seed] pass failed:", e.message || e)); // in the background: a chunk can take 45 s
       }

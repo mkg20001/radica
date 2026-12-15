@@ -14,7 +14,7 @@ fn main() {
     match a.get(1).map(String::as_str) {
         Some("gen") => gen(a[2].parse().unwrap(), &a[3], a[4].parse().unwrap(), &a[5]),
         Some("bench") => bench(&a[2]),
-        _ => panic!("usage: gen <n> <v1|v2> <body bytes> <out> | bench <file>"),
+        _ => panic!("usage: gen <n> <v1|v2|cert> <body bytes> <out> | bench <file>"),
     }
 }
 
@@ -33,10 +33,19 @@ fn gen(n: usize, v: &str, body_len: usize, out: &str) {
             body: format!(r#"{{"type":"hello","display_name":"Persona {i}","pow":"{pad}"}}"#),
             sig: String::new(),
             cert: None,
-            v: (v == "v2").then_some(2),
+            v: (v != "v1").then_some(2),
             nonce: 0,
         };
-        let msg = if v == "v2" {
+        // cert: a Viso app key signs, under the persona's delegation (two signatures to check, as in the live directory)
+        let app_sk = SigningKey::from_bytes(&[7; 32]);
+        if v == "cert" {
+            let base = format!("http://127.0.0.1:7509{}", PARAMS.split('|').nth(1).unwrap());
+            let challenge = format!("wd1.{}.n{i}", hex::encode(app_sk.verifying_key().to_bytes()));
+            let m = whoiam_delegation::connect_message(sk.verifying_key().as_bytes(), &base, &challenge, 1);
+            e.cert = Some(whoiam_delegation::Cert { base, challenge, ts: 1, sig: hex::encode(sk.sign(&m).to_bytes()) });
+        }
+        let signer = if v == "cert" { &app_sk } else { &sk };
+        let msg = if v != "v1" {
             while pow_bits(&entry_msg2(&ph, &e)) < POW_BITS {
                 e.nonce += 1;
             }
@@ -44,7 +53,7 @@ fn gen(n: usize, v: &str, body_len: usize, out: &str) {
         } else {
             entry_msg(&ph, &e)
         };
-        e.sig = hex::encode(sk.sign(msg.as_bytes()).to_bytes());
+        e.sig = hex::encode(signer.sign(msg.as_bytes()).to_bytes());
         s.entries.insert(format!("{}:{}", e.author, e.id), e);
     }
     std::fs::write(out, serde_json::to_vec(&s).unwrap()).unwrap();

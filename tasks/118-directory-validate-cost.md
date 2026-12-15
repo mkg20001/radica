@@ -54,10 +54,15 @@ a distinct author, PoW-ground v2 or legacy v1). Times are one `validate_state` c
 | 2 000 v1, 4 KB bodies, 8.7 MB | 4 749 ms | — | — | — |
 
 - Cost is linear in entries and barely depends on body size: it is the signature check (~140 µs per entry in WASM).
-- So 10 000 synthetic entries (the `MAX_ENTRIES` cap) fit in 5 s in WASM here, with ~3x margin. The live
-  `directory` still times out on the VPS node: still to find out whether it holds heavier entries (delegated `cert`
-  entries check more signatures), or the node's wasmtime or CPU is slower. Next: the live state's entry count, bytes
-  and v1/v2/cert mix.
+- Live `directory` (2026-12-15, read through the attester): 4 541 entries, 3.7 MB, **79 authors**, one author with
+  1 332 entries; all `hello`; 2 323 legacy v1 and 2 218 v2; **4 234 carry a Viso delegation (`cert`)**, so two
+  signatures each.
+- The same shape synthetically (4 541 `cert` entries, 3.6 MB): 1 147 ms in WASM at wasmtime defaults; **2 125 ms with
+  the node's settings** (Cranelift `OptLevel::None`, as freenet-core ran it Feb-Dec 2026, explicit bounds checks under
+  a 256 MiB reservation, epoch interruption). The VPS node passes 5 s on it, so that host is at least ~2.5x slower than
+  the 4-core Xeon here: the per-entry budget must hold for slow hosts, not this one.
+- So the cap is not the problem; the growth is: 57 `hello`s per author on average where one each would do (79 entries,
+  ~40 ms).
 - The native `"z"` numbers only matter for tools and tests that link the crate natively.
 - Growth: a `hello` is not a state slot (`ui/src/logfold.ts` `STATE_SUBJECT`), so each one is a new entry: one per
   user per week or name change, never replaced. The `directory` is a shared log without an owner, so past

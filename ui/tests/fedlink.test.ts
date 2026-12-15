@@ -756,6 +756,25 @@ test("fedlink outbox: reply = <p> + escaped text with <br>, no mention; never a 
   assert.equal(JSON.parse((await net.shard(appPub, name))!.text).entries.length, 2);
 });
 
+test("fedlink aliases: set_aliases for the claimed handle, checked and deduplicated before any write", async () => {
+  const pre = await env();
+  await pre.client.connect();
+  await pre.client.register();
+  await pre.client.readStatus();
+  await rejectsCode(pre.client.setAliases(["old@m.example"]), "not-claimed");
+  const { client, net } = await claimed();
+  const writes = net.writeCount;
+  for (const bad of [["gerda"], ["alice@radica.bridge.example"], ["https://bridge.example/users/a"], Array.from({ length: 11 }, (_, i) => `u${i}@m.example`)]) {
+    await rejectsCode(client.setAliases(bad), "invalid");
+  }
+  assert.equal(net.writeCount, writes);
+  const id = await client.setAliases([" old@m.example ", "", "old@m.example", "https://n.example/users/old"]);
+  const sent = (await myRequests(net)).entries.find((e) => e.id === id)!;
+  assert.deepEqual(sent.request, { op: "set_aliases", handle: ALICE.handle, aliases: ["old@m.example", "https://n.example/users/old"] });
+  const cleared = await client.setAliases([]);
+  assert.deepEqual((await myRequests(net)).entries.find((e) => e.id === cleared)!.request, { op: "set_aliases", handle: ALICE.handle, aliases: [] });
+});
+
 test("fedlink outbox: targets the bridge refuses are `invalid` before any write; http only with allowHttp", async () => {
   const { client, net } = await env();
   await client.connect();

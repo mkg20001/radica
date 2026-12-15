@@ -40,7 +40,8 @@ const TABS: Record<string, string> = {
   fediverse: `fedi-guest-note fedi-account-box fedi-bridge-section fedi-bridge-status fedi-bridge-domain fedi-refresh-btn
     fedi-open-settings-btn fedi-claim-section fedi-handle-val fedi-copy-handle-btn fedi-claim-btn fedi-claim-status
     fedi-manual-claim fedi-manual-handle-input fedi-manual-claim-btn fedi-follow-section fedi-follow-form fedi-follow-input
-    fedi-follow-btn fedi-follow-error fedi-follow-hint fedi-account-error fedi-following-section fedi-following-count fedi-following-list
+    fedi-follow-btn fedi-follow-error fedi-follow-hint fedi-account-error fedi-alias-section fedi-alias-form fedi-alias-input
+    fedi-alias-btn fedi-alias-status fedi-alias-hint fedi-following-section fedi-following-count fedi-following-list
     fedi-following-empty fedi-followers-section fedi-followers-count fedi-followers-list fedi-followers-empty`,
   extra: `identity-fmail-section fmail-alias-input fmail-save-alias-btn fmail-inbox-val fmail-key-words-badge
     fmail-contact-card-val fmail-address-val fmail-copy-inbox-btn fmail-copy-card-btn fmail-copy-recovery-btn

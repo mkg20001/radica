@@ -39,6 +39,7 @@ import {
   metaKey,
   metaParams,
   nameDevice,
+  setAliases,
   newEntryId,
   openSealed,
   outboxItem,
@@ -454,6 +455,10 @@ test("fedlinkWire requests: every request fedlink knows round-trips byte for byt
   assert.equal(JSON.stringify(claimOwnAuthor()), requests.requests[0]);
   assert.equal(JSON.stringify(claimAuthor("@alice@radica.bridge.example")), requests.requests[1]);
   assert.equal(JSON.stringify(nameDevice("Radica")), requests.requests[2]);
+  // serde's field order for `Request::SetAliases`
+  const aka = '{"op":"set_aliases","handle":"@alice@radica.bridge.example","aliases":["old@m.example"]}';
+  assert.equal(JSON.stringify(setAliases("@alice@radica.bridge.example", ["old@m.example"])), aka);
+  assert.equal(JSON.stringify(parseRequest(JSON.parse(aka))), aka);
 });
 
 test("fedlinkWire requests: unknown ops and missing or mistyped fields are null", () => {
@@ -472,6 +477,10 @@ test("fedlinkWire requests: unknown ops and missing or mistyped fields are null"
     { op: "update_profile", handle: "@a@b", display_name: 7, summary: null, enabled: true },
     { op: "update_profile", handle: "@a@b", display_name: null, summary: null, enabled: "yes" },
     { op: "create_account", name: "a", sources: "x" },
+    { op: "set_aliases", handle: "@a@b" },
+    { op: "set_aliases", handle: "@a@b", aliases: "x@y" },
+    { op: "set_aliases", handle: "@a@b", aliases: [7] },
+    { op: "set_aliases", aliases: [] },
   ]) {
     assert.equal(parseRequest(bad), null, JSON.stringify(bad));
   }
@@ -527,6 +536,7 @@ test("fedlinkWire answers: claim answers, `request: null` kept with its `failed.
 const radicaAccountOf = (a: Record<string, unknown>) => ({
   handle: a.handle, name: a.name, display_name: a.display_name, summary: a.summary, contract: a.contract, kind: a.kind,
   portal: a.portal, enabled: a.enabled, claimed: a.claimed, posts: a.posts, followers: a.followers, following: a.following, error: a.error,
+  also_known_as: a.also_known_as ?? [], // the fixture predates set_aliases
 });
 
 test("fedlinkWire responses: the bridge-signed sealed log reads as fedlink's read_responses, plus the null-request answer", async () => {
@@ -600,6 +610,8 @@ test("fedlinkWire persona: OwnedAccount and Following parsers", () => {
   assert.equal(parseOwnedAccount({ ...alice, name: undefined })!.name, ""); // very old bridges: no stored name
   assert.equal(parseOwnedAccount({ ...alice, following: null })!.following.length, 0);
   assert.equal(parseOwnedAccount({ ...alice, portal: undefined })!.portal, false);
+  assert.deepEqual(parseOwnedAccount({ ...alice, also_known_as: undefined })!.also_known_as, []); // bridges before set_aliases
+  assert.deepEqual(parseOwnedAccount({ ...alice, also_known_as: ["https://m.example/users/old"] })!.also_known_as, ["https://m.example/users/old"]);
   for (const patch of [
     { handle: undefined },
     { enabled: "yes" },
@@ -612,6 +624,8 @@ test("fedlinkWire persona: OwnedAccount and Following parsers", () => {
     { portal: "no" },
     { following: {} },
     { following: [{ actor: "a" }] }, // serde reads the Vec or nothing
+    { also_known_as: "https://m.example/users/old" },
+    { also_known_as: [7] },
   ]) {
     assert.equal(parseOwnedAccount({ ...alice, ...patch }), null, JSON.stringify(patch));
   }

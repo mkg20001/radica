@@ -414,12 +414,13 @@ export const MAX_ATTACHMENTS = 8;
 // ---------------------------------------------------------------- requests and answers
 
 /** What a signed-in persona asks the bridge (fedlink `portal::Request`, tagged by `op`). Radica sends
- *  `claim_own_author`, `claim_author` (only to a bridge that cannot read the former) and `name_device`; the others are
- *  read so a request log written by another client still lists. */
+ *  `claim_own_author`, `claim_author` (only to a bridge that cannot read the former), `name_device` and `set_aliases`;
+ *  the others are read so a request log written by another client still lists. */
 export type Request =
   | { op: "claim_own_author" }
   | { op: "claim_author"; handle: string }
   | { op: "name_device"; name: string }
+  | { op: "set_aliases"; handle: string; aliases: string[] }
   | { op: "claim_subdomain"; name: string }
   | { op: "unlink_device"; app_key: string }
   | { op: "appeal"; request: string; text: string }
@@ -430,6 +431,10 @@ export type Request =
 export const claimOwnAuthor = (): Request => ({ op: "claim_own_author" });
 export const claimAuthor = (handle: string): Request => ({ op: "claim_author", handle });
 export const nameDevice = (name: string): Request => ({ op: "name_device", name });
+export const setAliases = (handle: string, aliases: string[]): Request => ({ op: "set_aliases", handle, aliases });
+
+/** Most aliases an account has (fedlink-bridge `ap::MAX_ALIASES`). */
+export const MAX_ALIASES = 10;
 
 /** A request from its JSON, or null (an op this version does not know, a missing field). */
 export function parseRequest(v: unknown): Request | null {
@@ -444,6 +449,10 @@ export function parseRequest(v: unknown): Request | null {
     case "name_device":
     case "claim_subdomain":
       return str(v.name) ? { op: v.op, name: v.name } : null;
+    case "set_aliases":
+      return str(v.handle) && Array.isArray(v.aliases) && v.aliases.every(str)
+        ? { op: "set_aliases", handle: v.handle, aliases: v.aliases as string[] }
+        : null;
     case "unlink_device":
       return str(v.app_key) ? { op: "unlink_device", app_key: v.app_key } : null;
     case "appeal":
@@ -545,6 +554,9 @@ export interface OwnedAccount {
   followers: number;
   following: Following[];
   error: string | null;
+  /** Actor ids of the accounts it also is (`alsoKnownAs`): those may move their followers here. Empty from bridges
+   *  before `set_aliases`. */
+  also_known_as: string[];
 }
 
 export interface Device {
@@ -588,10 +600,13 @@ export function parseOwnedAccount(v: unknown): OwnedAccount | null {
     if (parsed.includes(null)) return null; // serde reads the Vec or nothing
     following = parsed as Following[];
   }
+  const aka = v.also_known_as ?? [];
+  if (!Array.isArray(aka) || !aka.every(str)) return null; // serde reads the Vec or nothing
   const [display_name, summary, contract, kind, error] = opt as (string | undefined)[];
   return {
     handle: v.handle, name, display_name: display_name ?? null, summary: summary ?? null, contract: contract ?? null, kind: kind ?? null,
     portal: v.portal === true, enabled: v.enabled, claimed: v.claimed, posts, followers, following, error: error ?? null,
+    also_known_as: aka as string[],
   };
 }
 

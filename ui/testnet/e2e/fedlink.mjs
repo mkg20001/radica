@@ -209,17 +209,18 @@ export default async (h) => {
   if (!mention) throw new Error("gerda got no mention notification for Alice's reply");
 
   // ---- 6b. clean reload (TASK-112): the bridge starts with the app, without opening Identity → Fediverse ----
-  // What a clean reload has to drop, and how. In the desktop app `safeStorage` hydrates (storage.ts constructor) from:
-  // - `window.__radicaNative.getAll()`: the storage file read ONCE when the app launched (web.rs
-  //   `native_storage_script`, `var initial = <launch blob>`); every new document gets that launch-time blob back,
-  //   whatever was written since. No in-page change reaches the next document, so only `--drop-storage
-  //   radica_fedlink_` (keys stripped from A's storage file before A starts) keeps them out of it.
+  // What a clean reload has to drop, and how. In the desktop app `safeStorage` hydrates (storage.ts) from:
+  // - `window.__radicaNative`: since TASK-114 every new document asks the host for the storage file as it is now
+  //   (`loadAll`, `storage-read`), so the fedlink keys written during this run come back unless they leave the file.
+  //   This phase writes the blob without them through `setAll` (the host saves it to the file) and turns the old
+  //   page's `setAll` into a no-op, so its last sync (`pagehide` flush, a poll's write) cannot put them back.
+  //   `--drop-storage radica_fedlink_` (keys stripped from A's storage file before A starts) covers the first load.
   // - `window.name`: it survives the navigation below. Measured on this harness (TASK-112 test-4): the shell's
   //   `navigate` (the path `restart()` takes, whoiam.ts `goTo`) keeps the frame's `window.name`, so the new page got the
   //   fedlink cache back from it. A user's real reload starts a new frame with an empty name. So this phase strips
   //   every `radica_fedlink_*` key (cache AND claim marker: only the node's durable copy may bring the marker back) from
-  //   `window.name` through the real setter, then shadows `window.name` on the old page so its last sync (`pagehide`
-  //   flush, a poll's write) cannot put them back, and navigates in the same evaluation.
+  //   `window.name` through the real setter, then shadows `window.name` on the old page the same way.
+  // Both strips and the navigate run in one evaluation.
   // - the `#auth_state` hash: the plain URL has none (and fedlink keys are not hash-safe).
   // The node and its delegate are kept, so the durable marker can come back from the node, and nothing else can.
   const dropsFedlink = (h.dropStorage ?? []).some((pre) => "radica_fedlink_".startsWith(pre));
@@ -248,13 +249,21 @@ export default async (h) => {
       try { if (cur.startsWith(PRE)) obj = JSON.parse(cur.slice(PRE.length)); } catch {}
       const dropped = {};
       for (const k of Object.keys(obj)) if (k.startsWith("radica_fedlink_")) { dropped[k] = obj[k]; delete obj[k]; }
+      const N = window.__radicaNative;
+      if (N?.setAll && N.getAll) {
+        let all = {};
+        try { all = JSON.parse(N.getAll() || "{}"); } catch {}
+        for (const k of Object.keys(all)) if (k.startsWith("radica_fedlink_")) { if (!(k in dropped)) dropped[k] = all[k]; delete all[k]; }
+        N.setAll(JSON.stringify(all));
+        N.setAll = () => {};
+      }
       const clean = cur.startsWith(PRE) ? PRE + JSON.stringify(obj) : cur;
       d.set.call(window, clean);
       Object.defineProperty(window, "name", { configurable: true, get: () => clean, set: () => {} });
       parent.postMessage({ __freenet_shell__: true, type: "navigate", href: ${js(radicaUrl)} }, "*");
       return dropped;
     })()`);
-    log(`6b: stripped from window.name: ${js(Object.keys(stripped))}; navigating the shell to ${radicaUrl} (clean reload)`);
+    log(`6b: stripped from the storage file and window.name: ${js(Object.keys(stripped))}; navigating the shell to ${radicaUrl} (clean reload)`);
     const tReload = Date.now();
     await sleep(3000);
     await h.waitForRadica("A", { timeoutMs: 120_000 });
@@ -263,10 +272,10 @@ export default async (h) => {
     // identical to a stripped one proves a leak; anything else is logged as a hint. The claim marker is left out: the
     // node's durable copy brings it back with the same value, which is the point (that window.name itself came back
     // clean was measured on the pre-TASK-112 code, where nothing restores it: first look `{"native":[],"name":[]}`)
-    const after = await p.eval(`(() => { const n = String(window.name || ""); let o = {}; try { if (n.startsWith("__radica_store__:")) o = JSON.parse(n.slice("__radica_store__:".length)); } catch {} return { keys: ${fedKeys}, values: Object.fromEntries(Object.entries(o).filter(([k]) => k.startsWith("radica_fedlink_"))) }; })()`).catch((e) => ({ error: e.message }));
+    const after = await p.eval(`(() => { const n = String(window.name || ""); let o = {}; try { if (n.startsWith("__radica_store__:")) o = JSON.parse(n.slice("__radica_store__:".length)); } catch {} let a = {}; try { a = JSON.parse(window.__radicaNative?.getAll?.() || "{}"); } catch {} const pick = (x) => Object.fromEntries(Object.entries(x).filter(([k]) => k.startsWith("radica_fedlink_"))); return { keys: ${fedKeys}, values: { ...pick(a), ...pick(o) } }; })()`).catch((e) => ({ error: e.message }));
     log(`6b: first look after the reload, radica_fedlink_* keys: ${js(after.keys ?? after)}`);
     const leaked = Object.keys(stripped).filter((k) => !k.startsWith("radica_fedlink_claimed_") && after.values?.[k] !== undefined && after.values[k] === stripped[k]);
-    if (leaked.length) throw new Error(`6b: the old fedlink values came back through window.name (${js(leaked)}): not a clean reload`);
+    if (leaked.length) throw new Error(`6b: the old fedlink values came back through the storage file or window.name (${js(leaked)}): not a clean reload`);
     await signInViaMock(h, "A", "Alice (testnet)");
     p = await h.page("A");
     await p.clickElement("#rail-home-btn").catch(() => p.eval(`document.getElementById("rail-home-btn")?.click()`));

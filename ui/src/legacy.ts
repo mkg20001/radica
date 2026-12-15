@@ -28,6 +28,7 @@ export function legacyFor(id: string): string[] {
   if (id.startsWith("feed:")) return LEGACY.feed;
   // Timed comments on releases (TASK-082) are new log names: no earlier build wrote them, so no generation holds them.
   if (id.startsWith("log:ftcomments/")) return [];
+  if (id === "log:people") return []; // TASK-118: a new log name, likewise
   // Migration notices (TASK-067) were first written under log v3: probe v3 and later only (none today).
   if (id.startsWith("log:notices/")) return LEGACY.log.slice(0, LEGACY.log.indexOf("8fcda219199793fe05925782cd973175af513834eb5b7d18f39dfe81b5508458") + 1);
   if (id !== "log:handles" && !id.startsWith("log:mailbox/")) return LEGACY.log;

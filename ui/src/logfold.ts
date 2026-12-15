@@ -763,6 +763,7 @@ const STATE_SUBJECT: Record<string, (b: any) => unknown> = {
   dm_ref: (b) => b.room, // "a conversation of mine changed": one per conversation and author
   call_signal: (b) => b.to, // TASK-084: only a call's latest signal matters, one per author and peer
   handle_claim: () => "",
+  hello: () => "", // TASK-118: one phone-book entry per author, the newest
   handle_release: () => "",
   handle_attest: (b) => norm(b.owner),
   event_rsvp: (b) => b.postId,

@@ -124,7 +124,7 @@ const { connect, getEntries, append, getFeed, getMedia, withTimeout, code, codeH
 
 // What the sweep moves (see sweep.js): "feed:<key>" and "log:<name>". Shared logs, and each directory member's own logs
 // (the names Radica writes as `<name>/<key>`). Chats and rooms are carried by their members when they open them.
-const SHARED_LOGS = ["directory", "communities", "handles", "reports", "supporters", "supporter-claims", "supporter-receipts", "poh", "ghostkeys", "delegations", "post-edits", "greenhouse"];
+const SHARED_LOGS = ["people", "directory", "communities", "handles", "reports", "supporters", "supporter-claims", "supporter-receipts", "poh", "ghostkeys", "delegations", "post-edits", "greenhouse"];
 const OWNED_LOGS = ["inbox", "blocklist", "reactions", "devices", "wallets", "orto", "freetunes", "freetree", "fh", "delta", "asocial", "mailbox"];
 const parts = (id) => {
   const [kind, rest] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -161,7 +161,7 @@ async function sweepPass(api) {
   sweeping = true;
   try {
     // who is on the network: the directory under this build and the earlier ones (it may not be carried forward yet)
-    const dirs = await Promise.all([undefined, ...legacyOf.log].map((h) => stateOf(api, "log:directory", h).catch(() => null)));
+    const dirs = await Promise.all([[undefined, "people"], ...[undefined, ...legacyOf.log].map((h) => [h, "directory"])].map(([h, n]) => stateOf(api, `log:${n}`, h).catch(() => null)));
     const people = [...new Set(dirs.flatMap((t) => Object.values(t ? JSON.parse(t).entries ?? {} : {}).map((e) => e.author)))].filter((a) => /^[0-9a-f]{64}$/.test(a));
     const ids = [
       ...(legacyOf.log.length ? SHARED_LOGS.map((n) => `log:${n}`) : []),
@@ -544,7 +544,8 @@ async function modPass(api, modSk, modPk, extraProtected = [], runGithubSync = f
   }
 
   const posts = [], images = [];
-  const authors = recentAuthors(await getEntries(api, "directory"));
+  // `people` (TASK-118), and the old `directory` where this node can still read it: a fresh node cannot (5 s limit)
+  const authors = recentAuthors({ ...(await getEntries(api, "directory").catch(() => null)), ...(await getEntries(api, "people")) });
   const edits = postEdits(await getEntries(api, "post-edits"));
   for (let i = 0; i < authors.length; i += 4) // four feeds at a time: a missing one takes the whole timeout
     for (const [k, raw] of (await Promise.all(authors.slice(i, i + 4).map((a) => getFeed(api, a)))).entries()) {

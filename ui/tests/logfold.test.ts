@@ -582,6 +582,8 @@ test("compactLog: one state entry per author and subject; an inbox leaves its co
   assert.notEqual(stateSlot("chat_read", "x"), stateSlot("chat_read", "y"));
   assert.ok(stateSlot("chat_read", "z".repeat(200)).length <= 40);
   assert.equal(stateSlotFor({ type: "dm_ref", room: "x" }), stateSlot("dm_ref", "x"));
+  // TASK-118: an author's hellos share one slot, so the phone book holds one entry per author however often they announce
+  assert.equal(stateSlotFor({ type: "hello", display_name: "A", pow: { ts: 1, nonce: 2 } }), stateSlotFor({ type: "hello", display_name: "B", pow: { ts: 3, nonce: 4 } }));
 });
 
 test("logfold: a channel's subscribers are who joined through the link, left out once they leave or a remover kicks them", () => {

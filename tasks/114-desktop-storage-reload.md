@@ -191,7 +191,7 @@ moderation state (`radica_hidden_users`, blocklists) now survives in-app reloads
 - [x] [core] core-2: `ui/src/whoiam.ts`: `restart()` calls `safeStorage.flush()` before `goTo(linkBase())`, with a
   one-line comment (the next document reads the host's file, TASK-114).
   > done (builder): `restart()` flushes `safeStorage` before `goTo(linkBase())`; useful with any fallback above.
-- [ ] [ui] ui-1: `ui/src/updates.ts`: entry 2026-12-15 at the top: **Fixed: Sign Out in the desktop app now sticks**:
+- [x] [ui] ui-1: `ui/src/updates.ts`: entry 2026-12-15 at the top: **Fixed: Sign Out in the desktop app now sticks**:
   in Radica Desktop and Radica Messenger, signing out (or switching persona) no longer signs you straight back in, and
   settings changed during a session no longer revert after the app reloads its page. Nothing to do.
 - [ ] [test] test-1 (after: core-2): `ui/tests/whoiam.test.ts`: with a stub `__radicaNative` (spy `setAll`) and a stub

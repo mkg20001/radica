@@ -30,7 +30,7 @@ listen inside Radica.
 - Updates entry, Guide section, CHANGELOG, README (Spore ecosystem line), CONTEXT.md (lobby terms).
 
 ## Status
-🟡 IN_PROGRESS (phase 1 core done; Phase 2 option B approved by the maintainer 2026-12-15, route revised the same day after p2-test-0: packets over the host channel, see `## Phase 2`)
+🟢 DONE (2026-12-15)
 
 ## Reality check (2026-12-15)
 - Nothing of this shipped: no lobby read, no Radio entry, no `updates.ts` entry. TASK-085 shipped the `spore:radio:` card
@@ -146,8 +146,9 @@ CONTEXT.md terms: Spore lobby, Public station, Shared station invite, Hidden sta
 - [x] [ui] ui-3: `updates.ts` entry dated 2026-12-15 (Radio section, where, Listen in browser, in-app listening not yet).
 - [x] [test] test-1: `ui/tests/sporeRadio.test.ts`: lobby key = `keyOf(LOBBY_CODE_HASH, "spore-lobby-v1")`; `parseLobbyStations` drops empty/invalid links, `javascript:` links, stale (>=120 s) and future ts, non-object state, bad JSON; `visibleStations` drops hidden peer, reported and held targets; `parseRadioState` invite: newest ticketless `lp2p:` wins, ticketed/malformed ignored, no `signals` -> ""; hidden station add/remove/cap (after: core-1, core-2, core-3).
   > tester (2026-12-15): written in `ui/tests/sporeRadio.test.ts` (+ `invite: ""` in the old state test). 10 new tests; 1 fails on production code: core-2 reopened (null signal entry).
-- [ ] [test] test-2: `npm test`, `npm run build`; check AGENTS.md moderation layers in the Radio UI; `CHANGELOG.md` + `README.md` Spore line (lobby listing, web listener link); close the spec (after: ui-2, ui-3, test-1).
+- [x] [test] test-2: `npm test`, `npm run build`; check AGENTS.md moderation layers in the Radio UI; `CHANGELOG.md` + `README.md` Spore line (lobby listing, web listener link); close the spec (after: ui-2, ui-3, test-1).
   > tester (2026-12-15): `npm test` 1622 tests, 1618 pass, 4 fail: the core-2 null-signal test, and matrixE2e / roomCryptoInterop / sharedProtocol (load error `Cannot find package '@noble/ed25519' imported from attester/src/...`: `attester/node_modules` missing in this container, files untouched by this branch). `npm run build` ok. Moderation: layer 1 `maskText` + escape on name/genre/card text (no uploads); layer 2 `visibleStations` drops hidden peers and `policy.reportedTargets` (includes `aiHeldTargets`); layer 3 Hide station + Report per card. `updates.ts` entry, `#guide-modal` "Spore radio" section, CHANGELOG (5.9.0) and README Spore line added. Spec stays open: core-2 reopened.
+  > tester (2026-12-15, after core-2 fix b25984a6): `npm test` 1622, 1619 pass, 3 fail = env load errors only (matrixE2e, roomCryptoInterop, sharedProtocol: `attester/node_modules` missing); `npm run build` ok. e2e-call/e2e-call-hangup blocked here as on origin/master. Maintainer step: one manual live listen to a Spore station (relay and direct).
 
 ## Phase 2
 Approved by the maintainer 2026-12-15: option B, the Music player (`#global-audio-el` and its bar) is where a Spore
@@ -441,7 +442,7 @@ CONTEXT.md terms (revised in this pass): Radio stream, Live item; decision "Spor
   - `audioPlayer.test.ts`: a new live item drops the old one, and FreeTunes items stay;
   - the existing call tests still pass after the `audioSink` move.
   > tester (2026-12-15): `tests/opusPlayback.test.ts` (4), `tests/rtcHost.test.ts` (6, incl. `listenInApp` with fake Web Audio: a second `playing` with `route:"direct"` keeps the live stream and its decoder, audio keeps flowing, stop is idempotent), `sporeRadio.test.ts` (decodeSporeInvite, Listen buttons, switch off by default), `audioPlayer.test.ts` (live item), popupFocus count 19 -> 20. Call tests pass after the `audioSink` move.
-- [ ] [test] p2-test-3: final checks (after: p2-ui-3, p2-test-1, p2-test-2):
+- [x] [test] p2-test-3: final checks (after: p2-ui-3, p2-test-1, p2-test-2):
   - `npm test`, `npm run build`, `npm run test:app`;
   - the CI e2e subset touched by the scope and `callLibp2p.ts` change, inside `nix develop .#e2e`: `npm run ci:e2e -- --only desktop-test,desktop-build,e2e-call,e2e-call-hangup` with your own `RADICA_HARNESS_PORT`;
   - check the 3 moderation layers and the privacy points above;
@@ -449,3 +450,4 @@ CONTEXT.md terms (revised in this pass): Radio stream, Live item; decision "Spor
   - close the spec if phase 1 is closed too.
   - Not testable in CI: a real Spore broadcast (no Spore DJ in the harness). Ask the maintainer for one manual listen to a live station (relay and direct) on Linux, and on Windows/macOS if possible (macOS `AudioDecoder` Opus is the open question there).
   > tester (2026-12-15): `npm test` / build / test:app as in test-2 and p2-test-1. CI subset (no `nix develop`: github flake inputs 403; same container setup as p2-test-0, RADICA_HARNESS_PORT=7561): tools, build, desktop-test (213), desktop-build pass; e2e-call and e2e-call-hangup fail (best-effort) with `B connected to the node: timed out ... no execution context for Radica's frame` - the same failure on origin/master 044aff80 (port 7563), so environmental, not this change. Privacy: off by default (tested), IP confirm before first use, node stops after the radio with calls off (`a_radio_with_calls_off_starts_the_node_and_stops_it_after`). Left for the maintainer: one manual listen to a live Spore station (relay and direct) on Linux, Windows/macOS if possible. Spec stays open: core-2 reopened.
+  > tester (2026-12-15, after core-2 fix b25984a6): `npm test` 1622, 1619 pass, 3 fail = env load errors only (matrixE2e, roomCryptoInterop, sharedProtocol: `attester/node_modules` missing); `npm run build` ok. e2e-call/e2e-call-hangup blocked here as on origin/master. Maintainer step: one manual live listen to a Spore station (relay and direct).

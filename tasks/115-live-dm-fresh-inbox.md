@@ -91,9 +91,9 @@ Docs: `updates.ts` entry (user-visible fix). `#guide-modal`: none (no new capabi
 `CHANGELOG.md`: a Fixed line (tester).
 
 ## Tasks
-- [ ] [core] core-1: `ui/src/refresh.ts`: `OWN_INBOX_POLL_MS`, `OWN_INBOX_HIDDEN_POLL_MS`, pure `ownInboxPollDue(...)` as
+- [x] [core] core-1: `ui/src/refresh.ts`: `OWN_INBOX_POLL_MS`, `OWN_INBOX_HIDDEN_POLL_MS`, pure `ownInboxPollDue(...)` as
   in the Plan, with a doc comment (why: a missing contract cannot be subscribed to).
-- [ ] [core] core-2 (after: core-1): `ui/src/freenet.ts`: the own-inbox poll timer started in `connect()` (once,
+- [~] radica-builder [core] core-2 (after: core-1): `ui/src/freenet.ts`: the own-inbox poll timer started in `connect()` (once,
   `chatOnly` too), `lastPoll` reset on a persona change in `setIdentity`; `onLoaded` marks `dmRefSeeded` for
   `inbox/<me>`. No other file.
 - [ ] [ui] ui-1 (after: core-2, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top, e.g. "**Fixed: first

@@ -1029,7 +1029,8 @@ pub(crate) mod fake {
             }
             Some("subscribe") => {
                 let ticket = req["ticket"].as_str().unwrap_or_default();
-                if ticket.is_empty() {
+                // "rts1.refused": a relay that refuses the stream (radio's direct fallback)
+                if ticket.is_empty() || ticket == "rts1.refused" {
                     return err("bad_request");
                 }
                 h.next_ch += 1;

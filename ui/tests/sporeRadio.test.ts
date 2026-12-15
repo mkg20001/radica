@@ -12,7 +12,22 @@ import {
   radioStatus,
   RADIO_CODE_HASH,
   SPORE_REPO,
+  LOBBY_CODE_HASH,
+  LOBBY_ROOM,
+  lobbyInstance,
+  parseLobbyStations,
+  stationTarget,
+  visibleStations,
+  hiddenStations,
+  hideStation,
+  unhideStation,
+  decodeSporeInvite,
+  setInAppListen,
+  getRadioInApp,
+  setRadioInApp,
+  SPORE_WEB_LISTEN,
 } from "../src/sporeRadio.ts";
+import { keyOf } from "../src/contractKey.ts";
 
 test("sporeRadio: detects plain URI format spore:radio:<key>", () => {
   const caption = "Tune into my broadcast at spore:radio:5HqW7b9mDkH6ZXA6ehUyWBBjT6Xg4tQE4ALZjSsgXERd !";
@@ -94,9 +109,9 @@ test("sporeRadio: the room's contract is BLAKE3(code hash || room id), case-sens
 test("sporeRadio: a state is read with type checks, anything else is unreadable", () => {
   const raw = (s: string) => new TextEncoder().encode(s);
   for (const bytes of [null, raw(""), raw("{oops"), raw("null"), raw("7"), raw('"x"'), raw("[]")]) assert.equal(parseRadioState(bytes), null);
-  assert.deepEqual(parseRadioState(raw("{}")), { station_name: "", dj_name: "", now_playing: "", live: false, ts: 0 });
+  assert.deepEqual(parseRadioState(raw("{}")), { station_name: "", dj_name: "", now_playing: "", live: false, ts: 0, invite: "" });
   assert.deepEqual(parseRadioState(state({ station_name: 7, dj_name: {}, now_playing: null, live: "true", ts: "now" })), {
-    station_name: "", dj_name: "", now_playing: "", live: false, ts: 0,
+    station_name: "", dj_name: "", now_playing: "", live: false, ts: 0, invite: "",
   });
 });
 
@@ -194,4 +209,174 @@ test("sporeRadio: station text is escaped, and masked as the reader asked", asyn
 
   setMaskBadWords(true);
   assert.ok(!sporeRadioCard("[fuck FM](spore:radio:labelled_room)").includes("fuck FM"), "the link label too");
+});
+
+// ---- TASK-113: the lobby, the shared invite, hidden stations, Listen in Radica ----
+
+const PEER = "12D3KooWAbcdefghijkmnopqrstuvwxyzABCDEFGHJKLMN";
+const invite = (o: object) => "lp2p:" + Buffer.from(JSON.stringify(o)).toString("base64");
+const lobby = (stations: unknown) => new TextEncoder().encode(JSON.stringify({ stations }));
+const pub = (o: object = {}) => ({ station_name: "Dub FM", dj_name: "ada", genre: "dub", link: "spore:radio:dub_room", ts: NOW - 1000, ...o });
+
+test("sporeRadio: the lobby contract is keyOf(LOBBY_CODE_HASH, spore-lobby-v1)", () => {
+  assert.equal(LOBBY_ROOM, "spore-lobby-v1");
+  assert.equal(lobbyInstance(), keyOf(LOBBY_CODE_HASH, new TextEncoder().encode("spore-lobby-v1")).encode());
+  const expected = base58(blake3(new Uint8Array([...hexToBytes(LOBBY_CODE_HASH), ...new TextEncoder().encode(LOBBY_ROOM)])));
+  assert.equal(lobbyInstance(), expected);
+  assert.notEqual(lobbyInstance(), radioInstance(LOBBY_ROOM), "not the radio contract");
+});
+
+test("parseLobbyStations: only live spore:radio links, newest first, anything malformed dropped", () => {
+  const got = parseLobbyStations(
+    lobby({
+      a: pub(),
+      b: pub({ link: "[My FM](spore:radio:md_room)", ts: NOW }),
+      empty: pub({ link: "" }),
+      nolink: pub({ link: undefined }),
+      js: pub({ link: "javascript:alert(1)" }),
+      short: pub({ link: "spore:radio:ab" }),
+      stale: pub({ ts: NOW - 120_000 }),
+      edge: pub({ ts: NOW - 119_999, link: "spore:radio:edge_room" }),
+      future: pub({ ts: NOW + 1 }),
+      strts: pub({ ts: String(NOW) }),
+      nots: pub({ ts: undefined }),
+      notobj: "spore:radio:str_room",
+      nul: null,
+    }),
+    NOW,
+  );
+  assert.deepEqual(got.map((s) => [s.peer, s.room]), [["b", "md_room"], ["a", "dub_room"], ["edge", "edge_room"]]);
+  assert.deepEqual(got.find((s) => s.peer === "a"), { peer: "a", room: "dub_room", station_name: "Dub FM", dj_name: "ada", genre: "dub", ts: NOW - 1000 });
+  // untyped strings are emptied, not trusted
+  assert.deepEqual(parseLobbyStations(lobby({ a: pub({ station_name: 7, dj_name: {}, genre: null }) }), NOW)[0].station_name, "");
+  const raw = (x: string) => new TextEncoder().encode(x);
+  for (const bytes of [null, raw(""), raw("{oops"), raw("null"), raw("7"), raw("[]"), raw("{}"), lobby(null), lobby([pub()]), lobby("x")])
+    assert.deepEqual(parseLobbyStations(bytes, NOW), []);
+});
+
+test("visibleStations: hidden peers, reported and AI-held targets are dropped", () => {
+  const list = parseLobbyStations(lobby({ a: pub(), b: pub({ link: "spore:radio:b_room" }), c: pub({ link: "spore:radio:c_room" }), d: pub({ link: "spore:radio:d_room" }) }), NOW);
+  assert.equal(stationTarget("b", "b_room"), "spore:b:b_room");
+  const seen = visibleStations(list, { hidden: ["a"], reported: new Set([stationTarget("b", "b_room")]), held: new Set([stationTarget("c", "c_room")]) });
+  assert.deepEqual(seen.map((s) => s.peer), ["d"]);
+  assert.equal(visibleStations(list, {}).length, 4);
+  // a target names peer and room: the same room under another peer is not reported
+  assert.equal(visibleStations(list, { reported: new Set(["spore:x:b_room"]) }).length, 4);
+});
+
+test("parseRadioState: the newest ticketless lp2p invite is shared, ticketed and malformed are ignored", () => {
+  const radio = (signals: unknown) => new TextEncoder().encode(JSON.stringify({ station: {}, signals }));
+  const old = invite({ peer: PEER, hint: "rtc1.old", stream: "" });
+  const fresh = invite({ peer: PEER, hint: "rtc1.new", stream: "rts1.a" });
+  const ticketed = invite({ peer: PEER, ticket: "secret" });
+  assert.equal(
+    parseRadioState(radio({ l1: { offer: old, ts: 1 }, l2: { offer: fresh, ts: 5 }, l3: { offer: ticketed, ts: 9 }, l4: { offer: "lp2p:%%%", ts: 10 }, l5: { offer: "webrtc-sdp", ts: 11 }, l6: 5 }))!.invite,
+    fresh,
+  );
+  assert.equal(parseRadioState(radio({ l1: { offer: ` ${old} `, ts: 1 } }))!.invite, old, "trimmed");
+  assert.equal(parseRadioState(radio({ l1: { offer: ticketed, ts: 1 } }))!.invite, "");
+  assert.equal(parseRadioState(new TextEncoder().encode('{"station":{}}'))!.invite, "", "no signals");
+  assert.equal(parseRadioState(radio("x"))!.invite, "");
+  // the contract is unsigned: one bad signal entry must not make the whole room unreadable
+  assert.equal(parseRadioState(radio({ bad: null, l1: { offer: old, ts: 1 } }))?.invite, old, "a null signal");
+});
+
+test("decodeSporeInvite: a ticketless invite with a base58 peer and printable fields, else null", () => {
+  assert.deepEqual(decodeSporeInvite(invite({ peer: PEER, hint: "rtc1.x", stream: "rts1.a" })), { peer: PEER, hint: "rtc1.x", stream: "rts1.a" });
+  assert.deepEqual(decodeSporeInvite(invite({ peer: PEER })), { peer: PEER, hint: "", stream: "" });
+  for (const bad of [
+    invite({ peer: PEER, ticket: "t" }),
+    invite({ peer: PEER, ticket: "" }),
+    invite({ peer: "0OIl".repeat(10) }),
+    invite({ peer: "short" }),
+    invite({ peer: 5 }),
+    invite({ peer: PEER, hint: "a\nb" }),
+    invite({ peer: PEER, stream: 7 }),
+    invite({ peer: PEER, stream: "a".repeat(2049) }),
+    invite([PEER]),
+    "lp2p:" + Buffer.from("{oops").toString("base64"),
+    "lp2p:",
+    "lp2p:abc def",
+    "javascript:alert(1)",
+    "",
+  ])
+    assert.equal(decodeSporeInvite(bad), null, bad);
+});
+
+test("hidden stations: add, re-add moves to the end, remove, capped at 500", () => {
+  for (const p of hiddenStations()) unhideStation(p);
+  assert.deepEqual(hiddenStations(), []);
+  hideStation("a");
+  hideStation("b");
+  hideStation("a");
+  assert.deepEqual(hiddenStations(), ["b", "a"]);
+  unhideStation("b");
+  assert.deepEqual(hiddenStations(), ["a"]);
+  for (let i = 0; i < 501; i++) hideStation(`p${i}`);
+  const all = hiddenStations();
+  assert.equal(all.length, 500);
+  assert.ok(!all.includes("a") && !all.includes("p0") && all.at(-1) === "p500", "the oldest go");
+  for (const p of all) unhideStation(p);
+});
+
+// a card with the two listen buttons `fillSporeRadio` shows or hides
+function listenCard(id: string) {
+  const btn = () => ({
+    hidden: true,
+    attrs: {} as Record<string, string>,
+    setAttribute(k: string, v: string) { this.attrs[k] = v; },
+    removeAttribute(k: string) { delete this.attrs[k]; },
+  });
+  const web = btn();
+  const app = btn();
+  const parts: Record<string, unknown> = { ".spore-radio-web-btn": web, ".spore-radio-app-btn": app };
+  const card = { getAttribute: () => id, querySelector: (q: string) => parts[q] ?? null };
+  return { root: { querySelectorAll: () => [card] } as unknown as ParentNode, web, app };
+}
+
+test("fillSporeRadio: Listen buttons need online + an invite; Listen in Radica also needs setInAppListen(true)", async (t) => {
+  t.after(() => setInAppListen(false));
+  const inv = invite({ peer: PEER, hint: "", stream: "rts1.a" });
+  const read = (station: object, signals: object) => async () => new TextEncoder().encode(JSON.stringify({ station, signals }));
+  const live = on({ ts: NOW });
+  const sig = { l: { offer: inv, ts: 1 } };
+
+  let c = listenCard("listen_off_by_default");
+  await fillSporeRadio(c.root, read(live, sig), () => NOW);
+  assert.equal(c.web.hidden, false);
+  assert.equal(c.web.attrs.href, SPORE_WEB_LISTEN + inv);
+  assert.equal(c.app.hidden, true, "in-app is off until main.ts turns it on");
+
+  setInAppListen(true);
+  c = listenCard("listen_on");
+  await fillSporeRadio(c.root, read(live, sig), () => NOW);
+  assert.equal(c.app.hidden, false);
+  assert.equal(c.app.attrs["data-invite"], inv);
+
+  for (const [id, station, signals] of [
+    ["listen_offline", on({ live: false, ts: NOW }), sig],
+    ["listen_stale", on({ ts: NOW - 90_000 }), sig],
+    ["listen_noinvite", live, {}],
+    ["listen_ticketed", live, { l: { offer: invite({ peer: PEER, ticket: "x" }), ts: 1 } }],
+  ] as const) {
+    c = listenCard(id);
+    await fillSporeRadio(c.root, read(station, signals), () => NOW);
+    assert.deepEqual([c.web.hidden, c.app.hidden, c.web.attrs.href, c.app.attrs["data-invite"]], [true, true, undefined, undefined], id);
+  }
+
+  // a station going off air hides them again
+  c = listenCard("listen_goes_off");
+  await fillSporeRadio(c.root, read(live, sig), () => NOW);
+  assert.equal(c.app.hidden, false);
+  await fillSporeRadio(c.root, read(on({ live: false, ts: NOW }), sig), () => NOW + 30_000);
+  assert.deepEqual([c.web.hidden, c.app.hidden, c.app.attrs["data-invite"]], [true, true, undefined]);
+  assert.ok(sporeRadioCard("spore:radio:x_room").includes('spore-radio-app-btn" hidden'), "rendered hidden");
+});
+
+test("sporeRadio: the Listen in Radica switch (IP warning accepted) is off by default", () => {
+  assert.equal(getRadioInApp(), false);
+  setRadioInApp(true);
+  assert.equal(getRadioInApp(), true);
+  setRadioInApp(false);
+  assert.equal(getRadioInApp(), false);
 });

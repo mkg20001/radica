@@ -660,6 +660,35 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_subscribe_dials_the_dj_with_the_ticket() {
+        rt().block_on(async {
+            let node = FakeNode::start(Options::default()).await;
+            let mut dj = dj(&node).await;
+            let req = Request {
+                peer: dj.peer_id.clone(),
+                hint: String::new(),
+                stream: "rts1.refused".into(),
+            };
+            let (seen, _alive, _) = start(&node, req, Duration::from_secs(30));
+            until(&seen, |s| {
+                s.contains(&Event::Playing {
+                    route: Route::Direct,
+                })
+            })
+            .await;
+            assert_eq!(requests(&node, "subscribe").len(), 1);
+            assert!(!seen.lock().unwrap().contains(&Event::Playing { route: Route::Relay }));
+            let Some(SessionEvent::Incoming { .. }) = dj.events.recv().await else {
+                panic!()
+            };
+            let Some(SessionEvent::Data { bytes, .. }) = dj.events.recv().await else {
+                panic!()
+            };
+            assert_eq!(bytes.len(), 64, "the ticket alone, no presence");
+        });
+    }
+
+    #[test]
     fn without_alive_it_ends_idle_and_dropping_stops_silently() {
         rt().block_on(async {
             let node = FakeNode::start(Options::default()).await;

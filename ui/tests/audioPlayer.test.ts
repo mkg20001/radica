@@ -99,3 +99,27 @@ test("audioPlayer: filterFreetunesReleases respects hiddenAuthors, following, an
   });
   assert.deepEqual(res4.map((r) => r.id), ["1"]);
 });
+
+test("audioPlayer: a new live station drops the old one, FreeTunes tracks stay (TASK-113)", () => {
+  const live = (room: string): AudioQueueTrack => ({ ...trackA, releaseId: `spore:${room}`, title: room, durationMs: 0, chunks: [], live: { id: room } as unknown as MediaStream });
+  let s = playInQueue(createAudioQueueState(), trackA);
+  s = enqueueInQueue(s, trackB);
+  s = playInQueue(s, live("one"));
+  assert.deepEqual(s.queue.map((q) => q.title), ["Track A", "Track B", "one"]);
+  assert.equal(s.currentIndex, 2);
+  s = playInQueue(s, live("two"));
+  assert.deepEqual(s.queue.map((q) => q.title), ["Track A", "Track B", "two"]);
+  assert.equal(s.queue[s.currentIndex].title, "two");
+  // the same station again: kept, not duplicated
+  const two = s.queue[2];
+  assert.equal(playInQueue(s, two).queue.length, 3);
+  // back to a FreeTunes track: the stale stream leaves the queue, autoplay cannot land on it
+  s = playInQueue(s, trackA);
+  assert.deepEqual(s.queue.map((q) => q.title), ["Track A", "Track B"]);
+  assert.equal(s.currentIndex, 0);
+  // enqueueing while a station plays keeps the station current
+  s = playInQueue(s, live("three"));
+  s = enqueueInQueue(s, { ...trackB, releaseId: "relC", title: "Track C" });
+  assert.equal(s.queue[s.currentIndex].title, "three");
+  assert.equal(s.queue.length, 4);
+});

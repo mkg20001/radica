@@ -52,7 +52,7 @@ test("a person whose feed is already stored shows their name in chat, not their 
   await expect(spoofRow).not.toContainText("Spoofed");
 });
 
-test("my directory announcement carries the proof of work readers weigh it by", async ({ page }) => {
+test("my people-log announcement carries the proof of work readers weigh it by", async ({ page }) => {
   await signIn(page);
   await expect
     .poll(
@@ -61,7 +61,7 @@ test("my directory announcement carries the proof of work readers weigh it by", 
           const { freenet } = await import("/src/freenet.ts");
           const { directoryWeights } = await import("/src/logfold.ts");
           const f = freenet as unknown as { me: string; logEntries(n: string): never[] };
-          return directoryWeights(f.logEntries("directory")).get(f.me) ?? 0;
+          return directoryWeights(f.logEntries("people")).get(f.me) ?? 0;
         }),
       { timeout: 60_000, intervals: [1000] },
     )

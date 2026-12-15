@@ -152,6 +152,10 @@ import {
 
 const localStorage = safeStorage;
 
+/** TASK-118: the phone book, one `hello` per author (a state slot). It replaces `directory`, which kept every hello and
+ *  grew past what a fresh node validates in 5 s; `directory` is still read where a node can, never written. */
+const PEOPLE_LOG = "people";
+
 
 const GENESIS: Community[] = [
   {
@@ -396,16 +400,22 @@ export class FreenetClient {
     this.broadcast(data);
 
     // the network-wide phone book: BroadcastChannel only reaches tabs of this browser
-    const last = this.logEntries("directory").filter((e) => e.author === identity.pubkey).sort((a, b) => b.ts - a.ts)[0];
+    await this.refreshLog(PEOPLE_LOG, false, true);
+    const last = this.logEntries(PEOPLE_LOG).filter((e) => e.author === identity.pubkey).sort((a, b) => b.ts - a.ts)[0];
     let lastName = "";
     try {
       lastName = JSON.parse(last?.body ?? "{}").display_name;
     } catch {}
     // Without a name yet I still announce myself once (as "Persona @…"), or nobody's Explore would ask for my posts; readers keep a
     // real name over a default one, so a hello sent before my feed arrived cannot overwrite it.
-    if (profile ? !last || lastName !== data.profile.display_name || Date.now() - last.ts > 7 * 864e5 : !last)
+    // Online, only once the log is read: unread, `last` looks missing and every start would send another hello. Offline it
+    // is queued as before; one slot per author, so a needless one only replaces my own.
+    if ((!this.isConnected || this.hasLoadedLog(PEOPLE_LOG)) && (profile ? !last || lastName !== data.profile.display_name || Date.now() - last.ts > 7 * 864e5 : !last)) {
       // the hello carries a proof of work: readers weigh a newcomer's place in their Explore by it
-      await this.logAppend("directory", { type: "hello", display_name: data.profile.display_name, pow: await this.helloPow(identity.pubkey) }).catch((e) => console.warn("[Freenet] directory:", e));
+      const hello = { type: "hello", display_name: data.profile.display_name, pow: await this.helloPow(identity.pubkey) };
+      // also in `directory` while older builds and the fedlink bridge read only that: one slot per author there too
+      for (const log of [PEOPLE_LOG, "directory"]) await this.logAppend(log, hello).catch((e) => console.warn(`[Freenet] ${log}:`, e));
+    }
 
     try {
       const comms = await this.getCommunities();
@@ -638,6 +648,7 @@ export class FreenetClient {
       void this.refreshLog("handles", true, true); // own @handle resolves immediately without waiting behind bgGate
       if (!opts?.chatOnly) {
         void this.refreshLog("communities", true, true);
+        void this.refreshLog(PEOPLE_LOG, false, true);
         void this.refreshLog("directory", false, true);
         void this.refreshLog(`notices/${RADICA_MAINTAINER}`, true);
       }
@@ -717,7 +728,7 @@ export class FreenetClient {
   /** The social logs the feed needs and chat does not (the terminal chat loads them when a feed is opened). */
   public connectSocial(): Promise<unknown> {
     return Promise.allSettled(
-      ["communities", "directory", "supporters", "ghostkeys", "poh", "delegations", "supporter-receipts", "post-edits", "reports"].map((l) => this.refreshLog(l, true)) // directory: learn who else is on the network, and publish my own entry; reports: fetch AI holds & moderation reports even in guest mode
+      ["communities", PEOPLE_LOG, "directory", "supporters", "ghostkeys", "poh", "delegations", "supporter-receipts", "post-edits", "reports"].map((l) => this.refreshLog(l, true)) // directory: learn who else is on the network, and publish my own entry; reports: fetch AI holds & moderation reports even in guest mode
     );
   }
 
@@ -1961,7 +1972,7 @@ export class FreenetClient {
       if (this.readUpTo) this.markNotificationsReadUpTo(this.me, this.readUpTo);
       for (const roomId of rooms) this.applyDm(roomId);
       this.deliverCallSignals();
-    } else if (name === "directory") {
+    } else if (name === PEOPLE_LOG || name === "directory") {
       for (const e of [...entries].sort((a, b) => a.ts - b.ts)) {
         try {
           const b = JSON.parse(e.body);
@@ -2654,7 +2665,7 @@ export class FreenetClient {
     const core = new Set([...following, ...(opts.prefer ?? []).slice(0, 40)]);
     const lane = () => {
       const pool = Object.keys(this.knownPeers).filter((k) => k !== myPubkey && !core.has(k) && /^[0-9a-f]{64}$/.test(k) && !opts.skip?.(k));
-      return laneSample(pool, directoryWeights(this.logEntries("directory")), 30, this.laneSeed); // shortcut: no paging
+      return laneSample(pool, directoryWeights([...this.logEntries(PEOPLE_LOG), ...this.logEntries("directory")]), 30, this.laneSeed); // shortcut: no paging
     };
     const keys = explorePeerKeys(following, opts.prefer ?? [], lane, circleOnly);
     const peers = await Promise.all(keys.map((k) => this.peerPosts(k)));

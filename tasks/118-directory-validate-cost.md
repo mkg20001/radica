@@ -68,5 +68,18 @@ a distinct author, PoW-ground v2 or legacy v1). Times are one `validate_state` c
   user per week or name change, never replaced. The `directory` is a shared log without an owner, so past
   `MAX_ENTRIES` it refuses new entries ("log is full") instead of evicting old ones.
 
+## Design (2026-12-15)
+The cost was the growth, not the contract, so `log.wasm` stays as it is:
+- `hello` is a state slot (`ui/src/logfold.ts` `STATE_SUBJECT`): one entry per author, the newest replaces the older.
+- `announceIdentity`, online, sends one only once the log is read (`hasLoadedLog`); unread, its own last hello looked
+  missing. Offline it is queued as before (a needless one only replaces the author's own slot).
+- New shared log `people` (a new name, so only its own key is new; `legacy.ts` probes no older builds for it).
+  Readers (Explore names and lane weights, the attester's AI helper and sweep) take `people` and `directory`
+  together; the attester tolerates a `directory` its node cannot validate.
+- The hello is also written to `directory` (one slot per author) while older builds and the fedlink bridge read only
+  that. Drop that write, and the `directory` reads, once fedlink reads `people` and older builds are gone.
+- Limit: one entry per persona with a delegation took over 1 ms to validate on the VPS, so `people` reaches the 5 s
+  wall at a few thousand personas. Before that: shard it (for example by key prefix).
+
 ## Status
-🟡 IN PROGRESS: measuring
+🟢 DONE (2026-12-15) for the growth; sharding `people` when it nears a few thousand personas is the follow-up.

@@ -127,11 +127,14 @@ Risks:
 - [x] [ui] ui-2: `ui/index.html` `#guide-modal`, calls `<details>`, **Who can ring you**: one or two sentences for the
   caller side, with the text of the warning, **Call anyway**, the timeout notice, and that the check uses only your
   own copy of the conversation (a reply from another device may be missing).
-- [ ] [test] test-1 (after: core-1): `ui/tests/calls.test.ts`: `hasMessageFrom` (empty, other senders only, peer
+- [x] [test] test-1 (after: core-1): `ui/tests/calls.test.ts`: `hasMessageFrom` (empty, other senders only, peer
   present, empty `who`); `unheardCallText` wording; rig with `heardFrom: () => false`: offer, invite, tick
   `RING_TIMEOUT_MS` -> note is `unheardCallText("Bob")` with `long`, signal `hangup:timeout`; heard (and no
   `heardFrom` dep) -> "No answer from Bob"; unheard but a `setup` signal came -> plain text; unheard callee
   timeout ("Missed call") unchanged; `canRing` false still drops an invite silently.
+  > done 2026-12-15: 9 tests "calls 113" in `ui/tests/calls.test.ts` (also `freenet.hasHeardFrom` on the real client
+  > and the `startCall` glue: warning text/labels, Cancel starts and enables nothing, Call anyway -> enable prompt ->
+  > window, unheard timeout toast stays 10 s, heard / signed out -> no warning). `npm test` 1631/1631, build ok.
 - [x] [test] test-2: `ui/testnet/e2e/lib.mjs`: `signOut(h, w)` (Identity -> Viso sign-out, until the guest banner);
   `signInViaMock` signs out first when signed in as another persona; split `callAtoB` into `libp2pCallsReady(h)`
   (switches + rtc-node on both, skip as today) and `ringAndConnect(h, { bPeer, aPeer })` (A calls the peer named

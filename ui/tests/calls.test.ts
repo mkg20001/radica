@@ -21,6 +21,7 @@ import {
   createCallController,
   getLocalNodeUrl,
   getRtcNodeMode,
+  hasMessageFrom,
   isValidLocalNodeUrl,
   setLocalNodeUrl,
   setRtcNodeMode,
@@ -42,6 +43,7 @@ import {
   setCallEngine,
   setCallTransportEnabled,
   transportsHere,
+  unheardCallText,
   webrtcBackend,
   type CallEngine,
   type CallSignal,
@@ -101,13 +103,18 @@ const sig = (o: Partial<CallSignal> = {}): CallSignal => ({
   v: 1, call: CALL, kind: "invite", from: PEER, to: ME, media: "video", transport: "webrtc", sdp: "offer-sdp", ...o,
 });
 
-function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () => unknown; debug?: () => boolean; devices?: () => CallDevices | undefined } = {}) {
+function rig(
+  t: TestContext,
+  o: { canRing?: (p: string) => boolean; heardFrom?: (p: string) => boolean; send?: () => unknown; debug?: () => boolean; devices?: () => CallDevices | undefined } = {},
+) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   setBridge(["webview"]);
   callsOn(true);
   const sent: { peer: string; s: CallSignal }[] = [];
   const host: HostMessage[] = [];
   const notes: string[] = [];
+  /** The notes given `long` (TASK-113: the unheard ring timeout). */
+  const longNotes: string[] = [];
   const clock = { now: 1_000_000 };
   const calls = createCallController({
     me: ME,
@@ -118,14 +125,15 @@ function rig(t: TestContext, o: { canRing?: (p: string) => boolean; send?: () =>
     host: (m) => host.push(m),
     canRing: o.canRing ?? (() => true),
     peerName: (p) => (p === PEER ? "Bob" : "Carol"),
-    notify: (x) => notes.push(x),
+    notify: (x, long) => (notes.push(x), long && longNotes.push(x)),
     now: () => clock.now,
+    ...(o.heardFrom ? { heardFrom: o.heardFrom } : {}),
     ...(o.debug ? { debug: o.debug } : {}),
     ...(o.devices ? { devices: o.devices } : {}),
   });
   const callId = () => (host.find((m) => m.op === "open") as { call: string }).call;
   const ring = (s: Partial<CallSignal> = {}, age = 0) => calls.onSignal(sig(s), s.from ?? PEER, clock.now - age);
-  return { calls, sent, host, notes, clock, callId, ring, ops: () => host.map((m) => m.op), kinds: () => sent.map((x) => `${x.s.kind}${x.s.reason ? `:${x.s.reason}` : ""}`) };
+  return { calls, sent, host, notes, longNotes, clock, callId, ring, ops: () => host.map((m) => m.op), kinds: () => sent.map((x) => `${x.s.kind}${x.s.reason ? `:${x.s.reason}` : ""}`) };
 }
 
 // ---- parsing ----
@@ -1982,4 +1990,262 @@ test("calls 106 glue: devices with the capability only; ev devices is saved; set
   assert.equal("devices" in plain, false);
   fromWindow({ ev: "hangup", call: plain.call });
   setCallDevices({});
+});
+
+// ---- TASK-113: a call to someone who never wrote back says why it cannot ring ----
+
+test("calls 113: hasMessageFrom is one message with sender === who", () => {
+  assert.equal(hasMessageFrom([], PEER), false, "empty room");
+  assert.equal(hasMessageFrom([{ sender: ME }, { sender: OTHER }, {}], PEER), false, "other senders only");
+  assert.equal(hasMessageFrom([{ sender: ME }, { sender: PEER }], PEER), true, "the peer wrote");
+  assert.equal(hasMessageFrom([{ sender: PEER }], ""), false, "empty who");
+  assert.equal(hasMessageFrom([{}, { sender: undefined }], ""), false, "empty who never matches a missing sender");
+  assert.equal(hasMessageFrom([null as any, { sender: PEER }], PEER), true, "a broken entry in the copy is skipped");
+  assert.equal(hasMessageFrom([{ sender: PEER.toUpperCase() }], PEER), false, "exact key only");
+});
+
+test("calls 113: unheardCallText wording", () => {
+  assert.equal(unheardCallText("Bob"), "Bob hasn't written to you yet, so the call can't ring. Ask them to reply first.");
+  assert.equal(unheardCallText("Carol (testnet)"), "Carol (testnet) hasn't written to you yet, so the call can't ring. Ask them to reply first.");
+});
+
+test("calls 113: an unheard caller's ring timeout says why, long; the signal is still hangup:timeout", (t) => {
+  const asked: string[] = [];
+  let heard = false;
+  const r = rig(t, { heardFrom: (p) => (asked.push(p), heard) });
+  r.calls.start(PEER, "audio");
+  assert.deepEqual(asked, [PEER], "asked once, at start, about the peer");
+  r.calls.onWindowEvent({ v: 1, ev: "offer", call: r.callId(), sdp: "o" });
+  heard = true; // a reply arriving mid-ring: their side already dropped the invite
+  t.mock.timers.tick(RING_TIMEOUT_MS - 1);
+  assert.deepEqual([r.ops(), r.notes], [["open"], []]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(r.kinds(), ["invite", "hangup:timeout"]);
+  assert.deepEqual(r.ops(), ["open", "end"]);
+  assert.deepEqual(r.notes, [unheardCallText("Bob")]);
+  assert.deepEqual(r.longNotes, [unheardCallText("Bob")], "shown long");
+  assert.deepEqual(asked, [PEER], "not asked again at the timeout");
+});
+
+test("calls 113: a heard caller, or no heardFrom dep, still gets 'No answer from Bob', not long", (t) => {
+  for (const o of [{ heardFrom: () => true }, {}]) {
+    t.mock.timers.reset();
+    const r = rig(t, o);
+    r.calls.start(PEER, "audio");
+    r.calls.onWindowEvent({ v: 1, ev: "offer", call: r.callId(), sdp: "o" });
+    t.mock.timers.tick(RING_TIMEOUT_MS);
+    assert.deepEqual(r.kinds(), ["invite", "hangup:timeout"]);
+    assert.deepEqual([r.notes, r.longNotes], [["No answer from Bob"], []]);
+  }
+});
+
+test("calls 113: unheard, but the callee said setup (it did ring): the plain timeout text", (t) => {
+  const r = rig(t, { heardFrom: () => false });
+  desktop(W_CAPS);
+  setCalls(true, true);
+  r.calls.start(PEER, "audio");
+  const call = r.callId();
+  r.calls.onWindowEvent(offerEv(call, "webrtc"));
+  r.calls.onWindowEvent(offerEv(call, "libp2p"));
+  r.ring(clean({ call, kind: "setup", transport: "libp2p", sdp: undefined }));
+  t.mock.timers.tick(SETUP_TIMEOUT_MS);
+  assert.deepEqual(r.kinds(), ["invite", "hangup:timeout"]);
+  assert.deepEqual([r.notes, r.longNotes], [["No answer from Bob"], []]);
+});
+
+test("calls 113: unheard caller whose call was accepted but never connects: 'The call failed'", (t) => {
+  const r = rig(t, { heardFrom: () => false });
+  r.calls.start(PEER, "audio");
+  const call = r.callId();
+  r.calls.onWindowEvent({ v: 1, ev: "offer", call, sdp: "o" });
+  r.ring({ call, kind: "accept", sdp: "a" });
+  t.mock.timers.tick(CONNECT_TIMEOUT_MS);
+  assert.deepEqual([r.notes, r.longNotes], [["The call failed"], []]);
+});
+
+test("calls 113: the callee side is unchanged: a missed call, and canRing false still drops silently", (t) => {
+  const r = rig(t, { heardFrom: () => false });
+  r.ring();
+  t.mock.timers.tick(RING_TIMEOUT_MS);
+  assert.deepEqual(r.sent, []);
+  assert.deepEqual(r.ops(), ["open", "end"]);
+  assert.deepEqual([r.notes, r.longNotes], [["Missed call from Bob"], []]);
+
+  t.mock.timers.reset();
+  const r2 = rig(t, { canRing: () => false, heardFrom: () => false });
+  r2.ring();
+  t.mock.timers.tick(RING_TIMEOUT_MS);
+  assert.deepEqual([r2.sent, r2.host, r2.notes], [[], [], []], "no window, no reply, no note");
+});
+
+test("calls 113: hasHeardFrom reads my copy of the DM for a message from the peer", async (t) => {
+  const doc = (globalThis as any).document; // an earlier glue test's stub has no addEventListener for the real client
+  delete (globalThis as any).document;
+  t.after(() => void ((globalThis as any).document = doc));
+  const [me, peer, stranger] = [await person(), await person(), await person()];
+  const c = client(me);
+  callsOn(true);
+  assert.equal(c.hasHeardFrom(peer.pk), false, "no conversation");
+  wrote(me.pk, peer.pk, me.pk);
+  assert.equal(c.hasHeardFrom(peer.pk), false, "only I wrote");
+  assert.equal(c.canRingMe(peer.pk), true, "they may ring me, but I have not heard from them");
+  wrote(me.pk, peer.pk, peer.pk);
+  assert.equal(c.hasHeardFrom(peer.pk), true);
+  assert.equal(c.canRingMe(peer.pk), false, "the two rules ask about different senders");
+  assert.equal(c.hasHeardFrom(stranger.pk), false);
+  assert.equal(c.hasHeardFrom(me.pk), false, "not for me");
+  assert.equal(c.hasHeardFrom(""), false, "not for an empty peer");
+  callsOn(false);
+  assert.equal(c.hasHeardFrom(peer.pk), true, "independent of my call switches");
+  callsOn(true);
+  safeStorage.setItem(`freenet_chat_${[me.pk, peer.pk].sort().join(":")}`, JSON.stringify({ sender: peer.pk }));
+  assert.equal(c.hasHeardFrom(peer.pk), false, "not an array: no message");
+  const signedOut = new FreenetClient() as any;
+  assert.equal(signedOut.hasHeardFrom(peer.pk), false, "signed out");
+});
+
+/** A DOM just big enough for `dialogs.ts` (the confirm) and `showToast`: elements keep children, attributes, text and
+ *  click listeners; `#toast-status` keeps the toasts and whether they went out. */
+function dialogDom() {
+  type El = { children: El[]; attrs: Record<string, string>; className: string; textContent: string; listeners: Record<string, ((e: unknown) => void)[]>; out: boolean; [k: string]: any };
+  const make = (): El => {
+    const e: El = {
+      children: [], attrs: {}, className: "", textContent: "", listeners: {}, out: false, style: {}, dataset: {},
+      appendChild: (c: El) => void e.children.push(c),
+      setAttribute: (k: string, v: string) => void (e.attrs[k] = v),
+      addEventListener: (k: string, f: (ev: unknown) => void) => void (e.listeners[k] ??= []).push(f),
+      remove: () => void (body.children = body.children.filter((x) => x !== e)),
+      focus() {}, select() {},
+      classList: { add: (c: string) => void (c === "toast-out" && (e.out = true)), remove() {} },
+    };
+    return e;
+  };
+  const body = make();
+  const toasts: El[] = [];
+  const status = { appendChild: (e: El) => void toasts.push(e) };
+  const find = (e: El, ok: (x: El) => boolean): El | undefined => (ok(e) ? e : e.children.map((c) => find(c, ok)).find(Boolean));
+  /** The dialog on screen: its message and buttons; `ok()` / `cancel()` click them. */
+  const dialog = () => {
+    const d = body.children.at(-1);
+    if (!d) return null;
+    const btn = (attr: string) => find(d, (x) => attr in x.attrs)!;
+    const click = (b: El) => b.listeners.click.forEach((f) => f({}));
+    return {
+      message: find(d, (x) => x.className === "app-dialog-message")!.textContent,
+      okLabel: btn("data-dialog-ok").textContent,
+      cancelLabel: btn("data-dialog-cancel").textContent,
+      ok: () => click(btn("data-dialog-ok")),
+      cancel: () => click(btn("data-dialog-cancel")),
+    };
+  };
+  const doc = {
+    hidden: true, baseURI: "https://radica.localhost/", activeElement: null, body, createElement: make,
+    getElementById: (id: string) => (id === "toast-status" ? status : id.startsWith("toast-") ? make() : null),
+  };
+  return { doc, dialog, toasts };
+}
+
+
+test("calls 113 glue: startCall warns before calling someone who never wrote; Cancel starts and enables nothing", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "log", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const [me, peer] = [await person(), await person()];
+  const toHost: any[] = [];
+  setBridge(["webview"], { call: (json: string) => toHost.push(JSON.parse(json)) });
+  callsOn(false);
+
+  const listener: { f: (e: unknown) => void } = { f: () => {} };
+  const shell = {};
+  (globalThis as any).window = { parent: shell, addEventListener: (_: string, f: (e: unknown) => void) => (listener.f = f) };
+  const dom = dialogDom();
+  (globalThis as any).document = dom.doc;
+  const sent: CallSignal[] = [];
+  let heard = false;
+  const asked: string[] = [];
+  Object.assign(freenet, {
+    canRingMe: () => true,
+    hasHeardFrom: (p: string) => (asked.push(p), heard),
+    isBlocked: () => false,
+    sendCallSignal: async (_: unknown, __: string, s: CallSignal) => void sent.push(s),
+    onCallSignal: () => () => {},
+    refreshLog: async () => {},
+  });
+  let identity: any = me.identity;
+  initCalls({ identity: () => identity, peerName: (p) => (p === peer.pk ? "Carol (testnet)" : "?"), isHidden: () => false, hideAuthor: () => {} });
+  toHost.length = 0;
+  const opens = () => toHost.filter((m) => m.op === "open");
+
+  // unheard, calls off: the warning first, Cancel -> no enable prompt, no setting, no window
+  let p = startCall(peer.pk, "audio");
+  await flush();
+  const warn = dom.dialog()!;
+  assert.deepEqual([warn.message, warn.okLabel, warn.cancelLabel], [unheardCallText("Carol (testnet)"), "Call anyway", "Cancel"]);
+  assert.deepEqual(asked, [peer.pk]);
+  warn.cancel();
+  await p;
+  await flush();
+  assert.equal(dom.dialog(), null, "no second dialog");
+  assert.equal(getCallsEnabled(), false, "Cancel turns nothing on");
+  assert.deepEqual([opens(), sent], [[], []], "nothing started");
+
+  // unheard, calls on: Cancel starts nothing
+  callsOn(true);
+  p = startCall(peer.pk, "video");
+  await flush();
+  dom.dialog()!.cancel();
+  await p;
+  assert.deepEqual([opens(), sent], [[], []]);
+
+  // Call anyway with calls off: then the enable prompt; its OK turns calls on and the call opens
+  callsOn(false);
+  p = startCall(peer.pk, "audio");
+  await flush();
+  dom.dialog()!.ok();
+  await flush();
+  const enable = dom.dialog()!;
+  assert.notEqual(enable.message, unheardCallText("Carol (testnet)"), "the enable-calls prompt follows");
+  enable.ok();
+  await p;
+  assert.equal(getCallsEnabled(), true);
+  assert.equal(opens().length, 1, "the call window opens");
+  const call = opens()[0].call;
+  assert.equal(opens()[0].peer.key, peer.pk);
+
+  // its ring timeout: the reason as a 10 s toast, the hangup:timeout signal
+  listener.f({ data: { type: "radica_call", msg: { v: 1, ev: "offer", call, sdp: "o" } }, source: shell });
+  await flush();
+  t.mock.timers.tick(RING_TIMEOUT_MS);
+  await flush();
+  assert.deepEqual(sent.map((s) => `${s.kind}${s.reason ? `:${s.reason}` : ""}`), ["invite", "hangup:timeout"]);
+  const toast = dom.toasts.find((x) => x.textContent === unheardCallText("Carol (testnet)"));
+  assert.ok(toast, "the reason is toasted");
+  t.mock.timers.tick(9_999);
+  assert.equal(toast.out, false, "still there at 9.999 s");
+  t.mock.timers.tick(1);
+  assert.equal(toast.out, true, "gone at 10 s");
+
+  // heard: no warning, the call opens at once
+  heard = true;
+  toHost.length = 0;
+  sent.length = 0;
+  await startCall(peer.pk, "audio");
+  assert.equal(dom.dialog(), null);
+  assert.equal(opens().length, 1);
+  listener.f({ data: { type: "radica_call", msg: { v: 1, ev: "hangup", call: opens()[0].call } }, source: shell });
+
+  // signed out: no warning (the enable prompt alone, with calls off)
+  heard = false;
+  identity = null;
+  asked.length = 0;
+  callsOn(false);
+  p = startCall(peer.pk, "audio");
+  await flush();
+  const only = dom.dialog()!;
+  assert.notEqual(only.message, unheardCallText("Carol (testnet)"));
+  assert.deepEqual(asked, [], "not asked without me");
+  only.cancel();
+  await p;
+  assert.equal(getCallsEnabled(), false);
+  callsOn(true);
 });

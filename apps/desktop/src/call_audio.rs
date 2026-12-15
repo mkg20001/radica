@@ -97,15 +97,17 @@ pub const LOST_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 /// The longest device name the page and the window are shown (`callDevices.ts`' label limit).
 pub const MAX_LABEL_CHARS: usize = 128;
 
-/// A device's opaque id: the first 16 hex digits of `sha256("radica-call-audio:" + "in"|"out" + ":" + name)`. The
-/// same name gives the same id on every run; the page never learns more than this and the name.
-pub fn device_id(dir: Dir, name: &str) -> String {
+/// A device's opaque id: the first 16 hex digits of `sha256("radica-call-audio:" + "in"|"out" + ":" + key)`, where
+/// the key is cpal's stable `DeviceId` string (host-prefixed, e.g. `pipewire:alsa_input.pci-...`, TASK-117; the fake
+/// devices use their names). The same key gives the same id on every run; the page never learns more than this and
+/// the label.
+pub fn device_id(dir: Dir, key: &str) -> String {
     use sha2::{Digest, Sha256};
     let dir = match dir {
         Dir::In => "in",
         Dir::Out => "out",
     };
-    let digest = Sha256::digest(format!("radica-call-audio:{dir}:{name}").as_bytes());
+    let digest = Sha256::digest(format!("radica-call-audio:{dir}:{key}").as_bytes());
     hex::encode(&digest[..8])
 }
 
@@ -118,19 +120,19 @@ pub fn device_label(name: &str) -> String {
     clean.trim().chars().take(MAX_LABEL_CHARS).collect()
 }
 
-/// The list of these device names: ids from the full name, labels by [`device_label`]; empty names and repeats
-/// dropped.
+/// The list of these `(key, name)` devices: ids from the key ([`device_id`]), labels from the name by
+/// [`device_label`]; devices with an empty label and repeated keys dropped (two devices may share a label).
 pub fn list_of(
-    inputs: impl IntoIterator<Item = String>,
-    outputs: impl IntoIterator<Item = String>,
+    inputs: impl IntoIterator<Item = (String, String)>,
+    outputs: impl IntoIterator<Item = (String, String)>,
 ) -> NativeDeviceList {
-    let devices = |dir: Dir, names: &mut dyn Iterator<Item = String>| {
+    let devices = |dir: Dir, found: &mut dyn Iterator<Item = (String, String)>| {
         let mut seen = std::collections::HashSet::new();
-        names
-            .filter(|n| !device_label(n).is_empty() && seen.insert(n.clone()))
-            .map(|n| NativeDevice {
-                id: device_id(dir, &n),
-                label: device_label(&n),
+        found
+            .filter(|(key, name)| !device_label(name).is_empty() && seen.insert(key.clone()))
+            .map(|(key, name)| NativeDevice {
+                id: device_id(dir, &key),
+                label: device_label(&name),
             })
             .collect()
     };
@@ -140,32 +142,44 @@ pub fn list_of(
     }
 }
 
-/// The microphones and speakers of `cpal`'s default host (an error is an empty list). Slow: on ALSA it opens every PCM,
-/// so it runs off the event loop. A debug build with `RADICA_CALL_FAKE_AUDIO=1` lists [`fake_list`] instead.
+/// The microphones and speakers of `cpal`'s default host (an error is an empty list). On Linux that host is PipeWire
+/// when its socket is there, else PulseAudio, else ALSA (TASK-117). Can be slow (ALSA opens every PCM), so it runs
+/// off the event loop. A debug build with `RADICA_CALL_FAKE_AUDIO=1` lists [`fake_list`] instead.
 pub fn list_devices() -> NativeDeviceList {
     #[cfg(debug_assertions)]
     if fake_audio() {
         return fake_list();
     }
     let host = cpal::default_host();
-    let names = |devices: Option<Vec<cpal::Device>>| -> Vec<String> {
+    let keyed = |devices: Option<Vec<cpal::Device>>| -> Vec<(String, String)> {
         devices
             .unwrap_or_default()
             .iter()
-            .filter_map(|d| d.name().ok())
+            .filter_map(|d| Some((device_key(d)?, device_name(d))))
             .collect()
     };
-    let inputs = names(host.input_devices().ok().map(Iterator::collect));
-    let outputs = names(host.output_devices().ok().map(Iterator::collect));
+    let inputs = keyed(host.input_devices().ok().map(Iterator::collect));
+    let outputs = keyed(host.output_devices().ok().map(Iterator::collect));
     list_of(inputs, outputs)
+}
+
+/// A cpal device's key for [`device_id`]: its host's stable `DeviceId` string (unique per device; names can repeat,
+/// and PipeWire's are localized).
+fn device_key(d: &cpal::Device) -> Option<String> {
+    d.id().ok().map(|id| id.to_string())
+}
+
+/// A cpal device's human name (empty when the host gives none).
+fn device_name(d: &cpal::Device) -> String {
+    d.description()
+        .map(|desc| desc.name().to_owned())
+        .unwrap_or_default()
 }
 
 /// What [`devices_for`] opened, held for its `Drop`: the input and output streams stop when dropped.
 pub enum Streams {
-    Cpal(
-        #[allow(dead_code)] cpal::Stream,
-        #[allow(dead_code)] cpal::Stream,
-    ),
+    /// The input and the output stream (boxed: cpal 0.18's streams are large).
+    Cpal(#[allow(dead_code)] Box<(cpal::Stream, cpal::Stream)>),
     /// [`fake_devices`]: its microphone thread ends with the session's receiver.
     #[cfg(debug_assertions)]
     Fake,
@@ -377,23 +391,27 @@ impl Resampler {
     }
 }
 
-/// Whether a stream error means its device is gone: cpal says so (WASAPI, CoreAudio), or ALSA's `ENODEV`.
-pub fn is_lost(e: &cpal::StreamError) -> bool {
-    match e {
-        cpal::StreamError::DeviceNotAvailable => true,
-        cpal::StreamError::BackendSpecific { err } => err.description.contains("No such device"),
-    }
+/// Whether a stream error means its device is gone and the stream must be reopened: the device went away
+/// (`DeviceNotAvailable`: unplugged; ALSA's `ENODEV`/`ENOENT`; a chosen PipeWire node removed) or the stream died
+/// (`StreamInvalidated`). `DeviceChanged` is not: the default-device stream already rerouted itself.
+pub fn is_lost(e: &cpal::Error) -> bool {
+    matches!(
+        e.kind(),
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+    )
 }
 
 /// A stream's error callback: logged; a lost device is told on `lost` once (ALSA repeats it in a loop), quietly
-/// after that.
+/// after that. A rerouted default (`DeviceChanged`) is only logged.
 pub fn stream_error(
     dir: Dir,
     lost: mpsc::UnboundedSender<Dir>,
-) -> impl FnMut(cpal::StreamError) + Send + 'static {
+) -> impl FnMut(cpal::Error) + Send + 'static {
     let mut told = false;
     move |e| {
-        if !is_lost(&e) {
+        if e.kind() == cpal::ErrorKind::DeviceChanged {
+            eprintln!("Radica: call audio rerouted to the new default device: {e}");
+        } else if !is_lost(&e) {
             eprintln!("Radica: call audio stream error: {e}");
         } else if !told {
             told = true;
@@ -405,10 +423,10 @@ pub fn stream_error(
 
 pub fn capture<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
+    config: cpal::StreamConfig,
     mut hear: impl FnMut(Vec<f32>) + Send + 'static,
     lost: mpsc::UnboundedSender<Dir>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -430,10 +448,10 @@ where
 
 pub fn playback<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
+    config: cpal::StreamConfig,
     queue: Arc<Mutex<VecDeque<f32>>>,
     lost: mpsc::UnboundedSender<Dir>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
 {
@@ -479,7 +497,7 @@ pub fn devices_for(choice: &AudioChoice) -> Result<(Io, Streams, Opened), String
         fallback_output,
     };
     let io = Io::with_lost(mic, speaker, lost_rx);
-    Ok((io, Streams::Cpal(input, output), opened))
+    Ok((io, Streams::Cpal(Box::new((input, output))), opened))
 }
 
 /// The device of `dir` the choice names, if it is there.
@@ -488,7 +506,7 @@ fn chosen_device(host: &cpal::Host, dir: Dir, id: &str) -> Option<cpal::Device> 
         Dir::In => host.input_devices().ok()?,
         Dir::Out => host.output_devices().ok()?,
     };
-    devices.find(|d| d.name().is_ok_and(|n| device_id(dir, &n) == id))
+    devices.find(|d| device_key(d).is_some_and(|key| device_id(dir, &key) == id))
 }
 
 /// `open` on the chosen device of `dir`, or on the default one: what it gave, the device's label, and whether the
@@ -499,7 +517,7 @@ fn open_either<T>(
     choice: &AudioChoice,
     open: impl Fn(&cpal::Device) -> Result<T, String>,
 ) -> Result<(T, String, bool), String> {
-    let label = |d: &cpal::Device| d.name().map(|n| device_label(&n)).unwrap_or_default();
+    let label = |d: &cpal::Device| device_label(&device_name(d));
     let mut fallback = false;
     if let Some(id) = choice.of(dir) {
         fallback = true;
@@ -531,15 +549,18 @@ fn open_input(
     let config: cpal::StreamConfig = supported.into();
     // a full queue drops audio: nothing old is sent later
     let (heard, mic_rx) = mpsc::channel(16);
-    let mut up = Resampler::new(config.sample_rate.0, RATE);
+    let mut up = Resampler::new(config.sample_rate, RATE);
     let hear = move |mono: Vec<f32>| {
         let pcm = up.run(&mono).iter().map(|s| s.to_sample::<i16>()).collect();
         let _ = heard.try_send(pcm);
     };
     let input = match format {
-        SampleFormat::F32 => capture::<f32>(mic, &config, hear, lost),
-        SampleFormat::I16 => capture::<i16>(mic, &config, hear, lost),
-        SampleFormat::U16 => capture::<u16>(mic, &config, hear, lost),
+        SampleFormat::F32 => capture::<f32>(mic, config, hear, lost),
+        SampleFormat::I16 => capture::<i16>(mic, config, hear, lost),
+        SampleFormat::U16 => capture::<u16>(mic, config, hear, lost),
+        // cpal 0.18 ranks I32/I24 above I16 in default configs (e.g. ALSA `hw:` devices)
+        SampleFormat::I32 => capture::<i32>(mic, config, hear, lost),
+        SampleFormat::I24 => capture::<cpal::I24>(mic, config, hear, lost),
         other => return Err(no_mic(&format!("unsupported format {other:?}"))),
     }
     .map_err(|e| no_mic(&e))?;
@@ -560,15 +581,17 @@ fn open_output(
     let config: cpal::StreamConfig = supported.into();
     let queue = Arc::new(Mutex::new(VecDeque::new()));
     let output = match format {
-        SampleFormat::F32 => playback::<f32>(speaker, &config, queue.clone(), lost),
-        SampleFormat::I16 => playback::<i16>(speaker, &config, queue.clone(), lost),
-        SampleFormat::U16 => playback::<u16>(speaker, &config, queue.clone(), lost),
+        SampleFormat::F32 => playback::<f32>(speaker, config, queue.clone(), lost),
+        SampleFormat::I16 => playback::<i16>(speaker, config, queue.clone(), lost),
+        SampleFormat::U16 => playback::<u16>(speaker, config, queue.clone(), lost),
+        SampleFormat::I32 => playback::<i32>(speaker, config, queue.clone(), lost),
+        SampleFormat::I24 => playback::<cpal::I24>(speaker, config, queue.clone(), lost),
         other => return Err(no_speaker(&format!("unsupported format {other:?}"))),
     }
     .map_err(|e| no_speaker(&e))?;
 
-    let rate = config.sample_rate.0 as usize;
-    let mut down = Resampler::new(RATE, config.sample_rate.0);
+    let rate = config.sample_rate as usize;
+    let mut down = Resampler::new(RATE, config.sample_rate);
     let play = move |pcm: &[i16]| {
         let mono: Vec<f32> = pcm.iter().map(|s| s.to_sample::<f32>()).collect();
         let samples = down.run(&mono);
@@ -591,13 +614,12 @@ const FAKE_INPUTS: [&str; 2] = ["Fake microphone 1", "Fake microphone 2"];
 #[cfg(debug_assertions)]
 const FAKE_OUTPUTS: [&str; 2] = ["Fake speaker 1", "Fake speaker 2"];
 
-/// What a debug build with `RADICA_CALL_FAKE_AUDIO=1` lists: two microphones and two speakers, ids as real ones.
+/// What a debug build with `RADICA_CALL_FAKE_AUDIO=1` lists: two microphones and two speakers, ids as real ones
+/// (each name is its own key, so the ids are those of before TASK-117).
 #[cfg(debug_assertions)]
 pub fn fake_list() -> NativeDeviceList {
-    list_of(
-        FAKE_INPUTS.map(String::from),
-        FAKE_OUTPUTS.map(String::from),
-    )
+    let keyed = |n: &str| (n.to_owned(), n.to_owned());
+    list_of(FAKE_INPUTS.map(keyed), FAKE_OUTPUTS.map(keyed))
 }
 
 /// [`fake_devices`], as if `choice`'s devices of [`fake_list`] had opened; an unknown id opens the first (the default)
@@ -689,15 +711,16 @@ mod tests {
     #[test]
     fn lists_drop_empty_names_and_repeats_and_clean_labels() {
         let long = "x".repeat(200);
+        let same = |n: &str| (n.to_owned(), n.to_owned());
         let list = list_of(
             [
-                "default".into(),
-                "default".into(),
-                "  ".into(),
-                "a\nb".into(),
-                long.clone(),
+                same("default"),
+                same("default"),
+                same("  "),
+                same("a\nb"),
+                same(&long),
             ],
-            ["pipewire".into()],
+            [same("pipewire")],
         );
         let labels: Vec<&str> = list.inputs.iter().map(|d| d.label.as_str()).collect();
         assert_eq!(labels, ["default", "a b", &long[..MAX_LABEL_CHARS]]);
@@ -867,28 +890,93 @@ mod tests {
 
     #[test]
     fn a_lost_device_is_told_once_and_other_errors_only_logged() {
-        let lost = cpal::StreamError::DeviceNotAvailable;
-        assert!(is_lost(&lost));
-        let enodev = |d: &str| cpal::StreamError::BackendSpecific {
-            err: cpal::BackendSpecificError {
-                description: d.into(),
-            },
-        };
-        assert!(is_lost(&enodev(
-            "ALSA function 'snd_pcm_poll_descriptors_revents' failed with error 'No such device (19)'"
+        use cpal::{Error, ErrorKind};
+        assert!(is_lost(&Error::new(ErrorKind::DeviceNotAvailable)));
+        assert!(is_lost(&Error::new(ErrorKind::StreamInvalidated)));
+        assert!(!is_lost(&Error::new(ErrorKind::DeviceChanged)));
+        assert!(!is_lost(&Error::with_message(
+            ErrorKind::BackendError,
+            "pa_context_connect failed"
         )));
-        assert!(!is_lost(&enodev(
+        assert!(!is_lost(&Error::with_message(
+            ErrorKind::Xrun,
             "ALSA function 'snd_pcm_prepare' failed with error 'Broken pipe (32)'"
         )));
         let (tx, mut rx) = mpsc::unbounded_channel();
         let mut on_error = stream_error(Dir::Out, tx);
-        on_error(enodev("Broken pipe"));
+        on_error(Error::new(ErrorKind::Xrun));
+        on_error(Error::new(ErrorKind::BackendError));
+        for _ in 0..3 {
+            on_error(Error::new(ErrorKind::DeviceChanged));
+        }
         assert!(rx.try_recv().is_err(), "not a loss");
         for _ in 0..3 {
-            on_error(cpal::StreamError::DeviceNotAvailable);
+            on_error(Error::new(ErrorKind::DeviceNotAvailable));
         }
         assert_eq!(rx.try_recv(), Ok(Dir::Out));
         assert!(rx.try_recv().is_err(), "once");
+        // a stream that died is a loss too, and a later reroute still is not
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut on_error = stream_error(Dir::In, tx);
+        on_error(Error::new(ErrorKind::DeviceChanged));
+        on_error(Error::new(ErrorKind::StreamInvalidated));
+        on_error(Error::new(ErrorKind::DeviceNotAvailable));
+        on_error(Error::new(ErrorKind::DeviceChanged));
+        assert_eq!(rx.try_recv(), Ok(Dir::In));
+        assert!(rx.try_recv().is_err(), "once");
+    }
+
+    #[test]
+    fn a_pipewire_style_key_gives_a_pinned_id() {
+        // sha256("radica-call-audio:in:pipewire:alsa_input.pci-0000_00_1f.3.analog-stereo")[..8]
+        let key = "pipewire:alsa_input.pci-0000_00_1f.3.analog-stereo";
+        assert_eq!(device_id(Dir::In, key), "a0934cb99d19cb94");
+        assert_ne!(device_id(Dir::Out, key), device_id(Dir::In, key));
+    }
+
+    #[test]
+    fn lists_keep_devices_with_one_label_under_different_keys_and_dedupe_by_key() {
+        let pair = |k: &str, n: &str| (k.to_owned(), n.to_owned());
+        let name = "Built-in Audio Analog Stereo";
+        let list = list_of(
+            [
+                pair("pipewire:alsa_input.pci-a.analog-stereo", name),
+                pair("pipewire:alsa_input.usb-b.analog-stereo", name),
+                // the same key again, under another name: dropped, the first one's label stays
+                pair("pipewire:alsa_input.pci-a.analog-stereo", "Other name"),
+                // a key without a label is dropped and does not block a later labelled one
+                pair("pipewire:alsa_input.usb-c.mono", " \t "),
+                pair("pipewire:alsa_input.usb-c.mono", "USB mic"),
+            ],
+            [pair("pipewire:alsa_output.pci-a.analog-stereo", name)],
+        );
+        let ids: Vec<&str> = list.inputs.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                device_id(Dir::In, "pipewire:alsa_input.pci-a.analog-stereo"),
+                device_id(Dir::In, "pipewire:alsa_input.usb-b.analog-stereo"),
+                device_id(Dir::In, "pipewire:alsa_input.usb-c.mono"),
+            ]
+        );
+        let labels: Vec<&str> = list.inputs.iter().map(|d| d.label.as_str()).collect();
+        assert_eq!(labels, [name, name, "USB mic"]);
+        assert_ne!(list.inputs[0].id, list.inputs[1].id);
+        // the id is the key's, never the label's
+        assert_ne!(list.inputs[0].id, device_id(Dir::In, name));
+        assert_eq!(
+            list.outputs[0].id,
+            device_id(Dir::Out, "pipewire:alsa_output.pci-a.analog-stereo")
+        );
+    }
+
+    #[test]
+    fn the_fake_ids_are_those_of_before_task_117() {
+        // pinned: e2e-call-devices and stored page choices rely on them
+        let list = fake_list();
+        let ids = |l: &[NativeDevice]| l.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&list.inputs), ["05d15b1350b3a55f", "0cc1cd3fe30299ea"]);
+        assert_eq!(ids(&list.outputs), ["60953e26141c2725", "5d032b5f5b709813"]);
     }
 
     #[test]

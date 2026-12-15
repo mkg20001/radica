@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::SampleFormat;
+use cpal::{FromSample, SampleFormat, SizedSample};
 use serde_json::{json, Value};
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
@@ -159,6 +159,41 @@ fn push_mono_chunk(
     }
 }
 
+/// Where a capture stream puts its mono samples and peak level.
+struct Capture {
+    channels: usize,
+    samples: Arc<Mutex<Vec<f32>>>,
+    peak_bits: Arc<AtomicU32>,
+    cap_samples: usize,
+}
+
+/// An input stream of samples `T`, normalised to `f32` and mixed to mono into `to`.
+fn capture_stream<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    to: Capture,
+) -> Result<cpal::Stream, cpal::Error>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    device.build_input_stream(
+        config,
+        move |data: &[T], _| {
+            let norm: Vec<f32> = data.iter().map(|&s| s.to_sample::<f32>()).collect();
+            push_mono_chunk(
+                &norm,
+                to.channels,
+                &to.samples,
+                &to.peak_bits,
+                to.cap_samples,
+            );
+        },
+        |err| eprintln!("Radica mic stream error: {err}"),
+        None,
+    )
+}
+
 fn run_capture_worker<F>(max_sec: u32, rx: mpsc::Receiver<RecCmd>, emit: F)
 where
     F: Fn(VoiceEvent) + Send + 'static,
@@ -178,47 +213,32 @@ where
 
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
-    let src_rate = config.sample_rate.0.max(8_000);
+    let src_rate = config.sample_rate.max(8_000);
     let channels = config.channels.max(1) as usize;
     let cap_samples = (max_sec as usize + 1) * src_rate as usize;
 
     let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(src_rate as usize * 4)));
     let peak_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
 
-    let samples_cb = Arc::clone(&samples);
-    let peak_cb = Arc::clone(&peak_bits);
-    let err_cb = |err| {
-        eprintln!("Radica mic stream error: {err}");
+    let open = |f: fn(&cpal::Device, cpal::StreamConfig, Capture) -> Result<cpal::Stream, cpal::Error>| {
+        f(
+            &device,
+            config,
+            Capture {
+                channels,
+                samples: Arc::clone(&samples),
+                peak_bits: Arc::clone(&peak_bits),
+                cap_samples,
+            },
+        )
     };
-
     let stream_res = match sample_format {
-        SampleFormat::F32 => device.build_input_stream(
-            &config,
-            move |data: &[f32], _| push_mono_chunk(data, channels, &samples_cb, &peak_cb, cap_samples),
-            err_cb,
-            None,
-        ),
-        SampleFormat::I16 => device.build_input_stream(
-            &config,
-            move |data: &[i16], _| {
-                let norm: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                push_mono_chunk(&norm, channels, &samples_cb, &peak_cb, cap_samples);
-            },
-            err_cb,
-            None,
-        ),
-        SampleFormat::U16 => device.build_input_stream(
-            &config,
-            move |data: &[u16], _| {
-                let norm: Vec<f32> = data
-                    .iter()
-                    .map(|&s| (s as f32 - 32768.0) / 32768.0)
-                    .collect();
-                push_mono_chunk(&norm, channels, &samples_cb, &peak_cb, cap_samples);
-            },
-            err_cb,
-            None,
-        ),
+        SampleFormat::F32 => open(capture_stream::<f32>),
+        SampleFormat::I16 => open(capture_stream::<i16>),
+        SampleFormat::U16 => open(capture_stream::<u16>),
+        // cpal 0.18 ranks I32/I24 above I16 in default configs (e.g. ALSA `hw:` devices)
+        SampleFormat::I32 => open(capture_stream::<i32>),
+        SampleFormat::I24 => open(capture_stream::<cpal::I24>),
         other => {
             emit(VoiceEvent::Error(format!("Unsupported microphone format: {other:?}")));
             return;

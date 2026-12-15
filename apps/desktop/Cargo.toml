@@ -29,7 +29,8 @@ tempfile = "3"
 directories = "6"
 wry = "0.57.1"
 tao = "0.37.2"
-cpal = "0.15"
+# voice notes (audio.rs) and native call audio (call_audio.rs). Linux adds the PipeWire/PulseAudio hosts below.
+cpal = "0.18"
 getrandom = "0.3" # rtc-node's token (rtc_node.rs)
 # the `rust` call backend (call_rtc.rs), spore's versions. `opus` builds libopus with cmake.
 webrtc = "0.21"
@@ -53,6 +54,9 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 # rtc_node.rs: PR_SET_PDEATHSIG, so rtc-node dies with the app
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# TASK-117: cpal picks PipeWire > PulseAudio > ALSA at runtime. pipewire links libpipewire-0.3 (bindgen at build
+# time); pulseaudio is a pure-Rust protocol client.
+cpal = { version = "0.18", features = ["pipewire", "pulseaudio"] }
 
 # rtc_node.rs: the job object that kills rtc-node with the app
 [target.'cfg(windows)'.dependencies]

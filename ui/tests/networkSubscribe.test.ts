@@ -266,6 +266,30 @@ test("a missing contract: no Subscribe, not live", async () => {
   assert.equal(net.liveAge(id as never), null);
 });
 
+// TASK-115: the network half of the own-inbox poll. A persona nobody wrote to has no inbox contract at sign-in; the
+// first DM creates it later. The next (polled) read finds state and subscribes, so the inbox goes live.
+test("a contract missing at the first read and created later: the next read subscribes and goes live", async () => {
+  const id = `log:inbox/${hex()}`;
+  const { net, changes } = await setup();
+  const inst = (await contractKey(id as never)).encode();
+  assert.equal(await within(net.getText(id as never, true)), null, "missing: no state");
+  await sleep(30);
+  assert.equal(node.count("get", inst), 1);
+  assert.equal(node.count("subscribe", inst), 0, "a missing contract cannot be subscribed to");
+  assert.equal(net.liveAge(id as never), null);
+  node.states.set(inst, logState()); // Alice's first DM creates the contract
+  const stop = liveWithoutSubscribe(net, id, inst);
+  assert.ok(await within(net.getText(id as never, true)), "the second read gets the state");
+  await sleep(30);
+  assert.equal(stop(), false, "live only once the Subscribe went out");
+  assert.equal(node.count("get", inst), 2);
+  assert.equal(node.count("subscribe", inst), 1, "exactly one Subscribe");
+  assert.notEqual(net.liveAge(id as never), null, "live now: the poll stops");
+  node.write(inst, `{"entries":{"m":"x"}}`); // her next message is pushed
+  await sleep(20);
+  assert.deepEqual(changes.filter(([, c]) => c !== undefined), [[id, { delta: `{"entries":{"m":"x"}}` }]]);
+});
+
 test("after the socket drops, a read on the new socket subscribes again", async () => {
   const id = `log:inbox/${hex()}`;
   const { net, changes, insts: [inst] } = await setup(id);

@@ -62,7 +62,7 @@ import { FeedStore } from "./feedStore.ts";
 import { verifyFeedProfile } from "./feedVerify.ts";
 import { PrivateRoomManager } from "./privateRooms.ts";
 import { shouldRefreshKeys } from "./chatSend.ts";
-import { shouldFetch, LIVE_RECHECK_MS, REFRESH_EVERY_MS, type Change } from "./refresh.ts";
+import { shouldFetch, ownInboxPollDue, LIVE_RECHECK_MS, REFRESH_EVERY_MS, type Change } from "./refresh.ts";
 import { lightFeedAsync } from "./feedlight.ts";
 import { parseSite, resolveSiteCode, siteKey, type DeltaSite } from "./delta.ts";
 import { computeLogJoins } from "./messengerLogic.ts";
@@ -229,6 +229,8 @@ export class FreenetClient {
       this.notifyListeners();
     },
     onLoaded: (name) => {
+      // an inbox that loaded empty never reaches applyLog: it still counts as seeded, so a later first dm_ref forces its dm/ read
+      if (this.me && name === `inbox/${this.me}`) this.dmRefSeeded = true;
       if (this.me && isProfileExtraLog(name) && name.endsWith(`/${this.me}`)) {
         backupOwnProfileExtras(localStorage, this.me, (n) => this.logEntries(n));
       }
@@ -639,7 +641,11 @@ export class FreenetClient {
         void this.refreshLog("directory", false, true);
         void this.refreshLog(`notices/${RADICA_MAINTAINER}`, true);
       }
-      if (this.me) void this.refreshLog(`inbox/${this.me}`, true);
+      if (this.me) {
+        void this.refreshLog(`inbox/${this.me}`, true);
+        this.ownInboxLastPoll = Date.now(); // that read counts as the first poll
+      }
+      this.startOwnInboxPoll();
       if (!opts?.chatOnly) void this.connectSocial();
     } catch (err) {
       console.warn("[Freenet] Could not connect to the Freenet node, using local storage only:", err);
@@ -745,6 +751,24 @@ export class FreenetClient {
   }
 
   private helloTimer: ReturnType<typeof setInterval> | undefined;
+
+  /** Own inbox poll (TASK-115): a persona nobody wrote to has no inbox contract, so no Subscribe went out for it; re-read
+   *  it, forced, while it is not live (`ownInboxPollDue`), so the first DM that creates it shows within seconds. */
+  private ownInboxTimer: ReturnType<typeof setInterval> | undefined;
+  private ownInboxLastPoll = 0;
+  private startOwnInboxPoll(): void {
+    if (this.ownInboxTimer) return;
+    this.ownInboxTimer = setInterval(() => {
+      const me = this.me;
+      if (!me || !this.isConnected) return;
+      const now = Date.now();
+      const visible = !(globalThis as { document?: { hidden?: boolean } }).document?.hidden;
+      if (!ownInboxPollDue({ now, lastPoll: this.ownInboxLastPoll, liveAge: this.net.liveAge(`log:inbox/${me}`), visible })) return;
+      this.ownInboxLastPoll = now;
+      void this.refreshLog(`inbox/${me}`, true, true);
+    }, 2000);
+    (this.ownInboxTimer as { unref?: () => void }).unref?.(); // never keeps a Node process (tests, terminal chat) alive
+  }
   public isNearbyVisible(): boolean {
     return localStorage.getItem("radica_nearby_visible") === "1";
   }
@@ -779,6 +803,7 @@ export class FreenetClient {
     if (this.me !== identity.pubkey) {
       this.dmRefHandled.clear();
       this.dmRefSeeded = false;
+      this.ownInboxLastPoll = 0;
     }
     this.me = identity.pubkey;
     restoreOwnProfileExtras(localStorage, identity.pubkey);

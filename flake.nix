@@ -18,10 +18,11 @@
         pkgs = nixpkgs.legacyPackages.${system};
         inherit (pkgs) lib stdenv;
 
-        # wry/tao link webkitgtk + gtk on Linux; cpal needs ALSA. WebKitGTK plays audio/video and
+        # wry/tao link webkitgtk + gtk on Linux; cpal needs ALSA and PipeWire (TASK-117: libpipewire-0.3/libspa-0.2
+        # headers + .pc, bindings made by bindgen at build time). WebKitGTK plays audio/video and
         # WebRTC through GStreamer and does TLS through glib-networking: without them calls go silent.
         gst = with pkgs.gst_all_1; [ gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ];
-        linuxLibs = with pkgs; [ webkitgtk_4_1 gtk3 libsoup_3 glib-networking alsa-lib ] ++ gst;
+        linuxLibs = with pkgs; [ webkitgtk_4_1 gtk3 libsoup_3 glib-networking alsa-lib pipewire ] ++ gst;
         # TASK-094: the headless desktop harness (virtual X display, window driving, screenshots). Linux only: xvfb-run
         # and friends do not exist for Darwin, and the harness refuses to run there.
         harnessTools = with pkgs; [ xvfb xdotool imagemagick xwd xwininfo ];
@@ -31,7 +32,10 @@
           nodejs
           pkg-config
           cmake # the opus crate builds the bundled libopus
-        ] ++ lib.optionals stdenv.hostPlatform.isLinux (linuxLibs ++ harnessTools);
+        ] ++ lib.optionals stdenv.hostPlatform.isLinux (linuxLibs ++ harnessTools ++ [
+          # cpal's pipewire-sys/libspa-sys run bindgen: sets LIBCLANG_PATH and the cc-wrapper's include paths
+          rustPlatform.bindgenHook
+        ]);
 
         devShellHook = lib.optionalString stdenv.hostPlatform.isLinux ''
           export GIO_EXTRA_MODULES=${pkgs.glib-networking}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}

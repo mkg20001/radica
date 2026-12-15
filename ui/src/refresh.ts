@@ -14,6 +14,23 @@ export function shouldFetch(o: { force: boolean; sinceLast: number; liveAge: num
   return true;
 }
 
+/** How often my own inbox is re-read while it is not live (TASK-115). */
+export const OWN_INBOX_POLL_MS = 10_000;
+/** The same, while the window is hidden: no faster than an ordinary refresh. */
+export const OWN_INBOX_HIDDEN_POLL_MS = REFRESH_EVERY_MS;
+
+/**
+ * Whether to re-read my own inbox now, forced. A persona nobody has written to has no `inbox/<me>` contract yet, and a
+ * missing contract cannot be subscribed to: the read at sign-in sends no Subscribe, and the first DM that creates the
+ * contract later is never pushed to me. So while the inbox is not live (`liveAge` null: no Subscribe went out on this
+ * socket, or the socket dropped since) poll it; the first read that finds state subscribes, and polling stops.
+ * `lastPoll` 0: never polled, due at once. 1 s slack so a 2 s tick does not slip a whole period.
+ */
+export function ownInboxPollDue(s: { now: number; lastPoll: number; liveAge: number | null; visible: boolean }): boolean {
+  if (s.liveAge !== null) return false;
+  return s.now - s.lastPoll >= (s.visible ? OWN_INBOX_POLL_MS : OWN_INBOX_HIDDEN_POLL_MS) - 1000;
+}
+
 /** What a change notification carried, as text: the contract's new state, or the delta from the state we hold. */
 export type Change = { state?: string; delta?: string };
 

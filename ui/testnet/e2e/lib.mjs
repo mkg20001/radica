@@ -55,23 +55,60 @@ export async function clickWhere(h, w, pick) {
   }
 }
 
-/** Sign window `w` in through the Mock Viso as persona `persona` ("Alice (testnet)", …), unless it already is. */
+/** Sign window `w` out like a person (TASK-113): Identity → "Access & backup" → Sign Out (`#id-viso-signout-btn` for a
+ *  Viso persona, `#id-signout-btn` for a local key, whose "deletes this key" confirm is answered), then wait for the
+ *  guest banner of the restarted page. Nothing to do when `w` is not signed in. */
+export async function signOut(h, w) {
+  const p = await h.page(w);
+  const was = await signedInName(h, w).catch(() => null);
+  if (!was) {
+    log(`${w} is not signed in`);
+    return;
+  }
+  await openIdentityTab(h, p, w, "access");
+  const btn = await until(`${w}: Sign Out button`, () =>
+    p.eval(`["id-viso-signout-btn", "id-signout-btn"].find((id) => !!document.getElementById(id)?.offsetParent) ?? null`), 20_000);
+  await p.clickElement(`#${btn}`);
+  if (btn === "id-signout-btn") {
+    const ok = `[...document.querySelectorAll("[data-dialog-ok]")].find((b) => b.offsetParent)`;
+    await until(`${w}: sign-out confirm`, () => p.eval(`!!${ok}`), 10_000);
+    await clickWhere(h, w, ok);
+  }
+  await until(`${w}: guest banner after signing out ${was}`, async () =>
+    !(await signedInName(h, w).catch(() => was)) && (await p.eval(`!!document.getElementById("guest-signin-btn")?.offsetParent`)), 90_000);
+  log(`${w} signed out (was ${was})`);
+}
+
+/** Sign window `w` in through the Mock Viso as persona `persona` ("Alice (testnet)", …), unless it already is; signed
+ *  in as another persona, it signs out first (`signOut`, TASK-113: a step that switches B to Carol, the next one back). */
 export async function signInViaMock(h, w, persona) {
   const p = await h.page(w);
   const { radica, mock } = h.urls;
-  if ((await signedInName(h, w).catch(() => null)) === persona) {
+  const now = await signedInName(h, w).catch(() => null);
+  if (now === persona) {
     log(`${w} is already signed in as ${persona}`);
     return;
+  }
+  if (now) {
+    log(`${w} is signed in as ${now}: switching to ${persona}`);
+    await signOut(h, w);
   }
   // the guest banner shows once the first feed is drawn; a profile signed in before restores its session only after the
   // first check above may have run (TASK-102 test-5: a step right after e2e-signin), so either one ends the wait
   const first = await until(`${w}: guest banner`, async () => {
-    if ((await signedInName(h, w).catch(() => null)) === persona) return "signed-in";
+    const name = await signedInName(h, w).catch(() => null);
+    if (name === persona) return "signed-in";
+    if (name) return `other:${name}`;
     return (await p.eval(`!!document.getElementById("guest-signin-btn")?.offsetParent`)) && "guest";
   }, 90_000);
   if (first === "signed-in") {
     log(`${w} is already signed in as ${persona} (session restored)`);
     return;
+  }
+  if (first.startsWith("other:")) {
+    // a session restored after the first check, as another persona
+    log(`${w} restored the session of ${first.slice(6)}: switching to ${persona}`);
+    await signOut(h, w);
   }
   // click it (again) until the identity panel is open
   const visoUrl = await until(`${w}: identity panel`, async () => {
@@ -309,13 +346,12 @@ async function waitRtcRunning(h, w, p, waitMs) {
   skip(h, `${w}: rtc-node not running after ${secs} s (built-in rtc-node download from the nightly release; Debug view: ${shown})`);
 }
 
-/** A calls B over libp2p (TASK-093 test-9's call step, moved here by TASK-097 core-4): both turn libp2p calls on (and
- *  WebRTC calls off, TASK-095) with the built-in rtc-node; the rtc-node must run on both (read from the Debug view); then A's call
- *  window opens without a microphone error, B rings, Accept connects both (B's capture devices are WebKit's mock ones),
- *  A hangs up and both call windows end. rtc-node not running on a side within `rtcWaitMs` (or in its error state
- *  for `RTC_ERROR_MS`) → `skip` (it is downloaded from the rolling nightly release: network, GitHub rate limits);
- *  anything after both run (no B-call window, no ring, Accept not connecting) → a plain failure. */
-export async function callAtoB(h, { rtcWaitMs = Number(process.env.RADICA_E2E_RTC_WAIT_MS) || 240_000 } = {}) {
+/** libp2p calls ready on A and B (TASK-093 test-9's call step, moved here by TASK-097 core-4, split out by TASK-113):
+ *  both turn libp2p calls on (and WebRTC calls off, TASK-095) with the built-in rtc-node; the rtc-node must run on both
+ *  (read from the Debug view). rtc-node not running on a side within `rtcWaitMs` (or in its error state for
+ *  `RTC_ERROR_MS`) → `skip` (it is downloaded from the rolling nightly release: network, GitHub rate limits). Returns
+ *  `{ A: { url, peer }, B: { url, peer } }` (rtc-node URL and peer id). */
+export async function libp2pCallsReady(h, { rtcWaitMs = Number(process.env.RADICA_E2E_RTC_WAIT_MS) || 240_000 } = {}) {
   // libp2p alone on both sides (TASK-095: the two switches; WebRTC off so the call can only go over libp2p)
   for (const w of ["A", "B"]) await setCallSwitches(h, w, { webrtc: false, libp2p: true });
   // the built-in rtc-node (downloaded on first use) must run on both: read its state from the Debug view's list
@@ -328,15 +364,21 @@ export async function callAtoB(h, { rtcWaitMs = Number(process.env.RADICA_E2E_RT
     log(`${w} rtc-node running, ${nodes[w].url}, peer ${String(nodes[w].peer).slice(0, 16)}…`);
     await closeDebug(h, w);
   }
+  return nodes;
+}
 
-  // A calls B: A's call window opens (no microphone error), B rings, Accept connects both, A hangs up
+/** A voice-calls the person B is signed in as (`bPeer`, display name in A's chat list) from their DM: A's call window
+ *  opens without a microphone error, B rings, Accept connects both (B's capture devices are WebKit's mock ones), A hangs
+ *  up and both call windows end. `aPeer` (A's name as B sees it) is only logged. Calls must be ready
+ *  (`libp2pCallsReady`); any step not happening is a plain failure. */
+export async function ringAndConnect(h, { bPeer = "Bob (testnet)", aPeer = "Alice (testnet)" } = {}) {
   const p = await h.page("A");
-  await ensureDm(h, "A", "Bob (testnet)");
+  await ensureDm(h, "A", bPeer);
   await p.clickElement("#rm-btn-call-audio");
   await h.waitForWindow("A-call", { timeoutMs: 30_000 });
   const aStatus = await until("A-call: status", () => callStatus(h, "A"), 10_000);
   if (/microphone|camera|failed|error/i.test(aStatus)) throw new Error(`A-call: ${aStatus}`);
-  log(`A-call open: "${aStatus}"`);
+  log(`A-call open (${aPeer} → ${bPeer}): "${aStatus}"`);
   const rang = Date.now();
   await h.waitForWindow("B-call", { timeoutMs: 90_000 });
   const bStatus = await until("B-call: incoming", async () => {
@@ -362,6 +404,13 @@ export async function callAtoB(h, { rtcWaitMs = Number(process.env.RADICA_E2E_RT
   await h.screenshot("screen", "call-connected");
   await hangUp(h, "A");
   await h.screenshot("screen", "call-ended");
+}
+
+/** A calls B (Bob) over libp2p: `libp2pCallsReady`, then `ringAndConnect` with Bob (call.mjs and the other call
+ *  scripts; behaviour unchanged by the TASK-113 split). */
+export async function callAtoB(h, opts = {}) {
+  await libp2pCallsReady(h, opts);
+  await ringAndConnect(h, { bPeer: "Bob (testnet)", aPeer: "Alice (testnet)" });
 }
 
 /** `w` hangs up; both call windows must end or close. Returns the ms it took. */
@@ -482,14 +531,19 @@ export function deviceMonitor(h, everyMs = 100) {
 
 /** Open Identity → Fediverse in window `w` (default A) with real clicks (TASK-105; shared since TASK-102): the rail's
  *  Identity button (behind "More" on a short window), else Settings → "Open the Fediverse tab". */
-export async function openFediverseTab(h, p, w = "A") {
-  const shown = () => p.eval(`(() => { const e = document.getElementById("identity-panel-fediverse"); return !!e && !e.hidden && !!e.offsetParent; })()`);
+export const openFediverseTab = (h, p, w = "A") => openIdentityTab(h, p, w, "fediverse");
+
+/** Open Identity → tab `tab` ("profile", "access", "devices", "fediverse", "extra") in window `w` (page client `p`) with
+ *  real clicks: the rail's Identity button (behind "More" on a short window), else Settings → "Open the Fediverse tab";
+ *  then the tab. */
+export async function openIdentityTab(h, p, w, tab) {
+  const shown = () => p.eval(`(() => { const e = document.getElementById(${JSON.stringify(`identity-panel-${tab}`)}); return !!e && !e.hidden && !!e.offsetParent; })()`);
   if (await shown()) return;
   const visible = (id) => p.eval(`!!document.getElementById(${JSON.stringify(id)})?.offsetParent && document.getElementById(${JSON.stringify(id)}).getBoundingClientRect().height > 0`);
-  await until(`${w}: Identity → Fediverse`, async () => {
+  await until(`${w}: Identity → ${tab}`, async () => {
     if (await shown()) return true;
-    if (await visible("identity-tab-fediverse")) {
-      await p.clickElement("#identity-tab-fediverse");
+    if (await visible(`identity-tab-${tab}`)) {
+      await p.clickElement(`#identity-tab-${tab}`);
     } else if (await visible("open-identity-btn")) {
       await p.clickElement("#open-identity-btn");
     } else if (await visible("rail-more-btn")) {

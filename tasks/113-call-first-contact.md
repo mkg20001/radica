@@ -132,10 +132,19 @@ Risks:
   `RING_TIMEOUT_MS` -> note is `unheardCallText("Bob")` with `long`, signal `hangup:timeout`; heard (and no
   `heardFrom` dep) -> "No answer from Bob"; unheard but a `setup` signal came -> plain text; unheard callee
   timeout ("Missed call") unchanged; `canRing` false still drops an invite silently.
-- [ ] [test] test-2: `ui/testnet/e2e/lib.mjs`: `signOut(h, w)` (Identity -> Viso sign-out, until the guest banner);
+- [x] [test] test-2: `ui/testnet/e2e/lib.mjs`: `signOut(h, w)` (Identity -> Viso sign-out, until the guest banner);
   `signInViaMock` signs out first when signed in as another persona; split `callAtoB` into `libp2pCallsReady(h)`
   (switches + rtc-node on both, skip as today) and `ringAndConnect(h, { bPeer, aPeer })` (A calls the peer named
   `bPeer`, B rings, Accept, Connected, hang up), `callAtoB` = both with Bob, unchanged for the other scripts.
+  > done 2026-12-15: harness `--fresh --b --no-fedlink`, B Bob -> Carol -> Bob, Bob writes to Alice, `callAtoB`
+  > (rings in 0.4 s, Connected, hung up): exit 0. `openIdentityTab(h, p, w, tab)` added (`openFediverseTab` wraps it).
+  > blocker for test-3 / test-4 (desktop host bug, not lib.mjs): Sign Out does not stick when the session was
+  > restored at app launch. `apps/desktop/src/web.rs` ~822 seeds `__radicaNative.getAll()` with the storage file
+  > read once at startup; Sign Out's `restart()` reloads the page in the same process, `getAll()` returns that
+  > launch-time blob with the old `radica_session`, B comes back as Bob (`signOut`: "guest banner after signing out
+  > Bob (testnet): timed out after 90 s"). Fresh-launch sessions switch fine. Every CI step after `e2e-signin`
+  > restarts the app with a stored session, so `e2e-call-first-contact` (Bob -> Carol) and the next step's
+  > Carol -> Bob hit it. Needs a [core] fix (e.g. `setAll` keeps `initial` for later reloads of the init script).
 - [ ] [test] test-3 (after: core-3, test-2): `ui/testnet/e2e/call-first-contact.mjs` as the regression e2e: A Alice,
   B Carol; `skip` if A already lists a conversation with Carol (pair used up); A writes to Carol (>= 5 s after B's
   sign-in), B gets it live and stays silent; `libp2pCallsReady`; A presses Voice call -> the dialog shows

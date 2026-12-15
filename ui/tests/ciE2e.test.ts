@@ -69,6 +69,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     "e2e-call-video",
     "e2e-call-devices",
     "e2e-call-hangup",
+    "e2e-call-first-contact",
     "e2e-matrix",
     "e2e-fedlink",
     "no-testnet-after",
@@ -80,8 +81,8 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     for (const n of s.needs) assert.ok(IDS.indexOf(n) < IDS.indexOf(s.id), `${s.id} needs ${n}, which runs later`);
   }
   // only the calls and the fediverse step (TASK-105) are best-effort
-  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
-  assert.deepEqual(CALL_STEPS, ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"]);
+  assert.deepEqual(STEPS.filter((s) => s.kind === "best-effort").map((s) => s.id), ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-call-first-contact", "e2e-fedlink"]);
+  assert.deepEqual(CALL_STEPS, ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-call-first-contact"]);
   assert.equal(STEPS.find((s) => s.id === "tools").cmd, null);
   assert.equal(GRACE_MS, 60_000);
   assert.equal(CI_DIR, ".testnet-harness/ci");
@@ -89,7 +90,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
 
 test("STEPS: harness steps run the headless harness on existing e2e scripts, the first one fresh", () => {
   const harness = STEPS.filter((s) => s.harness);
-  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-signout", "e2e-two-users", "e2e-close-b", "e2e-fedi-nobridge", "e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
+  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-signout", "e2e-two-users", "e2e-close-b", "e2e-fedi-nobridge", "e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-call-first-contact", "e2e-fedlink"]);
   for (const s of harness) {
     assert.deepEqual(s.cmd.slice(0, 3), ["node", "ui/scripts/testnet-headless.mjs", "run"]);
     assert.equal(s.cmd.at(-1), s.script);
@@ -157,6 +158,12 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   assert.deepEqual(hangup.env, { RADICA_CALL_FAKE_AUDIO: "1" });
   assert.equal(hangup.kind, "best-effort");
   assert.equal(IDS.indexOf("e2e-call-hangup"), IDS.indexOf("e2e-call-devices") + 1, "after the device choice");
+  // TASK-113: the first-contact call (B as Carol), right after the hang-up rounds, no --fresh (the pair is unused until it)
+  const first = STEPS.find((s) => s.id === "e2e-call-first-contact");
+  assert.equal(first.script, "ui/testnet/e2e/call-first-contact.mjs");
+  assert.equal(first.kind, "best-effort");
+  assert.ok(first.cmd.includes("--b") && first.cmd.includes("--no-fedlink") && !first.cmd.includes("--fresh"));
+  assert.equal(IDS.indexOf("e2e-call-first-contact"), IDS.indexOf("e2e-call-hangup") + 1, "after the hang-up rounds");
   assert.deepEqual(STEPS.filter((s) => s.env).map((s) => s.id), ["e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"], "no other step changes the environment");
   // desktop-test needs ui/dist (build.rs embeds it); the --locked cargo commands
   for (const id of ["desktop-test", "desktop-build"]) {
@@ -176,7 +183,7 @@ test("root package.json runs ci:e2e with the runner", () => {
 test("STEPS: e2e-matrix runs the Matrix bridge e2e on the harness testnet, required, no harness, after the call", () => {
   const s = STEPS.find((x) => x.id === "e2e-matrix");
   assert.ok(s, "e2e-matrix is a step");
-  assert.equal(IDS.indexOf("e2e-matrix"), IDS.indexOf("e2e-call-hangup") + 1, "right after the call steps (e2e-call, e2e-call-matrix, e2e-call-video, e2e-call-devices, e2e-call-hangup)");
+  assert.equal(IDS.indexOf("e2e-matrix"), IDS.indexOf("e2e-call-first-contact") + 1, "right after the call steps (e2e-call, e2e-call-matrix, e2e-call-video, e2e-call-devices, e2e-call-hangup, e2e-call-first-contact)");
   assert.equal(IDS.indexOf("e2e-fedlink"), IDS.indexOf("e2e-matrix") + 1, "right before e2e-fedlink (TASK-105), then no-testnet-after");
   assert.equal(s.kind, "required");
   assert.deepEqual([...s.needs].sort(), ["build", "tools"]);
@@ -322,7 +329,7 @@ test("planSteps: non-Linux harness steps skipped locally, failed in CI", () => {
 });
 
 test("planSteps: RADICA_E2E_CALL_REQUIRED=1 (only exactly \"1\") makes every call step required", () => {
-  for (const id of ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"]) {
+  for (const id of ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-call-first-contact"]) {
     const kind = (env) => planSteps(STEPS, { env }).find((s) => s.id === id).kind;
     assert.equal(kind({ RADICA_E2E_CALL_REQUIRED: "1" }), "required", id);
     assert.equal(kind({}), "best-effort", id);

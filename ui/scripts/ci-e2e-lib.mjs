@@ -177,6 +177,20 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-113 test-4: B switches to Carol, who never wrote to Alice: A's call warns first ("Call anyway" / "Cancel"),
+    // calling anyway never rings and the ring timeout says why; after Carol writes, she rings and Accept connects both.
+    // Reuses the testnet like the other call steps; a later step's signInViaMock switches B back to Bob
+    id: "e2e-call-first-contact",
+    title: "E2E: call to someone who never wrote (warning, no ring, then rings)",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call-first-contact.mjs"],
+    script: "ui/testnet/e2e/call-first-contact.mjs",
+    timeoutMin: 15,
+    // networked like e2e-call (rtc-node from the nightly release); RADICA_E2E_CALL_REQUIRED=1 makes it required too
+    kind: "best-effort",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "e2e-matrix",
     title: "E2E: Matrix bridge with continuwuity (no display)",
     cmd: ["node", "ui/scripts/matrix-bridge-e2e.mjs"],
@@ -276,9 +290,9 @@ export function missingStepTools(step, hasTool = () => true) {
  *  decided before anything runs (a harness step off Linux: skipped locally, failed with `ci`; a step whose `tools` are not
  *  on PATH (`hasTool(name)` false): skipped, it is best-effort). `only`/`skip` drop steps (dropped steps are not in the plan
  *  and not in the summary). `env.RADICA_E2E_CALL_REQUIRED === "1"` turns the call steps (`e2e-call`, `e2e-call-matrix`,
- *  `e2e-call-video`, `e2e-call-devices`, `e2e-call-hangup`) required. */
+ *  `e2e-call-video`, `e2e-call-devices`, `e2e-call-hangup`, `e2e-call-first-contact`) required. */
 /** The networked call steps: best-effort unless `RADICA_E2E_CALL_REQUIRED=1`. */
-export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup"];
+export const CALL_STEPS = ["e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-call-first-contact"];
 
 /** The environment of `step`'s process: `base` (the runner's) plus the step's own `env`, which wins. */
 export function stepEnv(step, base) {

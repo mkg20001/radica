@@ -57,7 +57,7 @@ history (no information leaks from the callee).
 
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-15)
 
 ## Plan
 Reuse: `createCallController` deps and its `text()` wording table and `expire()` (`calls.ts`), `canRingMe` and the
@@ -149,18 +149,33 @@ Risks:
   > Bob (testnet): timed out after 90 s"). Fresh-launch sessions switch fine. Every CI step after `e2e-signin`
   > restarts the app with a stored session, so `e2e-call-first-contact` (Bob -> Carol) and the next step's
   > Carol -> Bob hit it. Needs a [core] fix (e.g. `setAll` keeps `initial` for later reloads of the init script).
-- [ ] [test] test-3 (after: core-3, test-2): `ui/testnet/e2e/call-first-contact.mjs` as the regression e2e: A Alice,
+- [x] [test] test-3 (after: core-3, test-2): `ui/testnet/e2e/call-first-contact.mjs` as the regression e2e: A Alice,
   B Carol; `skip` if A already lists a conversation with Carol (pair used up); A writes to Carol (>= 5 s after B's
   sign-in), B gets it live and stays silent; `libp2pCallsReady`; A presses Voice call -> the dialog shows
   `unheardCallText("Carol (testnet)")` (fails on today's code: no dialog, the window opens); Cancel -> no A-call
   window within 5 s; again, **Call anyway** -> A-call "Calling…", no B-call window during the ring, then A's
   `#toast-status` shows the reason (poll fast, 10 s toast) and A-call ends or closes; B writes to Alice, A gets it
   live; A calls: no dialog within 3 s, `ringAndConnect` with Carol, A hangs up. Header comment with the command.
-- [ ] [test] test-4 (after: test-3): `ui/scripts/ci-e2e-lib.mjs`: step `e2e-call-first-contact` after
+  > done 2026-12-15: as planned, with calls turned on (`libp2pCallsReady`) before Alice's first message: without it the
+  > first DM never reaches Carol live (found here, not a TASK-113 bug: the seeded Carol has no `inbox/<Carol>` contract
+  > until someone writes to it, the inbox subscription made at her sign-in never fires, and `waitForDm` only finds the
+  > message after reopening a conversation she does not have yet; Carol -> Alice arrives live, Alice -> Carol only after
+  > reopening). With calls on, the 10 s call inbox poll reads it. Needs its own spec (live DMs to a fresh inbox).
+  > Window list reads retry xdotool's BadWindow (A's call window closing while listed).
+- [x] [test] test-4 (after: test-3): `ui/scripts/ci-e2e-lib.mjs`: step `e2e-call-first-contact` after
   `e2e-call-hangup` (`--b`, `--no-fedlink`, no `--fresh`, best-effort, ~15 min, in `CALL_STEPS` and its doc
   comment); `ui/tests/ciE2e.test.ts` expectations (best-effort list, `CALL_STEPS`, harness order, script path).
-- [ ] [test] test-5 (after: all): `npm test`, `npm run build`; run the e2e in the harness alone (`--fresh --b
+- [x] [test] test-5 (after: all): `npm test`, `npm run build`; run the e2e in the harness alone (`--fresh --b
   --no-fedlink`) and in sequence (`npm run ci:e2e -- --only e2e-signin,e2e-two-users,e2e-call,e2e-call-first-contact`
   with your own `RADICA_HARNESS_PORT`), then `e2e-call` again after it (B back to Bob); check the AGENTS.md rules;
   `CHANGELOG.md` FIX entry; `README.md` calls bullet ("only people you have written to can ring you": add that the
   caller is warned); close the spec and its `ISSUES.md` row.
+  > done 2026-12-15: `npm test` 1631/1631, `npm run build` ok. E2E alone (`--fresh --b --no-fedlink`, port 7630):
+  > pre-fix (`8c340480` calls/freenet/callGlue) fails "A: no warning dialog within 10 s after Voice call to Carol
+  > (testnet) (A-call opened ("Calling…"))" (run 20261215-062753); HEAD passes: exact warning, Cancel no window,
+  > Call anyway -> toast after 60.2 s, B never rang, after Carol's reply B rings in 0.6 s, Connected, hung up (run
+  > 20261215-062455). `ci:e2e --only e2e-signin,e2e-two-users,e2e-call,e2e-call-first-contact` with
+  > `RADICA_E2E_CALL_REQUIRED=1`: 4 passed (B Bob -> Carol); `e2e-call` alone after it: passed (B Carol -> Bob, rings
+  > 0.4 s). AGENTS.md: updates.ts entry, Guide "Who can ring you", CONTEXT.md terms, no new user content (moderation
+  > layers unchanged, call window keeps Report / Hide Author, seen in the screenshots). CHANGELOG FIX, README calls
+  > bullet and ci:e2e step lists.

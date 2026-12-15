@@ -42,6 +42,11 @@ One app runs both the node and the bot (`attester/Dockerfile.caprover`, via `cap
 
 No port needs to be exposed. Freenet comes from its official installer (prebuilt binary), so the build is quick.
 
+To share one node with other apps on the same CapRover, run the node as its own app (only the node, its API kept on
+CapRover's private network, never on a public port) and set `FREENET_WS=ws://srv-captain--<node app>:7509/v1/contract/command`
+here: with `FREENET_WS` on another host, this container starts no node of its own, and `/root/.local/share/freenet`
+is not needed. Unset or loopback `FREENET_WS` keeps the node in this container.
+
 Settings (environment): `FREENET_WS`, `RADICA_APP` (Radica's app path), `RPC_URLS` (comma separated), `POLL_MS`,
 `DATA_DIR`. Chain addresses come from `donate-app/src/config.js`.
 

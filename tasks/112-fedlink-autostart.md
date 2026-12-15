@@ -183,7 +183,7 @@ Nothing to add. The e2e keeps asserting Report and Hide author on the card.
   - `fedlinkAutostart` truth table: never claimed and tab closed is false.
   - `createDurable` round trip with a fake store and node: marker saved; page wiped; `start()` restores the marker and
     not the cache.
-- [ ] [test] test-2: harness `--drop-storage <prefix>`.
+- [x] [test] test-2: harness `--drop-storage <prefix>`.
   - `parseHarnessArgs` (repeatable, value required, refused with `ctl`/`stop`).
   - `harness.mjs` `startA` strips the keys from A's `<state>/desktop/storage-testnet.json` before the runner starts
     (missing or damaged file: left as is, with a log line); exposes `h.dropStorage`; `HARNESS_USAGE` documented.

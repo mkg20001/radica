@@ -181,10 +181,11 @@ export const STEPS = [
     // TASK-105: the testnet fediverse (fedlink bridge + GoToSocial on harness port + 201..203). Only the e2e-fedlink shell
     // has the tools (RADICA_E2E_SHELL=e2e-fedlink nix run .#ci-e2e); elsewhere it is skipped. No --fresh: the harness
     // testnet of the steps before is reused (the runner rebuilds Radica with the local bridge either way). No fedlink
-    // flag (TASK-102): it proves the default.
+    // flag (TASK-102): it proves the default. --drop-storage radica_fedlink_ (TASK-112): A launches without a fedlink cache
+    // or claim marker in its storage file, so the script's clean reload proves the bridge starts from the durable marker.
     id: "e2e-fedlink",
     title: "E2E: follow a GoToSocial account through fedlink",
-    cmd: [...HEADLESS, "--script", "ui/testnet/e2e/fedlink.mjs"],
+    cmd: [...HEADLESS, "--drop-storage", "radica_fedlink_", "--script", "ui/testnet/e2e/fedlink.mjs"],
     script: "ui/testnet/e2e/fedlink.mjs",
     timeoutMin: 25,
     kind: "best-effort",

@@ -29,7 +29,7 @@ export const PAGE_WINDOWS = [...WINDOWS];
 export const isCallWindow = (name) => /^[AB]-call$/.test(String(name));
 
 export const HARNESS_USAGE = `Usage: node ui/scripts/testnet-headless.mjs [run] [--fresh] [--b] [--messenger] [--no-fedlink] [--port N]
-                                           [--screen WxH] [--script file.mjs | --hold]
+                                           [--screen WxH] [--drop-storage PREFIX]… [--script file.mjs | --hold]
        node ui/scripts/testnet-headless.mjs ctl <op> [args…]
        node ui/scripts/testnet-headless.mjs stop
   (also: npm run app:testnet-headless -- …, nix run .#desktop-testnet-headless -- …)
@@ -48,6 +48,10 @@ Runs the testnet desktop app on its own virtual X display (Xvfb), never on yours
                  RADICA_TESTNET_FEDLINK
     --port N     the harness testnet's port (default ${HARNESS_DEFAULT_PORT}, also RADICA_HARNESS_PORT; ${HARNESS_REFUSED_PORTS.join(" and ")} refused)
     --screen WxH the virtual screen (default ${DEFAULT_SCREEN.width}x${DEFAULT_SCREEN.height})
+    --drop-storage PREFIX   (repeatable) before A starts, remove the keys starting with PREFIX from A's app storage
+                 (<state>/desktop/storage-testnet.json, the native storage blob the app reads once at launch), so a
+                 reload in that run comes back without them (TASK-112: --drop-storage radica_fedlink_). A missing or
+                 damaged file is left as is (logged). Scripts see the list as h.dropStorage
   ctl ops (on the active run):
     windows                       the windows and their X ids
     shot <A|B|A-call|B-call|screen> [name]   screenshot → prints the PNG path
@@ -84,12 +88,13 @@ export function parseScreen(raw) {
   return s;
 }
 
-/** CLI arguments (after the script) and `env` → `{ cmd, fresh, b, messenger, hold, script, port, screen, ctl }`, plus
- *  `fedlink` (`--fedlink` → true, `--no-fedlink` → false, absent by default: on). `cmd`: "run" (default), "ctl", "stop",
+/** CLI arguments (after the script) and `env` → `{ cmd, fresh, b, messenger, hold, script, port, screen, ctl, dropStorage }`,
+ *  plus `fedlink` (`--fedlink` → true, `--no-fedlink` → false, absent by default: on). `dropStorage`: the
+ *  `--drop-storage` prefixes (repeatable, deduplicated, in order; TASK-112). `cmd`: "run" (default), "ctl", "stop",
  *  "help". `ctl`: `ctlCommand`'s result for `ctl`, else null. Throws on unknown flags, a bad screen, a bad or refused port,
  *  `--script` with `--hold`, `--fedlink` with `--no-fedlink`, flags given to `ctl` / `stop`. */
 export function parseHarnessArgs(argv, env = {}) {
-  const o = { cmd: "run", fresh: false, b: false, messenger: false, hold: false, script: null, port: HARNESS_DEFAULT_PORT, screen: { ...DEFAULT_SCREEN }, ctl: null };
+  const o = { cmd: "run", fresh: false, b: false, messenger: false, hold: false, script: null, port: HARNESS_DEFAULT_PORT, screen: { ...DEFAULT_SCREEN }, ctl: null, dropStorage: [] };
   const args = [...argv];
   if (args[0] === "run" || args[0] === "ctl" || args[0] === "stop" || args[0] === "help") o.cmd = args.shift();
   if (o.cmd === "ctl") {
@@ -116,7 +121,7 @@ export function parseHarnessArgs(argv, env = {}) {
     if (eq > 0) {
       args.unshift(a.slice(eq + 1));
       a = a.slice(0, eq);
-      if (!["--port", "--screen", "--script"].includes(a)) throw new Error(`unknown option ${a}=…\n${HARNESS_USAGE}`);
+      if (!["--port", "--screen", "--script", "--drop-storage"].includes(a)) throw new Error(`unknown option ${a}=…\n${HARNESS_USAGE}`);
     }
     if (a === "--fresh") o.fresh = true;
     else if (a === "--b") o.b = true;
@@ -131,11 +136,40 @@ export function parseHarnessArgs(argv, env = {}) {
     else if (a === "--port") o.port = harnessPort(value(a));
     else if (a === "--screen") o.screen = parseScreen(value(a));
     else if (a === "--script") o.script = value(a);
+    else if (a === "--drop-storage") {
+      const prefix = value(a);
+      if (!isStoragePrefix(prefix)) throw new Error(`--drop-storage needs a storage key prefix (letters, digits, _ - . :; got ${JSON.stringify(prefix)})\n${HARNESS_USAGE}`);
+      if (!o.dropStorage.includes(prefix)) o.dropStorage.push(prefix);
+    }
     else if (a === "--help" || a === "-h") return { ...o, cmd: "help" };
     else throw new Error(`unknown option ${a}\n${HARNESS_USAGE}`);
   }
   if (o.script !== null && o.hold) throw new Error(`--script and --hold exclude each other: a script run ends when the script does\n${HARNESS_USAGE}`);
   return o;
+}
+
+/** A `--drop-storage` prefix: a non-empty storage key start (letters, digits, `_ - . :`), never everything. */
+export const isStoragePrefix = (p) => typeof p === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(p);
+
+/**
+ * TASK-112: the desktop app's native storage blob (`storage-testnet.json`: one JSON object of string values, written by
+ * `__radicaNative.setAll`, read once at app launch) without the keys starting with one of `prefixes`.
+ * → `{ ok: true, text, dropped }` (`text`: the new file content, null when nothing matched, so the file is left alone;
+ * `dropped`: the removed keys) or `{ ok: false, reason }` for content that is not such an object (then left as is).
+ */
+export function dropStorageKeys(raw, prefixes) {
+  let blob;
+  try {
+    blob = JSON.parse(raw);
+  } catch (e) {
+    return { ok: false, reason: `not JSON (${e.message})` };
+  }
+  if (!blob || typeof blob !== "object" || Array.isArray(blob)) return { ok: false, reason: "not a JSON object" };
+  const dropped = Object.keys(blob).filter((k) => prefixes.some((p) => k.startsWith(p)));
+  if (!dropped.length) return { ok: true, text: null, dropped };
+  const kept = {};
+  for (const [k, v] of Object.entries(blob)) if (!dropped.includes(k)) kept[k] = v;
+  return { ok: true, text: JSON.stringify(kept), dropped };
 }
 
 /** Why the harness cannot run on `platform` (`process.platform`), or null on Linux. */

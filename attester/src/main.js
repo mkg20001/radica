@@ -741,6 +741,7 @@ const antSk = FT_CHECK ? await loadKey("ante.key") : null; // its own ante ident
 if (antSk) log("FreeTunes check on, reports as ante identity", bytesToHex(await ed.getPublicKeyAsync(antSk)));
 if (FT_SEED) log(`FreeTunes seeding on, up to ${FT_SEED_MAX_MB} MB`);
 let modNext = 0, ghNext = 0, ftNext = 0, seedNext = 0;
+let modRun = null, ftRun = null; // the pass in flight, so a slow one is never started twice
 for (;;) {
   try {
     const api = await connect();
@@ -754,15 +755,17 @@ for (;;) {
         await handlesPass(api, sk, attesterPk, st).catch((e) => log("[handles] pass failed:", e.message || e)); // never in the way of receipts
       if (api.closed) throw new Error("Freenet WebSocket closed");
       if (SWEEP) void sweepPass(api).catch((e) => log("[sweep] pass failed:", e.message || e)); // in the background: lookups can take 45 s each
-      if (modSk && Date.now() >= modNext) {
+      if (modSk && !modRun && Date.now() >= modNext) {
         modNext = Date.now() + MOD_POLL_MS;
         const doGh = Date.now() >= ghNext;
         if (doGh) ghNext = Date.now() + GH_POLL_MS;
-        await modPass(api, modSk, modPk, [attesterPk], doGh).catch((e) => log("[mod] pass failed:", e.message || e)); // never in the way of receipts
+        // in the background: model calls can take minutes and must never delay receipts
+        modRun = modPass(api, modSk, modPk, [attesterPk], doGh).catch((e) => log("[mod] pass failed:", e.message || e)).finally(() => (modRun = null));
       }
-      if (antSk && Date.now() >= ftNext) {
+      if (antSk && !ftRun && Date.now() >= ftNext) {
         ftNext = Date.now() + FT_POLL_MS;
-        await ftPass(api, antSk).catch((e) => log("[ft] pass failed:", e.message || e)); // never in the way of receipts
+        // in the background: MusicBrainz allows one lookup a second, so a pass can take minutes
+        ftRun = ftPass(api, antSk).catch((e) => log("[ft] pass failed:", e.message || e)).finally(() => (ftRun = null));
       }
       if (FT_SEED && Date.now() >= seedNext && !seeding) {
         seedNext = Date.now() + FT_SEED_POLL_MS;

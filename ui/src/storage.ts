@@ -17,7 +17,7 @@
 //    which forwards its own hash to the iframe. (history.replaceState inside the iframe alone is NOT enough.)
 // 5. Maintains an in-memory Map fallback that never throws under any condition.
 
-import { getNativeBridge as nativeBridge } from "./platformBridge.ts";
+import { getNativeBridge as nativeBridge, type RadicaNativeBridge } from "./platformBridge.ts";
 /** Under the 8 MB the Android and desktop apps accept for their storage file. */
 export const NATIVE_BLOB_BUDGET = 6 * 1024 * 1024;
 import {
@@ -597,6 +597,53 @@ export async function takeHandedKey(challenge: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** How long a new document waits for the desktop host's current storage before it keeps the launch-time copy. */
+export const NATIVE_STORAGE_WAIT_MS = 1500;
+
+/**
+ * Wait for the desktop host to hand this document its storage file as it is now (TASK-114): `"none"` at once when the
+ * bridge has no `loadAll` (browser, Android, terminal chat, call window, older desktop host), `"fresh"` when the host
+ * answered, `"launch"` when it declined, failed or did not answer within `ms` (one `warn`; `getAll()` keeps the
+ * launch-time copy). Never logs the store itself, only the round-trip time.
+ */
+export async function waitForNativeStorage(
+  bridge: RadicaNativeBridge | null | undefined,
+  ms: number = NATIVE_STORAGE_WAIT_MS,
+  warn: (...args: unknown[]) => void = console.warn,
+): Promise<"fresh" | "launch" | "none"> {
+  const loadAll = bridge?.loadAll;
+  if (typeof loadAll !== "function") return "none";
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), ms);
+  });
+  let outcome: boolean | "timeout" | "error";
+  try {
+    outcome = await Promise.race([Promise.resolve().then(() => loadAll.call(bridge)), timeout]);
+  } catch {
+    outcome = "error";
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  if (outcome === true) {
+    console.debug(`[storage] host answered in ${Date.now() - started} ms`);
+    return "fresh";
+  }
+  const why = outcome === "timeout" ? `within ${ms} ms` : outcome === "error" ? "(request failed)" : "(declined)";
+  warn(`[storage] desktop host did not answer ${why}; using the launch copy`);
+  return "launch";
+}
+
+// Top-level await on purpose: ES module semantics hold back every module that imports storage.ts, directly or not
+// (main.ts included), until the desktop host has answered, so the constructor's native hydration reads the current
+// file and not the launch-time copy (TASK-114). No delay without `loadAll`. Keep storage.ts out of import cycles: a
+// module in a cycle through here could run before `safeStorage` exists.
+{
+  const bridge = nativeBridge();
+  if (bridge?.loadAll) await waitForNativeStorage(bridge);
 }
 
 export const safeStorage = new SafeStorage();

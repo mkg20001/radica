@@ -385,13 +385,18 @@ Not applicable, as in rev 1: storage plumbing only, no user-generated content.
   > Contract unchanged. Known limit: the reply goes with `postMessage(…, "*")` (Radica's frame has an opaque origin,
   > no other target works); the `src` re-check at reply time cannot see a frame that navigated itself away without
   > the shell changing `src` (Radica never does that).
-- [ ] [core] core-4 (Plan rev 2, page): `ui/src/platformBridge.ts`: `loadAll?: () => Promise<boolean>` with its doc
+- [x] [core] core-4 (Plan rev 2, page): `ui/src/platformBridge.ts`: `loadAll?: () => Promise<boolean>` with its doc
   comment. `ui/src/storage.ts`: `NATIVE_STORAGE_WAIT_MS = 1500`, exported
   `waitForNativeStorage(bridge, ms, warn)` (`"none"` / `"fresh"` / `"launch"`, timer cleared, one warn on fallback,
   `console.debug` of the round-trip ms on `"fresh"`, never the blob), and the top-level
   `if (bridge?.loadAll) await waitForNativeStorage(bridge)` right above `export const safeStorage`, with a comment
   (why it is top-level: every importer waits; keep `storage.ts` out of import cycles). No other file. `npm run build`
   must pass (top-level await in the bundle) and `npm run cli:build` too.
+  > done (builder): `loadAll?` on `RadicaNativeBridge`; `NATIVE_STORAGE_WAIT_MS`, `waitForNativeStorage(bridge, ms,
+  > warn)` and the top-level await (block-scoped `bridge`) in `storage.ts`. Warn texts: `within <ms> ms` (timeout),
+  > `(declined)` (`false`), `(request failed)` (throw/reject). `tsc`, `npm test` (1631 pass), `npm run build`
+  > (await kept in the `storage-*.js` chunk) and `npm run cli:build` pass. Harness round-trip time: not measured
+  > here (needs core-3); core-3's done note quotes the `[storage] host answered in N ms` line.
 - [ ] [test] test-1 (after: core-2): `ui/tests/whoiam.test.ts`: with a stub `__radicaNative` (spy `setAll`) and a stub
   `window` / `parent.postMessage`, `safeStorage.removeItem(...)` then `restart()`: `setAll` is called (without the
   removed key) before the `navigate` post; with nothing pending, `restart()` posts `navigate` and does not call

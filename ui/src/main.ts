@@ -38,14 +38,17 @@ import {
   type CuratedBoard,
 } from "./boards.ts";
 import { getIdentity, personaName } from "./crypto";
-import { plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, trendingTags } from "./caption.ts";
+import { maskText, plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, trendingTags } from "./caption.ts";
 import { deltaPrefixOf, pageHref, deltaCard, fillDelta } from "./delta.ts";
 import { ortoCard, fillOrto, ortoPostHref, ORTO_SITE } from "./orto.ts";
 import { asocialCard, fillAsocial, asocialPersonOf, asocialProfileCard } from "./asocial.ts";
 import { fhCard, fillFh, fhProfileCard } from "./fh.ts";
 import { wormholeCard, fillWormhole } from "./wormhole.ts";
 import { freetreeCard, freetreeProfileCard, parseFreetreeInput, setFreetreeNames } from "./freetree.ts";
-import { fillSporeRadio, sporeRadioCard } from "./sporeRadio.ts";
+import { fillSporeRadio, getRadioInApp, hiddenStations, hideStation, listenInApp, lobbyInstance, parseLobbyStations, setInAppListen, setRadioInApp, sporeRadioCard, stationTarget, visibleStations } from "./sporeRadio.ts";
+import { hasRadioHost } from "./calls.ts";
+import { opusSupported } from "./opusPlayback.ts";
+import { onRadioEvent } from "./rtcHost.ts";
 import { nameHref, freenamesCard, fillFreenames } from "./freenames.ts";
 import { cardSig, cardSigMatches } from "./cardSig.ts";
 import { attachMentionPicker, withMentionKeys } from "./mentionPicker.ts";
@@ -328,6 +331,8 @@ const articlesModal = document.getElementById("articles-modal") as HTMLElement;
 const openArticlesBtn = document.getElementById("open-articles-btn") as HTMLButtonElement | null;
 const musicModal = document.getElementById("music-modal") as HTMLElement;
 const openMusicBtn = document.getElementById("open-music-btn") as HTMLButtonElement | null;
+const radioModal = document.getElementById("radio-modal") as HTMLElement;
+const radioList = document.getElementById("radio-list") as HTMLElement;
 const appsModal = document.getElementById("apps-modal") as HTMLElement;
 const openAppsBtn = document.getElementById("open-apps-btn") as HTMLButtonElement | null;
 
@@ -7303,6 +7308,7 @@ const railPages: [HTMLElement, string][] = [
   [communitiesModal, "open-communities-btn"],
   [articlesModal, "open-articles-btn"],
   [musicModal, "open-music-btn"],
+  [radioModal, "open-radio-btn"],
   [welcomeModal, ""], // first steps: no rail button
   [blocklistsModal, "blocklists-open-btn"],
   [userProfileModal, ""], // someone's profile: no rail button
@@ -8340,6 +8346,8 @@ openArticlesBtn?.addEventListener("click", () => {
 });
 
 let musicPageP: Promise<ReturnType<typeof import("./musicPage.ts").createMusicPage>> | null = null;
+// the loaded page, for what must run inside a click with no await (Listen in Radica)
+let musicPage: ReturnType<typeof import("./musicPage.ts").createMusicPage> | null = null;
 function loadMusicPage() {
   if (!musicPageP) {
     musicPageP = withPageLoading(import("./musicPage.ts")).then(({ createMusicPage }) =>
@@ -8388,6 +8396,7 @@ function loadMusicPage() {
         },
       })
     );
+    void musicPageP.then((m) => (musicPage = m));
   }
   return musicPageP;
 }
@@ -8395,6 +8404,108 @@ function loadMusicPage() {
 openMusicBtn?.addEventListener("click", () => {
   closeRailPages(musicModal);
   void loadMusicPage().then((p) => p.open());
+});
+
+// ---- Radio (TASK-116): live stations from Spore's lobby; cards and their status come from sporeRadio.ts ----
+let radioTimer: ReturnType<typeof setInterval> | undefined;
+async function renderRadio(): Promise<void> {
+  const bytes = await freenet.appContract(lobbyInstance()).catch(() => null);
+  const list = visibleStations(parseLobbyStations(bytes), { hidden: hiddenStations(), reported: getModerationPolicy().reportedTargets });
+  // station text is unsigned and untrusted: masked, escaped, capped
+  const clip = (t: string) => escapeHtml(maskText(t.slice(0, 80)));
+  radioList.innerHTML = list.length
+    ? list
+        .map((s) => {
+          const name = (s.station_name || s.room).slice(0, 80).replace(/[[\]()]/g, "");
+          const label = clip(s.station_name || s.room);
+          return (
+            sporeRadioCard(`[${name}](spore:radio:${s.room})`) +
+            `<div class="radio-station-actions"><span class="radio-station-genre">${s.genre ? clip(s.genre) : ""}</span>` +
+            `<button type="button" class="btn-secondary btn-xs" data-radio-hide="${escapeHtml(s.peer)}" aria-label="Hide station ${label}">Hide station</button>` +
+            `<button type="button" class="btn-secondary btn-xs" data-radio-report="${escapeHtml(s.peer)}" data-radio-room="${escapeHtml(s.room)}" data-radio-name="${label}" aria-label="Report station ${label}">Report</button></div>`
+          );
+        })
+        .join("")
+    : `<p class="empty-state">No station on air in Spore's lobby.</p>`;
+  void fillSporeRadio(radioList, (id) => freenet.appContract(id));
+}
+document.getElementById("open-radio-btn")?.addEventListener("click", () => {
+  closeRailPages(radioModal);
+  radioModal.style.display = "flex";
+  void renderRadio();
+  clearInterval(radioTimer);
+  radioTimer = setInterval(() => (isOpen(radioModal) ? void renderRadio() : clearInterval(radioTimer)), 30_000);
+});
+document.getElementById("radio-refresh-btn")?.addEventListener("click", () => void renderRadio());
+document.getElementById("radio-close-btn")?.addEventListener("click", () => (radioModal.style.display = "none"));
+radioList.addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const hide = t.closest<HTMLElement>("[data-radio-hide]");
+  if (hide) {
+    hideStation(hide.dataset.radioHide!);
+    // the card right before the actions row is this station's
+    const room = hide.closest(".radio-station-actions")?.previousElementSibling?.getAttribute("data-dj-key");
+    if (room) musicPage?.stopLive(room);
+    showToast("Station hidden on this device.", "info");
+    return void renderRadio();
+  }
+  const rep = t.closest<HTMLElement>("[data-radio-report]");
+  if (rep) {
+    const { radioReport: peer, radioRoom: room } = rep.dataset;
+    void reportContentTarget(`spore:${peer}`, room!, { label: rep.dataset.radioName }).then(() => {
+      if (getModerationPolicy().reportedTargets.has(stationTarget(peer!, room!))) musicPage?.stopLive(room);
+      return renderRadio();
+    });
+  }
+});
+
+// ---- Listen in Radica (TASK-116 phase 2, desktop): the host plays a station through rtc-node into the Music player ----
+const RADIO_IN_APP_PRIVACY = "Spore radio in Radica goes through rtc-node: the DJ and the libp2p relays see your IP address. The first start downloads rtc-node (about 43 MB).";
+const radioInAppToggle = document.getElementById("radio-inapp-toggle") as HTMLInputElement | null;
+const syncInAppListen = async () => setInAppListen(hasRadioHost() && getRadioInApp() && (await opusSupported(2)));
+/** The IP warning before the first use; true when the switch is now on. */
+async function enableRadioInApp(): Promise<boolean> {
+  if (!(await confirmDialog(`Listen to Spore radio in Radica?\n\n${RADIO_IN_APP_PRIVACY}`, { okLabel: "Turn on" }))) return false;
+  setRadioInApp(true);
+  if (radioInAppToggle) radioInAppToggle.checked = true;
+  void syncInAppListen();
+  return true;
+}
+if (hasRadioHost()) {
+  (document.getElementById("radio-inapp-block") as HTMLElement).hidden = false;
+  void syncInAppListen();
+  if (radioInAppToggle) {
+    radioInAppToggle.checked = getRadioInApp();
+    radioInAppToggle.addEventListener("change", async () => {
+      if (radioInAppToggle.checked) return void (radioInAppToggle.checked = await enableRadioInApp());
+      setRadioInApp(false);
+      void syncInAppListen();
+      musicPage?.stopLive();
+    });
+  }
+  onRadioEvent((e) => {
+    if (e.ev === "radio" && e.state === "ended") musicPage?.stopLive(undefined, true);
+  });
+}
+// one handler for every card: feed, chat, profiles and the Radio page
+document.addEventListener("click", async (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".spore-radio-app-btn");
+  const invite = btn?.dataset.invite;
+  const card = btn?.closest<HTMLElement>(".spore-radio-card");
+  if (!btn || !invite || !card || btn.getAttribute("aria-busy") === "true") return;
+  if (!getRadioInApp() && !(await enableRadioInApp())) return;
+  // no await before listenInApp: it makes the AudioContext inside the click. The station before stops first, or its
+  // radio_stop would reach the host after the new radio op and end the new station.
+  musicPage?.stopLive();
+  const started = listenInApp(invite);
+  await withBusy(btn, "Tuning in…", async () => {
+    const r = await started;
+    if ("error" in r) return void showToast(`${r.error}. Try Listen in browser or Tune In on Spore.`, "error");
+    // card text is already masked by sporeRadioCard; the bar masks again by the reader's choice
+    const title = card.querySelector(".spore-radio-station-title")?.textContent || "Spore Radio";
+    const dj = card.querySelector(".spore-radio-meta b")?.textContent || "";
+    (await loadMusicPage()).playLive({ room: card.dataset.djKey!, title, dj, stream: r.stream, stop: r.stop });
+  });
 });
 
 const reelsPlayer = createReelsPlayer({

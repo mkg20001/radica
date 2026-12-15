@@ -72,6 +72,10 @@ pub enum PageRequest {
     Status,
     Graph,
     Connect,
+    /// Tune in to a Spore station (TASK-116), replacing the current one.
+    Radio(crate::radio::Request),
+    RadioAlive,
+    RadioStop,
 }
 
 /// None for anything malformed, oversized, of another version, or an unknown op.
@@ -101,6 +105,9 @@ pub fn parse_request(text: &str) -> Option<PageRequest> {
         "status" => Some(PageRequest::Status),
         "graph" => Some(PageRequest::Graph),
         "connect" => Some(PageRequest::Connect),
+        "radio" => crate::radio::Request::parse(&msg).map(PageRequest::Radio),
+        "radio_alive" => Some(PageRequest::RadioAlive),
+        "radio_stop" => Some(PageRequest::RadioStop),
         _ => None,
     }
 }
@@ -619,6 +626,14 @@ impl<N: Process> NodeHost<N> {
             return (actions, ready);
         }
         self.ensure_builtin(&mut actions);
+        // started for a Spore radio (TASK-116) with calls off: it stops at `call_ended`
+        if self
+            .config
+            .as_ref()
+            .is_some_and(|c| !(c.calls && c.backend == "libp2p"))
+        {
+            self.stop_deferred = true;
+        }
         if matches!(self.builtin, Builtin::Running(_)) && self.monitor == MonitorState::Off {
             actions.extend(self.builtin_monitor());
         }
@@ -922,6 +937,24 @@ pub fn graph_json(svg: Result<String, String>) -> Value {
         }
         Err(e) => json!({ "v": 1, "ev": "graph", "svg": null, "error": e }),
     }
+}
+
+/// The page's `radio` / `radio_audio` event for a radio [`crate::radio::Event`]; None for what stays in the host
+/// (approval, grant).
+pub fn radio_json(event: &crate::radio::Event) -> Option<Value> {
+    use crate::radio::Event;
+    let state = |state: &str, route: Option<&str>, error: Option<&str>| {
+        // the page takes at most 256 chars
+        let error = error.map(|e| e.chars().take(256).collect::<String>());
+        json!({ "v": 1, "ev": "radio", "state": state, "route": route, "error": error })
+    };
+    Some(match event {
+        Event::Playing { route } => state("playing", Some(route.as_str()), None),
+        Event::Audio(p) => json!({ "v": 1, "ev": "radio_audio", "p": p }),
+        Event::Ended(why) => state("ended", None, Some(why)),
+        Event::Error(why) => state("error", None, Some(why)),
+        Event::Approval(_) | Event::Token(_) => return None,
+    })
 }
 
 fn now_ms() -> u64 {
@@ -1322,6 +1355,95 @@ mod tests {
         let (actions, ready) = none.call_needs_node();
         assert!(actions.is_empty());
         assert!(matches!(ready, Readiness::Failed(e) if e.contains("no rtc-node build")));
+    }
+
+    #[test]
+    fn a_radio_with_calls_off_starts_the_node_and_stops_it_after() {
+        let mut host = host();
+        let off = cfg(false, "libp2p", NodeMode::Builtin, "");
+        assert!(host.configure(off, ALL, false).is_empty());
+        let (actions, ready) = host.call_needs_node();
+        let [HostAction::StartBuiltin { generation, .. }] = actions[..] else {
+            panic!("{actions:?}");
+        };
+        assert_eq!(ready, Readiness::Pending);
+        let alive = Arc::new(AtomicBool::new(true));
+        host.started(
+            generation,
+            Ok(Fake {
+                args: args(),
+                alive,
+            }),
+        );
+        assert_eq!(host.readiness(), Readiness::Ready);
+        let actions = host.call_ended(ALL);
+        assert!(
+            matches!(&actions[..], [HostAction::StopMonitor]),
+            "{actions:?}"
+        );
+        assert_eq!(host.status_json(None)["state"], "off");
+        // calls on: the node stays
+        let (mut host, _alive) = running();
+        host.call_needs_node();
+        assert!(host.call_ended(ALL).is_empty());
+        assert_eq!(host.readiness(), Readiness::Ready);
+    }
+
+    #[test]
+    fn radio_requests_are_checked_and_events_shaped() {
+        use crate::radio::{Event, Request, Route};
+        let peer = "12D3KooWAbcdefghijkmnopqrstuvwxyzABCDEFGHJKLMN";
+        let ok = format!(r#"{{"v":1,"op":"radio","peer":"{peer}","hint":"","stream":"rts1.a"}}"#);
+        assert_eq!(
+            parse_request(&ok),
+            Some(PageRequest::Radio(Request {
+                peer: peer.into(),
+                hint: String::new(),
+                stream: "rts1.a".into()
+            }))
+        );
+        assert_eq!(
+            parse_request(r#"{"v":1,"op":"radio_alive"}"#),
+            Some(PageRequest::RadioAlive)
+        );
+        assert_eq!(
+            parse_request(r#"{"v":1,"op":"radio_stop"}"#),
+            Some(PageRequest::RadioStop)
+        );
+        for bad in [
+            ok.replace(r#""v":1"#, r#""v":2"#),
+            ok.replace(peer, "0OIl"),
+            ok.replace(r#","stream":"rts1.a""#, ""),
+            ok.replace("rts1.a", r"rts1\u0000"),
+            ok.replace("rts1.a", &"a".repeat(MAX_RTC_MESSAGE_BYTES)),
+        ] {
+            assert_eq!(parse_request(&bad), None, "{bad}");
+        }
+        assert_eq!(
+            radio_json(&Event::Playing {
+                route: Route::Relay
+            }),
+            Some(json!({"v":1,"ev":"radio","state":"playing","route":"relay","error":null}))
+        );
+        assert_eq!(
+            radio_json(&Event::Error("x".repeat(300))).unwrap()["error"]
+                .as_str()
+                .map(str::len),
+            Some(256)
+        );
+        assert_eq!(
+            radio_json(&Event::Ended("idle".into())),
+            Some(json!({"v":1,"ev":"radio","state":"ended","route":null,"error":"idle"}))
+        );
+        assert_eq!(
+            radio_json(&Event::Audio(vec!["YQ==".into()])),
+            Some(json!({"v":1,"ev":"radio_audio","p":["YQ=="]}))
+        );
+        assert_eq!(
+            radio_json(&Event::Approval("http://127.0.0.1:1/a".into())),
+            None
+        );
+        assert_eq!(radio_json(&Event::Token(None)), None);
     }
 
     #[test]

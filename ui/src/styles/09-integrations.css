@@ -810,9 +810,27 @@
 }
 .spore-radio-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
+}
+.spore-radio-web-btn[hidden],
+.spore-radio-app-btn[hidden] {
+  display: none;
+}
+/* Radio page: genre, Hide station, Report under each lobby card */
+.radio-station-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -6px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.radio-station-genre {
+  margin-right: auto;
 }
 
 .uview-ecosystem-loader {

@@ -53,7 +53,7 @@ const OWN_PAIR_KEYS = ["freenet_chat_removed_", "freenet_room_left_", "radica_se
 const ROOM_KEYS = ["freenet_chat_cleared_", "freenet_chat_", "freenet_pin_", "radica_river_archive_", "radica_secret_active_ttl_"];
 const ARRAY_SETS = [
   "freenet_chat_peers_", "radica_secret_peers_", "radica_secret_burned_", "radica_saved_posts_", "radica_pinned_chats_",
-  "radica_verified_chats_", "radica_apps_pinned_", "radica_hidden_users", "radica_trusted_blocklists",
+  "radica_verified_chats_", "radica_apps_pinned_", "radica_hidden_users", "radica_hidden_spore_stations", "radica_trusted_blocklists",
   "freenet_notifs_dismissed_", "radica_fmail_deleted_", "radica_mail_blocked_",
 ];
 /** Lists of records: prefix -> id field. */

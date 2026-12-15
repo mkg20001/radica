@@ -309,7 +309,7 @@ pub fn node_args(state_dir: &Path, origin: &str) -> Vec<String> {
     ]
 }
 
-fn random_token() -> Result<String, String> {
+pub(crate) fn random_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     Ok(hex::encode(bytes))

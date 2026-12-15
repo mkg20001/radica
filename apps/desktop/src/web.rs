@@ -102,6 +102,46 @@ enum Ui {
     AudioDevices(crate::call_audio::NativeDeviceList),
     /// [`call::CLOSE_GRACE`] has passed for the releasing window of this call (TASK-103).
     CallCloseDue(String),
+    /// What the Spore radio listener of this id says (TASK-113).
+    Radio(u64, crate::radio::Event),
+}
+
+/// The Spore station being listened to: its id (events of a replaced one are dropped), and the local node's URL its
+/// approval page must be on.
+struct RadioRun {
+    id: u64,
+    local_url: Option<String>,
+    radio: crate::radio::Radio,
+}
+
+/// Starts listening to `request` on the node in use, or tells the page why not.
+fn start_radio(
+    host: &NodeHost,
+    request: crate::radio::Request,
+    proxy: &EventLoopProxy<Ui>,
+    id: u64,
+    webview: &WebView,
+) -> Option<RadioRun> {
+    let Some(access) = host.access(rtc_host::Client::Native) else {
+        post_radio_error(webview, "rtc-node is not running");
+        return None;
+    };
+    let local_url = access.local.then(|| access.url.clone());
+    let proxy = proxy.clone();
+    let radio = crate::radio::listen(access, request, move |e| {
+        let _ = proxy.send_event(Ui::Radio(id, e));
+    });
+    Some(RadioRun {
+        id,
+        local_url,
+        radio,
+    })
+}
+
+fn post_radio_error(webview: &WebView, why: &str) {
+    if let Some(msg) = rtc_host::radio_json(&crate::radio::Event::Error(why.into())) {
+        post_rtc_to_page(webview, &msg);
+    }
 }
 
 /// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
@@ -569,6 +609,8 @@ fn capabilities_json() -> String {
         "dual": true,
         // TASK-106: `open.devices`, `op: "setup"` (the device setup window), the window's Devices menu
         "devices": true,
+        // TASK-113: `op: "radio"` / `radio_alive` / `radio_stop`, `ev: "radio"` / `radio_audio`
+        "radio": has_rtc_node(),
     })
     .to_string()
 }
@@ -942,6 +984,10 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
         native_libp2p,
     );
     let mut monitor: Option<Monitor> = None;
+    // TASK-113: the Spore station being listened to, or the request waiting for the built-in node to start
+    let mut radio: Option<RadioRun> = None;
+    let mut radio_waiting: Option<crate::radio::Request> = None;
+    let mut radio_ids = 0u64;
     // core-1 spike (TASK-084), until the camera check on hardware has passed: `RADICA_CALL_SPIKE=1 cargo run` opens
     // the call window at start
     #[cfg(debug_assertions)]
@@ -956,6 +1002,8 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             let _ = webview.evaluate_script(&format!("setStatus({arg},{failed})"));
         };
         let mut calls = Vec::new();
+        // the station stopped: a node stop deferred for it may run
+        let mut radio_over = false;
         match event {
             Event::UserEvent(Ui::CallPage(msg)) => calls = relay.from_page(&msg, call_backends()),
             Event::UserEvent(Ui::CallWindow(id, msg)) => {
@@ -965,7 +1013,8 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             }
             Event::UserEvent(Ui::RtcPage(msg)) => match rtc_host::parse_request(&msg) {
                 Some(PageRequest::Config(cfg)) => {
-                    let actions = host.configure(cfg, call_backends(), relay.busy());
+                    let busy = relay.busy() || radio.is_some() || radio_waiting.is_some();
+                    let actions = host.configure(cfg, call_backends(), busy);
                     perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
                 }
                 Some(PageRequest::Status) => match (host.request_status(), &monitor) {
@@ -985,8 +1034,61 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                     let actions = host.connect();
                     perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
                 }
+                Some(PageRequest::Radio(request)) => {
+                    // one station at a time
+                    radio = None;
+                    radio_waiting = None;
+                    let (actions, ready) = host.call_needs_node();
+                    perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                    match ready {
+                        rtc_host::Readiness::Ready => {
+                            radio_ids += 1;
+                            radio = start_radio(&host, request, &proxy, radio_ids, &webview);
+                            radio_over = radio.is_none();
+                        }
+                        // `Ui::NodeStarted` starts it
+                        rtc_host::Readiness::Pending => radio_waiting = Some(request),
+                        rtc_host::Readiness::Failed(e) => {
+                            post_radio_error(&webview, &e);
+                            radio_over = true;
+                        }
+                    }
+                }
+                Some(PageRequest::RadioAlive) => {
+                    if let Some(r) = &radio {
+                        r.radio.alive();
+                    }
+                }
+                Some(PageRequest::RadioStop) => {
+                    radio_over = radio.take().is_some() | radio_waiting.take().is_some();
+                }
                 None => {}
             },
+            Event::UserEvent(Ui::Radio(id, event)) if radio.as_ref().is_some_and(|r| r.id == id) => {
+                match event {
+                    crate::radio::Event::Approval(ui) => {
+                        let url = radio.as_ref().and_then(|r| r.local_url.as_deref());
+                        if url.is_some_and(|url| rtc_host::is_approval_url(&ui, url)) {
+                            launch_externally(&ui);
+                        }
+                    }
+                    crate::radio::Event::Token(token) => {
+                        let actions = host.store_grant(rtc_host::Client::Native, token);
+                        perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
+                    }
+                    event => {
+                        if let Some(msg) = rtc_host::radio_json(&event) {
+                            post_rtc_to_page(&webview, &msg);
+                        }
+                        if matches!(event, crate::radio::Event::Ended(_) | crate::radio::Event::Error(_)) {
+                            radio = None;
+                            radio_over = true;
+                        }
+                    }
+                }
+            }
+            // a replaced station's last words
+            Event::UserEvent(Ui::Radio(..)) => {}
             Event::UserEvent(Ui::NodeStarted(generation, result)) => {
                 let actions = host.started(generation, result);
                 perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
@@ -1004,6 +1106,20 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                             calls.extend(relay.node_failed(&call, &e).unwrap_or_default());
                         }
                         rtc_host::Readiness::Pending => {}
+                    }
+                }
+                if let Some(request) = radio_waiting.take() {
+                    match host.readiness() {
+                        rtc_host::Readiness::Ready => {
+                            radio_ids += 1;
+                            radio = start_radio(&host, request, &proxy, radio_ids, &webview);
+                            radio_over = radio.is_none();
+                        }
+                        rtc_host::Readiness::Failed(e) => {
+                            post_radio_error(&webview, &e);
+                            radio_over = true;
+                        }
+                        rtc_host::Readiness::Pending => radio_waiting = Some(request),
                     }
                 }
             }
@@ -1067,6 +1183,11 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 }
             }
             _ => {}
+        }
+        if radio_over && radio.is_none() && radio_waiting.is_none() && !relay.busy() {
+            // a stop of the built-in node deferred for the station happens now
+            let actions = host.call_ended(call_backends());
+            perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
         }
         // a libp2p call's NeedNode is answered with more actions for the relay: round again
         while !calls.is_empty() {
@@ -1147,7 +1268,7 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                 engines = HostEngines::default();
                 call_ended = true;
             }
-            if call_ended && !relay.busy() {
+            if call_ended && !relay.busy() && radio.is_none() && radio_waiting.is_none() {
                 // a stop of the built-in node deferred for this call happens now
                 let actions = host.call_ended(call_backends());
                 perform_host(actions, &proxy, &mut monitor, dirs.as_ref(), &webview);
@@ -1362,6 +1483,7 @@ mod tests {
         assert_eq!(caps["backends"], serde_json::json!(call_backends()));
         assert_eq!(caps["audioOnly"], serde_json::json!(call::audio_only()));
         assert_eq!(caps["rtcNode"], has_rtc_node());
+        assert_eq!(caps["radio"], has_rtc_node());
         assert_eq!(has_rtc_node(), call_backends().contains(&"libp2p"));
         // TASK-095: two legs per caller, enable-and-answer
         assert_eq!(caps["dual"], true);

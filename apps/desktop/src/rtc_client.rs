@@ -22,6 +22,8 @@ pub const SUBPROTOCOL: &str = "libp2p-rtc.v3";
 pub const APP_NAME: &str = "Radica";
 /// Every protocol Radica registers or opens starts with this (the grant's `scopes.protocols`).
 pub const PROTOCOL_PREFIX: &str = "/radica/";
+/// Spore's station protocol (`/spore/radio/1`), opened when listening to a Spore radio (TASK-113).
+pub const SPORE_RADIO_PREFIX: &str = "/spore/radio/";
 /// Said when the user denies Radica on the node's approval page.
 pub const NOT_ALLOWED: &str = "Radica was not allowed on this rtc-node";
 /// A message is at most 16 MiB (PROTOCOL.md), plus the channel id.
@@ -83,7 +85,7 @@ pub fn hello_request(id: u64, token: Option<&str>, status_scope: bool) -> Value 
         "version": 3,
         "regular": { "tor": true },
         "app": APP_NAME,
-        "scopes": { "protocols": [PROTOCOL_PREFIX], "status": status_scope },
+        "scopes": { "protocols": [PROTOCOL_PREFIX, SPORE_RADIO_PREFIX], "status": status_scope },
         "auth": token.map(|t| json!({ "token": t })),
     })
 }
@@ -101,6 +103,11 @@ pub fn open_request(id: u64, peer: &str, protocol: &str, hint: &str) -> Value {
         request["hint"] = hint.into();
     }
     request
+}
+
+/// `subscribe` to a relay-published stream by its ticket: a receive-only channel.
+pub fn subscribe_request(id: u64, ticket: &str) -> Value {
+    json!({ "id": id, "op": "subscribe", "ticket": ticket })
 }
 
 pub fn reset_request(id: u64, ch: u32) -> Value {
@@ -431,6 +438,15 @@ impl Client {
         })
     }
 
+    /// A receive-only channel on the stream `ticket` names; it dials the relay, so no timeout (as `open`).
+    pub async fn subscribe(&self, ticket: &str) -> Result<u32, RtcError> {
+        let ok = self.call(|id| subscribe_request(id, ticket), None).await?;
+        ch_of(&ok).ok_or_else(|| RtcError {
+            code: "bad_reply".into(),
+            message: "rtc-node's subscribe reply has no channel".into(),
+        })
+    }
+
     /// Sends one message if the node gave `ch` credit; false when not (live media drops it then).
     pub fn send(&self, ch: u32, bytes: &[u8]) -> bool {
         {
@@ -716,6 +732,8 @@ pub(crate) mod fake {
         sessions: Vec<Peer>,
         /// (session, ch) → (session, ch)
         links: HashMap<(usize, u32), (usize, u32)>,
+        /// (session, ch) → the ticket it subscribed to
+        subs: HashMap<(usize, u32), String>,
         next_ch: u32,
     }
 
@@ -808,11 +826,21 @@ pub(crate) mod fake {
             let Some(s) = hub.sessions.iter().position(|p| p.peer_id == peer_id) else {
                 return;
             };
-            for &(owner, ch) in hub.links.keys() {
+            for &(owner, ch) in hub.links.keys().chain(hub.subs.keys()) {
                 if owner == s {
                     let mut ev = ev.clone();
                     ev["ch"] = ch.into();
                     let _ = hub.sessions[s].tx.send(Message::text(ev.to_string()));
+                }
+            }
+        }
+
+        /// Sends `bytes` as one data frame to every subscriber of `ticket`.
+        pub fn publish(&self, ticket: &str, bytes: &[u8]) {
+            let hub = self.hub.lock().unwrap();
+            for (&(s, ch), t) in &hub.subs {
+                if t == ticket {
+                    let _ = hub.sessions[s].tx.send(Message::binary(data_frame(ch, bytes)));
                 }
             }
         }
@@ -920,6 +948,7 @@ pub(crate) mod fake {
                 ));
             }
         }
+        h.subs.retain(|&(s, _), _| s != me);
         h.sessions[me].protocols.clear();
     }
 
@@ -998,8 +1027,21 @@ pub(crate) mod fake {
                     let _ = to.send(Message::text(ev.to_string()));
                 }
             }
+            Some("subscribe") => {
+                let ticket = req["ticket"].as_str().unwrap_or_default();
+                if ticket.is_empty() {
+                    return err("bad_request");
+                }
+                h.next_ch += 1;
+                let ch = h.next_ch;
+                h.subs.insert((me, ch), ticket.to_owned());
+                ok(json!({ "ch": ch }));
+            }
             Some("reset") => {
                 let ch = req["ch"].as_u64().unwrap_or_default() as u32;
+                if h.subs.remove(&(me, ch)).is_some() {
+                    send(json!({ "ev": "closed", "ch": ch, "error": { "code": "reset", "message": "reset" } }));
+                }
                 if let Some((peer, peer_ch)) = h.links.remove(&(me, ch)) {
                     h.links.remove(&(peer, peer_ch));
                     let closed = |c: u32| json!({ "ev": "closed", "ch": c, "error": { "code": "reset", "message": "reset" } });
@@ -1023,16 +1065,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hello_is_v3_with_radica_s_scopes() {
+    fn hello_is_v3_with_radica_and_spore_radio_scopes() {
         assert_eq!(
             hello_request(1, Some("tok"), true),
             json!({"id":1,"op":"hello","version":3,"regular":{"tor":true},"app":"Radica",
-                   "scopes":{"protocols":["/radica/"],"status":true},"auth":{"token":"tok"}})
+                   "scopes":{"protocols":["/radica/","/spore/radio/"],"status":true},"auth":{"token":"tok"}})
         );
         assert_eq!(
             hello_request(7, None, false),
             json!({"id":7,"op":"hello","version":3,"regular":{"tor":true},"app":"Radica",
-                   "scopes":{"protocols":["/radica/"],"status":false},"auth":null})
+                   "scopes":{"protocols":["/radica/","/spore/radio/"],"status":false},"auth":null})
         );
     }
 
@@ -1052,6 +1094,7 @@ mod tests {
         assert_eq!(reset_request(5, 9), json!({"id":5,"op":"reset","ch":9}));
         assert_eq!(status_request(6), json!({"id":6,"op":"status"}));
         assert_eq!(graph_request(8), json!({"id":8,"op":"graph"}));
+        assert_eq!(subscribe_request(9, "rts1.x"), json!({"id":9,"op":"subscribe","ticket":"rts1.x"}));
     }
 
     #[test]
@@ -1277,6 +1320,23 @@ mod tests {
                 .register("/radica/call/audio/1")
                 .await
                 .unwrap();
+        });
+    }
+
+    #[test]
+    fn a_subscription_receives_the_stream_until_reset() {
+        rt().block_on(async {
+            let node = FakeNode::start(Options::default()).await;
+            let (mut a, _) = connect(&node.url, None, false, |_| {}).await.unwrap();
+            assert_eq!(a.client.subscribe("").await.unwrap_err().code, "bad_request");
+            let ch = a.client.subscribe("rts1.station").await.unwrap();
+            node.publish("rts1.other", b"not ours");
+            node.publish("rts1.station", b"opus");
+            assert_eq!(a.events.recv().await, Some(SessionEvent::Data { ch, bytes: b"opus".to_vec() }));
+            node.channel_event(&a.peer_id, json!({ "ev": "gap", "lost": 2 }));
+            assert_eq!(a.events.recv().await, Some(SessionEvent::Gap { ch, lost: 2 }));
+            a.client.reset(ch);
+            assert!(matches!(a.events.recv().await, Some(SessionEvent::Closed { ch: c, .. }) if c == ch));
         });
     }
 

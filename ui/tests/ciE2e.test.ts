@@ -108,7 +108,8 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
     }
   }
   const fed = STEPS.find((s) => s.id === "e2e-fedlink");
-  assert.deepEqual(fed.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--script", "ui/testnet/e2e/fedlink.mjs"]);
+  // TASK-112: A launches without the fedlink cache and claim marker, so fedlink.mjs's clean reload proves the autostart
+  assert.deepEqual(fed.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--drop-storage", "radica_fedlink_", "--script", "ui/testnet/e2e/fedlink.mjs"]);
   assert.ok(!fed.cmd.includes("--b"));
   // TASK-102: the no-bridge step: required, A alone, right after e2e-close-b, no extra tools
   const nob = STEPS.find((s) => s.id === "e2e-fedi-nobridge");

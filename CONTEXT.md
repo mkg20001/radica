@@ -68,10 +68,14 @@ Terms the code and its reviews use. Keep them exact.
 - **Key request** (TASK-096) — one byte `3` sent back on a received video channel after a `gap` (at most once a second); a sender that reads it encodes the next frame as a key. Additive: older peers ignore it and send a key every 40 frames anyway.
 - **Window release** (TASK-103) — a desktop call that ends while its call window has its `open` (page `end` on a remote hang-up, decline, timeout; page `reset`; the user closing the window) is not destroyed at once: the host stops its engines, sends the window `op:"end"` and keeps it until the window's `ev:"released"` (media and every rtc-node session closed, or `RELEASE_MAX_MS` 600 ms passed), at most `CLOSE_GRACE` (1 s). Invariant: no call window's v3 session is left to the webview's socket teardown. A window that never got its `open` closes at once; the device setup window and Android (`CallRelay`) close at once as before.
 
-## Spore Radio (TASK-085, planned)
+## Spore Radio (TASK-085, TASK-113)
 
 - **Spore radio room** — a room id in a `spore:radio:<id>` link (case-sensitive). Its state lives in Spore's radio contract, key `BLAKE3(code hash || room id)`, which Radica only reads. The contract is unsigned: whoever knows the id can write the station, so its text is untrusted.
 - **Radio status** — `online`: the station says `live` and its `ts` is within 90 s of the reader's clock; `offline`: any other state read; `unknown`: nothing readable. Never online by default.
+- **Spore lobby** (TASK-113) — Spore's global lobby contract, room `spore-lobby-v1`, key `keyOf(LOBBY_CODE_HASH, "spore-lobby-v1")` (code hash = BLAKE3 of the bare wasm, like `RADIO_CODE_HASH`). Radica only reads it, for its stations; its chat is ignored. Unsigned, so all its text is untrusted.
+- **Public station** (TASK-113) — a lobby entry `peer_id -> {station_name, dj_name, genre, link, ts}`. Listed only while `link` is a valid `spore:radio:<room>` and `ts` is within the last 120 s (Spore re-publishes every 30 s). `peer_id` is a random per-install Spore id, never a Radica author: hidden Radica authors cannot be matched to stations.
+- **Shared station invite** (TASK-113) — the newest ticketless `lp2p:` offer in a radio room's `signals`, which a libp2p-mode station wrote for some earlier listener and any listener may reuse. Radica reads it (never writes a signal) and links it to Spore's web listener (`…/listen/#lp2p:…`), which shows the user's IP to the DJ or relay. No invite: Tune In on Spore only.
+- **Hidden station** (TASK-113) — a lobby station hidden on this device by its `peer_id` (`radica_hidden_spore_stations`, durable). Report target of a station: `spore:<peer_id>:<room>`.
 
 ## Device storage
 

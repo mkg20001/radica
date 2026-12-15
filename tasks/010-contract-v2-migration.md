@@ -109,3 +109,8 @@ This is a one-way security migration: no return to v1. The aim is that **no v1 d
 
 ## Status
 🟢 **DONE in code** (2026-11-20): feed contract v3 + log contract v2 with UI and attester signing, attester sweep of feeds and logs. Before publishing: measure the largest real feeds and logs (a legacy one past the caps stays behind), and check PoW time on a slow phone.
+
+🟢 **DONE** (2026-12-15): published, and since superseded by the TASK-062 builds (`ui/src/legacy.ts` `CURRENT`); the
+attester swept feeds and logs to them. The two pre-publish checks were never run. Measuring the largest real logs is now
+part of [TASK-118](118-directory-validate-cost.md), after the `directory` log grew past what a fresh node validates in
+5 s. Still open: PoW time on a slow phone.

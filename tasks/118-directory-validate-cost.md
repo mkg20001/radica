@@ -27,6 +27,7 @@ Goal: a fresh node can GET and validate the `directory` log (and the other share
 to grow.
 
 ## Requirements
+- This is the check TASK-010 left for before publishing ("measure the largest real feeds and logs"), never run.
 - Measure first: entries and bytes of the live `directory` state, and `validate_state` time for it in the node's
   wasmtime (or `cargo bench` on the native build as a lower bound). Same for the other shared logs.
 - Pick and document a design that keeps validation bounded as the log grows. Candidates, to be weighed in the plan:
@@ -41,6 +42,31 @@ to grow.
 
 Workaround until then (operators): start a new node from a copy of an old node's data directory that already holds
 the directory state.
+
+## Measurements (2026-12-15)
+Tool: `log-contract/examples/validate_bench.rs` (synthetic `directory` states: hello-shaped bodies, every entry from
+a distinct author, PoW-ground v2 or legacy v1). Times are one `validate_state` call, on a 4-core Xeon 2.3 GHz.
+
+| state | native, `opt-level = "z"` (the release profile) | native, `opt-level = 3` | WASM (wasmtime), `"z"` | WASM, `3` |
+|---|---|---|---|---|
+| 1 000 v2, 0.48 MB | 2 333 ms | — | 138 ms | 105 ms |
+| 10 000 v2, 4.9 MB | 23 500 ms | 492 ms | 1 475 ms | — |
+| 2 000 v1, 4 KB bodies, 8.7 MB | 4 749 ms | — | — | — |
+
+- Cost is linear in entries and barely depends on body size: it is the signature check (~140 µs per entry in WASM).
+- Live `directory` (2026-12-15, read through the attester): 4 541 entries, 3.7 MB, **79 authors**, one author with
+  1 332 entries; all `hello`; 2 323 legacy v1 and 2 218 v2; **4 234 carry a Viso delegation (`cert`)**, so two
+  signatures each.
+- The same shape synthetically (4 541 `cert` entries, 3.6 MB): 1 147 ms in WASM at wasmtime defaults; **2 125 ms with
+  the node's settings** (Cranelift `OptLevel::None`, as freenet-core ran it Feb-Dec 2026, explicit bounds checks under
+  a 256 MiB reservation, epoch interruption). The VPS node passes 5 s on it, so that host is at least ~2.5x slower than
+  the 4-core Xeon here: the per-entry budget must hold for slow hosts, not this one.
+- So the cap is not the problem; the growth is: 57 `hello`s per author on average where one each would do (79 entries,
+  ~40 ms).
+- The native `"z"` numbers only matter for tools and tests that link the crate natively.
+- Growth: a `hello` is not a state slot (`ui/src/logfold.ts` `STATE_SUBJECT`), so each one is a new entry: one per
+  user per week or name change, never replaced. The `directory` is a shared log without an owner, so past
+  `MAX_ENTRIES` it refuses new entries ("log is full") instead of evicting old ones.
 
 ## Design (2026-12-15)
 The cost was the growth, not the contract, so `log.wasm` stays as it is:

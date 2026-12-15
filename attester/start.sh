@@ -4,7 +4,7 @@
 # Opt-in: with MATRIX_HOMESERVER and MATRIX_ACCESS_TOKEN set, also run the Matrix bridge
 # (data in $DATA_DIR/bridge, log lines prefixed "[bridge] "); a bridge crash restarts the bridge only.
 # With TELEGRAM_BOT_TOKEN set, also run the Telegram bridge (data in $DATA_DIR/telegram, prefix "[telegram] "), same rules.
-# RADICA_SERVICES=attester,gardener,bridge,telegram (any subset) picks exactly which run next to the node; unset = the rules above.
+# RADICA_SERVICES=attester,bridge,telegram (any subset) picks exactly which run next to the node; unset = the rules above.
 # With FREENET_WS on another host (e.g. ws://srv-captain--freenet:7509/..., the shared node app), no local node runs.
 run_freenet() {
   while true; do
@@ -36,7 +36,7 @@ run_bridge() { # $1 = service name (log prefix and data subdir), $2 = script
 }
 
 # validate before starting anything, so a bad value leaves no stray process
-want_attester= want_gardener= want_bridge= want_telegram=
+want_attester= want_bridge= want_telegram=
 services=${RADICA_SERVICES//[[:space:]]/}
 services=${services,,}
 if [ -z "$services" ]; then
@@ -56,23 +56,18 @@ else
   for s in "${items[@]}"; do
     case "$s" in
       attester) want_attester=1 ;;
-      gardener) want_gardener=1 ;;
       bridge) want_bridge=1 ;;
       telegram) want_telegram=1 ;;
       '') ;;
-      *) echo "RADICA_SERVICES: unknown service '$s' (valid: attester, gardener, bridge, telegram)" >&2; exit 2 ;;
+      *) echo "RADICA_SERVICES: unknown service '$s' (valid: attester, bridge, telegram)" >&2; exit 2 ;;
     esac
   done
-  if [ -z "$want_attester$want_gardener$want_bridge$want_telegram" ]; then
-    echo "RADICA_SERVICES: no service listed in '$RADICA_SERVICES' (valid: attester, gardener, bridge, telegram)" >&2
+  if [ -z "$want_attester$want_bridge$want_telegram" ]; then
+    echo "RADICA_SERVICES: no service listed in '$RADICA_SERVICES' (valid: attester, bridge, telegram)" >&2
     exit 2
   fi
   if [ -n "$want_bridge" ] && { [ -z "$MATRIX_HOMESERVER" ] || [ -z "$MATRIX_ACCESS_TOKEN" ]; }; then
     echo "RADICA_SERVICES includes bridge but MATRIX_HOMESERVER / MATRIX_ACCESS_TOKEN are not set" >&2
-    exit 2
-  fi
-  if [ -n "$want_gardener" ] && [ -z "$OPENROUTER_API_KEY" ]; then
-    echo "RADICA_SERVICES includes gardener but OPENROUTER_API_KEY is not set" >&2
     exit 2
   fi
   if [ -n "$want_telegram" ] && [ -z "$TELEGRAM_BOT_TOKEN" ]; then
@@ -85,7 +80,7 @@ case "$FREENET_WS" in
   '' | *://127.0.0.1[:/]* | *://localhost[:/]* | *://\[::1\][:/]*) want_node=1 ;;
   *) want_node= ; echo "freenet node: external ($FREENET_WS)" ;;
 esac
-echo "services:${want_node:+ freenet}${want_attester:+ attester}${want_gardener:+ gardener}${want_bridge:+ bridge}${want_telegram:+ telegram}"
+echo "services:${want_node:+ freenet}${want_attester:+ attester}${want_bridge:+ bridge}${want_telegram:+ telegram}"
 
 # update now, so the node does not restart ~20 s after boot; bounded and non-fatal (exit 2 = already up to date)
 if [ -n "$want_node" ]; then
@@ -93,10 +88,7 @@ if [ -n "$want_node" ]; then
   run_freenet &
 fi
 # `if`, not `[ ] && cmd &`: a backgrounded false test would exit at once and trip `wait -n`
-# the attester runs the AI helper too when OPENROUTER_API_KEY is set; gardener alone runs only the helper
-if [ -n "$want_attester" ]; then node src/main.js &
-elif [ -n "$want_gardener" ]; then RADICA_ROLE=gardener node src/main.js &
-fi
+if [ -n "$want_attester" ]; then node src/main.js & fi
 if [ -n "$want_bridge" ]; then run_bridge bridge /app/bridge-matrix/src/main.js & fi
 if [ -n "$want_telegram" ]; then run_bridge telegram /app/bridge-telegram/src/main.js & fi
 wait -n

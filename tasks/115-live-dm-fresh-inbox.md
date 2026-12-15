@@ -47,7 +47,7 @@ Goal: a first DM to a fresh inbox shows live on the recipient's side.
 - Fix, unit tests, harness e2e (first DM to a persona nobody wrote to, calls off, arrives live).
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-15)
 
 ## Plan
 Smallest fix: re-read my own inbox, forced, every 10 s while it is not live (no Subscribe went out for it on this
@@ -99,28 +99,40 @@ Docs: `updates.ts` entry (user-visible fix). `#guide-modal`: none (no new capabi
 - [x] [ui] ui-1 (after: core-2, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top, e.g. "**Fixed: first
   messages arrive right away**: a direct message to someone nobody had written to before now shows up on their side
   within seconds, without reopening the app or turning calls on. Nothing to do." No `#guide-modal` change.
-- [ ] [test] test-1 (after: core-1): `ui/tests/refresh.test.ts`: `ownInboxPollDue`: live (any `liveAge` number) never
+- [x] [test] test-1 (after: core-1): `ui/tests/refresh.test.ts`: `ownInboxPollDue`: live (any `liveAge` number) never
   due; not live and visible: not due at 8 s, due at 9 s / 10 s; hidden: not due at 30 s, due at 60 s; `lastPoll` 0 due at
   once; live -> null again (socket drop) due again.
-- [ ] [test] test-2: `ui/tests/networkSubscribe.test.ts`: "a contract missing at the first read and created later: the
+- [x] [test] test-2: `ui/tests/networkSubscribe.test.ts`: "a contract missing at the first read and created later: the
   next read subscribes and goes live" with the existing fake socket: first `getText` -> missing, no Subscribe,
   `liveAge` null; the fake now holds state; second `getText` -> state, exactly one Subscribe, `liveAge` non-null. (This
   is the network half the poll relies on.)
-- [ ] [test] test-3 (after: core-2): `ui/testnet/e2e/dm-first-contact.mjs`: A Alice, B Dave (seeded, follows Alice,
+- [x] [test] test-3 (after: core-2): `ui/testnet/e2e/dm-first-contact.mjs`: A Alice, B Dave (seeded, follows Alice,
   nobody writes to him). Skip if A's chat list already has Dave (pair used, like `call-first-contact.mjs`). Assert B's
   calls are off (`callSwitches`; `setCallSwitches(h, "B", { webrtc: false, libp2p: false })` if not). A `ensureDm` Dave,
   first DM at least 5 s after B's sign-in, `waitForDm(h, "B", "Alice (testnet)", text, { liveMs: 45_000 })` must return
   "live" (the 10 s poll plus a margin); also check the unread/notification shows on B. No digit runs in the text. Run it
   on master first: it must fail there (the reproduction), and pass with core-2.
-- [ ] [test] test-4 (after: test-3): `ui/scripts/ci-e2e-lib.mjs`: step `e2e-dm-first-contact` ("E2E: first DM to someone
+- [x] [test] test-4 (after: test-3): `ui/scripts/ci-e2e-lib.mjs`: step `e2e-dm-first-contact` ("E2E: first DM to someone
   nobody wrote to arrives live", `--b`, no fedlink, `kind: "required"`, `timeoutMin: 10`, needs build/tools/desktop-build,
   `harness: true`) right after `e2e-fedi-nobridge`, before `e2e-call` (which signs B back in as Bob). `ui/tests/ciE2e.test.ts`:
   add it to `IDS` and the harness list, assert its script and position.
-- [ ] [test] test-5 (after: core-2): `ui/testnet/e2e/call-first-contact.mjs`: remove the workaround: move
+- [x] [test] test-5 (after: core-2): `ui/testnet/e2e/call-first-contact.mjs`: remove the workaround: move
   `await libp2pCallsReady(h)` after Carol got Alice's first message live (calls are still needed for the call part), drop
   the comment at lines 84-87 and the header's mention if any.
-- [ ] [test] test-6 (after: all): `npm test`, `npm run build`; e2e in the harness (`env -u DISPLAY -u WAYLAND_DISPLAY`, own
+- [x] [test] test-6 (after: all): `npm test`, `npm run build`; e2e in the harness (`env -u DISPLAY -u WAYLAND_DISPLAY`, own
   `RADICA_HARNESS_PORT`, never 7509/7510 or `.testnet/`): `dm-first-contact.mjs` and `call-first-contact.mjs` with
   `--fresh --b --no-fedlink`, then `npm run ci:e2e -- --only e2e-signin,e2e-dm-first-contact,e2e-call-first-contact`
   (or `nix run .#ci-e2e`). `CHANGELOG.md` Fixed entry; check the `updates.ts` entry; set Status to done and the
   `ISSUES.md` row.
+
+## Test results (2026-12-15, tester)
+- Unit: `npm test` 1688/1688 pass (new: `refresh.test.ts` 6 `ownInboxPollDue` tests; `networkSubscribe.test.ts` "a contract
+  missing at the first read and created later"; `ciE2e.test.ts` step `e2e-dm-first-contact`). `npm run build`: OK.
+- Reproduction, `dm-first-contact.mjs` (`--fresh --b --no-fedlink`, port 7740) with master's `freenet.ts`/`refresh.ts`:
+  FAIL twice: `B: "hello Dave, …" (not live within 45 s, nor after reopening the chat)`.
+- Branch: PASS, live 4.0 s after sending (3 runs), unread 1 on Alice's row with the preview, Activity badge 1 -> 2.
+- `call-first-contact.mjs` (calls turned on only after the first DM): PASS, Carol got Alice's first DM live.
+- `RADICA_E2E_CALL_REQUIRED=1 npm run ci:e2e -- --only e2e-signin,e2e-dm-first-contact,e2e-call-first-contact`: 3/3 passed
+  (53.5 s, 37.5 s, 2 min 10 s).
+- Rules: `updates.ts` entry on top (2026-12-15); no `#guide-modal` change needed (fix); moderation unchanged (the message
+  shows through the normal chat list); `CHANGELOG.md` FIX line; `README.md` ci:e2e step list.

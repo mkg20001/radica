@@ -81,11 +81,6 @@ export default async (h) => {
   if (a !== ALICE || b !== CAROL) throw new Error(`signed in as A=${a}, B=${b}`);
   log(`A = ${a}, B = ${b}`);
 
-  // calls on first: Carol's call inbox poll (every 10 s with calls on) also reads Alice's first message. Without it the
-  // seeded Carol has no inbox contract yet, so the subscription made at sign-in never fires and a first DM only shows
-  // after a reload (a live-DM bug outside TASK-113, reported with it)
-  await libp2pCallsReady(h);
-
   // A writes to Carol (the first DM at least 5 s after B's sign-in, two-users.mjs); Carol gets it live and stays silent
   await ensureDm(h, "A", CAROL);
   const settle = 5000 - (Date.now() - bSignedInAt);
@@ -95,6 +90,9 @@ export default async (h) => {
   const how = await waitForDm(h, "B", ALICE, TO_CAROL);
   if (how !== "live") throw new Error(`B: "${TO_CAROL}" did not arrive live (only ${how})`);
   log("B got Alice's message live; Carol stays silent");
+
+  // calls on for the call part (Carol's first DM arrived live without them, TASK-115)
+  await libp2pCallsReady(h);
 
   // 1. the warning, exact text and labels
   await pressCall(h);

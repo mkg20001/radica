@@ -109,6 +109,17 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-115: B as Dave (nobody wrote to him, calls off): Alice's first DM creates his inbox and must show live
+    id: "e2e-dm-first-contact",
+    title: "E2E: first DM to someone nobody wrote to arrives live",
+    cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/dm-first-contact.mjs"],
+    script: "ui/testnet/e2e/dm-first-contact.mjs",
+    timeoutMin: 10,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "e2e-call",
     title: "E2E: call A to B (libp2p, rtc-node)",
     cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/call.mjs"],

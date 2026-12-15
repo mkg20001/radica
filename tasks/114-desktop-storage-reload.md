@@ -62,6 +62,10 @@ Goal: a page load inside the running app sees the storage as last written, not a
 
 ## Plan
 
+> Rev 1, kept for history. Its mechanism (option a) failed in core-1's spike (node CSP, see the fail note) and is
+> **superseded by `## Plan (rev 2)`** below. "Options rejected", "Data / wire", "Moderation" and "Interactions"
+> still apply except where rev 2 says otherwise.
+
 ### Mechanism: live storage read (option a)
 The init script stays static; its `getAll()` asks the host for the file's current content on its first call in each
 document, synchronously, and falls back to the launch-time literal if that fails.
@@ -154,8 +158,162 @@ moderation state (`radica_hidden_users`, blocklists) now survives in-app reloads
 - The token is the only guard on a route that returns secrets: never log the URL, never put it in `post_to_frames`
   or any page-visible place outside the guarded closure.
 
+## Plan (rev 2)
+
+Maintainer decision (2026-12-15): replace core-1's live read with an **IPC read on all platforms**: when the page loads,
+it asks the desktop host for the current storage over the IPC relay that is already there, and waits for the answer
+before anything reads storage. One request/response pair, nothing else new.
+
+### What the code does today (checked 2026-12-15, HEAD f3bfc728)
+- **IPC is top-frame only on all three platforms.** wry 0.57.4 injects `window.ipc` with `for_main_only = true`
+  (`webkitgtk/mod.rs:352`, `wkwebview/mod.rs:695`) and WebView2's `window.chrome.webview` exists only in the top
+  document (`webview2/mod.rs:1002`). Radica's sandboxed frame reaches the host through the relay in
+  `native_storage_script`: frame `sendIpc` -> `parent.postMessage({__radica_ipc__, msg}, "*")` -> top listener
+  (only `ev.source` equal to a direct `<iframe>` child's `contentWindow`) -> `window.ipc.postMessage`. The bundled
+  page (Open without Freenet) is itself top and calls `window.ipc` directly. The IPC handler's `req.uri()` is the
+  **top** document's URL, checked with `is_radica_url`.
+- **Host -> page today**: `webview.evaluate_script(post_to_frames(...))` in the top document, which posts to the top
+  and to **every** direct iframe with `"*"` (`post_rtc_to_page`, `post_call_to_page`, voice, mesh), guarded only by
+  `webview.url()` being Radica. Fine for call/rtc events; **not** for secrets. The reply below never uses it.
+- **Who already sees the blob**: the init script runs in every document whose `location.href` passes
+  `storage_regex()` (`target.rs:218`). The node's shell page (top, `/v1/contract/web/<key>/`) passes it too, so the
+  shell document already holds the launch-time blob in its own `__radicaNative.getAll()` today. Replying through
+  the top document adds no reader that does not already have the secrets. Radica's frame is a direct child of the
+  shell; the shell sets `iframe.src` itself (`shell_bridge.js`, freenet 0.2.171, also on a same-contract
+  `navigate`, which reloads the frame in place without reloading the top).
+- **Wire hazard**: the IPC handler treats any body starting with `storage:` as a blob to **write**. A request named
+  `storage:get` would make an older or newer host overwrite `storage.json` with `get`. The request must not start
+  with `storage:`; it is `storage-read` (an older host ignores unknown bodies).
+- **Page side**: `ui/src/storage.ts` builds `export const safeStorage = new SafeStorage()` at module evaluation;
+  the constructor hydrates window.name -> hash -> `__radicaNative.getAll()` synchronously. 31 modules import
+  `./storage.ts` and `main.ts` (9 300 lines of top-level code) reads it all over its body, so making
+  `getItem` async is out of the question. `storage.ts` imports only `platformBridge.ts` and `storageKeys.ts` (no
+  cycle). Entries: `index.html` -> `main.ts` (Radica and Radica Messenger, same bundle), `call.html` ->
+  `callWindow.ts` (no `__radicaNative`), terminal chat `ui/cli/node-bridge.ts` (own synchronous bridge, esbuild
+  `format: "esm"`, `target: "node22"`). Vite builds with `target: "esnext"`, so top-level `await` is allowed.
+
+### Mechanism
+**Host (Rust, `apps/desktop/src/web.rs`)**
+1. IPC handler: a new branch for the exact body `storage-read`, placed **before** the `storage:` write branch, only
+   if `is_radica_url(&origin_uri)`: `proxy.send_event(Ui::StorageRead)` (a new `Ui` variant; the handler has no
+   `WebView` handle). Factor the storage decisions into a pure, testable `storage_ipc(origin, body) ->
+   Option<StorageIpc>` (`Write(&str)` when `storage:` + radica origin + `<= MAX_STORAGE_BYTES`, `Read` for
+   `storage-read` + radica origin, else `None`), like `rtc_ipc`; the handler uses it for both branches.
+2. Event loop, `Ui::StorageRead`: only if `webview.url()` is Radica (as `post_call_to_page`), read the file **now**
+   with `read_storage_now(path: Option<&Path>) -> Option<String>` (no path or `NotFound` -> `Some("")`, as the
+   launch read; other I/O error -> `None`, `eprintln!` it without content) and run
+   `webview.evaluate_script(&storage_reply_script(reply))` where `storage_reply_script(Option<&str>)` is
+   `window.__radicaStorageReply&&window.__radicaStorageReply(<JSON string literal | null>);`. The main `webview`
+   only; the call window never gets it. Needs a clone of `paths.storage` for the event loop (the IPC closure moves
+   its own).
+3. Ordering: the IPC handler writes `storage:` blobs synchronously on the main thread; a `storage-read` that arrives
+   later is answered from the event loop after it, so the reply holds every write the host received first (core-2's
+   flush in `restart()` precedes the `navigate`). Reading the file rather than a host cache keeps Radica + Radica
+   Messenger (shared `storage.json`) in step, as rev 1 argued.
+
+**Init script (`native_storage_script`, same file)**
+4. Top relay (top document only, inside the guarded closure): `var storageWaiters = [];`. When the relayed message is
+   exactly `storage-read`, it is accepted only if the matching `<iframe>`'s `src` passes the same regex as the guard
+   (`regex.test(String(frame.src || ""))`); then `ev.source` is pushed to `storageWaiters` and the message goes to
+   `window.ipc` as today. Other relayed messages are unchanged.
+5. `Object.defineProperty(window, "__radicaStorageReply", { value: fn, writable: false, configurable: false })`
+   in the top document (defined at document start, before the shell's scripts). `fn(json)`: take and clear
+   `storageWaiters`; for each waiter that is still the `contentWindow` of a direct `<iframe>` whose `src` passes the
+   regex, or is the top `window` itself (bundled page), `w.postMessage({ __radica_storage__: true, json }, "*")`.
+   Never `post_to_frames`. `json` is a string or `null`.
+6. Every guarded document: `var wrote = false, loading = null;` `setAll` sets `wrote = true` as well.
+   New bridge method `loadAll(): Promise<boolean>`, memoised per document: if top, push `window` to
+   `storageWaiters` and `window.ipc.postMessage("storage-read")`; else `sendIpc("storage-read")`. A one-shot
+   `message` listener accepts `d.__radica_storage__ === true` only from `ev.source === window.parent` (frame) or
+   `window` (top); `typeof d.json === "string"` -> `if (!wrote) initial = d.json`, resolve `true`; `null` -> resolve
+   `false` (keep the launch copy). No timeout here (the page owns it, testable). The shell page never calls
+   `loadAll`, so it never requests.
+
+**Page (`ui/src/platformBridge.ts`, `ui/src/storage.ts`)**
+7. `RadicaNativeBridge.loadAll?: () => Promise<boolean>`, doc comment: desktop only; resolves once `getAll()`
+   returns the host's current file (`true`) or the launch copy stays (`false`).
+8. `storage.ts`: exported `NATIVE_STORAGE_WAIT_MS = 1500` and
+   `waitForNativeStorage(bridge, ms = NATIVE_STORAGE_WAIT_MS, warn = console.warn): Promise<"fresh" | "launch" |
+   "none">`: no `loadAll` -> `"none"` immediately (browser, Android, terminal chat, call window, an older desktop
+   host: never a delay); else race `loadAll()` against a timer: `true` -> `"fresh"`; `false`, a throw/rejection or
+   the timeout -> `"launch"` with one `warn("[storage] desktop host did not answer ...; using the launch copy")`.
+   Clear the timer either way.
+9. Just above `export const safeStorage = new SafeStorage();`: a top-level
+   `const bridge = nativeBridge(); if (bridge?.loadAll) await waitForNativeStorage(bridge);`. ES module semantics
+   then hold back every module that imports `storage.ts`, directly or not (all 31, `main.ts` included), until the
+   answer is in, and the constructor's existing native hydration (last, overwrites) reads the fresh blob. No
+   "replace" logic in TS and no change to the hydration order: the new document has read nothing before.
+
+### Early storage reads before the await (enumerated)
+Nothing that reads page storage can run before the wait, because the wait sits inside `storage.ts` itself:
+- Every module-level read goes through `safeStorage` (`calls.ts:318`, `debugInfo.ts:21`, `fediGlue.ts:104`,
+  `fedlinkConfig.ts:186`, `main.ts:430/635/641` are lazy arrows; the eager ones are module bodies:
+  `durable.ts:274` `createDurable(safeStorage, …)`, `freenet.ts:3912` `new FreenetClient()`, `freenet.ts:153`
+  alias, and `main.ts`'s whole top level). All import `storage.ts`, so all evaluate after it.
+- Direct `__radicaNative.getAll()` callers outside `storage.ts`: none (grep). `testnetConfig.ts:29` reads only
+  `__radicaNative.testnetInstance` (not storage, static in the script).
+- `window.name` readers outside `storage.ts`: none.
+- Inline scripts in `index.html`: none (only the `main.ts` module tag); `style.css` is a `<link>`, unaffected.
+- Modules that do not import `storage.ts` (fonts, CSS, pure helpers) may evaluate before the await; by
+  construction they cannot read page storage.
+- Outside the page: `call.html` and the terminal chat have no `loadAll` -> no await taken. Android: no `loadAll`.
+- Not storage, but delayed by the wait: `message` listeners installed by `main.ts` (call/rtc/mesh events). The host
+  only sends those on events, and the page is already "not ready" for them during module load today.
+
+### Latency
+Lazy request (sent when `storage.ts` evaluates, after the main chunk downloaded): frame postMessage -> top relay ->
+IPC -> one event-loop hop -> file read (MAX_STORAGE_BYTES 8 MB) -> `evaluate_script` of the literal -> postMessage
+to the frame. Expected a few ms for a normal store, tens of ms for a multi-MB one; core-4 logs it once with
+`console.debug("[storage] host answered in N ms")` and the builder quotes the harness number in its done note.
+Worst case when the host never answers: 1500 ms then the launch copy (today's behaviour).
+
+### Security (the reply is the whole store, secrets included)
+- Request accepted only from the top document's Radica URL (`is_radica_url`, as `storage:` writes) and, from a
+  frame, only via a direct `<iframe>` of the top whose `src` passes `storage_regex` (writes only check "direct
+  iframe": reads are stricter). Answered only while `webview.url()` is Radica.
+- Delivered only to the requesting windows (re-checked at reply time), never to `post_to_frames`, never to nested
+  frames inside Radica, never to the call window (its own WebView, no `__radicaNative`, IPC takes `cw:` only).
+- `__radicaStorageReply` is non-writable and non-configurable from document start; it exists only in a top
+  document that passed the guard (the shell, which already holds the launch blob, or the bundled page).
+- The frame accepts a reply only from its parent (or itself as top), only while `loadAll` is pending, once.
+- Never log the blob, in Rust or JS (lengths and timings only).
+
+### Data / wire
+- New IPC body `storage-read` (page -> host) and the reply call `__radicaStorageReply(json|null)` -> `{
+  __radica_storage__: true, json }` (top -> frame). No storage file, `storage:` write, contract or signed-message
+  change; nothing for `legacy.ts`.
+- Mixed versions (the UI comes from the contract, the app is installed separately): new UI + older host: no
+  `loadAll`, no wait, today's behaviour. Older UI + new host: never calls `loadAll`, today's behaviour. New UI + new
+  host: fixed. `storage-read` never starts with `storage:`, so no host version writes it to disk.
+
+### Moderation (AGENTS.md, 3 layers)
+Not applicable, as in rev 1: storage plumbing only, no user-generated content.
+
+### Files touched (rev 2)
+- `apps/desktop/src/web.rs` [core-3]: `Ui::StorageRead`, `storage_ipc`, `read_storage_now`, `storage_reply_script`,
+  the event-loop arm, `native_storage_script` (relay waiters, `__radicaStorageReply`, `loadAll`, `wrote`); tests in
+  its `#[cfg(test)] mod`. Rev 1's patch (`task114-core1-liveread.patch`) is not reusable beyond the shape of its
+  script-string tests; drop its route/token/CORS parts.
+- `ui/src/platformBridge.ts`, `ui/src/storage.ts` [core-4].
+- `ui/tests/storage.test.ts`, `ui/tests/whoiam.test.ts`, `ui/testnet/e2e/signout-reload.mjs`,
+  `ui/scripts/ci-e2e-lib.mjs`, `ui/tests/ciE2e.test.ts`, `CHANGELOG.md` [test].
+- `CONTEXT.md` (architect, done in this revision): **Live storage read** rewritten for the IPC read.
+- No `[ui]` work left: ui-1's updates entry describes the user-visible fix and stays true. No `#guide-modal`, no README.
+
+### Risks
+- Top-level `await` in `storage.ts`: needs `esnext` output (Vite: yes; `cli/build.mjs` esm/node22: yes) and no import
+  cycle through `storage.ts` (none today; in a future cycle a module could run before `safeStorage` exists: core-4 adds a comment).
+- The relay's `iframe.src` check depends on the shell's `src` form (absolute after the DOM resolves it, host
+  `127.0.0.1` or `localhost`, both in the regex). If it does not match in the harness, every desktop load waits
+  1500 ms and keeps today's bug: core-3 checks it in the harness first and notes the real `src`.
+- A host that answers after the timeout: the late reply is ignored by `storage.ts` (already hydrated); the page's
+  next `setAll` writes its launch-based state back, i.e. today's behaviour, logged.
+- Windows and macOS: same JS path and wry IPC as Linux, no platform code; unverified without a harness there.
+- TASK-112 6b interaction from rev 1 still applies (an in-app reload now reads the file).
+
 ## Tasks
-- [ ] [core] core-1: `apps/desktop/src/web.rs`: first a spike in the harness (`npm run app:testnet-headless`, own port,
+- [x] [core] core-1 **SUPERSEDED (2026-12-15), not built: replaced by core-3 / core-4 (Plan rev 2). Do not take.**
+  Original text: `apps/desktop/src/web.rs`: first a spike in the harness (`npm run app:testnet-headless`, own port,
   never 7509/7510): sync XHR from Radica's sandboxed frame to `radica://localhost/__radica/storage` with the CORS
   registration; if refused, stop and write a `> fail:` note here. Then `storage_token()`, `storage_response(uri,
   token, path)`, the route in the main webview's `radica` handler only (call window unchanged),
@@ -194,21 +352,58 @@ moderation state (`radica_hidden_users`, blocklists) now survives in-app reloads
 - [x] [ui] ui-1: `ui/src/updates.ts`: entry 2026-12-15 at the top: **Fixed: Sign Out in the desktop app now sticks**:
   in Radica Desktop and Radica Messenger, signing out (or switching persona) no longer signs you straight back in, and
   settings changed during a session no longer revert after the app reloads its page. Nothing to do.
+- [ ] [core] core-3 (Plan rev 2, host): `apps/desktop/src/web.rs` only. First, in the harness
+  (`npm run app:testnet-headless`, own `RADICA_HARNESS_PORT`, never 7509/7510 or `.testnet/`), log once what the top
+  relay sees as Radica's `iframe.src` and confirm it passes `storage_regex()`; if not, stop and write a `> fail:` note.
+  Then: `Ui::StorageRead`; `storage_ipc(origin, body) -> Option<StorageIpc>` (`Write` / `Read`, used by the IPC
+  handler, `storage-read` matched before the `storage:` write); `read_storage_now(Option<&Path>) -> Option<String>`;
+  `storage_reply_script(Option<&str>)`; the event-loop arm (only while `webview.url()` is Radica, main webview only);
+  `native_storage_script`: relay `storageWaiters` with the `src` check on request and on reply,
+  `__radicaStorageReply` (non-writable, non-configurable, top only), `loadAll()` (memoised, top-self case for the
+  bundled page, one-shot listener from `window.parent` / `window`, `null` -> `false`), `wrote` set by `setAll`.
+  Rust tests in the `#[cfg(test)] mod`: `storage_ipc` (radica origin + `storage-read` -> `Read`; `storage:{..}` ->
+  `Write`; `storage-read` is never a `Write`; non-radica origin -> `None` for both; oversized blob -> `None`);
+  `read_storage_now` (file -> content; no path / missing file -> `""`; a directory as path -> `None`);
+  `storage_reply_script` (JSON-escaped literal incl. quotes, `</script>` and U+2028; `None` -> `null`; guarded by
+  `window.__radicaStorageReply&&`); script: holds `loadAll`, `"storage-read"`, `__radicaStorageReply` with
+  `writable: false`, `__radica_storage__`, the regex `src` check, never `post_to_frames`, still the initial literal;
+  existing script tests still pass. `cargo test -p radica-desktop`, `cargo clippy -p radica-desktop`. Done note: the
+  real `iframe.src`, and the harness round-trip time from core-4's debug line if core-4 is in.
+- [ ] [core] core-4 (Plan rev 2, page): `ui/src/platformBridge.ts`: `loadAll?: () => Promise<boolean>` with its doc
+  comment. `ui/src/storage.ts`: `NATIVE_STORAGE_WAIT_MS = 1500`, exported
+  `waitForNativeStorage(bridge, ms, warn)` (`"none"` / `"fresh"` / `"launch"`, timer cleared, one warn on fallback,
+  `console.debug` of the round-trip ms on `"fresh"`, never the blob), and the top-level
+  `if (bridge?.loadAll) await waitForNativeStorage(bridge)` right above `export const safeStorage`, with a comment
+  (why it is top-level: every importer waits; keep `storage.ts` out of import cycles). No other file. `npm run build`
+  must pass (top-level await in the bundle) and `npm run cli:build` too.
 - [ ] [test] test-1 (after: core-2): `ui/tests/whoiam.test.ts`: with a stub `__radicaNative` (spy `setAll`) and a stub
   `window` / `parent.postMessage`, `safeStorage.removeItem(...)` then `restart()`: `setAll` is called (without the
   removed key) before the `navigate` post; with nothing pending, `restart()` posts `navigate` and does not call
   `setAll`.
-- [ ] [test] test-2 (after: core-1, core-2): `ui/testnet/e2e/signout-reload.mjs` (header comment with the command, run
+- [ ] [test] test-5 (after: core-4): `ui/tests/storage.test.ts`, `waitForNativeStorage`: no bridge / no `loadAll` ->
+  `"none"` at once, no warn; `loadAll` resolves `true` -> `"fresh"`; `false` -> `"launch"` + one warn; rejects or
+  throws -> `"launch"` + warn; never settles -> `"launch"` after `ms` (small `ms` or mock timers) + warn, and a late
+  `true` changes nothing; timer cleared on the fast path (no pending handle). Replace: a stub bridge whose `getAll`
+  returns the launch blob until `loadAll` resolves and the fresh blob after; after the wait, `new SafeStorage()`
+  has the fresh keys and not a key only in the launch blob (e.g. `radica_session`). Importing `storage.ts` with no
+  bridge still works (existing tests). `npm test`.
+- [ ] [test] test-2 (after: core-3, core-4, core-2): `ui/testnet/e2e/signout-reload.mjs` (header comment with the command, run
   after `e2e-signin`, no `--fresh`, `--no-fedlink`): `skip` unless A launched signed in as Alice; check
   `getAll()` holds `radica_session`; `signOut(h, "A")` (lib.mjs) reaches the guest banner; reload in-app the way
   `restart()` does (`parent.postMessage({__freenet_shell__: true, type: "navigate", href: h.urls.radica}, "*")`);
   for 30 s: still guest (`signedInName` null, `#guest-signin-btn` visible) and `getAll()` has no `radica_session`
   (fails on today's code); then `signInViaMock(h, "A", "Alice (testnet)")`, reload the same way, still Alice (a new
   session sticks too; leaves A as later steps expect). Screenshots at each state.
+  > rev 2 note (architect): in a new document `getAll()` returns the launch copy until `loadAll()` has answered, so
+  > read the store with `await __radicaNative.loadAll(); __radicaNative.getAll()` (memoised, no second request) or
+  > through the page's `safeStorage`, never a bare `getAll()` right after the reload. Also set and check one
+  > non-sensitive key (e.g. `radica_sound_enabled`) across the reload (the "settings revert" half).
 - [ ] [test] test-3 (after: test-2): `ui/scripts/ci-e2e-lib.mjs`: required step `e2e-signout` right after `e2e-signin`
   (`HEADLESS_NO_FEDLINK`, no `--fresh`, ~15 min, `needs` like `e2e-signin`); `ui/tests/ciE2e.test.ts` expectations
   (order, required list, script path).
 - [ ] [test] test-4 (after: all): `cargo test -p radica-desktop`, `npm test`, `npm run build`; the e2e alone and via
   `npm run ci:e2e -- --only e2e-signin,e2e-signout,e2e-two-users` with your own `RADICA_HARNESS_PORT`; AGENTS.md
   rules; `CHANGELOG.md` FIX entry (5.9.0 block); under TASK-113 test-2's blocker note add "> fixed by TASK-114"; in
-  the PR description, the TASK-112 6b interaction from the Plan; close this spec and its `ISSUES.md` row.
+  the PR description, the TASK-112 6b interaction from the Plan; check CONTEXT **Live storage read** matches what
+  shipped; then tell the orchestrator TASK-113 test-3 / test-4 (Bob -> Carol -> Bob) are unblocked; close this spec
+  and its `ISSUES.md` row.

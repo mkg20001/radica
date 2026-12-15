@@ -76,6 +76,8 @@ Terms the code and its reviews use. Keep them exact.
 - **Public station** (TASK-113) — a lobby entry `peer_id -> {station_name, dj_name, genre, link, ts}`. Listed only while `link` is a valid `spore:radio:<room>` and `ts` is within the last 120 s (Spore re-publishes every 30 s). `peer_id` is a random per-install Spore id, never a Radica author: hidden Radica authors cannot be matched to stations.
 - **Shared station invite** (TASK-113) — the newest ticketless `lp2p:` offer in a radio room's `signals`, which a libp2p-mode station wrote for some earlier listener and any listener may reuse. Radica reads it (never writes a signal) and links it to Spore's web listener (`…/listen/#lp2p:…`), which shows the user's IP to the DJ or relay. No invite: Tune In on Spore only.
 - **Hidden station** (TASK-113) — a lobby station hidden on this device by its `peer_id` (`radica_hidden_spore_stations`, durable). Report target of a station: `spore:<peer_id>:<room>`.
+- **Radio stream** (TASK-113 phase 2) — on desktop, the host listens to a Spore libp2p station through rtc-node (`/spore/radio/1`, relay subscription first, direct fallback; grant widened to `/spore/radio/`) and re-serves its Opus packets, unchanged, as a live Ogg/Opus stream at `http://127.0.0.1:<port>/<64-hex token>` (loopback only, one station at a time, stopped after 15 s without a client). Off by default (`radica_radio_in_app`, IP warning as for calls). Live audio is not screened on the device.
+- **Live item** (TASK-113 phase 2) — an `AudioQueueTrack` with `live` (the radio stream URL), played by the Music player as is: no seek, "LIVE" for the time, no prev/next. At most one in the queue; it is dropped when another track starts.
 
 ## Device storage
 

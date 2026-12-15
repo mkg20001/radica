@@ -71,7 +71,8 @@ a distinct author, PoW-ground v2 or legacy v1). Times are one `validate_state` c
 ## Design (2026-12-15)
 The cost was the growth, not the contract, so `log.wasm` stays as it is:
 - `hello` is a state slot (`ui/src/logfold.ts` `STATE_SUBJECT`): one entry per author, the newest replaces the older.
-- `announceIdentity` sends one only once the log is read (`hasLoadedLog`); unread, its own last hello looked missing.
+- `announceIdentity`, online, sends one only once the log is read (`hasLoadedLog`); unread, its own last hello looked
+  missing. Offline it is queued as before (a needless one only replaces the author's own slot).
 - New shared log `people` (a new name, so only its own key is new; `legacy.ts` probes no older builds for it).
   Readers (Explore names and lane weights, the attester's AI helper and sweep) take `people` and `directory`
   together; the attester tolerates a `directory` its node cannot validate.

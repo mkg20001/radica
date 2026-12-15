@@ -15,7 +15,7 @@
 //   (fail closed); hidden/blocked authors, reported/removed/AI-held notes dropped (`visibleFediItems` in main.ts,
 //   policy in `buildFediFeed` for Activity); Report and Hide author on every card.
 import { FedlinkClient, FedlinkError, appFedlinkDeps, fedlinkAutostart, outboxCounts, MAX_REPLY_CHARS, type FedlinkSnapshot } from "./fedlink.ts";
-import { FOLLOWS_PER_DAY, LIKES_PER_DAY, MAX_FOLLOWING, type InboxEntry } from "./fedlinkWire.ts";
+import { FOLLOWS_PER_DAY, LIKES_PER_DAY, MAX_FOLLOWING, isFinal, isUnreadableRequest, type InboxEntry } from "./fedlinkWire.ts";
 import {
   TESTNET_NO_BRIDGE_TEXT,
   dropFedlinkCache,
@@ -102,6 +102,8 @@ interface Picture {
 }
 const pictures = new Map<string, Picture>();
 const MAX_PICTURES = 300;
+/** The user typed in the aliases field: keep their text over the bridge's list until saved. */
+let aliasEdited = false;
 let focusedComposer: { key: string; start: number; end: number } | null = null;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
@@ -195,6 +197,7 @@ function resetState(): void {
   itemsByKey = new Map();
   likePending.clear();
   composers.clear();
+  aliasEdited = false;
 }
 
 /** A new bridge in Settings: stop, forget, start again if it was running (or the tab is open). */
@@ -795,6 +798,7 @@ function renderTab(): void {
   // without a bridge the disabled controls point screen readers at the reason (the status line above)
   for (const el of [refresh, claimBtn, input, followBtn]) describedByReason(el, noBridge);
   renderLimits();
+  renderAliases(canFollow);
 
   const accountError = s?.account?.error || (s?.error && connected ? s.error : "");
   const errEl = $("fedi-account-error");
@@ -804,6 +808,41 @@ function renderTab(): void {
   }
   renderFollowing();
   renderFollowers();
+}
+
+/** The aliases form: the bridge's list (until the user types), and where the last `set_aliases` stands. */
+function renderAliases(enabled: boolean): void {
+  const input = $<HTMLInputElement>("fedi-alias-input");
+  if (input) {
+    input.disabled = !enabled;
+    if (!aliasEdited) input.value = (snapshot?.account?.also_known_as ?? []).join(", ");
+  }
+  const btn = $<HTMLButtonElement>("fedi-alias-btn");
+  if (btn && btn.getAttribute("aria-busy") !== "true") btn.disabled = !enabled;
+  const last = snapshot?.status?.requests.find((r) => r.request?.op === "set_aliases"); // newest first
+  const o = last?.outcome;
+  if (!last) setText("fedi-alias-status", "");
+  else if (!o || !isFinal(o)) setText("fedi-alias-status", "Saving… the bridge looks the accounts up; this can take a few minutes.");
+  else if (isUnreadableRequest(o)) setText("fedi-alias-status", "This bridge cannot do this yet.", "error");
+  else if (o.status === "done") setText("fedi-alias-status", (snapshot?.account?.also_known_as.length ?? 0) ? "Saved: your old account can move here now." : "Saved.");
+  else setText("fedi-alias-status", `The bridge refused: ${(o as { reason?: string; error?: string }).reason ?? (o as { error?: string }).error}`, "error");
+}
+
+async function saveAliases(e: Event): Promise<void> {
+  e.preventDefault();
+  const input = $<HTMLInputElement>("fedi-alias-input");
+  const c = needClient("move followers here");
+  if (!input || !c) return;
+  const aliases = input.value.split(/[\s,]+/).filter(Boolean);
+  try {
+    await withBusy($("fedi-alias-btn"), "Saving…", async () => {
+      await c.setAliases(aliases);
+      aliasEdited = false;
+      onSnapshot(await c.refresh());
+    });
+  } catch (err) {
+    setText("fedi-alias-status", fediErrorText(err), "error");
+  }
 }
 
 /** Add (or remove) `#fedi-claim-status` to a control's `aria-describedby`, keeping its other ids. */
@@ -1131,6 +1170,8 @@ export function initFediGlue(d: FediGlueDeps): void {
   });
   $("fedi-follow-form")?.addEventListener("submit", (e) => void follow(e));
   $("fedi-follow-input")?.addEventListener("input", () => showFollowError(""));
+  $("fedi-alias-form")?.addEventListener("submit", (e) => void saveAliases(e));
+  $("fedi-alias-input")?.addEventListener("input", () => void (aliasEdited = true));
   // the tab starts the bridge: opening it is the user's go-ahead (nothing runs before, unless they claimed already)
   const panel = $("identity-panel-fediverse");
   if (panel) {

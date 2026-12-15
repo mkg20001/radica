@@ -35,6 +35,8 @@ import {
   metaKey as wireMetaKey,
   metaParams,
   nameDevice as nameDeviceRequest,
+  setAliases as setAliasesRequest,
+  MAX_ALIASES,
   newEntryId,
   openSealed,
   outboxItem,
@@ -612,6 +614,23 @@ export class FedlinkClient {
     const h = handle.trim();
     if (!/^@?[^@\s]+@[^@\s]+$/.test(h)) throw new FedlinkError("claim-not-allowed", "A handle looks like @name@radica.bridge.example.");
     return this.send(claimAuthor(h.startsWith("@") ? h : `@${h}`));
+  }
+
+  // ---- aliases
+
+  /** Name the accounts the claimed account also is (`set_aliases`): handles or profile addresses, which may then move
+   *  their followers here (Mastodon: Move to a different account). Replaces the list; empty clears it. The bridge
+   *  resolves them and answers with the actor ids. Returns the request id. */
+  async setAliases(aliases: readonly string[]): Promise<string> {
+    const a = this.account();
+    const list = [...new Set(aliases.map((x) => x.trim()).filter(Boolean))];
+    if (list.length > MAX_ALIASES) throw new FedlinkError("invalid", `${MAX_ALIASES} accounts at most.`);
+    for (const x of list) {
+      if (!followTarget(x, this.deps.bridge.domain, !!this.deps.allowHttp)) {
+        throw new FedlinkError("invalid", `${x}: name user@host or an account's address (not an account of this bridge).`);
+      }
+    }
+    return this.send(setAliasesRequest(a.handle, list));
   }
 
   // ---- outbox (core-7): follow, unfollow, like, unlike, reply

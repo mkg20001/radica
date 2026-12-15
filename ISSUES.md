@@ -90,6 +90,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-106` | Choose the camera and microphone for calls | 🟢 DONE (2026-12-13) | Medium | [`tasks/106-call-device-choice.md`](tasks/106-call-device-choice.md) |
 | `TASK-107` | No credential-shaped literals in tests (GitGuardian) | 🟢 DONE (2026-12-14) | Low | [`tasks/107-runtime-test-secrets.md`](tasks/107-runtime-test-secrets.md) |
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
+| `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
 | `TASK-112` | The fediverse bridge starts with the app after a reload | 🟢 DONE (2026-12-15) | High | [`tasks/112-fedlink-autostart.md`](tasks/112-fedlink-autostart.md) |
 | `TASK-110` | One self-hosting guide for the whole infrastructure | 🟢 DONE (2026-12-14) | Medium | [`tasks/110-self-hosting-guide.md`](tasks/110-self-hosting-guide.md) |

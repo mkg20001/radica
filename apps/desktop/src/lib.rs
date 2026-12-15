@@ -6,6 +6,7 @@ pub mod call_rtc;
 pub mod host;
 pub mod install;
 pub mod mesh;
+pub mod radio;
 pub mod release;
 pub mod rtc_client;
 pub mod rtc_host;

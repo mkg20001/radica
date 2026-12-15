@@ -27,6 +27,7 @@ Goal: a fresh node can GET and validate the `directory` log (and the other share
 to grow.
 
 ## Requirements
+- This is the check TASK-010 left for before publishing ("measure the largest real feeds and logs"), never run.
 - Measure first: entries and bytes of the live `directory` state, and `validate_state` time for it in the node's
   wasmtime (or `cargo bench` on the native build as a lower bound). Same for the other shared logs.
 - Pick and document a design that keeps validation bounded as the log grows. Candidates, to be weighed in the plan:

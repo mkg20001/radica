@@ -24,7 +24,7 @@ export const GITHUB_RAW_PACKAGE = `https://raw.githubusercontent.com/${GITHUB_RE
 
 /** Version of this web page: in the native apps, the build the node serves from Radica's contract, not the app. */
 export function getAppVersion(): string {
-  return typeof __RADICA_VERSION__ !== "undefined" ? __RADICA_VERSION__ : "1.5.0";
+  return typeof __RADICA_VERSION__ !== "undefined" ? __RADICA_VERSION__ : "1.5.1";
 }
 
 /** Returns true if remote semantic version is strictly newer than current. */

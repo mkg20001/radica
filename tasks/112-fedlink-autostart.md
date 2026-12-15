@@ -153,19 +153,23 @@ Nothing to add. The e2e keeps asserting Report and Hide author on the card.
 **New CONTEXT.md terms**: Fediverse claim marker; harness `--drop-storage`.
 
 ## Tasks
-- [ ] [core] core-1: `storageKeys.ts` rule `radica_fedlink_claimed_` (durable, before `radica_fedlink_`).
+- [x] [core] core-1: `storageKeys.ts` rule `radica_fedlink_claimed_` (durable, before `radica_fedlink_`).
   `fedlinkConfig.ts`: `FEDLINK_CLAIMED_PREFIX`, `fedlinkClaimKey`, `readFedlinkClaim`, `writeFedlinkClaim` (set only on
   change, null removes), `isFedlinkCacheKey(k, persona)` also matching the persona's marker. `npx tsc --noEmit`.
-- [ ] [core] core-2 (after: core-1): `fedlink.ts`.
+- [x] [core] core-2 (after: core-1): `fedlink.ts`.
   - `readStatus` writes the marker when `radicaAccount(status.persona)` is set, and removes it when `status.persona`
     is non-null without a claimed account (null persona: untouched).
   - Export a pure `fedlinkAutostart({ marker, cached, tabOpen }): boolean`.
-- [ ] [core] core-3 (after: core-2): `fediGlue.ts` + `identity.ts`.
+- [x] [core] core-3 (after: core-2): `fediGlue.ts` + `identity.ts`.
   - `fediSignedIn` uses `readFedlinkClaim(me, bridge.key)` + `cachedPersona()` + `tabOpen()` through
     `fedlinkAutostart`.
   - `stopFediverse()` is async and awaits `durable.flush()` (errors swallowed); `handleSignOut` does
     `await stopFediverse()`.
   - Update the header rule comment.
+  - builder note: `tests/fedlink.test.ts` sign-out and cache tests adjusted for the marker (claimed fixture now also
+    writes it: `dropFedlinkCache(persona)` removes 2 keys). Extra pure helpers: `parseFedlinkClaim(raw)`,
+    `fedlinkClaimValue(handle)`; `writeFedlinkClaim` returns whether storage was touched. `stopFediverse()` can wait up
+    to the delegate timeout (8 s per call) when the node does not answer.
 - [ ] [ui] ui-1 (after: core-3, wording only):
   - `updates.ts` entry at the top, 2026-12-15: after a reload or restart the fediverse feed and Identity → Fediverse
     come back on their own when you claimed a handle, with no need to open the tab first.

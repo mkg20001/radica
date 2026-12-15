@@ -2,7 +2,7 @@
 // Settings → Fediverse bridge, with the maintainer's instance as the default (a testnet build: the local bridge from
 // `TESTNET.fedlink`, else no bridge at all: a testnet build never uses the production bridge, TASK-102). The bridge key is the trust anchor: its pointer, meta contract and inbox shards are checked against
 // it; the domain is only compared with the bridge's own signed config. Also the per-device picture switch and the
-// per-persona cache key names. Validators are pure; the load/save helpers go through `safeStorage`.
+// per-persona cache key names and the durable claim marker. Validators are pure; the load/save helpers go through `safeStorage`.
 import { fromBase58, toBase58 } from "./base58.ts";
 import { bytesToHex } from "./crypto.ts";
 import { safeStorage } from "./storage.ts";
@@ -192,13 +192,73 @@ export function setFedlinkMediaAuto(on: boolean): void {
 /** The cache of one persona on one bridge (persona state, inbox version and entries, outbox versions): public data. */
 export const fedlinkCacheKey = (persona: string, bridgeKey: string): string => `${FEDLINK_PREFIX}${persona}_${bridgeKey}`;
 
-/** A fedlink cache key (not one of the two settings). With `persona`, only that persona's caches. */
-export function isFedlinkCacheKey(k: string, persona?: string): boolean {
-  if (!k.startsWith(FEDLINK_PREFIX) || k === FEDLINK_BRIDGE_KEY || k === FEDLINK_MEDIA_KEY) return false;
-  return persona === undefined || k.startsWith(`${FEDLINK_PREFIX}${persona}_`);
+/** Storage prefix of the claim marker `radica_fedlink_claimed_<persona>_<bridge key>` (TASK-112): durable (shared
+ *  package), so a persona that claimed a handle on a bridge starts it at boot after a reload that lost page storage.
+ *  A persona hex never equals `claimed`, so a marker never collides with a cache key. */
+export const FEDLINK_CLAIMED_PREFIX = `${FEDLINK_PREFIX}claimed_`;
+
+/** Where the claim marker of one persona on one bridge lives. */
+export const fedlinkClaimKey = (persona: string, bridgeKey: string): string => `${FEDLINK_CLAIMED_PREFIX}${persona}_${bridgeKey}`;
+
+/** What `readFedlinkClaim` / `writeFedlinkClaim` need from storage (`safeStorage` in the app). */
+export interface FedlinkClaimStore {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
 }
 
-/** Remove the fedlink caches (all, or one persona's: sign-out). The settings stay. Returns how many were removed. */
+/** The marker's stored value: `{"v":1,"handle":"@…"}`. */
+export const fedlinkClaimValue = (handle: string): string => JSON.stringify({ v: 1, handle });
+
+/** Parse a stored marker (pure): `{ handle }` when it is `v: 1` with a string `handle`, else null (none, damaged, other). */
+export function parseFedlinkClaim(raw: string | null | undefined): { handle: string } | null {
+  if (!raw) return null;
+  try {
+    const m = JSON.parse(raw) as { v?: unknown; handle?: unknown } | null;
+    return m && typeof m === "object" && m.v === 1 && typeof m.handle === "string" ? { handle: m.handle } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** This persona claimed a handle on this bridge (the durable marker), or null. The handle is for logs only. */
+export function readFedlinkClaim(persona: string, bridgeKey: string, store: Pick<FedlinkClaimStore, "getItem"> = safeStorage): { handle: string } | null {
+  try {
+    return parseFedlinkClaim(store.getItem(fedlinkClaimKey(persona, bridgeKey)));
+  } catch {
+    return null;
+  }
+}
+
+/** Set the marker to `handle` (written only when the stored value differs: a durable write rewrites the node package),
+ *  or remove it (`null`). Returns whether storage was touched. Storage errors are swallowed (the marker is a hint). */
+export function writeFedlinkClaim(persona: string, bridgeKey: string, handle: string | null, store: FedlinkClaimStore = safeStorage): boolean {
+  const key = fedlinkClaimKey(persona, bridgeKey);
+  try {
+    const cur = store.getItem(key);
+    if (handle === null) {
+      if (cur === null) return false;
+      store.removeItem(key);
+      return true;
+    }
+    const value = fedlinkClaimValue(handle);
+    if (cur === value) return false;
+    store.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A fedlink cache key or claim marker (not one of the two settings). With `persona`, only that persona's caches and
+ *  markers. */
+export function isFedlinkCacheKey(k: string, persona?: string): boolean {
+  if (!k.startsWith(FEDLINK_PREFIX) || k === FEDLINK_BRIDGE_KEY || k === FEDLINK_MEDIA_KEY) return false;
+  return persona === undefined || k.startsWith(`${FEDLINK_PREFIX}${persona}_`) || k.startsWith(`${FEDLINK_CLAIMED_PREFIX}${persona}_`);
+}
+
+/** Remove the fedlink caches and claim markers (all, or one persona's: sign-out). The settings stay. Returns how many
+ *  were removed. */
 export function dropFedlinkCache(persona?: string): number {
   const keys = safeStorage.keys().filter((k) => isFedlinkCacheKey(k, persona));
   for (const k of keys) safeStorage.removeItem(k);

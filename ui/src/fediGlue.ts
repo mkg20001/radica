@@ -5,14 +5,16 @@
 //
 // Rules kept here:
 // - Remote text reaches the DOM only through `textContent` / DOM properties (never `innerHTML`).
-// - Nothing talks to the bridge until the user opens the Fediverse tab, or has claimed a handle on this device before.
+// - Nothing talks to the bridge until the user opens the Fediverse tab, or this persona claimed a handle on this bridge:
+//   the durable claim marker (`readFedlinkClaim`, kept by the node's delegate, so it survives a reload that lost page
+//   storage, TASK-112), or the cached persona.
 // - No bridge (a testnet build without one, TASK-102): no client is built; the tab says "No bridge" with
 //   `TESTNET_NO_BRIDGE_TEXT` and its controls stay disabled (described by that text).
 // - Moderation: text masked with `maskProfanity` when the reader's "mask bad words" is on; my replies go through
 //   `analyzeTextContent`; every remote picture through `fetchFediMedia` + `analyzeImageFile` + `fediMediaVerdict`
 //   (fail closed); hidden/blocked authors, reported/removed/AI-held notes dropped (`visibleFediItems` in main.ts,
 //   policy in `buildFediFeed` for Activity); Report and Hide author on every card.
-import { FedlinkClient, FedlinkError, appFedlinkDeps, outboxCounts, MAX_REPLY_CHARS, type FedlinkSnapshot } from "./fedlink.ts";
+import { FedlinkClient, FedlinkError, appFedlinkDeps, fedlinkAutostart, outboxCounts, MAX_REPLY_CHARS, type FedlinkSnapshot } from "./fedlink.ts";
 import { FOLLOWS_PER_DAY, LIKES_PER_DAY, MAX_FOLLOWING, type InboxEntry } from "./fedlinkWire.ts";
 import {
   TESTNET_NO_BRIDGE_TEXT,
@@ -20,6 +22,7 @@ import {
   fedlinkMediaAuto,
   isProductionFedlinkBridge,
   loadFedlinkBridge,
+  readFedlinkClaim,
   resetFedlinkBridge,
   saveFedlinkBridge,
   setFedlinkMediaAuto,
@@ -50,6 +53,7 @@ import { setHiddenUser, submitContentReport, type ReportExtra } from "./moderati
 import { MASK_BAD_WORDS_KEY } from "./preferences.ts";
 import { safeStorage } from "./storage.ts";
 import { freenet } from "./freenet.ts";
+import { durable } from "./durable.ts";
 import { confirmDialog, promptDialog, showToast } from "./dialogs.ts";
 import { withBusy } from "./busy.ts";
 import { TESTNET } from "./testnetConfig.ts";
@@ -209,21 +213,30 @@ function tabOpen(): boolean {
   return !!panel && !panel.hidden && !!modal && modal.style.display !== "none" && modal.style.display !== "";
 }
 
-/** After sign-in: start at once when this persona claimed a handle on this device before (else wait for the tab). */
+/** After sign-in (and `durable.ready`): start at once when this persona claimed a handle on this bridge (the durable
+ *  marker, or the cached persona), else wait for the tab (`fedlinkAutostart`). */
 export async function fediSignedIn(): Promise<void> {
+  const me = deps.me();
   const c = await ensureClient();
-  if (!c) return;
-  const persona = await c.cachedPersona().catch(() => null);
-  if ((persona?.accounts ?? []).some((a) => a.claimed)) void start();
-  else if (tabOpen()) void start();
+  if (!c || !me) return;
+  const marker = readFedlinkClaim(me, c.deps.bridge.key);
+  const cached = await c.cachedPersona().catch(() => null);
+  if (fedlinkAutostart({ marker, cached, tabOpen: tabOpen() })) void start();
 }
 
-/** Sign-out: stop polling and drop this persona's bridge cache (public data, but not this device's business any more). */
-export function stopFediverse(): void {
+/** Sign-out: stop polling and drop this persona's bridge cache and claim marker (public data, but not this device's
+ *  business any more). Waits for the durable save, so the removed marker does not come back from the node at the next
+ *  sign-in (errors swallowed). */
+export async function stopFediverse(): Promise<void> {
   const me = deps?.me?.();
   stopClient();
   resetState();
   dropFedlinkCache(me ?? undefined);
+  try {
+    await durable.flush();
+  } catch {
+    /* the node did not take it: the marker may come back, harmless (the persona is still claimed there) */
+  }
 }
 
 // ---------------------------------------------------------------- snapshots

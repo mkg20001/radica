@@ -57,7 +57,7 @@ import {
   type FedlinkCert,
 } from "../src/fedlinkWire.ts";
 import { pointerKey } from "../src/pointer.ts";
-import { fedlinkCacheKey, dropFedlinkCache } from "../src/fedlinkConfig.ts";
+import { fedlinkCacheKey, fedlinkClaimKey, dropFedlinkCache } from "../src/fedlinkConfig.ts";
 import { safeStorage } from "../src/storage.ts";
 import { verifyProof } from "../src/whoiam.ts";
 
@@ -1051,9 +1051,11 @@ test("fedlink sign-out: calls fail with `signed-out`, polling stops itself, the 
   await sleep(100);
   assert.deepEqual(snaps, ["signed-out"]);
   assert.equal(client.polling, false);
-  // what the UI does on sign-out (ui-3): drop this persona's caches
-  assert.equal(dropFedlinkCache(personaPub), 1);
+  // what the UI does on sign-out (ui-3): drop this persona's caches and claim marker (TASK-112)
+  assert.ok(safeStorage.getItem(fedlinkClaimKey(personaPub, keys.bridge.base58)));
+  assert.equal(dropFedlinkCache(personaPub), 2);
   assert.equal(safeStorage.getItem(key), null);
+  assert.equal(safeStorage.getItem(fedlinkClaimKey(personaPub, keys.bridge.base58)), null);
 });
 
 test("fedlink cache: per persona and bridge key; another app key starts over", async () => {
@@ -1063,7 +1065,7 @@ test("fedlink cache: per persona and bridge key; another app key starts over", a
   // another bridge key: its own cache, empty
   const other = await env({ store, bridge: { domain: "bridge.example", key: keys.other.base58 } });
   assert.equal(await other.client.cachedPersona(), null);
-  assert.deepEqual([...store.m.keys()], [fedlinkCacheKey(personaPub, keys.bridge.base58)]);
+  assert.deepEqual([...store.m.keys()].sort(), [fedlinkCacheKey(personaPub, keys.bridge.base58), fedlinkClaimKey(personaPub, keys.bridge.base58)].sort());
   // another persona: nothing
   const p2 = await env({ store, identity: { persona: otherPub } });
   assert.equal(await p2.client.cachedPersona(), null);

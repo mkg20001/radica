@@ -9,7 +9,7 @@
 import type { ContractKey } from "@freenetorg/freenet-stdlib";
 import * as ed from "@noble/ed25519";
 import { pointerKey } from "./pointer.ts";
-import { assertFedlinkBridgeAllowed, fedlinkCacheKey, fedlinkDomainMismatch, fedlinkKeyHex, type FedlinkBridge } from "./fedlinkConfig.ts";
+import { assertFedlinkBridgeAllowed, fedlinkCacheKey, fedlinkDomainMismatch, fedlinkKeyHex, writeFedlinkClaim, type FedlinkBridge } from "./fedlinkConfig.ts";
 import { fromBase58 } from "./base58.ts";
 import {
   FOLLOWS_PER_DAY,
@@ -251,6 +251,12 @@ const errorText = (e: unknown): string => String((e as Error)?.message ?? e);
 export function radicaAccount(persona: PersonaState | null | undefined): OwnedAccount | null {
   const claimed = (persona?.accounts ?? []).filter((a) => a.claimed);
   return claimed.find((a) => a.kind === "radica") ?? claimed[0] ?? null;
+}
+
+/** Start the bridge at boot (TASK-112, pure): this persona's durable claim marker is set, or the cached persona has a
+ *  claimed account, or the Fediverse tab is open. A persona that never claimed waits for the tab. */
+export function fedlinkAutostart(o: { marker: { handle: string } | null; cached: PersonaState | null | undefined; tabOpen: boolean }): boolean {
+  return !!o.marker || !!radicaAccount(o.cached) || o.tabOpen;
 }
 
 const isClaim = (r: Request | null): boolean => r?.op === "claim_own_author" || r?.op === "claim_author";
@@ -531,7 +537,16 @@ export class FedlinkClient {
     const status: FedlinkStatus = { persona: responses.persona, requests, responsesVersion: shard.version };
     this.status = status;
     this.patchCache(id.persona, id.appKey, { persona: status.persona, responsesVersion: shard.version });
+    this.keepClaimMarker(id.persona, status.persona);
     return status;
+  }
+
+  /** The durable claim marker (TASK-112): set when the bridge shows a claimed account (only written on change), removed
+   *  when it shows the persona without one. A null persona (the bridge has not seen this device yet) leaves it alone. */
+  protected keepClaimMarker(persona: string, state: PersonaState | null): void {
+    if (!state) return;
+    const account = radicaAccount(state);
+    writeFedlinkClaim(persona, this.deps.bridge.key, account ? account.handle : null, this.deps.store);
   }
 
   /** The last persona state this device saw (cache), before the network answers. */

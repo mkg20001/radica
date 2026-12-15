@@ -121,10 +121,10 @@ Risks:
 - [x] [core] core-2 (after: core-1): `ui/src/freenet.ts`: `hasHeardFrom(peer)`; `canRingMe` on `hasMessageFrom`.
 - [x] [core] core-3 (after: core-1, core-2): `ui/src/callGlue.ts`: the warning confirm in `startCall` before
   `enableCalls` (Call anyway / Cancel); `heardFrom` and the long `notify` (10 s toast) in the controller deps.
-- [ ] [ui] ui-1 (after: core-1, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top: calling someone
+- [x] [ui] ui-1 (after: core-1, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top: calling someone
   who has not written to you yet now warns first (they can only be rung by people they wrote to), **Call anyway**
   still calls, and an unanswered such call says why instead of "No answer".
-- [ ] [ui] ui-2: `ui/index.html` `#guide-modal`, calls `<details>`, **Who can ring you**: one or two sentences for the
+- [x] [ui] ui-2: `ui/index.html` `#guide-modal`, calls `<details>`, **Who can ring you**: one or two sentences for the
   caller side, with the text of the warning, **Call anyway**, the timeout notice, and that the check uses only your
   own copy of the conversation (a reply from another device may be missing).
 - [ ] [test] test-1 (after: core-1): `ui/tests/calls.test.ts`: `hasMessageFrom` (empty, other senders only, peer

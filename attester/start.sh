@@ -5,6 +5,7 @@
 # (data in $DATA_DIR/bridge, log lines prefixed "[bridge] "); a bridge crash restarts the bridge only.
 # With TELEGRAM_BOT_TOKEN set, also run the Telegram bridge (data in $DATA_DIR/telegram, prefix "[telegram] "), same rules.
 # RADICA_SERVICES=attester,bridge,telegram (any subset) picks exactly which run next to the node; unset = the rules above.
+# With FREENET_WS on another host (e.g. ws://srv-captain--freenet:7509/..., the shared node app), no local node runs.
 run_freenet() {
   while true; do
     # the node's per-callsite rate-limit notices are ~10 lines/30 s of noise; process substitution keeps freenet's own exit code in $?
@@ -19,7 +20,7 @@ run_freenet() {
   done
 }
 
-# Never returns, so `wait -n` below only fires on freenet or attester exit.
+# Never returns, so `wait -n` below only fires on freenet or attester exit (with neither, the script runs until stopped).
 run_bridge() { # $1 = service name (log prefix and data subdir), $2 = script
   local name=$1 script=$2 delay=5 start code
   while true; do
@@ -74,12 +75,18 @@ else
     exit 2
   fi
 fi
-echo "services: freenet${want_attester:+ attester}${want_bridge:+ bridge}${want_telegram:+ telegram}"
+# a loopback or unset FREENET_WS means this container's own node
+case "$FREENET_WS" in
+  '' | *://127.0.0.1[:/]* | *://localhost[:/]* | *://\[::1\][:/]*) want_node=1 ;;
+  *) want_node= ; echo "freenet node: external ($FREENET_WS)" ;;
+esac
+echo "services:${want_node:+ freenet}${want_attester:+ attester}${want_bridge:+ bridge}${want_telegram:+ telegram}"
 
 # update now, so the node does not restart ~20 s after boot; bounded and non-fatal (exit 2 = already up to date)
-timeout 300 freenet update || echo "freenet update: exit $?, starting the installed version"
-
-run_freenet &
+if [ -n "$want_node" ]; then
+  timeout 300 freenet update || echo "freenet update: exit $?, starting the installed version"
+  run_freenet &
+fi
 # `if`, not `[ ] && cmd &`: a backgrounded false test would exit at once and trip `wait -n`
 if [ -n "$want_attester" ]; then node src/main.js & fi
 if [ -n "$want_bridge" ]; then run_bridge bridge /app/bridge-matrix/src/main.js & fi

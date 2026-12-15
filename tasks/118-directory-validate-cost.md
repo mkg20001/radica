@@ -1,0 +1,46 @@
+# TASK-118: The `directory` log no longer validates on a fresh node (5 s compute limit)
+
+## Context & Goal
+Seen on 2026-12-15, when the attester moved to a separate, freshly started Freenet node (0.2.177) on the VPS. Every
+GET of the `directory` log (instance id `96nKb99ypu3A9qRF8r2DKhUzpMSpDsFaULZc2SUbMwCe`, official app path) fails:
+
+```
+WARN get: PutQuery rejected by executor key=96nKb99ypu3A9qRF8r2DKhUzpMSpDsFaULZc2SUbMwCe err=update error for contract
+96nKb99…, reason: execution error: The operation exceeded the maximum allowed compute time
+WARN get: terminal reply classified success but local store lookup returned no state; synthesizing client error
+```
+
+The client sees `GET succeeded on wire but local store lookup failed for 96nKb99…`, so the attester's AI helper pass
+(`recentAuthors(getEntries(api, "directory"))`) fails, and any other reader of the directory on that node does too.
+
+Why: `log-contract/src/lib.rs` `validate_state` (line 230) re-merges the whole state into an empty one to check it is
+canonical, and `merge` checks every entry (ed25519 `verify_strict`, or a whoiam delegation, plus the PoW bits of v2
+entries). That is O(entries) signature checks on a log that only grows. freenet-core gives one contract execution
+`max_execution_seconds: 5.0` (`crates/core/src/wasm_runtime/runtime.rs`, not configurable), so past a certain size a
+node that does not hold the state yet cannot accept it at all. A node that already held it (the attester's old,
+in-container node) keeps working, because it only merges small deltas in `update_state`.
+
+So this hits every new node: a user who installs Radica today, a reinstalled node, a node that evicted the directory.
+Other shared logs that only grow (`reports`, `handles`, `post-edits`, `supporter-*`) will hit the same wall later.
+
+Goal: a fresh node can GET and validate the `directory` log (and the other shared logs) within the limit, with room
+to grow.
+
+## Requirements
+- Measure first: entries and bytes of the live `directory` state, and `validate_state` time for it in the node's
+  wasmtime (or `cargo bench` on the native build as a lower bound). Same for the other shared logs.
+- Pick and document a design that keeps validation bounded as the log grows. Candidates, to be weighed in the plan:
+  - lighter `validate_state` (structure and size checks only, signatures checked when entries arrive in
+    `update_state`), if the security model allows it: a full state a peer sends must not smuggle in unsigned entries;
+  - compaction: drop superseded entries (older versions of the same `author:id`), cap entries per author;
+  - sharding the directory (for example by key prefix) so each contract stays small.
+- Any change to `log.wasm` changes every log's contract key: plan the migration like the earlier ones (sweep,
+  `legacy.ts`), and say what happens to readers on old builds.
+- Tests: a state at the measured size validates under the limit; an entry with a bad signature is still refused.
+- Docs: CHANGELOG, CONTEXT.md (the invariant), README if operators must act.
+
+Workaround until then (operators): start a new node from a copy of an old node's data directory that already holds
+the directory state.
+
+## Status
+🔴 TODO

@@ -42,5 +42,25 @@ to grow.
 Workaround until then (operators): start a new node from a copy of an old node's data directory that already holds
 the directory state.
 
+## Measurements (2026-12-15)
+Tool: `log-contract/examples/validate_bench.rs` (synthetic `directory` states: hello-shaped bodies, every entry from
+a distinct author, PoW-ground v2 or legacy v1). Times are one `validate_state` call, on a 4-core Xeon 2.3 GHz.
+
+| state | native, `opt-level = "z"` (the release profile) | native, `opt-level = 3` | WASM (wasmtime), `"z"` | WASM, `3` |
+|---|---|---|---|---|
+| 1 000 v2, 0.48 MB | 2 333 ms | — | 138 ms | 105 ms |
+| 10 000 v2, 4.9 MB | 23 500 ms | 492 ms | 1 475 ms | — |
+| 2 000 v1, 4 KB bodies, 8.7 MB | 4 749 ms | — | — | — |
+
+- Cost is linear in entries and barely depends on body size: it is the signature check (~140 µs per entry in WASM).
+- So 10 000 synthetic entries (the `MAX_ENTRIES` cap) fit in 5 s in WASM here, with ~3x margin. The live
+  `directory` still times out on the VPS node: still to find out whether it holds heavier entries (delegated `cert`
+  entries check more signatures), or the node's wasmtime or CPU is slower. Next: the live state's entry count, bytes
+  and v1/v2/cert mix.
+- The native `"z"` numbers only matter for tools and tests that link the crate natively.
+- Growth: a `hello` is not a state slot (`ui/src/logfold.ts` `STATE_SUBJECT`), so each one is a new entry: one per
+  user per week or name change, never replaced. The `directory` is a shared log without an owner, so past
+  `MAX_ENTRIES` it refuses new entries ("log is full") instead of evicting old ones.
+
 ## Status
-🔴 TODO
+🟡 IN PROGRESS: measuring

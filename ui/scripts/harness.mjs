@@ -22,6 +22,7 @@ import {
   alsaNullConfig,
   clickPlan,
   displayNumber,
+  dropStorageKeys,
   gstMissingMessage,
   gstPluginLinks,
   gstSearchDirs,
@@ -29,6 +30,7 @@ import {
   harnessPaths,
   harnessPort,
   isCallWindow,
+  isStoragePrefix,
   layout,
   matchesTitle,
   missingTools,
@@ -168,7 +170,9 @@ function waitExit(child, ms) {
  * Options: `root` (checkout), `port` (harness testnet, default 7520), `screen` ({ width, height }), `fresh` (A's runner
  * gets `--fresh`), `messenger` (both runners get `--messenger`), `fedlink` (default true, TASK-102: A's runner gets `--fedlink`, a fedlink
  * bridge and GoToSocial on harness port + 201..203, best-effort, `h.fedlinkStatus()` reads their status.json; false: A's
- * runner gets `--no-fedlink`; always one of the two, so an exported RADICA_TESTNET_FEDLINK never decides), `env` (base environment, default process.env), `log`
+ * runner gets `--no-fedlink`; always one of the two, so an exported RADICA_TESTNET_FEDLINK never decides), `dropStorage`
+ * (TASK-112: storage key prefixes `startA` removes from A's `<state>/desktop/storage-testnet.json` before its runner
+ * starts; `h.dropStorage`), `env` (base environment, default process.env), `log`
  * (progress lines), `handleSignals` (default true: SIGINT/SIGTERM/SIGHUP stop the run and exit 130/143/129).
  */
 export async function startHarness({
@@ -178,6 +182,7 @@ export async function startHarness({
   fresh = false,
   messenger = false,
   fedlink = true,
+  dropStorage = [],
   env = process.env,
   log = (m) => console.log(`[harness] ${m}`),
   handleSignals = true,
@@ -200,6 +205,9 @@ export async function startHarness({
   if (missing.length) throw refuse(missingToolsMessage(missing));
   const gstDirs = gstSearchDirs(env);
   if (!gstDirs) throw refuse(gstMissingMessage);
+  const badPrefix = dropStorage.find((p) => !isStoragePrefix(p));
+  if (badPrefix !== undefined) throw refuse(`dropStorage: ${JSON.stringify(badPrefix)} is not a storage key prefix`);
+  dropStorage = [...new Set(dropStorage)];
   const other = activeRun(root);
   if (other)
     throw refuse(`another harness run is active (pid ${other.pid}, ${other.run}): stop it with \`npm run app:testnet-headless -- stop\` first`);
@@ -236,6 +244,7 @@ export async function startHarness({
     screen,
     messenger,
     ...(fedlinkPlan ? { fedlink: fedlinkPlan } : {}),
+    ...(dropStorage.length ? { dropStorage } : {}),
     instances: {},
     startedAt: new Date().toISOString(),
     stoppedAt: null,
@@ -494,6 +503,7 @@ export async function startHarness({
 
   /** Runner A (build, node, publish, seed as needed, app A); resolves with A's window id once it is mapped. */
   async function startA({ timeoutMs = 900_000 } = {}) {
+    if (dropStorage.length) dropStorageFile(path.join(T.desktop, "storage-testnet.json"), dropStorage, log);
     await startRunner("A", [...(fresh ? ["--fresh"] : []), ...(messenger ? ["--messenger"] : []), fedlink ? "--fedlink" : "--no-fedlink"], await freePort(avoid()));
     return waitForWindow("A", { timeoutMs });
   }
@@ -639,6 +649,8 @@ export async function startHarness({
       return urls();
     },
     externalUrls,
+    /** TASK-112: the `--drop-storage` prefixes `startA` removed from A's storage file (empty: none). */
+    dropStorage: Object.freeze([...dropStorage]),
     /** Called with (instance, code, signal) when a runner exits on its own (not during stop). */
     onRunnerExit: (fn) => exitListeners.push(fn),
     /** A's `<state>/fedlink/status.json` (TASK-105, fedlink on by default): `{ ok: true, bridge, gts, gerda }`, `{ ok: false,
@@ -692,6 +704,42 @@ export async function startHarness({
   session.ctlSocket = ctlSocket;
   saveSession();
   return h;
+}
+
+/**
+ * TASK-112 (`--drop-storage`): remove the keys starting with one of `prefixes` from the desktop app's native storage
+ * blob `file` (A's `<state>/desktop/storage-testnet.json`), before the app reads it at launch. A missing, unreadable or
+ * damaged file is left as is, with a log line. Written through a temp file + rename, mode 0600 like the app's own write
+ * (`rtc_host::write_private`). Returns the removed keys (empty when nothing changed).
+ */
+export function dropStorageFile(file, prefixes, log = () => {}) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    log(`--drop-storage: ${file} not read (${e.code ?? e.message}), nothing to drop`);
+    return [];
+  }
+  const r = dropStorageKeys(raw, prefixes);
+  if (!r.ok) {
+    log(`--drop-storage: ${file} left as is: ${r.reason}`);
+    return [];
+  }
+  if (r.text === null) {
+    log(`--drop-storage: no key of ${file} starts with ${prefixes.join(", ")}`);
+    return [];
+  }
+  const tmp = `${file}.harness-${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, r.text, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    log(`--drop-storage: ${file} left as is: write failed (${e.message})`);
+    return [];
+  }
+  log(`--drop-storage: removed ${r.dropped.length} key(s) from ${file} (${prefixes.join(", ")})`);
+  return r.dropped;
 }
 
 /** Where a run's ctl socket goes: `<run>/ctl.sock`, or the temp dir when that path is too long for a unix socket. */

@@ -401,7 +401,7 @@ const handleSignOut = async () => {
   ) {
     return;
   }
-  stopFediverse(); // TASK-105: stop polling the fediverse bridge, drop this persona's bridge cache
+  await stopFediverse(); // TASK-105/112: stop polling the fediverse bridge, drop this persona's bridge cache and claim marker
   await signOut();
   restart();
 };

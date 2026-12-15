@@ -92,6 +92,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
 | `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
+| `TASK-112` | The fediverse bridge starts with the app after a reload | 🟢 DONE (2026-12-15) | High | [`tasks/112-fedlink-autostart.md`](tasks/112-fedlink-autostart.md) |
 | `TASK-110` | One self-hosting guide for the whole infrastructure | 🟢 DONE (2026-12-14) | Medium | [`tasks/110-self-hosting-guide.md`](tasks/110-self-hosting-guide.md) |
 | `TASK-113` | Radio section: live Spore stations listed and playable in Radica | 🟡 IN_PROGRESS | Medium | [`tasks/113-spore-radio-section.md`](tasks/113-spore-radio-section.md) |
 | `TASK-105` | Follow Mastodon accounts through fedlink (claim handle, follow, reply/like) | 🟢 DONE (2026-12-13) | High | [`tasks/105-fedlink-mastodon.md`](tasks/105-fedlink-mastodon.md) |

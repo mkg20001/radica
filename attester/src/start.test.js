@@ -239,3 +239,19 @@ test("start.sh: node exit 42, update fails (exit 1) -> script exits 1", async ()
   const { code } = await run(setup(), { UPDATE_EXIT: "1", FREENET_EXIT_42: "1" });
   assert.equal(code, 1);
 });
+
+test("start.sh: FREENET_WS on another host -> no local node, attester runs, its exit still exits 1", async () => {
+  const { out, code } = await run(setup(), { FREENET_WS: "ws://srv-captain--freenet:7509/v1/contract/command", ATTESTER_EXIT_AFTER: "0.3" });
+  assert.equal(code, 1, out);
+  assert.match(out, /freenet node: external \(ws:\/\/srv-captain--freenet:7509/);
+  assert.match(out, /services: attester\n/);
+  assert.ok(!out.includes("update ran"), out);
+});
+
+for (const ws of ["ws://127.0.0.1:7509/v1/contract/command", "ws://localhost:7509/v1/contract/command", "ws://[::1]:7509/v1/contract/command"]) {
+  test(`start.sh: FREENET_WS=${ws} -> local node runs`, async () => {
+    const { out } = await run(setup(), { FREENET_WS: ws }, (_d, o) => o.includes("attester DATA_DIR"));
+    assert.match(out, /services: freenet attester\n/);
+    assert.ok(out.includes("update ran"), out);
+  });
+}

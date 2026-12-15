@@ -136,7 +136,7 @@ function sharedInvite(signals: unknown): string {
   let bestTs = -Infinity;
   for (const sig of Object.values(signals as Record<string, unknown>)) {
     const offer = str((sig as { offer?: unknown } | null)?.offer).trim();
-    const ts = Number((sig as { ts?: unknown }).ts) || 0;
+    const ts = Number((sig as { ts?: unknown } | null)?.ts) || 0;
     if (ts <= bestTs || !decodeSporeInvite(offer)) continue;
     [best, bestTs] = [offer, ts];
   }

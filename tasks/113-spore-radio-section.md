@@ -118,8 +118,9 @@ CONTEXT.md terms: Spore lobby, Public station, Shared station invite, Hidden sta
 
 ## Tasks
 - [x] [core] core-1: `sporeRadio.ts` lobby: `LOBBY_CODE_HASH`, `LOBBY_ROOM`, `lobbyInstance`, `parseLobbyStations`, `stationTarget`, `visibleStations`.
-- [ ] [core] core-2: `sporeRadio.ts` `parseRadioState` returns the shared `invite`; `sporeRadioCard` hidden `.spore-radio-web-btn`, shown/filled by `fillSporeRadio` (online + invite), `SPORE_WEB_LISTEN = "https://sporefm.scobrudot.dev/listen/#"`.
+- [x] [core] core-2: `sporeRadio.ts` `parseRadioState` returns the shared `invite`; `sporeRadioCard` hidden `.spore-radio-web-btn`, shown/filled by `fillSporeRadio` (online + invite), `SPORE_WEB_LISTEN = "https://sporefm.scobrudot.dev/listen/#"`.
   > fail: `parseRadioState({station:{live:true},signals:{x:null}})` -> `null` (whole room unreadable, card "unknown"): `sharedInvite` reads `(sig as { ts?: unknown }).ts` without `?.` and the TypeError lands in `parseRadioState`'s catch. The contract is unsigned, so one bad signal entry hides the station; tests/sporeRadio.test.ts "a null signal" fails on it.
+  > builder (2026-12-15): fixed, `sharedInvite` reads `ts` null-safe like `offer`; null signal entries are skipped.
 - [x] [core] core-3: hidden stations (`hiddenStations`/`hideStation`/`unhideStation`, key `radica_hidden_spore_stations`) in `sporeRadio.ts` + registry entry in `storageKeys.ts`.
   > builder findings (2026-12-15):
   > - Lobby GET on a node that never saw the contract: works the same as the radio rooms. `freenet.appContract(id)` ->

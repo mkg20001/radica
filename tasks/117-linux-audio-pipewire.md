@@ -19,7 +19,7 @@ Goal: on Linux the app's microphone and speaker go through PipeWire when it runs
 - Docs: CHANGELOG, CONTEXT.md (audio backend order).
 
 ## Status
-🟡 IN_PROGRESS (architect: plan below; decisions D1 and D2 are open, see Reality check)
+🟢 DONE (2026-12-15)
 
 ## Reality check (2026-12-15)
 
@@ -168,11 +168,18 @@ New `CONTEXT.md` terms: **Linux audio host** (cpal's runtime pick on Linux: Pipe
   > `libpipewire-0.3.so.0`, `libasound.so.2`, `libc.so.6`. Applied D2: `desktop.yml` Linux row `ubuntu-24.04` (+ comment
   > on the glibc 2.39 / libpipewire runtime floor). The full release build is first proven by the PR's `desktop.yml` run.
 - [x] [ui] ui-1: `ui/src/updates.ts` entry (2026-12-15 or ship date): Linux microphone and speaker go through PipeWire when it runs; device lists in Settings -> Voice & Video Calls -> Choose... show real device names; a microphone or speaker chosen before falls back to the default once and must be chosen again.
-- [ ] [test] test-1: in `call_audio.rs` tests (after: core-3): `is_lost` true for `DeviceNotAvailable` and `StreamInvalidated`, false for `DeviceChanged`, `Xrun`, `BackendError`; `stream_error` tells `lost` once for repeated `DeviceNotAvailable`, never for `DeviceChanged`; `list_of` dedupes by key and keeps two devices with the same label but different keys; `device_id` vector for a `pipewire:`-style key; `fake_list` ids unchanged from before (pin today's values).
-- [ ] [test] test-2: `ui/tests/testnetHarness.test.ts`: `harnessEnv` drops `PIPEWIRE_RUNTIME_DIR`, `PIPEWIRE_REMOTE`, `PULSE_SERVER`, `PULSE_RUNTIME_PATH` and sets `XDG_RUNTIME_DIR` under the run dir (so cpal's PipeWire/Pulse probes find no socket); add what is missing.
-- [ ] [test] test-3: run `cargo test --locked --manifest-path apps/Cargo.toml -p radica-desktop` and `cargo clippy` in `nix develop`; `npm test`; `npm run build` (after: core-1..4, ui-1).
-- [ ] [test] test-4: CI e2e sequence `nix run .#ci-e2e` (own `RADICA_HARNESS_PORT`), at least `desktop-test`, `desktop-build`, `e2e-call-matrix`, `e2e-call-devices` green; `.testnet-harness/ci/` summary; confirm from the run's app log that the harness apps used ALSA (no PipeWire/Pulse connect) (after: test-3).
-- [ ] [test] test-5: docs: `CHANGELOG.md` IMPROVED entry with files, `README.md` (Linux build deps / cpal PipeWire mention), check `CONTEXT.md` terms match the shipped code (D1 outcome), close the spec and the `ISSUES.md` row (after: test-4).
+- [x] [test] test-1: in `call_audio.rs` tests (after: core-3): `is_lost` true for `DeviceNotAvailable` and `StreamInvalidated`, false for `DeviceChanged`, `Xrun`, `BackendError`; `stream_error` tells `lost` once for repeated `DeviceNotAvailable`, never for `DeviceChanged`; `list_of` dedupes by key and keeps two devices with the same label but different keys; `device_id` vector for a `pipewire:`-style key; `fake_list` ids unchanged from before (pin today's values).
+- [x] [test] test-2: `ui/tests/testnetHarness.test.ts`: `harnessEnv` drops `PIPEWIRE_RUNTIME_DIR`, `PIPEWIRE_REMOTE`, `PULSE_SERVER`, `PULSE_RUNTIME_PATH` and sets `XDG_RUNTIME_DIR` under the run dir (so cpal's PipeWire/Pulse probes find no socket); add what is missing.
+- [x] [test] test-3: run `cargo test --locked --manifest-path apps/Cargo.toml -p radica-desktop` and `cargo clippy` in `nix develop`; `npm test`; `npm run build` (after: core-1..4, ui-1).
+- [x] [test] test-4: CI e2e sequence `nix run .#ci-e2e` (own `RADICA_HARNESS_PORT`), at least `desktop-test`, `desktop-build`, `e2e-call-matrix`, `e2e-call-devices` green; `.testnet-harness/ci/` summary; confirm from the run's app log that the harness apps used ALSA (no PipeWire/Pulse connect) (after: test-3).
+- [x] [test] test-5: docs: `CHANGELOG.md` IMPROVED entry with files, `README.md` (Linux build deps / cpal PipeWire mention), check `CONTEXT.md` terms match the shipped code (D1 outcome), close the spec and the `ISSUES.md` row (after: test-4).
+  > test result (2026-12-15, tester): `cargo test --locked -p radica-desktop` 220+1 passed; clippy: only the 4 warnings
+  > already on master (`audio.rs` collapsible `if`s, `host.rs`, `mesh.rs`); `npm test` 1682/1682; `npm run build` ok;
+  > `nix run .#ci-e2e` (port 7670, `RADICA_E2E_CALL_REQUIRED=1`): 19 passed, 0 failed, 1 skipped (`e2e-fedlink`, tools
+  > not in shell), incl. `desktop-test`, `desktop-build`, `e2e-call-matrix`, `e2e-call-devices`. A separate harness run
+  > with `RADICA_CALL_FAKE_AUDIO` unset opened Choose… (real `list_devices`): the app maps `libpipewire` and `libasound`
+  > but its env has no `PIPEWIRE_*`/`PULSE_*`, its private `XDG_RUNTIME_DIR` holds no `pipewire-0`/`pulse`, it has no
+  > socket to a sound server, and the native list is empty (ALSA null device).
 
 Note for core-3/core-4 owners: real-device behaviour (PipeWire mic/speaker, unplug) cannot be tested in the harness
 (no sound server by design, and no real devices per project rules); leave a manual check for the maintainer in the PR:

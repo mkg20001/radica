@@ -50,7 +50,7 @@ import {
   personaName,
 } from "./crypto.ts";
 import { safeStorage } from "./storage.ts";
-import { getCallsEnabled, parseCallSignal, pendingCallEntries, type CallSignal } from "./calls.ts";
+import { getCallsEnabled, hasMessageFrom, parseCallSignal, pendingCallEntries, type CallSignal } from "./calls.ts";
 import { FreenetNetwork, contractKey, type ContractId } from "./network.ts";
 import { createVisoLookup } from "./visoLookup.ts";
 import { cleanWallets, type Wallets } from "./wallets.ts";
@@ -2881,7 +2881,25 @@ export class FreenetClient {
   public canRingMe(peer: string): boolean {
     if (!getCallsEnabled() || !this.me || !peer || peer === this.me) return false;
     if (this.isBlocked(peer) || this.moderationPolicy().isAuthorHidden(peer)) return false;
-    return this.readJson<ChatMessage[]>(`freenet_chat_${this.getRoomId(this.me, peer)}`, "[]").some((m) => m.sender === this.me);
+    return hasMessageFrom(this.dmCopy(peer), this.me);
+  }
+
+  /** TASK-113, the caller's side of the ring rule: `peer` has written to me in our DM, by my local copy of the room
+   *  (it can miss a message from their other device). False without `me`, for `me`, or an empty peer. */
+  public hasHeardFrom(peer: string): boolean {
+    if (!this.me || !peer || peer === this.me) return false;
+    return hasMessageFrom(this.dmCopy(peer), peer);
+  }
+
+  /** My local copy of the DM room with `peer` (an array, empty when unreadable). */
+  private dmCopy(peer: string): ChatMessage[] {
+    let room: unknown;
+    try {
+      room = this.readJson<ChatMessage[]>(`freenet_chat_${this.getRoomId(this.me!, peer)}`, "[]");
+    } catch {
+      return []; // corrupt JSON: the call button's check must not throw
+    }
+    return Array.isArray(room) ? room : [];
   }
 
   public async sendChatMessage(

@@ -513,13 +513,29 @@ export function chooseIncoming(offers: readonly CallTransport[], s: CallSettings
   return { kind: "unsupported" };
 }
 
+/** The ring rule (TASK-084, TASK-113): one message in `messages` (a DM room copy) has `sender === who`. An empty `who`
+ *  is false. The callee asks it about itself (`canRingMe`: have I written?), the caller about the peer (`hasHeardFrom`:
+ *  has the peer written to me?). Pure. */
+export function hasMessageFrom(messages: readonly { sender?: string }[], who: string): boolean {
+  return !!who && messages.some((m) => m?.sender === who);
+}
+
+/** TASK-113: why a call to `name` cannot ring (they never wrote in the DM, so their side drops the invite). The caller's
+ *  warning before calling and its ring-timeout notice say the same. */
+export function unheardCallText(name: string): string {
+  return `${name} hasn't written to you yet, so the call can't ring. Ask them to reply first.`;
+}
+
 export interface CallControllerDeps {
   me: string;
   send(peer: string, signal: CallSignal): void | Promise<unknown>;
   host(msg: HostMessage): void;
   canRing(peer: string): boolean;
+  /** TASK-113: the peer has written to me in our DM (my copy). Absent: assumed yes (no unheard notice). */
+  heardFrom?(peer: string): boolean;
   peerName(peer: string): string;
-  notify(text: string): void;
+  /** A notice for the user; `long`: one worth reading (the unheard ring timeout), shown longer. */
+  notify(text: string, long?: boolean): void;
   now?: () => number;
   /** Debug mode is on (`debugInfo.ts` `getDebugMode`): the window then gets `op: "debug"` with the call's PeerIds. */
   debug?(): boolean;
@@ -571,6 +587,9 @@ type Current = {
   enable?: CallTransport;
   /** The callee pressed "Enable … and answer" (callee), or said so (`setup`, caller). */
   setup: boolean;
+  /** TASK-113, caller: the peer had never written to me when the call started (set once: a reply arriving mid-ring
+   *  does not change it, the invite was already dropped on their side). */
+  unheard?: boolean;
   timer?: ReturnType<typeof setTimeout>;
   /** A dual caller's wait for its other leg's offer. */
   wait?: ReturnType<typeof setTimeout>;
@@ -643,7 +662,9 @@ export function createCallController(deps: CallControllerDeps): CallController {
   }
 
   function expire(c: Current, reason: "timeout" | "failed") {
-    deps.notify(text(reason, c.peer, c.role));
+    // TASK-113: a caller's unanswered call to someone who never wrote says why (a callee that sent `setup` did ring)
+    if (reason === "timeout" && c.role === "caller" && c.unheard && !c.setup) deps.notify(unheardCallText(deps.peerName(c.peer)), true);
+    else deps.notify(text(reason, c.peer, c.role));
     // a ringing callee goes quiet: the caller's own timeout says so to both
     if (c.role === "callee" && c.state === "ringing") close();
     else end(reason);
@@ -786,7 +807,7 @@ export function createCallController(deps: CallControllerDeps): CallController {
       const c: Current = {
         call, peer, media: plan.media, asked: media, transport: first.transport, role: "caller", state: "ringing", invited: false,
         legs: Object.fromEntries(plan.legs.map((l) => [l.transport, l.backend])), descs: {}, voice: [], offers: plan.legs.map((l) => l.transport),
-        lost: [], dual, setup: false, dbg: noDebug(),
+        lost: [], dual, setup: false, unheard: deps.heardFrom ? !deps.heardFrom(peer) : false, dbg: noDebug(),
       };
       open(c, first.backend, undefined, dual ? { also: "libp2p" } : {});
       return true;

@@ -348,7 +348,11 @@ export async function signOut(): Promise<void> {
 
 /** Start Radica again from its plain address. Inside Freenet the shell page does it: reloading the sandboxed frame
  *  itself is refused ("connection refused"), and its address may still carry an old Viso callback. */
-export const restart = (): void => goTo(linkBase());
+export const restart = (): void => {
+  // the next document reads the host's storage file (TASK-114): write what is pending (a sign-out's removals) first
+  safeStorage.flush();
+  goTo(linkBase());
+};
 
 /** Open external or node-shell page safely */
 export const goTo = (href: string) => {

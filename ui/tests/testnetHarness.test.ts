@@ -146,6 +146,31 @@ test("harnessEnv: a lowercase Path key, no PATH, no inspector port, bad display"
     assert.ok(HARNESS_ENV_DROP.includes(k), k);
 });
 
+test("harnessEnv: cpal's PipeWire and PulseAudio probes find no socket, so the apps get ALSA (TASK-117)", () => {
+  // what cpal 0.18 reads to find a sound server: PIPEWIRE_RUNTIME_DIR / XDG_RUNTIME_DIR (and its parent) for
+  // `pipewire-0`, PULSE_SERVER / PULSE_RUNTIME_PATH / XDG_RUNTIME_DIR/pulse/native for PulseAudio
+  const base = {
+    PIPEWIRE_RUNTIME_DIR: "/run/user/1000",
+    pipewire_remote: "pipewire-0",
+    PIPEWIRE_CORE: "pipewire-0",
+    PULSE_SERVER: "unix:/run/user/1000/pulse/native",
+    Pulse_Runtime_Path: "/run/user/1000/pulse",
+    PULSE_COOKIE: "/home/u/.config/pulse/cookie",
+    XDG_RUNTIME_DIR: "/run/user/1000",
+  };
+  const env = harnessEnv(base, OPTS);
+  const upper = Object.keys(env).map((k) => k.toUpperCase());
+  for (const gone of ["PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE", "PIPEWIRE_CORE", "PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_COOKIE"])
+    assert.ok(!upper.includes(gone), `${gone} must be dropped`);
+  assert.equal(upper.filter((k) => k === "XDG_RUNTIME_DIR").length, 1);
+  // the private runtime dir and its parent (cpal's PipeWire fallback) are inside the run, never /run/user/<uid>
+  const runtime = env.XDG_RUNTIME_DIR;
+  assert.equal(runtime, path.join(RUN, "xdg-runtime"));
+  assert.equal(path.dirname(runtime), RUN);
+  for (const v of Object.values(env)) assert.ok(!String(v).includes("/run/user/"), `no user runtime path leaks: ${v}`);
+  assert.equal(env.ALSA_CONFIG_PATH, path.join(RUN, "alsa.conf"), "ALSA sees only the run's null device");
+});
+
 test("xdgOpenShim: logs and exits 0, quotes the log path", () => {
   const s = xdgOpenShim("/tmp/it's here/external-urls.log");
   assert.ok(s.startsWith("#!/bin/sh\n"));

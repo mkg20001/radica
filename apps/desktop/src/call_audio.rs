@@ -895,19 +895,88 @@ mod tests {
         assert!(is_lost(&Error::new(ErrorKind::StreamInvalidated)));
         assert!(!is_lost(&Error::new(ErrorKind::DeviceChanged)));
         assert!(!is_lost(&Error::with_message(
+            ErrorKind::BackendError,
+            "pa_context_connect failed"
+        )));
+        assert!(!is_lost(&Error::with_message(
             ErrorKind::Xrun,
             "ALSA function 'snd_pcm_prepare' failed with error 'Broken pipe (32)'"
         )));
         let (tx, mut rx) = mpsc::unbounded_channel();
         let mut on_error = stream_error(Dir::Out, tx);
         on_error(Error::new(ErrorKind::Xrun));
-        on_error(Error::new(ErrorKind::DeviceChanged));
+        on_error(Error::new(ErrorKind::BackendError));
+        for _ in 0..3 {
+            on_error(Error::new(ErrorKind::DeviceChanged));
+        }
         assert!(rx.try_recv().is_err(), "not a loss");
         for _ in 0..3 {
             on_error(Error::new(ErrorKind::DeviceNotAvailable));
         }
         assert_eq!(rx.try_recv(), Ok(Dir::Out));
         assert!(rx.try_recv().is_err(), "once");
+        // a stream that died is a loss too, and a later reroute still is not
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut on_error = stream_error(Dir::In, tx);
+        on_error(Error::new(ErrorKind::DeviceChanged));
+        on_error(Error::new(ErrorKind::StreamInvalidated));
+        on_error(Error::new(ErrorKind::DeviceNotAvailable));
+        on_error(Error::new(ErrorKind::DeviceChanged));
+        assert_eq!(rx.try_recv(), Ok(Dir::In));
+        assert!(rx.try_recv().is_err(), "once");
+    }
+
+    #[test]
+    fn a_pipewire_style_key_gives_a_pinned_id() {
+        // sha256("radica-call-audio:in:pipewire:alsa_input.pci-0000_00_1f.3.analog-stereo")[..8]
+        let key = "pipewire:alsa_input.pci-0000_00_1f.3.analog-stereo";
+        assert_eq!(device_id(Dir::In, key), "a0934cb99d19cb94");
+        assert_ne!(device_id(Dir::Out, key), device_id(Dir::In, key));
+    }
+
+    #[test]
+    fn lists_keep_devices_with_one_label_under_different_keys_and_dedupe_by_key() {
+        let pair = |k: &str, n: &str| (k.to_owned(), n.to_owned());
+        let name = "Built-in Audio Analog Stereo";
+        let list = list_of(
+            [
+                pair("pipewire:alsa_input.pci-a.analog-stereo", name),
+                pair("pipewire:alsa_input.usb-b.analog-stereo", name),
+                // the same key again, under another name: dropped, the first one's label stays
+                pair("pipewire:alsa_input.pci-a.analog-stereo", "Other name"),
+                // a key without a label is dropped and does not block a later labelled one
+                pair("pipewire:alsa_input.usb-c.mono", " \t "),
+                pair("pipewire:alsa_input.usb-c.mono", "USB mic"),
+            ],
+            [pair("pipewire:alsa_output.pci-a.analog-stereo", name)],
+        );
+        let ids: Vec<&str> = list.inputs.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                device_id(Dir::In, "pipewire:alsa_input.pci-a.analog-stereo"),
+                device_id(Dir::In, "pipewire:alsa_input.usb-b.analog-stereo"),
+                device_id(Dir::In, "pipewire:alsa_input.usb-c.mono"),
+            ]
+        );
+        let labels: Vec<&str> = list.inputs.iter().map(|d| d.label.as_str()).collect();
+        assert_eq!(labels, [name, name, "USB mic"]);
+        assert_ne!(list.inputs[0].id, list.inputs[1].id);
+        // the id is the key's, never the label's
+        assert_ne!(list.inputs[0].id, device_id(Dir::In, name));
+        assert_eq!(
+            list.outputs[0].id,
+            device_id(Dir::Out, "pipewire:alsa_output.pci-a.analog-stereo")
+        );
+    }
+
+    #[test]
+    fn the_fake_ids_are_those_of_before_task_117() {
+        // pinned: e2e-call-devices and stored page choices rely on them
+        let list = fake_list();
+        let ids = |l: &[NativeDevice]| l.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&list.inputs), ["05d15b1350b3a55f", "0cc1cd3fe30299ea"]);
+        assert_eq!(ids(&list.outputs), ["60953e26141c2725", "5d032b5f5b709813"]);
     }
 
     #[test]

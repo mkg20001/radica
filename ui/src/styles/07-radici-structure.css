@@ -358,15 +358,30 @@ html[data-fullwidth="true"] #width-toggle-btn {
 
 /* my profile page */
 .profile-page-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
+  display: grid;
+  /* minmax(0, 1fr): a long bio or wallet chip cannot widen the column past the page */
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px 22px;
+  margin-bottom: 26px;
 }
 
-.profile-page-head {
+.pp-actions {
+  grid-column: 2;
+  display: flex;
   flex-wrap: wrap;
-  gap: 22px;
-  margin-bottom: 26px;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .profile-page-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pp-actions {
+    grid-column: 1;
+  }
 }
 
 .profile-page-head .avatar {
@@ -456,7 +471,7 @@ html[data-fullwidth="true"] #width-toggle-btn {
 }
 
 .profile-page-head > div {
-  flex: 1;
+  min-width: 0;
   text-align: left;
 }
 

@@ -306,6 +306,18 @@ test("ui improvements: clean Mail header, camera input, smooth tree, Markdown pr
   assert.match(styleCss, /\.profile-bio\s*\{[^}]*white-space:\s*pre-wrap/);
   assert.match(mainTs, /function\s+setProfileBio/);
 
+  // 5b. TASK-119: My profile header is a grid, actions one row under the info, stacked on narrow screens
+  assert.match(styleCss, /\.profile-page-head\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)/);
+  assert.match(styleCss, /\.pp-actions\s*\{[^}]*grid-column:\s*2/);
+  assert.match(styleCss, /@media\s*\(max-width:\s*600px\)\s*\{[^@]*\.pp-actions\s*\{[^}]*grid-column:\s*1/);
+  assert.match(indexHtml, /<div class="pp-actions">/, ".pp-actions must not carry an inline style");
+  const head = indexHtml.slice(indexHtml.indexOf('class="profile-page-head"'));
+  const headHtml = head.slice(0, head.indexOf('id="pp-edit-btn"') + 20);
+  for (const id of ["pp-avatar", "pp-name", "pp-poh-badge", "pp-meta", "pp-bio", "pp-wallets", "pp-posts-count",
+    "pp-roots-count", "pp-share-wall-btn", "pp-view-public-btn", "pp-edit-btn"]) {
+    assert.ok(headHtml.includes(`id="${id}"`), `Expected #${id} inside .profile-page-head`);
+  }
+
   // 6. Anchored scroll in showMyPost
   assert.match(mainTs, /anchorElementInViewport\s*\(\(\)\s*=>\s*document\.getElementById/);
 });

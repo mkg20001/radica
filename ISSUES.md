@@ -92,6 +92,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
 | `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
+| `TASK-119` | My profile page header looks disorganised (avatar, bio, actions) | 🟢 DONE | Low | [`tasks/119-profile-head-layout.md`](tasks/119-profile-head-layout.md) |
 | `TASK-117` | Linux microphone and speaker through PipeWire / PulseAudio (cpal 0.18) | 🟢 DONE (2026-12-15) | Medium | [`tasks/117-linux-audio-pipewire.md`](tasks/117-linux-audio-pipewire.md) |
 | `TASK-118` | The `directory` log no longer validates on a fresh node (5 s compute limit) | 🟢 DONE | High | [`tasks/118-directory-validate-cost.md`](tasks/118-directory-validate-cost.md) |
 | `TASK-116` | Radio section: live Spore stations listed and playable in Radica | 🟢 DONE (2026-12-15) | Medium | [`tasks/116-spore-radio-section.md`](tasks/116-spore-radio-section.md) |

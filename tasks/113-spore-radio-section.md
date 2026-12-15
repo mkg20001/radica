@@ -139,8 +139,8 @@ CONTEXT.md terms: Spore lobby, Public station, Shared station invite, Hidden sta
   > - Note for ui-2: the Listen in browser link is in every `sporeRadioCard`, hidden until `fillSporeRadio` sees the room
   >   online with a shared invite; no extra wiring. CSS: `.spore-radio-web-btn[hidden]{display:none}` if a button rule
   >   overrides `hidden`.
-- [ ] [ui] ui-1: `index.html` sidebar Radio button, `#radio-modal` markup, CSS for the actions row; `#guide-modal` Radio `<details>` (lobby listing, Tune In, Listen in browser and its IP note, Hide/Report).
-- [ ] [ui] ui-2: `main.ts` wiring: nav tables, lobby GET on open + every 30 s while open, render cards + actions (Hide, Report, masked genre), one `fillSporeRadio` pass on the list (after: core-1, core-3).
-- [ ] [ui] ui-3: `updates.ts` entry dated 2026-12-15 (Radio section, where, Listen in browser, in-app listening not yet).
+- [x] [ui] ui-1: `index.html` sidebar Radio button, `#radio-modal` markup, CSS for the actions row; `#guide-modal` Radio `<details>` (lobby listing, Tune In, Listen in browser and its IP note, Hide/Report).
+- [x] [ui] ui-2: `main.ts` wiring: nav tables, lobby GET on open + every 30 s while open, render cards + actions (Hide, Report, masked genre), one `fillSporeRadio` pass on the list (after: core-1, core-3).
+- [x] [ui] ui-3: `updates.ts` entry dated 2026-12-15 (Radio section, where, Listen in browser, in-app listening not yet).
 - [ ] [test] test-1: `ui/tests/sporeRadio.test.ts`: lobby key = `keyOf(LOBBY_CODE_HASH, "spore-lobby-v1")`; `parseLobbyStations` drops empty/invalid links, `javascript:` links, stale (>=120 s) and future ts, non-object state, bad JSON; `visibleStations` drops hidden peer, reported and held targets; `parseRadioState` invite: newest ticketless `lp2p:` wins, ticketed/malformed ignored, no `signals` -> ""; hidden station add/remove/cap (after: core-1, core-2, core-3).
 - [ ] [test] test-2: `npm test`, `npm run build`; check AGENTS.md moderation layers in the Radio UI; `CHANGELOG.md` + `README.md` Spore line (lobby listing, web listener link); close the spec (after: ui-2, ui-3, test-1).

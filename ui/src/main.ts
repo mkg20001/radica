@@ -38,14 +38,14 @@ import {
   type CuratedBoard,
 } from "./boards.ts";
 import { getIdentity, personaName } from "./crypto";
-import { plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, trendingTags } from "./caption.ts";
+import { maskText, plainMentions, renderCaption, renderPost, renderComment, mentionsIn, nodeOrigin, trendingTags } from "./caption.ts";
 import { deltaPrefixOf, pageHref, deltaCard, fillDelta } from "./delta.ts";
 import { ortoCard, fillOrto, ortoPostHref, ORTO_SITE } from "./orto.ts";
 import { asocialCard, fillAsocial, asocialPersonOf, asocialProfileCard } from "./asocial.ts";
 import { fhCard, fillFh, fhProfileCard } from "./fh.ts";
 import { wormholeCard, fillWormhole } from "./wormhole.ts";
 import { freetreeCard, freetreeProfileCard, parseFreetreeInput, setFreetreeNames } from "./freetree.ts";
-import { fillSporeRadio, sporeRadioCard } from "./sporeRadio.ts";
+import { fillSporeRadio, hiddenStations, hideStation, lobbyInstance, parseLobbyStations, sporeRadioCard, visibleStations } from "./sporeRadio.ts";
 import { nameHref, freenamesCard, fillFreenames } from "./freenames.ts";
 import { cardSig, cardSigMatches } from "./cardSig.ts";
 import { attachMentionPicker, withMentionKeys } from "./mentionPicker.ts";
@@ -328,6 +328,8 @@ const articlesModal = document.getElementById("articles-modal") as HTMLElement;
 const openArticlesBtn = document.getElementById("open-articles-btn") as HTMLButtonElement | null;
 const musicModal = document.getElementById("music-modal") as HTMLElement;
 const openMusicBtn = document.getElementById("open-music-btn") as HTMLButtonElement | null;
+const radioModal = document.getElementById("radio-modal") as HTMLElement;
+const radioList = document.getElementById("radio-list") as HTMLElement;
 const appsModal = document.getElementById("apps-modal") as HTMLElement;
 const openAppsBtn = document.getElementById("open-apps-btn") as HTMLButtonElement | null;
 
@@ -7303,6 +7305,7 @@ const railPages: [HTMLElement, string][] = [
   [communitiesModal, "open-communities-btn"],
   [articlesModal, "open-articles-btn"],
   [musicModal, "open-music-btn"],
+  [radioModal, "open-radio-btn"],
   [welcomeModal, ""], // first steps: no rail button
   [blocklistsModal, "blocklists-open-btn"],
   [userProfileModal, ""], // someone's profile: no rail button
@@ -8395,6 +8398,50 @@ function loadMusicPage() {
 openMusicBtn?.addEventListener("click", () => {
   closeRailPages(musicModal);
   void loadMusicPage().then((p) => p.open());
+});
+
+// ---- Radio (TASK-113): live stations from Spore's lobby; cards and their status come from sporeRadio.ts ----
+let radioTimer: ReturnType<typeof setInterval> | undefined;
+async function renderRadio(): Promise<void> {
+  const bytes = await freenet.appContract(lobbyInstance()).catch(() => null);
+  const list = visibleStations(parseLobbyStations(bytes), { hidden: hiddenStations(), reported: getModerationPolicy().reportedTargets });
+  // station text is unsigned and untrusted: masked, escaped, capped
+  const clip = (t: string) => escapeHtml(maskText(t.slice(0, 80)));
+  radioList.innerHTML = list.length
+    ? list
+        .map((s) => {
+          const name = (s.station_name || s.room).slice(0, 80).replace(/[[\]()]/g, "");
+          const label = clip(s.station_name || s.room);
+          return (
+            sporeRadioCard(`[${name}](spore:radio:${s.room})`) +
+            `<div class="radio-station-actions"><span class="radio-station-genre">${s.genre ? clip(s.genre) : ""}</span>` +
+            `<button type="button" class="btn-secondary btn-xs" data-radio-hide="${escapeHtml(s.peer)}" aria-label="Hide station ${label}">Hide station</button>` +
+            `<button type="button" class="btn-secondary btn-xs" data-radio-report="${escapeHtml(s.peer)}" data-radio-room="${escapeHtml(s.room)}" data-radio-name="${label}" aria-label="Report station ${label}">Report</button></div>`
+          );
+        })
+        .join("")
+    : `<p class="empty-state">No station on air in Spore's lobby.</p>`;
+  void fillSporeRadio(radioList, (id) => freenet.appContract(id));
+}
+document.getElementById("open-radio-btn")?.addEventListener("click", () => {
+  closeRailPages(radioModal);
+  radioModal.style.display = "flex";
+  void renderRadio();
+  clearInterval(radioTimer);
+  radioTimer = setInterval(() => (isOpen(radioModal) ? void renderRadio() : clearInterval(radioTimer)), 30_000);
+});
+document.getElementById("radio-refresh-btn")?.addEventListener("click", () => void renderRadio());
+document.getElementById("radio-close-btn")?.addEventListener("click", () => (radioModal.style.display = "none"));
+radioList.addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const hide = t.closest<HTMLElement>("[data-radio-hide]");
+  if (hide) {
+    hideStation(hide.dataset.radioHide!);
+    showToast("Station hidden on this device.", "info");
+    return void renderRadio();
+  }
+  const rep = t.closest<HTMLElement>("[data-radio-report]");
+  if (rep) void reportContentTarget(`spore:${rep.dataset.radioReport}`, rep.dataset.radioRoom!, { label: rep.dataset.radioName }).then(renderRadio);
 });
 
 const reelsPlayer = createReelsPlayer({

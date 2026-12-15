@@ -172,3 +172,8 @@ New `CONTEXT.md` terms: **Linux audio host** (cpal's runtime pick on Linux: Pipe
 Note for core-3/core-4 owners: real-device behaviour (PipeWire mic/speaker, unplug) cannot be tested in the harness
 (no sound server by design, and no real devices per project rules); leave a manual check for the maintainer in the PR:
 voice note + a call on a PipeWire desktop, unplug a USB headset mid-call.
+
+## Decisions (maintainer, 2026-12-15)
+- D1: ship both `pipewire` and `pulseaudio` features now (cpal 0.18.2 from crates.io; PulseAudio-only systems accept the
+  default-buffer latency until a cpal release carries #1387).
+- D2: move the Linux release job to ubuntu-24.04 (glibc floor 2.39; Debian 12 / Ubuntu 22.04 no longer run the release).

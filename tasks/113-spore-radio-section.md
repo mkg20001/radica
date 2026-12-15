@@ -30,7 +30,7 @@ listen inside Radica.
 - Updates entry, Guide section, CHANGELOG, README (Spore ecosystem line), CONTEXT.md (lobby terms).
 
 ## Status
-🟡 IN_PROGRESS (phase 1 core done; Phase 2 option B approved by the maintainer 2026-12-15, see `## Phase 2`)
+🟡 IN_PROGRESS (phase 1 core done; Phase 2 option B approved by the maintainer 2026-12-15, route revised the same day after p2-test-0: packets over the host channel, see `## Phase 2`)
 
 ## Reality check (2026-12-15)
 - Nothing of this shipped: no lobby read, no Radio entry, no `updates.ts` entry. TASK-085 shipped the `spore:radio:` card
@@ -146,9 +146,14 @@ CONTEXT.md terms: Spore lobby, Public station, Shared station invite, Hidden sta
 - [ ] [test] test-2: `npm test`, `npm run build`; check AGENTS.md moderation layers in the Radio UI; `CHANGELOG.md` + `README.md` Spore line (lobby listing, web listener link); close the spec (after: ui-2, ui-3, test-1).
 
 ## Phase 2
-Approved by the maintainer 2026-12-15: option B. The desktop host listens to a Spore libp2p station through rtc-node
-and re-serves it as a live Ogg/Opus stream on a loopback URL; the page plays that URL in the Music player
-(`#global-audio-el`). Desktop only, off by default behind an IP warning; the web build keeps **Listen in browser**.
+Approved by the maintainer 2026-12-15: option B, the Music player (`#global-audio-el` and its bar) is where a Spore
+station plays. Desktop only, off by default behind an IP warning; the web build keeps **Listen in browser**.
+
+Route revised 2026-12-15 after p2-test-0 (see its `> fail:` note): the page CSP blocks any loopback URL, so there is no
+loopback HTTP server and no Ogg writer. The host listens to the station through rtc-node and forwards its Opus packets
+to the page over the existing rtc host channel (`post_rtc_to_page`); the page decodes them with WebCodecs
+`AudioDecoder` (the call code's Opus sink, shared) into an `AudioContext` `MediaStreamDestination`, whose stream is
+`#global-audio-el.srcObject`. Same goal, same player surface, no URL.
 
 ### Reality check
 - **Host and page.** The page reaches the host only over `rtc:` IPC (`__radicaNative.rtc`, `rtcHost.ts`
@@ -156,81 +161,96 @@ and re-serves it as a live Ogg/Opus stream on a loopback URL; the page plays tha
   answers with `{type:"radica_rtc", msg}` through `web.rs` `post_rtc_to_page`, which the page reads in
   `readRtcEvent`. The page learns what the host can do from `callCapabilities()` (`web.rs` `capabilities_json`,
   read by `calls.ts` `readCaps`, as `hasDualHost` does). A new op and event fit this channel as they are.
+  The page cannot talk to rtc-node itself (opaque origin, refused by rtc-node v3; `connect-src` is the node only).
+- **Host -> page channel on every desktop OS.** `post_rtc_to_page` is `webview.evaluate_script(post_to_frames(json))`,
+  wry's cross-platform call (WebKitGTK, WKWebView, WebView2), gated on the main window showing Radica. The same path
+  already carries binary data as text: LAN mesh packets (`Ui::Mesh`, one eval per packet) and native voice notes
+  (`VoiceEvent::Done.base64`, `audio::base64_encode`). The page-to-host cap `MAX_RTC_MESSAGE_BYTES` (4096) applies
+  only to `rtc:` IPC, not to the host's posts.
+- **Bandwidth.** Spore encodes 128 kbit/s stereo 48 kHz 20 ms Opus (spore `src-tauri/src/rtc.rs` `set_bitrate`):
+  about 320 bytes and 50 packets a second, about 430 bytes as base64. Batched at 100 ms (5 packets) that is 10 evals/s
+  of about 2.3 KB, 23 KB/s. The 2026-12-13 decision (TASK-096) rejected 40 msg/s of video chunks through the main loop;
+  10 small msg/s of audio is a quarter of the rate at a tiny fraction of the bytes.
+- **Page decode.** p2-test-0 found `AudioDecoder` and `AudioContext` on the node-served page (WebKitGTK 605.1.15).
+  `callLibp2p.ts` `audioSink()` already decodes Opus with `AudioDecoder` and schedules `AudioBufferSourceNode`s into a
+  `MediaStreamAudioDestinationNode` with a small jitter rule (restart 60 ms ahead after a gap, drop when over 300 ms
+  ahead); it is mono and closed inside `createLibp2pMedia`. Spore's own listener (`listen/radio.ts` `opusDecoder`,
+  `lib/rtc.ts` `startPcmPlayback`, a ScriptProcessor PCM queue) is the reference for stereo; the call sink's scheduling
+  is simpler and needs no deprecated ScriptProcessor, so it is the one to share.
+- **CSP and `srcObject`.** `srcObject = MediaStream` loads no URL, so `media-src`/`default-src` do not apply. The
+  MediaStream API is the one the call window already uses on WebKitGTK (wry turns media streams on); the main page
+  doing it is not yet verified (p2-test-0b).
+- **Autoplay.** p2-test-0: `play()` on a `blob:` source resolved without a gesture on the main page. An `AudioContext`
+  made outside a gesture may start `suspended`; the page creates it in the **Listen in Radica** click handler before
+  any `await` (as Spore's `tuneIn` does) and calls `resume()`.
+- **Per OS.** Linux WebKitGTK: `AudioDecoder` present; Opus decode needs GStreamer's opus plugin (p2-test-0b checks
+  `isConfigSupported`). Windows WebView2 (Chromium): `AudioDecoder` with Opus, as the Windows call window shows.
+  macOS WKWebView: `AudioDecoder` only on recent WebKit, unverified. The page shows the button only when
+  `AudioDecoder.isConfigSupported({codec:"opus", sampleRate:48000, numberOfChannels:2})` says yes, else the card
+  keeps **Listen in browser** / **Tune In on Spore**.
 - **rtc-node.** `rtc_host.rs` `NodeHost` owns the built-in sidecar. `configure()` starts it only when calls are on
   with libp2p, and stops it otherwise unless `call_active` is set. `call_needs_node()` starts it on demand even with
   calls off, and `call_ended()` performs a deferred stop. `access(Client::Native)` gives `NodeAccess` for the
   built-in node (`--token`, all rights) or a local node (stored grant). A local node without a grant goes through
-  `on_challenge` and `HostAction::OpenApproval` (`launch_externally`). The radio can reuse all of this as it is:
-  "radio needs node" means calling `call_needs_node()`, and the radio counts as `call_active`.
+  `on_challenge` and `HostAction::OpenApproval` (`launch_externally`). The radio reuses all of this: "radio needs
+  node" means `call_needs_node()`, and the radio counts as `call_active`.
 - **Grant.** `rtc_client.rs` `hello_request` asks for `scopes.protocols: [PROTOCOL_PREFIX]` = `["/radica/"]`, and
   the test `hello_is_v3_with_radica_s_scopes` pins it. Spore's own client asks for `["/spore/"]`. Both apps
   download the same rtc-node build (`releases/tags/nightly`), so `subscribe` exists on Radica's node.
 - **Missing in `rtc_client.rs`.** It has `register`/`open`/`send`/`reset`/`status`/`graph` but no `subscribe`
   (`{op:"subscribe", ticket}` -> `{ch}`, Spore `src/lib/rtcNode.ts:167`). A subscription's data arrives as ordinary
   data frames on its `ch`, and `SessionEvent::{Data, Gap, Eof, Closed}` already covers it (its `header` event reads
-  as `Unknown` and can be ignored). `open_request` always sends `framing:"live"`. Spore's listener opens with the
-  default framing, but our only send is the one-line ticket, so live framing is harmless.
-- **Spore radio wire** (spore `src/listen/radio.ts`, `src/lib/libp2pRadio.ts`; `src-tauri/src/libp2p_link.rs` does
-  not exist in that checkout, and the TS listener is the reference):
+  as `Unknown` and can be ignored). `open_request` always sends `framing:"live"`, harmless here (our only send is the
+  one-line ticket).
+- **Spore radio wire** (spore `src/listen/radio.ts`, `src/lib/libp2pRadio.ts`; the TS listener is the reference):
   - Protocol `/spore/radio/1`. Invite `lp2p:` + base64 JSON `{peer, hint?, stream?, ticket?}`. Phase 1 already
     picks ticketless ones only.
-  - Relay first: `subscribe(stream)`. Each message is one raw Opus packet (stereo, 48 kHz, 20 ms), with no
-    `packChunk` framing, unlike calls.
+  - Relay first: `subscribe(stream)`. Each message is one raw Opus packet (stereo, 48 kHz, 20 ms), no `packChunk`.
   - Presence while on the relay: `open(peer, "/spore/radio/1", hint)` and write `"<ticket> stream"`. A message on that
     channel is the stream's new ticket, so subscribe to it. Retry every 10 s.
   - Direct fallback (no `stream`, the subscribe fails, or the subscription closes with an error): `open(peer)`, write
     `"<ticket>"`, then one Opus packet per message.
   - The ticket is any string without spaces, made once per tune-in (Spore splits it on `' '`).
-- **Opus/Ogg.** No new crate is needed. `apps/Cargo.lock` has `rtc` 0.21.3, which re-exports `rtc::media`
-  (`rtc-media` 0.21.3) and `rtc::rtp`. `rtc::media::io::ogg_writer::OggWriter<W: Write>` writes the OpusHead and
-  OpusTags pages on `new(w, 48000, 2)`, then one page per `write_rtp(&rtp::Packet)`. The payload is the Opus packet
-  as is (`OpusPacket` depacketize is identity), and the granule follows `header.timestamp`, so +960 per 20 ms frame
-  (checked in the crate source). `call_rtc.rs` already uses `rtc::media::Sample`. No Opus decode is needed: the
-  webview decodes.
-- **Loopback servers.** None in the app (only test listeners in `host.rs`/`rtc_client.rs` tests). tokio `net` and
-  `io-util` are on, so `tokio::net::TcpListener` on `127.0.0.1:0` with a hand-written HTTP/1.1 response
-  (close-delimited, no chunking) is enough. Random token: `rtc_node.rs` `random_token()` (getrandom, 64 hex chars),
-  private today.
 - **Player bar** (`musicPage.ts`):
-  - The queue item is `AudioQueueTrack` (`audioPlayer.ts`: `releaseId`, `trackIndex`, `chunks`, ...).
-  - `startCurrentTrack()` always calls `streamFreetunesTrack(...)`.
+  - The queue item is `AudioQueueTrack` (`audioPlayer.ts`, not persisted: a `MediaStream` field is fine).
+  - `startCurrentTrack()` resets `src` (`removeAttribute("src")`, `load()`), then calls `streamFreetunesTrack(...)`;
+    the close path at line ~889 does the same reset. Neither touches `srcObject`.
   - `syncPlayerBar()` sets title/artist (`cleanText` masks), prev/next `disabled`, and the queue pill.
-  - `#gap-seek` / `#gap-time` are updated from `timeupdate`; `effectiveDuration()` falls back to `durationMs`.
-  - `createMusicPage` returns `{open, playTrack, queueTrack}`.
-  - A live item needs one branch in each of these, not a second player.
-- **Not verified, the first risk.** The node-served page is a sandboxed frame on `http://127.0.0.1:7509`. Whether
-  its CSP (freenet-core) and WebKitGTK/GStreamer let `<audio>` play `http://127.0.0.1:<other port>/...` Ogg/Opus has
-  not been tested. It can be tested without code (p2-test-0). macOS WKWebView Ogg/Opus support is also uncertain.
+  - `#gap-seek` / `#gap-time` follow `timeupdate`; `effectiveDuration()` falls back to `durationMs`.
+  - `createMusicPage` returns `{open, playTrack, queueTrack}`. A live item needs one branch in each, not a second player.
 - **Moderation today.** `moderation.ts` has no audio analysis. Live audio cannot be screened on the device.
 
 ### Plan
-One host op, one host event, one new Rust module, and a live branch in the existing player.
+One host module, three small ops, two events, one shared page helper, and a live branch in the existing player.
 
 Reuse (do not rewrite):
 - **Host:** `rtc_client::connect` / `Client::open` / `send` / `reset` and `SessionEvent`; `NodeHost::call_needs_node`,
   `readiness`, `access(Client::Native)` and `call_ended`; `HostAction::OpenApproval` for local-node approval;
-  `post_rtc_to_page`; `rtc_node::random_token`; `rtc::media::io::ogg_writer::OggWriter` and `rtc::rtp::Packet`.
-- **Page:** the `rtcHost()` / `readRtcEvent` / `request()` pattern; `readCaps()` in `calls.ts`; phase 1
-  `sharedInvite` decoding in `sporeRadio.ts`; `sporeRadioCard` / `fillSporeRadio`; `confirmDialog`; `safeStorage` +
-  `storageKeys.ts`; `musicPage.ts` player bar and `audioPlayer.ts` queue; `maskText` / `cleanText`.
+  `post_rtc_to_page` (the channel); `audio::base64_encode` (no new crate).
+- **Page:** `callLibp2p.ts` `audioSink()` Opus decode + jitter scheduling, moved to a shared helper both use; Spore's
+  `listen/radio.ts` `opusDecoder` for the stereo `copyTo` (reference only); the `rtcHost()` / `readRtcEvent` /
+  `request()` pattern; `readCaps()` in `calls.ts`; phase 1 `sharedInvite` decoding in `sporeRadio.ts`;
+  `sporeRadioCard` / `fillSporeRadio`; `confirmDialog`; `safeStorage` + `storageKeys.ts`; `musicPage.ts` player bar
+  and `audioPlayer.ts` queue; `maskText` / `cleanText`.
+- **Dropped from the first plan:** the loopback server, `OggWriter`, the URL token, `rtc_node::random_token`.
 
 Wire (no Freenet contract or record change, nothing stored on the network; old pages and hosts ignore the new
-op/event/capability):
+ops/events/capability):
 - Capability: `capabilities_json` gains `"radio": has_rtc_node()`. Pages check it with `hasRadioHost()`.
-- Page -> host: `{v:1, op:"radio", peer, hint, stream}`, the decoded invite (the page decodes; Rust needs no base64).
-  The host validates it:
-  - `peer`: base58 `[1-9A-HJ-NP-Za-km-z]`, 30 to 128 characters;
-  - `hint` and `stream`: printable ASCII, at most 2048 bytes each, `""` = none;
-  - the whole message: at most `MAX_RTC_MESSAGE_BYTES`.
-
-  A new `radio` replaces the current one: one station at a time. There is no stop op: the host stops when its
-  stream has had no HTTP client for 15 s (player closed, another track, page reload), and also when nobody connects
-  within 15 s of `playing`.
-- Host -> page: `{v:1, ev:"radio", state:"playing"|"ended"|"error", url, route, error}`, one per request
-  (`playing` or `error`), then `ended` when the DJ goes away for good.
-  - `url` is `http://127.0.0.1:<port>/<64 hex token>`. The page's `readRtcEvent` accepts only that exact shape.
-  - `route` is `"relay"|"direct"|null`.
-  - `error` is short text, never a token.
+- Page -> host (each well under `MAX_RTC_MESSAGE_BYTES`):
+  - `{v:1, op:"radio", peer, hint, stream}`: tune in to the decoded invite (the page decodes; Rust needs no base64
+    decoder). `peer`: base58 `[1-9A-HJ-NP-Za-km-z]`, 30 to 128 chars; `hint`, `stream`: printable ASCII, at most
+    2048 bytes each, `""` = none. A new `radio` replaces the current one: one station at a time.
+  - `{v:1, op:"radio_alive"}`: sent every 5 s while playing. The host stops 15 s after the last `radio`/`radio_alive`
+    (page reload, crash, navigation away: nothing keeps a station on that nobody hears).
+  - `{v:1, op:"radio_stop"}`: stop now (another track, player closed, Hide/Report, off-air).
+- Host -> page:
+  - `{v:1, ev:"radio", state:"playing"|"ended"|"error", route, error}`: one `playing` or `error` per request, then
+    `ended` when the DJ goes away for good. `route`: `"relay"|"direct"|null`; `error`: short text.
+  - `{v:1, ev:"radio_audio", p:[base64, ...]}`: the Opus packets received since the last batch, in order, sent every
+    100 ms or at 5 packets, whichever comes first. Host caps: a packet over 1500 bytes is dropped (Opus max 1275),
+    at most 10 packets a batch (older ones dropped first: it is live). The page accepts only an array of 1 to 10
+    strings matching `^[A-Za-z0-9+/]{1,2000}={0,2}$`, else ignores the event.
 
 Host files, all [core]:
 - `apps/desktop/src/rtc_client.rs`:
@@ -238,87 +258,95 @@ Host files, all [core]:
     `[PROTOCOL_PREFIX, SPORE_RADIO_PREFIX]` (the grant widening; the built-in node's `--token` covers it).
   - `subscribe_request(id, ticket)` and `Client::subscribe(ticket) -> Result<u32, RtcError>`, as `open`.
   - `FakeNode` answers `subscribe` with a `ch`, and its tests are updated.
-- `apps/desktop/src/rtc_node.rs`: `random_token` becomes `pub(crate)`. Nothing else changes.
 - `apps/desktop/src/radio.rs` (new), the only real new code:
   - `Request::parse(&Value)`: the validation above.
-  - `Stream`, the loopback server:
-    - binds `127.0.0.1:0` (never `0.0.0.0`) and makes a token;
-    - for `GET /<token>`: `200`, `Content-Type: audio/ogg`, `Cache-Control: no-store`, `Connection: close`;
-      anything else gets `404` and is closed; `Range` is ignored (live);
-    - each client gets its own `OggWriter` over a `Write` that forwards to that client's socket task, fed from a
-      `tokio::sync::broadcast<Bytes>` of Opus packets (`Lagged` = skip, it is live), building
-      `rtp::Packet { header.timestamp += 960, payload }`;
-    - caps: at most 4 clients, a 4 KiB request head, a 5 s head timeout;
-    - tracks "no client for 15 s".
+  - `Batcher`: pure, `push(packet) -> Option<Vec<String>>` / `flush()`, applying the size, count and 100 ms rules,
+    base64 via `audio::base64_encode`.
   - `listen(access, request, events) -> Radio`, the listener task:
     - `connect` (on a challenge, send `Event::Approval(ui)`);
     - make the ticket once;
     - `stream` non-empty: `subscribe`; on failure, or `Closed{error: Some}`, go direct;
-    - otherwise go direct: `open(peer, "/spore/radio/1", hint)` and `send(ticket)`;
+    - otherwise direct: `open(peer, "/spore/radio/1", hint)` and `send(ticket)`;
     - while on the relay, presence: `open` + `send("<ticket> stream")`, retried every 10 s; a message on it is the
       new stream ticket, so subscribe to it;
-    - `Data` on the audio `ch` goes to the broadcast; `Eof`/`Closed` on the direct channel, or `Gone`, is `ended`.
-  - Dropping `Radio` resets the channels, closes the session and stops the server.
-  - `Event = Playing{url, route} | Ended(String) | Error(String) | Approval(String)`.
-- `apps/desktop/src/rtc_host.rs`: `PageRequest::Radio(radio::Request)` in `parse_request` (`op:"radio"`) and
-  `radio_json(&radio::Event)` for the page event.
+    - `Data` on the audio `ch` goes to the `Batcher`, each batch out as `Event::Audio(Vec<String>)`; `Eof`/`Closed`
+      on the direct channel, or `Gone`, is `Ended`;
+    - the 15 s liveness deadline (`alive()` resets it); expiry is `Ended("idle")`.
+  - Dropping `Radio` resets the channels and closes the session.
+  - `Event = Playing{route} | Audio(Vec<String>) | Ended(String) | Error(String) | Approval(String)`.
+- `apps/desktop/src/rtc_host.rs`: `PageRequest::{Radio(radio::Request), RadioAlive, RadioStop}` in `parse_request`,
+  and `radio_json(&radio::Event)` for the page events (`Approval` never goes to the page).
 - `apps/desktop/src/web.rs`:
   - `Ui::Radio(radio::Event)`, `radio: Option<radio::Radio>`, and a `radio_waiting: Option<Request>` slot;
   - on `PageRequest::Radio`: `host.call_needs_node()`:
     - Ready: `radio::listen(host.access(Client::Native)…)`;
     - Pending: keep the request and start it in the existing `NodeStarted` branch;
     - Failed: post `error`;
+  - `RadioAlive` -> `radio.alive()`; `RadioStop` -> drop it;
   - `host.configure(cfg, …, relay.busy() || radio.is_some())`;
-  - on `Ended`/`Error`/idle: drop the radio and run `host.call_ended(call_backends())`;
+  - `Ui::Radio` events -> `post_rtc_to_page(radio_json)`; on `Ended`/`Error`: drop the radio and run
+    `host.call_ended(call_backends())`;
   - `Approval(ui)`: `launch_externally` after `rtc_host::is_approval_url`, as calls do;
   - `capabilities_json` gets `"radio"`.
 - `apps/desktop/src/lib.rs`: `mod radio;`.
 
 Page files, [core]:
+- `ui/src/opusPlayback.ts` (new, moved code): `opusSink(ctx, out, {channels, leadS, maxAheadS, onError}) ->
+  {push(data: Uint8Array), close()}`, the body of `audioSink()` with the channel count and the two jitter numbers as
+  options (stereo `copyTo` per plane as Spore's `opusDecoder`); the timestamp advances 20 000 µs per packet. The
+  jitter rule as a pure `schedule(next, now, duration, leadS, maxAheadS) -> {at: number | null, next}` for tests.
+  `opusSupported(channels)` wraps `AudioDecoder.isConfigSupported`.
+- `ui/src/callLibp2p.ts`: `audioSink()` calls `opusSink(ctx, out, {channels: 1, leadS: 0.06, maxAheadS: 0.3,
+  onError: fail})` inside `keep(...)`: no behavior change for calls.
 - `ui/src/rtcHost.ts`:
-  - `{op:"radio"; peer; hint; stream}` in `RtcHostMessage`;
-  - an `RtcRadio` type and `readRadio` in `readRtcEvent` (url regex `^http://127\.0\.0\.1:\d{1,5}/[0-9a-f]{64}$`,
-    else null);
-  - `request()` generalized to take the message, and `requestRadio(invite, timeoutMs = 30_000)` resolves on the
-    first `radio` event (`playing`/`error`) or null;
-  - `onRadioEvent(cb)` for the later `ended`.
-- `ui/src/calls.ts`: `export const hasRadioHost = () => readCaps()?.radio === true;` (one line, next to `hasDualHost`).
+  - `radio`, `radio_alive`, `radio_stop` in `RtcHostMessage`;
+  - `RtcRadio` and `RtcRadioAudio` types, `readRadio` / `readRadioAudio` in `readRtcEvent` (the shape checks above;
+    audio decoded to `Uint8Array[]`);
+  - `request()` generalized to take the message and the expected `ev`; `requestRadio(invite, timeoutMs = 30_000)`
+    resolves on the first `radio` event (`playing`/`error`) or null;
+  - `onRadioEvent(cb) -> unsubscribe` for `ended` and `radio_audio`.
+- `ui/src/calls.ts`: `export const hasRadioHost = () => readCaps()?.radio === true;` (next to `hasDualHost`).
 - `ui/src/sporeRadio.ts`:
   - `decodeSporeInvite(invite) -> {peer, hint, stream} | null`, which `sharedInvite` then uses itself;
   - `sporeRadioCard` gets a hidden **Listen in Radica** button `.spore-radio-app-btn`; `fillSporeRadio` shows it,
-    with `data-invite`, when online + invite + `setInAppListen(true)` was called (desktop with `hasRadioHost()`);
-  - the switch `getRadioInApp()` / `setRadioInApp(on)` over key `radica_radio_in_app`.
+    with `data-invite`, when online + invite + `setInAppListen(true)` was called;
+  - the switch `getRadioInApp()` / `setRadioInApp(on)` over key `radica_radio_in_app`;
+  - `listenInApp(invite) -> Promise<{stream, route, stop} | {error}>`, Spore's `tuneIn` shape: synchronously makes
+    `new AudioContext({sampleRate: 48000})` + `resume()` + `createMediaStreamDestination()` + `opusSink(channels 2,
+    leadS 0.25, maxAheadS 1.0)` (call it from the click handler, before any await), then `requestRadio`, pipes
+    `radio_audio` into the sink, sends `radio_alive` every 5 s; `stop()` sends `radio_stop`, unsubscribes, clears the
+    timer, closes the sink and the context (idempotent).
 - `ui/src/storageKeys.ts`: register `radica_radio_in_app` like the calls switch key (device-only, not hash-safe).
 - `ui/src/audioPlayer.ts`:
-  - `AudioQueueTrack.live?: string` (the loopback URL);
+  - `AudioQueueTrack.live?: MediaStream`;
   - `playInQueue` / `enqueueInQueue` drop any other `live` item, so a stale stream never stays in the queue and
-    autoplay never lands on it;
-  - `nextQueueIndex` skips nothing new.
+    autoplay never lands on it.
 
 Page files, [ui]:
 - `ui/src/musicPage.ts`:
-  - `playLive({room, title, dj, url})` -> `playTrack({releaseId: "spore:" + room, trackIndex: 0, params: "",
-    title, artist: dj, releaseTitle: "Spore Radio", durationMs: 0, chunks: [], live: url})`;
-  - `startCurrentTrack`: when `track.live`, `audioEl.src = track.live; audioEl.play()` instead of
-    `streamFreetunesTrack`;
+  - `playLive({room, title, dj, stream, stop})` -> keeps `stop` and calls `playTrack({releaseId: "spore:" + room,
+    trackIndex: 0, params: "", title, artist: dj, releaseTitle: "Spore Radio", durationMs: 0, chunks: [], live: stream})`;
+  - `startCurrentTrack` and the close path: `audioEl.srcObject = null` in the reset, and the kept `stop()` runs when the
+    track that starts is not that live item; when `track.live`: `audioEl.srcObject = track.live; audioEl.play()`
+    instead of `streamFreetunesTrack`;
   - `syncPlayerBar`: when live, prev/next/queue pill hidden, `#gap-seek` disabled, `#gap-time` = "LIVE"; the
     `timeupdate` and seek handlers leave it alone;
-  - `error`/`ended` on a live item: toast "The station is off air" and end the item;
-  - return `playLive` (and `stopLive(room)` for moderation).
+  - pause on a live item mutes only (the station keeps coming); close stops it;
+  - return `playLive` and `stopLive(room?)` (off-air toast "The station is off air" when called for `ended`).
 - `ui/src/main.ts`:
-  - `setInAppListen(hasRadioHost())` at init;
+  - at init: `setInAppListen(hasRadioHost() && await opusSupported(2))`;
   - one delegated click on `.spore-radio-app-btn` (feed, chat and Radio modal cards alike):
-    - if `!getRadioInApp()`: `confirmDialog` with the IP warning; yes -> `setRadioInApp(true)`;
-    - then `requestRadio(decodeSporeInvite(invite))`;
-    - `playing` -> `music.playLive` with masked station/DJ text;
-    - `error`/null -> toast pointing to **Listen in browser** / **Tune In on Spore**;
+    - if `!getRadioInApp()`: `confirmDialog` with the IP warning; yes -> `setRadioInApp(true)` (the AudioContext is
+      then made after the dialog, which is still the user's click chain);
+    - `listenInApp(invite)`; `{stream}` -> `music.playLive` with masked station/DJ text;
+    - `{error}` -> toast pointing to **Listen in browser** / **Tune In on Spore**;
   - `onRadioEvent` `ended` -> `stopLive`;
   - Radio modal **Hide station** / **Report** on the playing room -> `stopLive(room)`;
   - the settings toggle wiring.
 - `ui/index.html`:
-  - Settings `#radio-inapp-block` (hidden unless `hasRadioHost()`), placed after the libp2p calls block:
-    checkbox `#radio-inapp-toggle` "Listen to Spore radio in Radica", note: "Goes through rtc-node: the DJ and the
-    libp2p relays see your IP address. The first start downloads rtc-node (about 43 MB).";
+  - Settings `#radio-inapp-block` (hidden unless `hasRadioHost()`), after the libp2p calls block: checkbox
+    `#radio-inapp-toggle` "Listen to Spore radio in Radica", note: "Goes through rtc-node: the DJ and the libp2p
+    relays see your IP address. The first start downloads rtc-node (about 43 MB).";
   - CSS `.spore-radio-app-btn[hidden]{display:none}` and the LIVE text style;
   - `#guide-modal` Radio `<details>`: a paragraph on Listen in Radica.
 - `ui/src/updates.ts`: entry.
@@ -336,14 +364,14 @@ Moderation, 3 layers:
 
 Privacy:
 - Off by default; the first use asks, with the calls wording.
-- The loopback server binds `127.0.0.1` only, with a random 256-bit path token, and refuses every other path.
-- The token never goes to logs or the Debug view (`radio_json` sends the URL to the page only).
+- No listening socket: the audio reaches only the main webview showing Radica (`post_rtc_to_page`'s guard).
+- The host stops within 15 s of the page going silent, and at once on `radio_stop`.
 - rtc-node runs only while listening, unless calls keep it on.
 
-CONTEXT.md terms (added in this pass): Radio stream, Live item.
+CONTEXT.md terms (revised in this pass): Radio stream, Live item; decision "Spore radio through the host channel".
 
 ### Tasks
-- [ ] [test] p2-test-0: spike, run before p2-core-2. In the headless harness (`npm run app:testnet-headless -- --hold`, own `RADICA_HARNESS_PORT`, never 7509/7510), serve any stereo `.opus`/`.ogg` file from `python3 -m http.server --bind 127.0.0.1 <free port>`. Then `ctl eval` in the node-served page sets `#global-audio-el.src` to it and records `canplay`/`playing` vs `error` (+ `error.code`). Write the result under this task. If it fails (CSP or codec), stop and hand back to the architect: option B needs another URL path, or option A.
+- [x] [test] p2-test-0: spike: loopback URL in `#global-audio-el` on the node-served page. Result: blocked by the page CSP; route revised (see Phase 2 intro).
   > fail: `media-src http://127.0.0.1:37439/<64 hex>/live` (securitypolicyviolation), `error.code=4`, the probe server got no request.
   > Harness run 20261215-062257 (RADICA_HARNESS_PORT=7547, WebKitGTK 605.1.15, page `self.origin` "null"):
   > - The node serves the sandboxed page (`?__sandbox=1`) with `content-security-policy: sandbox allow-scripts ...; default-src
@@ -361,28 +389,32 @@ CONTEXT.md terms (added in this pass): Radio stream, Live item.
   > Container setup for reruns (flake inputs on github.com are blocked here, so no `nix develop`): apt webkit2gtk-4.1/gtk3/
   > libsoup3/alsa dev, xdotool, x11-utils, gstreamer plugins base/good/bad/libav, glib-networking; freenet/fdev v0.2.177 musl
   > release tarballs (sha256 checked against ui/testnet pins) on PATH; `GST_PLUGIN_SYSTEM_PATH_1_0=/usr/lib/x86_64-linux-gnu/gstreamer-1.0`.
-- [ ] [core] p2-core-1: `rtc_client.rs`: `SPORE_RADIO_PREFIX`, hello scopes `["/radica/", "/spore/radio/"]`, `subscribe_request` + `Client::subscribe`, `FakeNode` `subscribe` (reply `ch`, then data frames via `channel_event`), and the hello test updated. `rtc_node.rs`: `random_token` becomes `pub(crate)`.
-- [ ] [core] p2-core-2: `radio.rs` `Stream`: loopback Ogg/Opus server (`127.0.0.1:0`, token path, 404 for others, `audio/ogg` close-delimited, one `rtc::media::io::ogg_writer::OggWriter` per client fed from a `broadcast<Bytes>`, +960 per packet, 4-client/4 KiB/5 s caps, idle-15 s signal) (after: p2-test-0).
-- [ ] [core] p2-core-3: `radio.rs` `Request::parse` + `listen()`: connect (approval event), ticket, subscribe-first / direct fallback / presence + follow-the-new-ticket, packets into the broadcast, `Event`s, cleanup on drop (after: p2-core-1, p2-core-2).
-- [ ] [core] p2-core-4: `rtc_host.rs` `PageRequest::Radio` + `radio_json`; `web.rs` wiring (node on demand via `call_needs_node`, pending start in `NodeStarted`, `call_active` includes radio, `call_ended` on stop, approval open, `capabilities_json.radio`); `lib.rs` `mod radio` (after: p2-core-3).
-- [ ] [core] p2-core-5: page core: `rtcHost.ts` radio op/event (`readRadio` URL shape check, generalized `request`, `requestRadio`, `onRadioEvent`); `calls.ts` `hasRadioHost`; `sporeRadio.ts` `decodeSporeInvite` (used by `sharedInvite`), hidden `.spore-radio-app-btn` + `setInAppListen`, `getRadioInApp`/`setRadioInApp`; `storageKeys.ts` `radica_radio_in_app`; `audioPlayer.ts` `live?` + other live items dropped in `playInQueue`/`enqueueInQueue`. Independent of the Rust tasks (contract above).
-- [ ] [ui] p2-ui-1: `musicPage.ts` live item: `playLive`, `stopLive`, live branch in `startCurrentTrack` / `syncPlayerBar` / timeupdate / seek, LIVE text, prev/next/pill hidden, off-air toast on `error`/`ended` (after: p2-core-5).
-- [ ] [ui] p2-ui-2: `main.ts`: `setInAppListen(hasRadioHost())`, delegated `.spore-radio-app-btn` click (first-use IP confirm -> `setRadioInApp`, `requestRadio`, `playLive`, error toast), `onRadioEvent` ended -> `stopLive`, stop on Hide/Report of the playing room, settings toggle. `index.html`: `#radio-inapp-block`, CSS, `#guide-modal` Radio paragraph (after: p2-ui-1, phase 1 ui-1 and ui-2, which touch the same files).
-- [ ] [ui] p2-ui-3: `updates.ts` entry (Listen in Radica on desktop, where to turn it on, IP note, the web build keeps Listen in browser) (after: p2-ui-2).
+- [ ] [test] p2-test-0b: spike, run before p2-core-2 and p2-core-5, no production code. Same harness setup as p2-test-0 (own `RADICA_HARNESS_PORT`). In the scratchpad, split the p2-test-0 stereo Ogg/Opus file into raw Opus packets (a few lines of Python over the Ogg pages; skip OpusHead/OpusTags) and base64 them into one `ctl eval` script for the node-served page that, with no gesture: (1) logs `AudioDecoder.isConfigSupported({codec:"opus", sampleRate:48000, numberOfChannels:2})`; (2) makes `AudioContext({sampleRate:48000})`, `resume()`, logs `state`; (3) decodes the packets and schedules them, as `callLibp2p.ts` `audioSink` does but 2 channels, into `createMediaStreamDestination()`; (4) sets `#global-audio-el.srcObject = dest.stream`, `play()`, logs resolve/reject, `playing`, `currentTime` after 3 s, any `securitypolicyviolation`; (5) taps `dest.stream` with an `AnalyserNode` and logs the peak level (non-zero = real sound); (6) times 50 `window.postMessage` calls of a 2.3 KB `{type:"radica_rtc"}` batch on the page (decode cost only; the host eval cost is not testable without p2-core-4). Write the numbers under this task. If (1) or (4) fails on WebKitGTK, stop and hand back to the architect.
+- [ ] [core] p2-core-1: `rtc_client.rs`: `SPORE_RADIO_PREFIX`, hello scopes `["/radica/", "/spore/radio/"]`, `subscribe_request` + `Client::subscribe`, `FakeNode` `subscribe` (reply `ch`, then data frames via `channel_event`), and the hello test updated.
+- [ ] [core] p2-core-2: `radio.rs` `Request::parse` + `Batcher` (100 ms / 5 packets, 1500-byte packet cap, 10-packet batch cap dropping oldest, `audio::base64_encode`) (after: p2-test-0b).
+- [ ] [core] p2-core-3: `radio.rs` `listen()`: connect (approval event), ticket, subscribe-first / direct fallback / presence + follow-the-new-ticket, packets through the `Batcher` as `Event::Audio`, 15 s liveness deadline + `alive()`, `Event`s, cleanup on drop (after: p2-core-1, p2-core-2).
+- [ ] [core] p2-core-4: `rtc_host.rs` `PageRequest::{Radio, RadioAlive, RadioStop}` + `radio_json` (incl. `radio_audio`); `web.rs` wiring (node on demand via `call_needs_node`, pending start in `NodeStarted`, `call_active` includes radio, `Ui::Radio` -> `post_rtc_to_page`, `call_ended` on stop, approval open, `capabilities_json.radio`); `lib.rs` `mod radio` (after: p2-core-3).
+- [ ] [core] p2-core-5: `opusPlayback.ts` (new): `opusSink`, pure `schedule`, `opusSupported`, moved from `callLibp2p.ts` `audioSink()`, which now calls it (channels 1, 0.06/0.3: calls unchanged) (after: p2-test-0b).
+- [ ] [core] p2-core-6: page core: `rtcHost.ts` radio ops/events (`readRadio`, `readRadioAudio` shape checks, generalized `request`, `requestRadio`, `onRadioEvent`); `calls.ts` `hasRadioHost`; `sporeRadio.ts` `decodeSporeInvite` (used by `sharedInvite`), hidden `.spore-radio-app-btn` + `setInAppListen`, `getRadioInApp`/`setRadioInApp`, `listenInApp`; `storageKeys.ts` `radica_radio_in_app`; `audioPlayer.ts` `live?: MediaStream` + other live items dropped in `playInQueue`/`enqueueInQueue`. Independent of the Rust tasks (wire above) (after: p2-core-5).
+- [ ] [ui] p2-ui-1: `musicPage.ts` live item: `playLive`, `stopLive`, `srcObject` reset in `startCurrentTrack` and the close path, live branch in `startCurrentTrack` / `syncPlayerBar` / timeupdate / seek, LIVE text, prev/next/pill hidden, kept `stop()` called when another track starts or the player closes, off-air toast (after: p2-core-6).
+- [ ] [ui] p2-ui-2: `main.ts`: `setInAppListen(hasRadioHost() && await opusSupported(2))`, delegated `.spore-radio-app-btn` click (first-use IP confirm -> `setRadioInApp`, `listenInApp`, `playLive`, error toast), `onRadioEvent` ended -> `stopLive`, stop on Hide/Report of the playing room, settings toggle. `index.html`: `#radio-inapp-block`, CSS, `#guide-modal` Radio paragraph (after: p2-ui-1, phase 1 ui-1 and ui-2, which touch the same files).
+- [ ] [ui] p2-ui-3: `updates.ts` entry (Listen in Radica on desktop, plays in the Music player, where to turn it on, IP note, the web build keeps Listen in browser) (after: p2-ui-2).
 - [ ] [test] p2-test-1: Rust unit tests, `npm run test:app` (`cargo test --manifest-path apps/Cargo.toml`; starts no app and no display, so it is safe outside the harness) (after: p2-core-4):
   - hello scopes and the `subscribe` request shape;
   - `Request::parse` rejects a bad peer, an oversized/control-char hint or stream, and a missing field;
-  - `Stream`: wrong token -> 404; right token -> `audio/ogg`, body starts `OggS` + `OpusHead` (2 channels, 48 kHz); a fed packet -> a page with granule +960; no `0.0.0.0` bind; idle signal;
-  - `listen` against `FakeNode`: `stream` -> subscribe; a subscribe error -> direct open with the ticket sent; `Closed{error}` -> direct; a presence message -> re-subscribe; `Eof` on direct -> `Ended`;
-  - `parse_request` `radio` valid/invalid; `capabilities_json` has `radio`.
-- [ ] [test] p2-test-2: TS unit tests (after: p2-core-5):
-  - `ui/tests/rtcHost.test.ts` (new): `readRtcEvent` radio accepts only `http://127.0.0.1:<port>/<64 hex>`; https, another host, a path suffix and a query are all null; `requestRadio` resolves on playing/error and returns null on timeout and without a bridge;
+  - `Batcher`: 5 packets -> one batch; flush after 100 ms with fewer; a 1501-byte packet dropped; over 10 keeps the newest 10; output is standard base64;
+  - `listen` against `FakeNode`: `stream` -> subscribe; a subscribe error -> direct open with the ticket sent; `Closed{error}` -> direct; a presence message -> re-subscribe; `Eof` on direct -> `Ended`; no `alive()` for 15 s -> `Ended("idle")` (paused tokio time);
+  - `parse_request` `radio` / `radio_alive` / `radio_stop` valid/invalid; `radio_json` shapes; `capabilities_json` has `radio`.
+- [ ] [test] p2-test-2: TS unit tests (after: p2-core-6):
+  - `ui/tests/opusPlayback.test.ts` (new): `schedule` restarts `leadS` ahead when behind, drops when over `maxAheadS`, else chains `next += duration`;
+  - `ui/tests/rtcHost.test.ts` (new): `readRtcEvent` `radio` states/route; `radio_audio` accepts 1-10 base64 strings and decodes them, rejects 0 or 11 items, non-strings, non-base64, an oversized string; `requestRadio` resolves on playing/error and returns null on timeout and without a bridge;
   - `sporeRadio.test.ts`: `decodeSporeInvite` (valid; ticketed and malformed -> null); the app button stays hidden unless online + invite + `setInAppListen(true)`; the switch defaults to off;
-  - `audioPlayer.test.ts`: a new live item drops the old one, and FreeTunes items stay.
+  - `audioPlayer.test.ts`: a new live item drops the old one, and FreeTunes items stay;
+  - the existing call tests still pass after the `audioSink` move.
 - [ ] [test] p2-test-3: final checks (after: p2-ui-3, p2-test-1, p2-test-2):
   - `npm test`, `npm run build`, `npm run test:app`;
-  - the CI e2e subset touched by the scope change, inside `nix develop .#e2e`: `npm run ci:e2e -- --only desktop-test,desktop-build,e2e-call,e2e-call-hangup` with your own `RADICA_HARNESS_PORT`;
+  - the CI e2e subset touched by the scope and `callLibp2p.ts` change, inside `nix develop .#e2e`: `npm run ci:e2e -- --only desktop-test,desktop-build,e2e-call,e2e-call-hangup` with your own `RADICA_HARNESS_PORT`;
   - check the 3 moderation layers and the privacy points above;
-  - `CHANGELOG.md`, and `README.md` (Spore line: in-app listening on desktop);
+  - `CHANGELOG.md`, and `README.md` (Spore line: in-app listening on desktop, in the Music player);
   - close the spec if phase 1 is closed too.
-  - Not testable in CI: a real Spore broadcast (no Spore DJ in the harness). Ask the maintainer for one manual listen to a live station (relay and direct) on Linux, and on macOS if possible.
+  - Not testable in CI: a real Spore broadcast (no Spore DJ in the harness). Ask the maintainer for one manual listen to a live station (relay and direct) on Linux, and on Windows/macOS if possible (macOS `AudioDecoder` Opus is the open question there).

@@ -292,7 +292,7 @@ export async function fillSporeRadio(
   );
 }
 
-// Listen in Radica (TASK-113, desktop): the host listens through rtc-node and forwards the Opus packets.
+// Listen in Radica (TASK-116, desktop): the host listens through rtc-node and forwards the Opus packets.
 let inAppListen = false;
 /** Whether cards offer Listen in Radica: main.ts sets it once, from `hasRadioHost()` and `opusSupported(2)`. */
 export const setInAppListen = (on: boolean): void => void (inAppListen = on);

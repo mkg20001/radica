@@ -15,7 +15,7 @@ export type RtcHostMessage = { v: 1 } & (
   | { op: "graph" }
   /** Local node: open the host's session now, asking the user (approval page) if needed. */
   | { op: "connect" }
-  /** Tune in to a decoded Spore `lp2p:` invite (TASK-113); replaces the current station. `hint`/`stream`: "" = none. */
+  /** Tune in to a decoded Spore `lp2p:` invite (TASK-116); replaces the current station. `hint`/`stream`: "" = none. */
   | { op: "radio"; peer: string; hint: string; stream: string }
   /** Every 5 s while playing: the host stops 15 s after the last `radio`/`radio_alive`. */
   | { op: "radio_alive" }

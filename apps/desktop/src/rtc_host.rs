@@ -72,7 +72,7 @@ pub enum PageRequest {
     Status,
     Graph,
     Connect,
-    /// Tune in to a Spore station (TASK-113), replacing the current one.
+    /// Tune in to a Spore station (TASK-116), replacing the current one.
     Radio(crate::radio::Request),
     RadioAlive,
     RadioStop,
@@ -626,7 +626,7 @@ impl<N: Process> NodeHost<N> {
             return (actions, ready);
         }
         self.ensure_builtin(&mut actions);
-        // started for a Spore radio (TASK-113) with calls off: it stops at `call_ended`
+        // started for a Spore radio (TASK-116) with calls off: it stops at `call_ended`
         if self
             .config
             .as_ref()

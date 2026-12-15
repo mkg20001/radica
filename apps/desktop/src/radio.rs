@@ -1,4 +1,4 @@
-//! Listening to a Spore radio station through rtc-node (TASK-113 phase 2). The host tunes in to the station's
+//! Listening to a Spore radio station through rtc-node (TASK-116 phase 2). The host tunes in to the station's
 //! `/spore/radio/1` broadcast (the relay's copy first, the DJ directly as fallback, as Spore's `listen/radio.ts`) and
 //! hands its raw Opus packets to the page in base64 batches; the page decodes and plays them in the Music player.
 //!

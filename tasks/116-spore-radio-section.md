@@ -1,4 +1,4 @@
-# TASK-113: Radio section, live Spore stations listed and playable in Radica
+# TASK-116: Radio section, live Spore stations listed and playable in Radica
 
 ## Context & Goal
 Radica already renders `spore:radio:<id>` links as cards with live/offline status (`ui/src/sporeRadio.ts`, TASK-085)

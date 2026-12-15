@@ -245,7 +245,7 @@ export function createMusicPage(deps: MusicPageDeps) {
     }
   }
 
-  // The Spore station playing now (TASK-113): `stop` ends it on the host and frees its audio.
+  // The Spore station playing now (TASK-116): `stop` ends it on the host and frees its audio.
   let live: { room: string; stop: () => void } | null = null;
   function endLive() {
     const l = live;

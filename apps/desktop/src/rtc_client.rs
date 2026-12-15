@@ -22,7 +22,7 @@ pub const SUBPROTOCOL: &str = "libp2p-rtc.v3";
 pub const APP_NAME: &str = "Radica";
 /// Every protocol Radica registers or opens starts with this (the grant's `scopes.protocols`).
 pub const PROTOCOL_PREFIX: &str = "/radica/";
-/// Spore's station protocol (`/spore/radio/1`), opened when listening to a Spore radio (TASK-113).
+/// Spore's station protocol (`/spore/radio/1`), opened when listening to a Spore radio (TASK-116).
 pub const SPORE_RADIO_PREFIX: &str = "/spore/radio/";
 /// Said when the user denies Radica on the node's approval page.
 pub const NOT_ALLOWED: &str = "Radica was not allowed on this rtc-node";

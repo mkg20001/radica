@@ -13,7 +13,7 @@ export interface AudioQueueTrack {
   coverId?: string;
   durationMs: number;
   chunks: string[];
-  /** A Spore station playing now (TASK-113): the player sets it as `srcObject` instead of streaming chunks. */
+  /** A Spore station playing now (TASK-116): the player sets it as `srcObject` instead of streaming chunks. */
   live?: MediaStream;
 }
 

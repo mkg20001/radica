@@ -188,3 +188,94 @@ test("whoiam / Viso: rejects unsolicited fresh sign-in callbacks (login CSRF) an
     globalThis.location = origLocation;
   }
 });
+
+// TASK-114: the next document reads the desktop host's storage file, so restart() must write pending removals first.
+async function withShellFrame(fn: (log: string[], blobs: string[]) => Promise<void> | void) {
+  const { safeStorage } = await import("../src/storage.ts");
+  safeStorage.flush(); // nothing pending from earlier tests
+  const g = globalThis as any;
+  const saved = { window: g.window, parent: g.parent, location: g.location, bridge: g.__radicaNative };
+  const log: string[] = [];
+  const blobs: string[] = [];
+  const parentStub = {
+    postMessage: (msg: any, target: string) => log.push(`post:${msg?.type}:${msg?.type === "navigate" ? msg.href : ""}:${target}`),
+  };
+  const loc = {
+    protocol: "http:",
+    host: "127.0.0.1:7620",
+    hostname: "127.0.0.1",
+    pathname: "/v1/contract/web/AppKey1/",
+    search: "?__sandbox=1",
+    hash: "",
+    origin: "null", // Radica's sandboxed frame has an opaque origin
+  };
+  g.__radicaNative = {
+    getAll: () => null,
+    setAll: (json: string) => {
+      log.push("setAll");
+      blobs.push(json);
+    },
+  };
+  g.window = { parent: parentStub, name: "", location: loc, history: { state: null, replaceState() {} } };
+  g.parent = parentStub;
+  g.location = loc;
+  try {
+    await fn(log, blobs);
+  } finally {
+    g.window = saved.window;
+    g.parent = saved.parent;
+    g.location = saved.location;
+    g.__radicaNative = saved.bridge;
+  }
+}
+
+test("whoiam / restart: writes a pending sign-out to the native store before navigating (TASK-114)", async () => {
+  const { restart } = await import("../src/whoiam.ts");
+  const { safeStorage } = await import("../src/storage.ts");
+  await withShellFrame((log, blobs) => {
+    safeStorage.setItem("radica_session", JSON.stringify({ persona: "cd".repeat(32), type: "viso" }));
+    safeStorage.setItem("radica_sound_enabled", "false");
+    safeStorage.flush();
+    log.length = 0;
+    blobs.length = 0;
+
+    safeStorage.removeItem("radica_session");
+    restart();
+
+    const firstSet = log.indexOf("setAll");
+    const nav = log.findIndex((l) => l.startsWith("post:navigate:"));
+    assert.ok(firstSet >= 0, "setAll must be called by restart()");
+    assert.ok(nav >= 0, "restart() must post navigate");
+    assert.ok(firstSet < nav, `setAll before navigate, got ${log.join(" | ")}`);
+    assert.equal(log[nav], "post:navigate:http://127.0.0.1:7620/v1/contract/web/AppKey1/:*");
+    const written = JSON.parse(blobs[blobs.length - 1]);
+    assert.ok(!("radica_session" in written), "the removed session is not in the blob");
+    assert.equal(written.radica_sound_enabled, "false", "other keys are kept");
+    assert.equal(log.filter((l) => l.startsWith("post:navigate:")).length, 1);
+
+    safeStorage.removeItem("radica_sound_enabled");
+    safeStorage.flush();
+  });
+});
+
+test("whoiam / restart: with nothing pending it only navigates, no setAll (TASK-114)", async () => {
+  const { restart } = await import("../src/whoiam.ts");
+  await withShellFrame((log) => {
+    restart();
+    assert.deepEqual(log, ["post:navigate:http://127.0.0.1:7620/v1/contract/web/AppKey1/:*"]);
+  });
+});
+
+test("whoiam / restart: a second restart right after the first writes nothing again (TASK-114)", async () => {
+  const { restart } = await import("../src/whoiam.ts");
+  const { safeStorage } = await import("../src/storage.ts");
+  await withShellFrame((log) => {
+    safeStorage.setItem("radica_restart_probe", "1");
+    restart();
+    restart();
+    assert.equal(log.filter((l) => l === "setAll").length, 1, log.join(" | "));
+    assert.equal(log.filter((l) => l.startsWith("post:navigate:")).length, 2);
+    safeStorage.removeItem("radica_restart_probe");
+    safeStorage.flush();
+  });
+});

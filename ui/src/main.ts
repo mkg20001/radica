@@ -8406,7 +8406,7 @@ openMusicBtn?.addEventListener("click", () => {
   void loadMusicPage().then((p) => p.open());
 });
 
-// ---- Radio (TASK-113): live stations from Spore's lobby; cards and their status come from sporeRadio.ts ----
+// ---- Radio (TASK-116): live stations from Spore's lobby; cards and their status come from sporeRadio.ts ----
 let radioTimer: ReturnType<typeof setInterval> | undefined;
 async function renderRadio(): Promise<void> {
   const bytes = await freenet.appContract(lobbyInstance()).catch(() => null);
@@ -8459,7 +8459,7 @@ radioList.addEventListener("click", (e) => {
   }
 });
 
-// ---- Listen in Radica (TASK-113 phase 2, desktop): the host plays a station through rtc-node into the Music player ----
+// ---- Listen in Radica (TASK-116 phase 2, desktop): the host plays a station through rtc-node into the Music player ----
 const RADIO_IN_APP_PRIVACY = "Spore radio in Radica goes through rtc-node: the DJ and the libp2p relays see your IP address. The first start downloads rtc-node (about 43 MB).";
 const radioInAppToggle = document.getElementById("radio-inapp-toggle") as HTMLInputElement | null;
 const syncInAppListen = async () => setInAppListen(hasRadioHost() && getRadioInApp() && (await opusSupported(2)));

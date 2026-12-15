@@ -1,5 +1,5 @@
 // Opus packets -> WebCodecs AudioDecoder -> AudioBufferSourceNodes scheduled into a MediaStream destination. Shared by
-// libp2p calls (mono, tight jitter) and Spore radio in the Music player (stereo, looser jitter; TASK-113).
+// libp2p calls (mono, tight jitter) and Spore radio in the Music player (stereo, looser jitter; TASK-116).
 
 /** Where the next buffer starts, or `at: null` to drop it. Behind (a gap): restart `leadS` ahead; over `maxAheadS`
  *  ahead (a burst): drop, to keep latency low; else play right after the previous one. */

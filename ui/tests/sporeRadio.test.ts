@@ -211,7 +211,7 @@ test("sporeRadio: station text is escaped, and masked as the reader asked", asyn
   assert.ok(!sporeRadioCard("[fuck FM](spore:radio:labelled_room)").includes("fuck FM"), "the link label too");
 });
 
-// ---- TASK-113: the lobby, the shared invite, hidden stations, Listen in Radica ----
+// ---- TASK-116: the lobby, the shared invite, hidden stations, Listen in Radica ----
 
 const PEER = "12D3KooWAbcdefghijkmnopqrstuvwxyzABCDEFGHJKLMN";
 const invite = (o: object) => "lp2p:" + Buffer.from(JSON.stringify(o)).toString("base64");

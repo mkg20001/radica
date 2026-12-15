@@ -100,7 +100,7 @@ test("audioPlayer: filterFreetunesReleases respects hiddenAuthors, following, an
   assert.deepEqual(res4.map((r) => r.id), ["1"]);
 });
 
-test("audioPlayer: a new live station drops the old one, FreeTunes tracks stay (TASK-113)", () => {
+test("audioPlayer: a new live station drops the old one, FreeTunes tracks stay (TASK-116)", () => {
   const live = (room: string): AudioQueueTrack => ({ ...trackA, releaseId: `spore:${room}`, title: room, durationMs: 0, chunks: [], live: { id: room } as unknown as MediaStream });
   let s = playInQueue(createAudioQueueState(), trackA);
   s = enqueueInQueue(s, trackB);

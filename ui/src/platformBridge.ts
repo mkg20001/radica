@@ -6,6 +6,10 @@ export interface RadicaNativeBridge {
   isMessenger?: () => boolean;
   getAll?: () => string | null;
   setAll?: (json: string) => void;
+  /** Desktop only (TASK-114). Asks the host for its storage file as it is now (one `storage-read` IPC round trip) and
+   *  resolves once `getAll()` returns that content (`true`), or once the host declined and the launch-time copy stays
+   *  (`false`). Memoised per document; no timeout of its own (`waitForNativeStorage` in storage.ts owns it). */
+  loadAll?: () => Promise<boolean>;
   meshSend?: (json: string) => void;
   openExternal?: (url: string) => void;
   canRecordVoice?: () => boolean;

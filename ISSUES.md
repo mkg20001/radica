@@ -17,7 +17,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-007` | Curated Boards & Collections (Pinterest / Are.na) | 🟢 DONE | Medium | [`tasks/007-curated-boards-collections.md`](tasks/007-curated-boards-collections.md) |
 | `TASK-008` | Social Audio, Podcasts & Persistent Player (Spotify / FreeTunes) | 🟢 DONE | Low | [`tasks/008-social-audio-and-freetunes.md`](tasks/008-social-audio-and-freetunes.md) |
 | `TASK-009` | Dedicated Events Calendar & RSVP System (Luma / Meetup) | 🟢 DONE | Low | [`tasks/009-events-rsvp-calendar.md`](tasks/009-events-rsvp-calendar.md) |
-| `TASK-010` | Contract v2 (feed + log) migration | 🟡 IN_PROGRESS (done in code, pre-publish checks open) | High | [`tasks/010-contract-v2-migration.md`](tasks/010-contract-v2-migration.md) |
+| `TASK-010` | Contract v2 (feed + log) migration | 🟢 DONE (published; real-size measurement moved to TASK-118, slow-phone PoW check still open) | High | [`tasks/010-contract-v2-migration.md`](tasks/010-contract-v2-migration.md) |
 | `TASK-011` | Messenger UX on phones, WhatsApp-inspired | 🟢 DONE | Medium | [`tasks/011-messenger-whatsapp-ux.md`](tasks/011-messenger-whatsapp-ux.md) |
 | `TASK-012` | Replace native confirm / alert / prompt with in-app dialogs | 🟢 DONE | Medium | [`tasks/012-in-app-dialogs.md`](tasks/012-in-app-dialogs.md) |
 | `TASK-013` | Greenhouse: Separate Done vs Planned & Usability Improvements | 🟢 DONE | Medium | [`tasks/013-greenhouse-tabs-and-usability.md`](tasks/013-greenhouse-tabs-and-usability.md) |
@@ -93,7 +93,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
 | `TASK-117` | Linux microphone and speaker through PipeWire / PulseAudio (cpal 0.18) | 🟢 DONE (2026-12-15) | Medium | [`tasks/117-linux-audio-pipewire.md`](tasks/117-linux-audio-pipewire.md) |
-| `TASK-118` | The `directory` log no longer validates on a fresh node (5 s compute limit) | 🔴 TODO | High | [`tasks/118-directory-validate-cost.md`](tasks/118-directory-validate-cost.md) |
+| `TASK-118` | The `directory` log no longer validates on a fresh node (5 s compute limit) | 🟡 IN PROGRESS | High | [`tasks/118-directory-validate-cost.md`](tasks/118-directory-validate-cost.md) |
 | `TASK-116` | Radio section: live Spore stations listed and playable in Radica | 🟢 DONE (2026-12-15) | Medium | [`tasks/116-spore-radio-section.md`](tasks/116-spore-radio-section.md) |
 | `TASK-115` | A first DM to someone with no inbox yet does not arrive live | 🟢 DONE (2026-12-15) | Medium | [`tasks/115-live-dm-fresh-inbox.md`](tasks/115-live-dm-fresh-inbox.md) |
 | `TASK-114` | Desktop app restores launch-time storage on in-app reload (Sign Out does not stick) | 🟢 DONE (2026-12-15) | High | [`tasks/114-desktop-storage-reload.md`](tasks/114-desktop-storage-reload.md) |

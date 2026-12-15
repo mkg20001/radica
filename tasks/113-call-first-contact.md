@@ -149,6 +149,7 @@ Risks:
   > Bob (testnet): timed out after 90 s"). Fresh-launch sessions switch fine. Every CI step after `e2e-signin`
   > restarts the app with a stored session, so `e2e-call-first-contact` (Bob -> Carol) and the next step's
   > Carol -> Bob hit it. Needs a [core] fix (e.g. `setAll` keeps `initial` for later reloads of the init script).
+  > fixed by TASK-114 (2026-12-15): a page load reads the storage file as it is now (`storage-read` IPC).
 - [x] [test] test-3 (after: core-3, test-2): `ui/testnet/e2e/call-first-contact.mjs` as the regression e2e: A Alice,
   B Carol; `skip` if A already lists a conversation with Carol (pair used up); A writes to Carol (>= 5 s after B's
   sign-in), B gets it live and stays silent; `libp2pCallsReady`; A presses Voice call -> the dialog shows

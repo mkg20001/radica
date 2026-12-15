@@ -166,8 +166,31 @@ moderation state (`radica_hidden_users`, blocklists) now survives in-app reloads
   storage")` is 404 (call window); token is 32 lowercase hex and differs per call; the script holds the route URL
   with the token and `open("GET", ..., false)`, still holds the initial literal; existing script tests updated.
   `cargo test -p radica-desktop`, `cargo clippy -p radica-desktop`.
-- [ ] [core] core-2: `ui/src/whoiam.ts`: `restart()` calls `safeStorage.flush()` before `goTo(linkBase())`, with a
+  > fail (2026-12-15, builder, spike in the headless harness, port 7610, `--no-fedlink`, built with the route, the
+  > token, `register_uri_scheme_as_cors_enabled("radica")` and the lazy sync `getAll`): the live read never reaches
+  > the host. In Radica's frame `new XMLHttpRequest()` + `open("GET", "radica://localhost/__radica/storage?k=…",
+  > false)` throws `NetworkError` (with the right token and a wrong one, and for `radica://localhost/index.html`), and a
+  > `securitypolicyviolation` event reports `connect-src radica://localhost/__radica/storage?k=wrong`. Cause: the
+  > node's gateway serves the sandboxed frame (`?__sandbox=1`) with `Content-Security-Policy: sandbox …; default-src
+  > http://127.0.0.1:<port> 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src http://127.0.0.1:<port> blob:
+  > data:` (the shell page: `connect-src 'self' ws: wss:`). CORS is not the blocker; the CSP is the node's, not ours,
+  > and the same on every platform (Windows' `https://radica.localhost` is not in `connect-src` either), so option (a)
+  > cannot work anywhere. End-to-end: a key written with `setAll` was absent after the in-app `navigate` reload
+  > (launch-time literal came back). The core-1 code was not committed (kept as a patch outside the repo).
+  > Fallbacks for the architect:
+  > (b') Linux: stop handing the bridge to wry's `with_initialization_script_for_main_only`; after `build_gtk`, add
+  > it ourselves as a `webkit2gtk::UserScript` (all frames, document start) to `webview.webview().user_content_manager()`
+  > and keep the handle; the `storage:` IPC handler, after `write_storage_atomic`, does `remove_script(&old)` +
+  > `add_script(&new)` with the new blob (only the next document sees it, which is what we want; wry's own IPC script
+  > is untouched because we never call `remove_all_scripts`). Windows the same through webview2-com
+  > (`AddScriptToExecuteOnDocumentCreated` / `RemoveScriptToExecuteOnDocumentCreated(id)` on `controller().CoreWebView2()`);
+  > macOS keeps today's behaviour. Cost: re-adding a multi-MB script per flush (debounced by `SafeStorage.SYNC_DELAY_MS`).
+  > (g) cross-platform, async: the page asks the host for the current blob over IPC (`storage:get`) and `main.ts`
+  > waits for the answer before `SafeStorage` hydrates; the top relay hands it only to the iframe whose `src` passes
+  > `storage_regex` (never `post_to_frames`). Larger UI change (boot becomes async on the native bridge).
+- [x] [core] core-2: `ui/src/whoiam.ts`: `restart()` calls `safeStorage.flush()` before `goTo(linkBase())`, with a
   one-line comment (the next document reads the host's file, TASK-114).
+  > done (builder): `restart()` flushes `safeStorage` before `goTo(linkBase())`; useful with any fallback above.
 - [ ] [ui] ui-1: `ui/src/updates.ts`: entry 2026-12-15 at the top: **Fixed: Sign Out in the desktop app now sticks**:
   in Radica Desktop and Radica Messenger, signing out (or switching persona) no longer signs you straight back in, and
   settings changed during a session no longer revert after the app reloads its page. Nothing to do.

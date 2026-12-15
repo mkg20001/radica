@@ -2893,7 +2893,12 @@ export class FreenetClient {
 
   /** My local copy of the DM room with `peer` (an array, empty when unreadable). */
   private dmCopy(peer: string): ChatMessage[] {
-    const room = this.readJson<ChatMessage[]>(`freenet_chat_${this.getRoomId(this.me!, peer)}`, "[]");
+    let room: unknown;
+    try {
+      room = this.readJson<ChatMessage[]>(`freenet_chat_${this.getRoomId(this.me!, peer)}`, "[]");
+    } catch {
+      return []; // corrupt JSON: the call button's check must not throw
+    }
     return Array.isArray(room) ? room : [];
   }
 

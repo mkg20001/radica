@@ -119,6 +119,7 @@ Risks:
   long?)`, `Current.unheard` set in `start()`, caller ring timeout says `unheardCallText` (long) when unheard and no
   `setup`. Doc comments; no other behaviour change.
 - [x] [core] core-2 (after: core-1): `ui/src/freenet.ts`: `hasHeardFrom(peer)`; `canRingMe` on `hasMessageFrom`.
+  > note (2026-12-15, builder): `dmCopy(peer)` now returns [] when the stored DM room is corrupt JSON (`readJson` throws), so `hasHeardFrom` / `canRingMe` cannot throw; `readJson` unchanged for other callers.
 - [x] [core] core-3 (after: core-1, core-2): `ui/src/callGlue.ts`: the warning confirm in `startCall` before
   `enableCalls` (Call anyway / Cancel); `heardFrom` and the long `notify` (10 s toast) in the controller deps.
 - [x] [ui] ui-1 (after: core-1, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top: calling someone

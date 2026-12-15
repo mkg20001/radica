@@ -102,6 +102,8 @@ enum Ui {
     AudioDevices(crate::call_audio::NativeDeviceList),
     /// [`call::CLOSE_GRACE`] has passed for the releasing window of this call (TASK-103).
     CallCloseDue(String),
+    /// Radica's page asks for the storage file as it is now (`storage-read` IPC, TASK-114).
+    StorageRead,
 }
 
 /// Where the built-in rtc-node lives: its binary, and its state (identity, logs) for this app mode.
@@ -464,6 +466,9 @@ const OPEN_IN_BROWSER: &str = r#"window.open = function (url) {
 /// there, and `storage.ts`'s fallback (`window.name` + URL hash) is lost whenever this window is closed and
 /// reopened. `window.__radicaNative` gives it a real, file-backed alternative that survives that; `initial` is
 /// read from disk once at startup and seeded here since the init script runs before the page's own JS does.
+/// The script cannot change after the build, so a later document gets that launch copy from `getAll()` until its
+/// `loadAll()` has fetched the file as it is now (TASK-114: `storage-read` IPC, answered through the top document's
+/// `__radicaStorageReply` to the windows that asked); a `setAll` before the answer wins over it (`wrote`).
 fn native_storage_script(initial_blob: &str, mode: AppMode, target: &WebTarget) -> String {
     let calls = capabilities_json();
     let regex = target.storage_regex();
@@ -490,26 +495,89 @@ fn native_storage_script(initial_blob: &str, mode: AppMode, target: &WebTarget) 
       window.parent.postMessage({{ __radica_ipc__: true, msg: String(msg) }}, "*");
     }} catch (e) {{}}
   }}
+  // TASK-114: `storage-read` is answered with the whole store, secrets included, so only Radica's own windows may ask
+  // and receive: a direct <iframe> of this top document whose `src` passes the guard, or this top document itself
+  function radicaSrc(f) {{
+    return /{regex}/.test(String((f && f.src) || ""));
+  }}
+  function frameOf(w) {{
+    var fs = document.getElementsByTagName("iframe");
+    for (var i = 0; i < fs.length; i++) {{
+      if (fs[i].contentWindow === w) return fs[i];
+    }}
+    return null;
+  }}
+  var storageWaiters = [];
   if (window === window.top && !window.__radicaIpcRelay) {{
     window.__radicaIpcRelay = true;
     window.addEventListener("message", function(ev) {{
       var d = ev && ev.data;
       if (!d || d.__radica_ipc__ !== true || typeof d.msg !== "string") return;
-      var fs = document.getElementsByTagName("iframe");
-      var trusted = false;
-      for (var i = 0; i < fs.length; i++) {{
-        if (fs[i].contentWindow === ev.source) {{
-          trusted = true;
-          break;
-        }}
+      var frame = frameOf(ev.source);
+      if (!frame) return;
+      if (d.msg === "storage-read") {{
+        if (!radicaSrc(frame)) return;
+        storageWaiters.push(ev.source);
       }}
-      if (!trusted) return;
       try {{
         if (window.ipc) window.ipc.postMessage(d.msg);
       }} catch (e) {{}}
     }});
+    Object.defineProperty(window, "__radicaStorageReply", {{
+      value: function(json) {{
+        var ws = storageWaiters;
+        storageWaiters = [];
+        var reply = {{ __radica_storage__: true, json: typeof json === "string" ? json : null }};
+        for (var i = 0; i < ws.length; i++) {{
+          var w = ws[i];
+          if (w !== window && !radicaSrc(frameOf(w))) continue;
+          try {{
+            w.postMessage(reply, "*");
+          }} catch (e) {{}}
+        }}
+      }},
+      writable: false,
+      configurable: false,
+      enumerable: false
+    }});
   }}
   var initial = {};
+  var wrote = false, loading = null;
+  // resolves true once getAll() returns the host's current file, false when the launch copy stays (no timeout here:
+  // the page owns it). Memoised: one request per document.
+  function loadAll() {{
+    if (loading) return loading;
+    loading = new Promise(function(resolve) {{
+      var isTop = window === window.top;
+      var from = isTop ? window : window.parent;
+      function onReply(ev) {{
+        var d = ev && ev.data;
+        if (!d || d.__radica_storage__ !== true || ev.source !== from) return;
+        window.removeEventListener("message", onReply);
+        if (typeof d.json === "string") {{
+          if (!wrote) initial = d.json;
+          resolve(true);
+        }} else {{
+          resolve(false);
+        }}
+      }}
+      window.addEventListener("message", onReply);
+      if (!isTop) {{
+        sendIpc("storage-read");
+        return;
+      }}
+      try {{
+        if (window.__radicaIpcRelay && window.ipc) {{
+          storageWaiters.push(window);
+          window.ipc.postMessage("storage-read");
+          return;
+        }}
+      }} catch (e) {{}}
+      window.removeEventListener("message", onReply);
+      resolve(false);
+    }});
+    return loading;
+  }}
   window.__radicaNative = {{
     getAppMode: function() {{ return {}; }},
     getAppVersion: function() {{ return {}; }},
@@ -517,8 +585,10 @@ fn native_storage_script(initial_blob: &str, mode: AppMode, target: &WebTarget) 
       try {{ sendIpc("open:" + new URL(url, location.href).href); }} catch (e) {{}}
     }},
     getAll: function() {{ return initial; }},
+    loadAll: loadAll,
     setAll: function(json) {{
       initial = json;
+      wrote = true;
       sendIpc("storage:" + json);
     }},
     canRecordVoice: function() {{ return true; }},
@@ -571,6 +641,63 @@ fn capabilities_json() -> String {
         "devices": true,
     })
     .to_string()
+}
+
+/// The IPC body a page sends to get the storage file as it is now (TASK-114). It must never start with `storage:`:
+/// every host version writes a body with that prefix to disk.
+const STORAGE_READ: &str = "storage-read";
+
+/// What a storage IPC message asks the host for.
+#[derive(Debug, PartialEq, Eq)]
+enum StorageIpc<'a> {
+    /// Replace the storage file with this blob (`storage:` + JSON).
+    Write(&'a str),
+    /// Answer with the file's current content ([`STORAGE_READ`]).
+    Read,
+}
+
+/// A storage IPC message, if Radica's page sent it (and a blob to write is small enough). [`STORAGE_READ`] is matched
+/// first and is never a write.
+fn storage_ipc<'a>(origin: &str, body: &'a str) -> Option<StorageIpc<'a>> {
+    if !is_radica_url(origin) {
+        return None;
+    }
+    if body == STORAGE_READ {
+        return Some(StorageIpc::Read);
+    }
+    let json = body.strip_prefix("storage:")?;
+    (json.len() <= MAX_STORAGE_BYTES).then_some(StorageIpc::Write(json))
+}
+
+/// The storage file read now: its content, `""` when there is no path or no file yet (as the launch read), `None` on
+/// any other error (logged without content: the page then keeps its launch copy).
+fn read_storage_now(path: Option<&Path>) -> Option<String> {
+    let Some(path) = path else { return Some(String::new()) };
+    match std::fs::read_to_string(path) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(e) => {
+            eprintln!("Radica: cannot read the storage file for the page: {e}");
+            None
+        }
+    }
+}
+
+/// `s` as a JavaScript string literal: JSON, plus `<`, U+2028 and U+2029 escaped so it is safe in any script context.
+fn js_string_literal(s: &str) -> String {
+    serde_json::to_string(s)
+        .unwrap_or_else(|_| "\"\"".to_string())
+        .replace('<', "\\u003c")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// The top document's answer to a `storage-read`: hands `blob` (or `null`, keep the launch copy) to the guarded
+/// `__radicaStorageReply` of [`native_storage_script`], which posts it only to the windows that asked. Never through
+/// [`post_to_frames`]: the blob holds the keys.
+fn storage_reply_script(blob: Option<&str>) -> String {
+    let arg = blob.map_or_else(|| "null".to_string(), js_string_literal);
+    format!("window.__radicaStorageReply&&window.__radicaStorageReply({arg});")
 }
 
 /// An `rtc:` IPC message's JSON, if Radica's page sent it and it is small enough.
@@ -810,6 +937,9 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
     let radica_opened = Arc::new(AtomicBool::new(false));
     let radica_opened_ipc = Arc::clone(&radica_opened);
     let storage_path = paths.storage.clone();
+    // TASK-114: the event loop answers `storage-read` from the file as it is then
+    let storage_read_path = paths.storage.clone();
+    let storage_proxy = event_loop.create_proxy();
     let mesh_proxy = event_loop.create_proxy();
     // a testnet stays off the LAN: without a mesh, `meshSend` is a no-op, as when the port can't be bound
     let mesh = if web.lan_mesh() {
@@ -851,15 +981,21 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
                         let _ = retry.send_event(Ui::Retry);
                     }
                 }
-                None => {
-                    if let Some(json) = req.body().strip_prefix("storage:") {
-                        if is_radica_url(&origin_uri)
-                            && json.len() <= MAX_STORAGE_BYTES
-                            && let Some(p) = &storage_path
-                        {
-                            let _ = write_storage_atomic(p, json);
+                None if req.body() == STORAGE_READ || req.body().starts_with("storage:") => {
+                    match storage_ipc(&origin_uri, req.body()) {
+                        Some(StorageIpc::Read) => {
+                            let _ = storage_proxy.send_event(Ui::StorageRead);
                         }
-                    } else if let Some(packet) = req.body().strip_prefix("mesh:") {
+                        Some(StorageIpc::Write(json)) => {
+                            if let Some(p) = &storage_path {
+                                let _ = write_storage_atomic(p, json);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                None => {
+                    if let Some(packet) = req.body().strip_prefix("mesh:") {
                         if is_radica_url(&origin_uri)
                             && let Some(m) = &mesh
                         {
@@ -1024,6 +1160,14 @@ pub fn run_with_mode(mode: AppMode) -> wry::Result<()> {
             }
             Event::UserEvent(Ui::AudioDevices(list)) => calls = relay.audio_devices(&list),
             Event::UserEvent(Ui::CallCloseDue(call)) => calls = relay.close_due(&call),
+            // after every `storage:` write the IPC handler took before it (same thread): the next document's state.
+            // Main webview only, only while it shows Radica.
+            Event::UserEvent(Ui::StorageRead) => {
+                if webview.url().is_ok_and(|u| is_radica_url(&u)) {
+                    let blob = read_storage_now(storage_read_path.as_deref());
+                    let _ = webview.evaluate_script(&storage_reply_script(blob.as_deref()));
+                }
+            }
             Event::UserEvent(Ui::Status(s)) => status(&s, false),
             Event::UserEvent(Ui::Failed(e)) => status(&e, true),
             Event::UserEvent(Ui::Open) if offline => {}
@@ -1282,6 +1426,99 @@ mod tests {
             r#"if (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):7510\/v1\/contract\/web\/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw(?:[/?#]|$)|https:\/\/radica\.localhost\/|radica:\/\/localhost\/)/.test(String(location.href || ""))) return;"#
         ));
         assert!(!script.contains("7509"));
+    }
+
+    #[test]
+    fn storage_ipc_reads_and_writes_only_for_radica() {
+        let radica = RADICA_WEB_URL;
+        assert_eq!(storage_ipc(radica, "storage-read"), Some(StorageIpc::Read));
+        assert_eq!(storage_ipc(radica, "storage:{\"k\":\"v\"}"), Some(StorageIpc::Write("{\"k\":\"v\"}")));
+        assert_eq!(storage_ipc(radica, "storage:"), Some(StorageIpc::Write("")));
+        // the read request is never a write, and nothing near it is a read
+        assert!(!"storage-read".starts_with("storage:"));
+        assert_eq!(storage_ipc(radica, "storage-read "), None);
+        assert_eq!(storage_ipc(radica, "storage-readx"), None);
+        assert_eq!(storage_ipc(radica, "rtc:{}"), None);
+        let other = "http://127.0.0.1:7509/v1/contract/web/GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac/";
+        assert_eq!(storage_ipc(other, "storage-read"), None);
+        assert_eq!(storage_ipc(other, "storage:{}"), None);
+        assert_eq!(storage_ipc("https://evil.example/", "storage-read"), None);
+        let max = format!("storage:{}", "x".repeat(MAX_STORAGE_BYTES));
+        assert_eq!(storage_ipc(radica, &max), Some(StorageIpc::Write(&max["storage:".len()..])));
+        let big = format!("storage:{}", "x".repeat(MAX_STORAGE_BYTES + 1));
+        assert_eq!(storage_ipc(radica, &big), None);
+        assert_eq!(storage_ipc(&format!("{BUNDLED_ORIGIN}index.html"), "storage-read"), Some(StorageIpc::Read));
+    }
+
+    #[test]
+    fn read_storage_now_reads_the_file_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("radica-read-storage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("storage.json");
+        assert_eq!(read_storage_now(None), Some(String::new()));
+        assert_eq!(read_storage_now(Some(&file)), Some(String::new()), "no file yet");
+        write_storage_atomic(&file, "{\"a\":\"1\"}").unwrap();
+        assert_eq!(read_storage_now(Some(&file)).as_deref(), Some("{\"a\":\"1\"}"));
+        write_storage_atomic(&file, "{}").unwrap();
+        assert_eq!(read_storage_now(Some(&file)).as_deref(), Some("{}"), "the latest write, not a cached one");
+        assert_eq!(read_storage_now(Some(&dir)), None, "a directory is an error, not an empty store");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn storage_reply_script_is_a_guarded_escaped_call() {
+        assert_eq!(storage_reply_script(None), "window.__radicaStorageReply&&window.__radicaStorageReply(null);");
+        assert_eq!(storage_reply_script(Some("")), "window.__radicaStorageReply&&window.__radicaStorageReply(\"\");");
+        let blob = "{\"q\":\"a\\\"b\",\"h\":\"</script><b>\",\"ls\":\"x\u{2028}y\u{2029}z\",\"nl\":\"1\n2\"}";
+        let script = storage_reply_script(Some(blob));
+        let arg = script
+            .strip_prefix("window.__radicaStorageReply&&window.__radicaStorageReply(")
+            .and_then(|r| r.strip_suffix(");"))
+            .unwrap();
+        assert!(arg.starts_with('"') && arg.ends_with('"'));
+        for raw in ['<', '\u{2028}', '\u{2029}', '\n'] {
+            assert!(!arg.contains(raw), "{raw:?} left unescaped in {arg}");
+        }
+        assert!(arg.contains("\\u003c/script>"));
+        assert_eq!(serde_json::from_str::<String>(arg).unwrap(), blob, "the literal reads back as the exact blob");
+    }
+
+    #[test]
+    fn the_bridge_script_reads_the_store_through_the_relay() {
+        let script = native_storage_script("{\"k\":\"v\"}", AppMode::Full, &testnet(None));
+        // still the launch copy until loadAll answers
+        assert!(script.contains(r#"var initial = "{\"k\":\"v\"}";"#), "{script}");
+        assert!(script.contains("loadAll: loadAll,"));
+        assert!(script.contains("function loadAll() {"));
+        assert!(script.contains("if (loading) return loading;"));
+        assert!(script.contains(r#"sendIpc("storage-read");"#));
+        assert!(script.contains(r#"window.ipc.postMessage("storage-read");"#));
+        assert!(script.contains(r#"if (d.msg === "storage-read") {"#));
+        // the relay checks the asking frame's src against the guard's regex, on request and again on reply
+        let regex = testnet(None).storage_regex();
+        assert!(script.contains(&format!(r#"return /{regex}/.test(String((f && f.src) || ""));"#)));
+        assert!(script.contains("if (!radicaSrc(frame)) return;"));
+        assert!(script.contains("if (w !== window && !radicaSrc(frameOf(w))) continue;"));
+        assert!(script.contains(r#"Object.defineProperty(window, "__radicaStorageReply", {"#));
+        assert!(script.contains("writable: false,"));
+        assert!(script.contains("configurable: false,"));
+        assert!(script.contains("__radica_storage__: true"));
+        assert!(script.contains("d.__radica_storage__ !== true || ev.source !== from"));
+        assert!(script.contains("var from = isTop ? window : window.parent;"));
+        // a write before the answer wins; null keeps the launch copy
+        assert!(script.contains("wrote = true;"));
+        assert!(script.contains("if (!wrote) initial = d.json;"));
+        assert!(script.contains("resolve(false);"));
+        // the reply never goes to every frame
+        assert!(!script.contains("contentWindow.postMessage"));
+        assert!(!script.contains(&post_to_frames("x")[..40]));
+        // the reply hook and the relay live in the top document only, after the guard
+        let guard = script.find(".test(String(location.href || \"\"))) return;").unwrap();
+        let relay = script.find("if (window === window.top && !window.__radicaIpcRelay) {").unwrap();
+        let reply = script.find("__radicaStorageReply").unwrap();
+        assert!(guard < relay && relay < reply);
+        // the host's call hands over nothing when the hook is missing (a document that failed the guard)
+        assert!(storage_reply_script(Some("{}")).starts_with("window.__radicaStorageReply&&"));
     }
 
     #[test]

@@ -352,7 +352,7 @@ Not applicable, as in rev 1: storage plumbing only, no user-generated content.
 - [x] [ui] ui-1: `ui/src/updates.ts`: entry 2026-12-15 at the top: **Fixed: Sign Out in the desktop app now sticks**:
   in Radica Desktop and Radica Messenger, signing out (or switching persona) no longer signs you straight back in, and
   settings changed during a session no longer revert after the app reloads its page. Nothing to do.
-- [ ] [core] core-3 (Plan rev 2, host): `apps/desktop/src/web.rs` only. First, in the harness
+- [x] [core] core-3 (Plan rev 2, host): `apps/desktop/src/web.rs` only. First, in the harness
   (`npm run app:testnet-headless`, own `RADICA_HARNESS_PORT`, never 7509/7510 or `.testnet/`), log once what the top
   relay sees as Radica's `iframe.src` and confirm it passes `storage_regex()`; if not, stop and write a `> fail:` note.
   Then: `Ui::StorageRead`; `storage_ipc(origin, body) -> Option<StorageIpc>` (`Write` / `Read`, used by the IPC
@@ -369,6 +369,22 @@ Not applicable, as in rev 1: storage plumbing only, no user-generated content.
   `writable: false`, `__radica_storage__`, the regex `src` check, never `post_to_frames`, still the initial literal;
   existing script tests still pass. `cargo test -p radica-desktop`, `cargo clippy -p radica-desktop`. Done note: the
   real `iframe.src`, and the harness round-trip time from core-4's debug line if core-4 is in.
+  > done (builder, 2026-12-15): harness (port 7610, `--no-fedlink`, A launched signed in as Alice): the top relay
+  > sees Radica's `iframe.src` as `http://127.0.0.1:7610/v1/contract/web/<key>/?__sandbox=1` (absolute, `127.0.0.1`),
+  > which passes `storage_regex()`. With this host, from the frame (core-4 not in): `setAll` a spike key, in-app
+  > `navigate`, `await __radicaNative.loadAll()` -> `true` and `getAll()` has the key; then remove `radica_session`
+  > and the spike key, `navigate`, `loadAll()` -> `true`, both gone in `getAll()` and on disk. The top-self path
+  > (`loadAll()` in the shell document, as the bundled page does) -> `true`; `loadAll()` is memoised (same promise).
+  > Round trip from `loadAll()` to resolve, in an already-loaded document, 21 KB store: 112-139 ms (not the few ms
+  > the Plan expected; core-4's debug line will show the boot-time number). The `#auth_state=` hash was printed once
+  > in a local scratch log by the proof script (redacted, nothing committed); the harness storage file was restored
+  > from a copy taken before the run (spike key gone, Alice's session back).
+  > Done: `Ui::StorageRead`, `STORAGE_READ`, `StorageIpc` + `storage_ipc` (handler arm for `storage-read` and
+  > `storage:` together), `read_storage_now`, `js_string_literal`, `storage_reply_script`, the event-loop arm,
+  > `native_storage_script` (`radicaSrc` / `frameOf`, `storageWaiters`, `__radicaStorageReply`, `loadAll`, `wrote`).
+  > Contract unchanged. Known limit: the reply goes with `postMessage(…, "*")` (Radica's frame has an opaque origin,
+  > no other target works); the `src` re-check at reply time cannot see a frame that navigated itself away without
+  > the shell changing `src` (Radica never does that).
 - [ ] [core] core-4 (Plan rev 2, page): `ui/src/platformBridge.ts`: `loadAll?: () => Promise<boolean>` with its doc
   comment. `ui/src/storage.ts`: `NATIVE_STORAGE_WAIT_MS = 1500`, exported
   `waitForNativeStorage(bridge, ms, warn)` (`"none"` / `"fresh"` / `"launch"`, timer cleared, one warn on fallback,

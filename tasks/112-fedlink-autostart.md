@@ -170,7 +170,7 @@ Nothing to add. The e2e keeps asserting Report and Hide author on the card.
     writes it: `dropFedlinkCache(persona)` removes 2 keys). Extra pure helpers: `parseFedlinkClaim(raw)`,
     `fedlinkClaimValue(handle)`; `writeFedlinkClaim` returns whether storage was touched. `stopFediverse()` can wait up
     to the delegate timeout (8 s per call) when the node does not answer.
-- [ ] [ui] ui-1 (after: core-3, wording only):
+- [x] [ui] ui-1 (after: core-3, wording only):
   - `updates.ts` entry at the top, 2026-12-15: after a reload or restart the fediverse feed and Identity → Fediverse
     come back on their own when you claimed a handle, with no need to open the tab first.
   - `main.ts`: the comment at the `fediSignedIn()` call says "claimed a handle on this bridge (durable marker)".

@@ -815,7 +815,8 @@
   gap: 8px;
   margin-top: 10px;
 }
-.spore-radio-web-btn[hidden] {
+.spore-radio-web-btn[hidden],
+.spore-radio-app-btn[hidden] {
   display: none;
 }
 /* Radio page: genre, Hide station, Report under each lobby card */

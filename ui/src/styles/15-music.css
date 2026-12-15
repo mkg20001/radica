@@ -288,6 +288,16 @@ body.has-global-audio-player {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* a live Spore station (TASK-113): no prev/next/queue, LIVE instead of the time */
+.gap-controls [hidden],
+.gap-right [hidden] {
+  display: none;
+}
+.gap-time.gap-live {
+  color: #f43f5e;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
 
 .gap-right {
   display: flex;

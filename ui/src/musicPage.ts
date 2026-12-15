@@ -168,6 +168,14 @@ export function createMusicPage(deps: MusicPageDeps) {
     if (prevBtn) prevBtn.disabled = state.currentIndex <= 0;
     if (nextBtn) nextBtn.disabled = nextQueueIndex(state) === -1;
     if (queuePill) queuePill.textContent = `${state.currentIndex + 1}/${state.queue.length}`;
+    // a live station has no queue position, no seek and no length
+    const isLive = Boolean(track.live);
+    for (const el of [prevBtn, nextBtn, queuePill]) if (el) el.hidden = isLive;
+    if (seekInput) seekInput.disabled = isLive;
+    if (timeEl) {
+      timeEl.classList.toggle("gap-live", isLive);
+      if (isLive) timeEl.textContent = "LIVE";
+    }
     if (coverEl) {
       coverEl.innerHTML = "♪";
       if (track.coverId) {
@@ -188,9 +196,11 @@ export function createMusicPage(deps: MusicPageDeps) {
     const gen = ++playGen;
     if (audioEl.src.startsWith("blob:")) URL.revokeObjectURL(audioEl.src);
     audioEl.pause();
+    audioEl.srcObject = null;
     audioEl.removeAttribute("src");
     audioEl.load();
     if (seekInput) seekInput.value = "0";
+    if (live && track.releaseId !== `spore:${live.room}`) endLive();
     streamProgressText = "Loading…";
     syncPlayerBar();
     if (timeEl) timeEl.textContent = streamProgressText;
@@ -199,6 +209,14 @@ export function createMusicPage(deps: MusicPageDeps) {
     document.querySelectorAll<HTMLAudioElement>(".ft-card audio, .ft-profile-card audio, #cm-shared-audio").forEach((a) => {
       a.pause();
     });
+
+    if (track.live) {
+      streamProgressText = "";
+      audioEl.srcObject = track.live;
+      syncPlayerBar();
+      void audioEl.play().catch(() => {});
+      return;
+    }
 
     try {
       await streamFreetunesTrack(
@@ -225,6 +243,36 @@ export function createMusicPage(deps: MusicPageDeps) {
         if (timeEl) timeEl.textContent = "Error";
       }
     }
+  }
+
+  // The Spore station playing now (TASK-113): `stop` ends it on the host and frees its audio.
+  let live: { room: string; stop: () => void } | null = null;
+  function endLive() {
+    const l = live;
+    live = null;
+    l?.stop();
+  }
+
+  /** Plays a station from `listenInApp` in the player bar; `title` and `dj` come masked. */
+  function playLive(s: { room: string; title: string; dj: string; stream: MediaStream; stop: () => void }) {
+    endLive();
+    live = { room: s.room, stop: s.stop };
+    playTrack({ releaseId: `spore:${s.room}`, trackIndex: 0, params: "", title: s.title, artist: s.dj, releaseTitle: "Spore Radio", durationMs: 0, chunks: [], live: s.stream });
+  }
+
+  /** Stops the playing station (only if it is `room`, when given) and drops it from the queue. */
+  function stopLive(room?: string, offAir = false) {
+    if (!live || (room && live.room !== room)) return;
+    endLive();
+    const cur = state.queue[state.currentIndex];
+    if (cur?.live && audioEl) {
+      audioEl.pause();
+      audioEl.srcObject = null;
+    }
+    const queue = state.queue.filter((q) => !q.live);
+    state = { ...state, queue, currentIndex: cur && !cur.live ? queue.indexOf(cur) : -1 };
+    syncPlayerBar();
+    if (offAir) deps.showToast("The station is off air.");
   }
 
   function playTrack(track: AudioQueueTrack) {
@@ -817,7 +865,7 @@ export function createMusicPage(deps: MusicPageDeps) {
     audioEl.addEventListener("pause", () => syncPlayerBar());
     audioEl.addEventListener("timeupdate", () => {
       syncWave();
-      if (isSeeking) return;
+      if (isSeeking || state.queue[state.currentIndex]?.live) return;
       const dur = effectiveDuration();
       if (timeEl) {
         const cur = formatAudioTime(audioEl.currentTime);
@@ -884,8 +932,10 @@ export function createMusicPage(deps: MusicPageDeps) {
 
   closePlayerBtn?.addEventListener("click", () => {
     playGen++;
+    endLive();
     if (audioEl) {
       audioEl.pause();
+      audioEl.srcObject = null;
       audioEl.removeAttribute("src");
     }
     state = createAudioQueueState();
@@ -900,6 +950,8 @@ export function createMusicPage(deps: MusicPageDeps) {
     },
     playTrack,
     queueTrack,
+    playLive,
+    stopLive,
   };
 }
 

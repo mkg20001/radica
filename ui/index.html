@@ -1570,6 +1570,14 @@
               <p id="rtc-node-help"><b>Built-in</b> runs rtc-node inside Radica while libp2p calls are on, so a call connects straight away. <b>Local</b> starts nothing and connects to the rtc-node you run on this computer: the first time, your browser opens the node's page to approve Radica, once.</p>
             </div>
           </div>
+          <!-- Listen in Radica (TASK-113): Spore radio through rtc-node, desktop apps with the `radio` capability only -->
+          <div id="radio-inapp-block" class="settings-call-transport" hidden>
+            <label style="display: flex; gap: 6px; align-items: center; font-size: 0.85rem;">
+              <input type="checkbox" id="radio-inapp-toggle" aria-describedby="radio-inapp-note" />
+              Listen to Spore radio in Radica
+            </label>
+            <p id="radio-inapp-note">Adds <b>Listen in Radica</b> to radio cards: the station plays in the Music player. It goes through rtc-node: the DJ and the libp2p relays see your IP address. The first start downloads rtc-node (about 43 MB).</p>
+          </div>
           <!-- Camera and microphone (TASK-106): desktop apps whose host can choose devices (`devices` capability) only.
                Choose… opens the call window in device setup mode; the summary follows a choice saved there or mid-call -->
           <div id="calls-devices-block" class="settings-call-transport" role="group" aria-labelledby="calls-devices-label" hidden>
@@ -1836,7 +1844,8 @@
           <p><b>Spore</b> is a desktop app for live peer-to-peer radio: get it from <b>Apps → Radio</b>. Paste a station link (<code>spore:radio:&lt;id&gt;</code>) in a post, chat or community message to show its radio card, or put it in your profile bio to show the card in your profile's <b>Connections</b> tab. <b>Tune In on Spore</b> opens the station in the Spore app.</p>
           <p>The card says <b>LIVE NOW</b>, <b>OFFLINE</b> or, when your node cannot read the station, <b>STATUS UNKNOWN</b>. It refreshes by itself, within about half a minute. With a Spore release that does not yet refresh its station while on air, a live station reads offline after 90 seconds; so does one whose computer clock is far off.</p>
           <p><b>Station text is not verified</b>: anyone who knows the station link can change the name, the track or the on-air status. Offensive words follow your <b>Settings → Offensive Words</b> choice. People you hide or block have no radio card on their profile; use <b>Hide Author</b> there, or <b>Report</b> and <b>Hide author</b> on the post that carries a link.</p>
-          <p><b>Radio</b> in the left rail (behind <b>More</b> on small screens) lists the stations on air in Spore's public lobby, refreshed every 30 seconds while open. Each card has <b>Tune In on Spore</b> and, when the station shares a web invite, <b>Listen in browser</b>, which opens Spore's web listener: the DJ or relay then sees your IP address. Listening inside Radica is not there yet. <b>Hide station</b> hides it on this device; <b>Report</b> hides it for you and whoever trusts your blocklist and notifies the moderators.</p>
+          <p><b>Radio</b> in the left rail (behind <b>More</b> on small screens) lists the stations on air in Spore's public lobby, refreshed every 30 seconds while open. Each card has <b>Tune In on Spore</b> and, when the station shares a web invite, <b>Listen in browser</b>, which opens Spore's web listener: the DJ or relay then sees your IP address. <b>Hide station</b> hides it on this device; <b>Report</b> hides it for you and whoever trusts your blocklist and notifies the moderators.</p>
+          <p>In <b>Radica Desktop</b>, turn on <b>Settings → Voice &amp; Video Calls → Listen to Spore radio in Radica</b> and live cards get <b>Listen in Radica</b>: the station plays in the Music player at the bottom, marked <b>LIVE</b> (no seeking). Pause mutes it; ✕, another track, <b>Hide station</b> or <b>Report</b> stop it. It goes through rtc-node, so the DJ and the libp2p relays see your IP address; the first start downloads rtc-node (about 43 MB). If you run your own rtc-node, its approval page may open once more. The web version keeps <b>Listen in browser</b>.</p>
         </details>
 
         <details><summary>✉️ Mail on all your devices</summary>

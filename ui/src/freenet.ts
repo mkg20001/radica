@@ -408,8 +408,9 @@ export class FreenetClient {
     } catch {}
     // Without a name yet I still announce myself once (as "Persona @…"), or nobody's Explore would ask for my posts; readers keep a
     // real name over a default one, so a hello sent before my feed arrived cannot overwrite it.
-    // Only once the log is read: unread, `last` looks missing and every start would send another hello.
-    if (this.hasLoadedLog(PEOPLE_LOG) && (profile ? !last || lastName !== data.profile.display_name || Date.now() - last.ts > 7 * 864e5 : !last)) {
+    // Online, only once the log is read: unread, `last` looks missing and every start would send another hello. Offline it
+    // is queued as before; one slot per author, so a needless one only replaces my own.
+    if ((!this.isConnected || this.hasLoadedLog(PEOPLE_LOG)) && (profile ? !last || lastName !== data.profile.display_name || Date.now() - last.ts > 7 * 864e5 : !last)) {
       // the hello carries a proof of work: readers weigh a newcomer's place in their Explore by it
       const hello = { type: "hello", display_name: data.profile.display_name, pow: await this.helloPow(identity.pubkey) };
       // also in `directory` while older builds and the fedlink bridge read only that: one slot per author there too

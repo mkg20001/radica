@@ -405,7 +405,7 @@ nix develop .#e2e -c npm run e2e:matrix  # the Matrix bridge e2e alone (-- --fre
 - **Freenet dApp Architecture**: [Freenet River](https://github.com/freenet/river) (WASM state contract patterns & P2P sync reference)
 - **Freenet Companion Ecosystem**:
   - [Spore](https://github.com/scobru/spore/releases) (Desktop app for live peer-to-peer radio: a `spore:radio:<id>` link in a post, chat or profile bio shows the station with its live, offline or unknown status; station text is not verified. The **Radio** page lists the stations on air in Spore's lobby, with a link to Spore's web listener; in Radica Desktop, **Listen in Radica** plays a station in the Music player through rtc-node)
-  - [FreeTunes](https://github.com/scobru/freetunes) (Decentralized music player & releases; the attester can optionally seed live releases with `FT_SEED=1`, a backup copy on its node, off by default, no availability guarantee: see `attester/README.md`)
+  - [FreeTunes](https://github.com/scobru/freetunes) (Decentralized music player & releases; its `bot/` can seed live releases on a node, a backup copy, off by default, no availability guarantee)
   - [libp2p-rtc](https://github.com/free-network/libp2p-rtc) (`rtc-node`, the libp2p sidecar behind Radica's **libp2p** call backend on Windows, Linux and macOS: protocol v3 with `live` framing, the built-in node or a Local one you run, its multiaddrs and connection graph in the Debug view)
   - [Clover Reader](https://github.com/free-network/clover-reader) (`74GCZ122m8rqodD3NH66jQk6gwYiCQHX9p8H2sfUw2us`) (Feed reader for Freenet sites and feeds, Radica included, by clover; in the Apps Launcher)
   - [FreePolls](https://github.com/scobru/freepolls) (Anonymous polls in posts & chat)

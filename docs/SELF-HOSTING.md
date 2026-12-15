@@ -45,9 +45,9 @@ Follow [attester/README.md](../attester/README.md): Docker compose or CapRover.
   ignores its receipts and handle attestations.
 - A fork published under another key must set `RADICA_APP` for the attester and the bridges (default: the official app).
 - `attester/docker-compose.yml` passes only `DATA_DIR` and `OPENROUTER_API_KEY`. Any other setting (`RADICA_APP`,
-  `RPC_URLS`, `GITHUB_TOKEN`, `FT_CHECK`, ...) must be added to its `environment:` or set on CapRover.
+  `RPC_URLS`, `GITHUB_TOKEN`, ...) must be added to its `environment:` or set on CapRover.
 - Optional switches, all in the attester README: AI moderation helper (`OPENROUTER_API_KEY`), image scan
-  (`IMAGE_SCAN`), The Gardener (`GITHUB_*`), FreeTunes check and seeding (`FT_CHECK`, `FT_SEED`), contract sweep (`SWEEP`).
+  (`IMAGE_SCAN`), The Gardener (`GITHUB_*`), contract sweep (`SWEEP`). The FreeTunes check and seeding are the FreeTunes repo's `bot/`.
 - Moderation: the AI helper only adds reports and holds to the existing `reports` queue; moderators still
   Dismiss or Remove, and authors still see their own held posts.
 
@@ -111,7 +111,6 @@ Back these up; never commit them or paste them in logs or issues.
 | fdev website keys `radica`, `radica-assets`, `radica-filter`, `radica-litert`, `radica-lang-*` | fdev config dir, `freenet/website-keys/` (Windows: `%APPDATA%\freenet\website-keys`) | [README §5](../README.md#5-publish-to-freenet) |
 | `attester.key` (receipts, handle attestations) | `/data/attester.key` (`attester-data` volume) | [attester](../attester/README.md#run) |
 | `moderator.key` (AI helper reports) | `/data/moderator.key` | [attester](../attester/README.md#ai-moderation-helper) |
-| `ante.key` (FreeTunes check, `FT_CHECK` only) | `/data/ante.key` | [attester](../attester/README.md#freetunes-check) |
 | `OPENROUTER_API_KEY`, `GITHUB_TOKEN` (optional) | environment | [attester](../attester/README.md#ai-moderation-helper) |
 | Matrix `bridge.key` | compose: `/data/bridge.key` (`bridge-data` volume); CapRover / attester container: `/data/bridge/bridge.key` | [bridge-matrix](../bridge-matrix/README.md) |
 | `MATRIX_ACCESS_TOKEN` | `bridge-matrix/.env` (gitignored) or environment | [bridge-matrix](../bridge-matrix/README.md#setup) |

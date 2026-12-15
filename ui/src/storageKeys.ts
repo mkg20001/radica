@@ -89,7 +89,8 @@ export const STORAGE_KEY_RULES: readonly StorageKeyRule[] = [
 
   // Non-secret per-device settings and caches (listed for the record: not sensitive, not durable, not hash-safe)
   { prefix: "radica_fedlink_bridge" }, // fedlinkConfig.ts: the chosen fedlink bridge {domain, key}; absent = default
-  { prefix: "radica_fedlink_media" }, // fedlinkConfig.ts: "1" = load fediverse pictures without asking
+  { prefix: "radica_fedlink_media" },
+  { prefix: "radica_radio_in_app" }, // sporeRadio.ts: "1" = Listen in Radica through rtc-node (the IP warning was accepted) // fedlinkConfig.ts: "1" = load fediverse pictures without asking
   { prefix: "radica_fedlink_claimed_", durable: true }, // fedlinkConfig.ts `fedlinkClaimKey(persona, bridge key)`: claim marker, shared package (TASK-112)
   { prefix: "radica_fedlink_" }, // fedlinkConfig.ts `fedlinkCacheKey(persona, bridge key)`: public bridge data, dropped on sign-out
 

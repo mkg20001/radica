@@ -13,6 +13,8 @@ export interface AudioQueueTrack {
   coverId?: string;
   durationMs: number;
   chunks: string[];
+  /** A Spore station playing now (TASK-113): the player sets it as `srcObject` instead of streaming chunks. */
+  live?: MediaStream;
 }
 
 export interface AudioQueueState {
@@ -38,7 +40,16 @@ export const trackKey = (t: Pick<AudioQueueTrack, "releaseId" | "trackIndex">): 
  * Play `track` immediately: if it is already in the queue, jump to it;
  * otherwise append it and select it as current.
  */
+/** `state` without its live items other than `keep`: a stale stream never stays queued for autoplay to land on. */
+function dropLive(state: AudioQueueState, keep?: AudioQueueTrack): AudioQueueState {
+  if (!state.queue.some((q) => q.live && q !== keep)) return state;
+  const current = state.queue[state.currentIndex];
+  const queue = state.queue.filter((q) => !q.live || q === keep);
+  return { ...state, queue, currentIndex: current ? queue.indexOf(current) : -1 };
+}
+
 export function playInQueue(state: AudioQueueState, track: AudioQueueTrack): AudioQueueState {
+  state = dropLive(state, track);
   const k = trackKey(track);
   const existingIdx = state.queue.findIndex((q) => trackKey(q) === k);
   if (existingIdx !== -1) {
@@ -50,6 +61,7 @@ export function playInQueue(state: AudioQueueState, track: AudioQueueTrack): Aud
 
 /** Enqueue `track` without interrupting current playback (unless queue is empty). */
 export function enqueueInQueue(state: AudioQueueState, track: AudioQueueTrack): AudioQueueState {
+  state = dropLive(state, state.queue[state.currentIndex]);
   const k = trackKey(track);
   if (state.queue.some((q) => trackKey(q) === k)) return state;
   const nextQueue = [...state.queue, track];

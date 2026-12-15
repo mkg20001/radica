@@ -358,6 +358,9 @@ function readCaps(): Record<string, any> | null {
  *  Android and older desktops: one transport per call, as before. */
 export const hasDualHost = (): boolean => readCaps()?.dual === true;
 
+/** The host can play a Spore radio station into the page (TASK-113 `op: "radio"`). Absent on Android and older desktops. */
+export const hasRadioHost = (): boolean => readCaps()?.radio === true;
+
 /** The host speaks TASK-106's device choice (`open.devices`, `op: "setup"`, `ev: "devices"`). Absent on Android and
  *  older desktops: they get neither, and calls use the default devices. */
 export const hasCallDevices = (): boolean => readCaps()?.devices === true;

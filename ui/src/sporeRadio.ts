@@ -5,6 +5,8 @@
 import { maskText } from "./caption.ts";
 import { keyOf } from "./contractKey.ts";
 import { escapeHtml as esc } from "./html.ts";
+import { opusSink } from "./opusPlayback.ts";
+import { onRadioEvent, requestRadio, rtcHost, type RtcRadio } from "./rtcHost.ts";
 import { safeStorage } from "./storage.ts";
 
 export const SPORE_REPO = "https://github.com/scobru/spore";
@@ -110,6 +112,24 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 // base64 only, so the invite is safe as is in an href fragment
 const INVITE_RE = /^lp2p:[A-Za-z0-9+/]+={0,2}$/;
+const PEER_RE = /^[1-9A-HJ-NP-Za-km-z]{30,128}$/;
+const PRINTABLE_RE = /^[\x20-\x7e]{0,2048}$/;
+const field = (v: unknown): string | null => (v === undefined ? "" : typeof v === "string" && PRINTABLE_RE.test(v) ? v : null);
+
+/** A ticketless `lp2p:` invite as the host's `radio` op takes it (the host checks the same rules), or null. */
+export function decodeSporeInvite(invite: string): { peer: string; hint: string; stream: string } | null {
+  if (!INVITE_RE.test(invite)) return null;
+  try {
+    const inv = JSON.parse(atob(invite.slice(5)));
+    if (!inv || typeof inv !== "object" || inv.ticket !== undefined || typeof inv.peer !== "string" || !PEER_RE.test(inv.peer)) return null;
+    const hint = field(inv.hint);
+    const stream = field(inv.stream);
+    return hint === null || stream === null ? null : { peer: inv.peer, hint, stream };
+  } catch {
+    return null;
+  }
+}
+
 function sharedInvite(signals: unknown): string {
   if (!signals || typeof signals !== "object") return "";
   let best = "";
@@ -117,13 +137,7 @@ function sharedInvite(signals: unknown): string {
   for (const sig of Object.values(signals as Record<string, unknown>)) {
     const offer = str((sig as { offer?: unknown } | null)?.offer).trim();
     const ts = Number((sig as { ts?: unknown }).ts) || 0;
-    if (!INVITE_RE.test(offer) || ts <= bestTs) continue;
-    try {
-      const inv = JSON.parse(atob(offer.slice(5)));
-      if (typeof inv?.peer !== "string" || inv.ticket !== undefined) continue;
-    } catch {
-      continue;
-    }
+    if (ts <= bestTs || !decodeSporeInvite(offer)) continue;
     [best, bestTs] = [offer, ts];
   }
   return best;
@@ -209,6 +223,9 @@ export function sporeRadioCard(caption: string): string {
     `<a class="btn-primary btn-xs spore-radio-listen-btn" href="${esc(sporeUri)}" target="_blank" rel="noopener noreferrer" title="Tune in via Spore Desktop Client">` +
     `&#x25B6; Tune In on Spore` +
     `</a>` +
+    `<button type="button" class="btn-secondary btn-xs spore-radio-app-btn" hidden title="Plays in Radica's Music player through rtc-node: the DJ and relays see your IP address">` +
+    `&#x1F3A7; Listen in Radica` +
+    `</button>` +
     `<a class="btn-secondary btn-xs spore-radio-web-btn" hidden target="_blank" rel="noopener noreferrer" title="Opens Spore's web listener: the DJ or relay sees your IP address">` +
     `&#x1F3A7; Listen in browser` +
     `</a>` +
@@ -264,6 +281,58 @@ export async function fillSporeRadio(
         else web.removeAttribute("href");
         web.hidden = !href;
       }
+      const app = card.querySelector<HTMLElement>(".spore-radio-app-btn");
+      if (app) {
+        const invite = inAppListen && status === "online" ? (station?.invite ?? "") : "";
+        if (invite) app.setAttribute("data-invite", invite);
+        else app.removeAttribute("data-invite");
+        app.hidden = !invite;
+      }
     }),
   );
+}
+
+// Listen in Radica (TASK-113, desktop): the host listens through rtc-node and forwards the Opus packets.
+let inAppListen = false;
+/** Whether cards offer Listen in Radica: main.ts sets it once, from `hasRadioHost()` and `opusSupported(2)`. */
+export const setInAppListen = (on: boolean): void => void (inAppListen = on);
+
+export const RADIO_IN_APP_KEY = "radica_radio_in_app";
+/** The reader accepted the IP warning; off by default. */
+export const getRadioInApp = (): boolean => safeStorage.getItem(RADIO_IN_APP_KEY) === "1";
+export const setRadioInApp = (on: boolean): void => (on ? safeStorage.setItem(RADIO_IN_APP_KEY, "1") : safeStorage.removeItem(RADIO_IN_APP_KEY));
+
+export type InAppListen = { stream: MediaStream; route: RtcRadio["route"]; stop: () => void } | { error: string };
+
+/** Tunes in to `invite` through the host. Call it from the click handler before any await: the AudioContext is made
+ *  synchronously, so it may start. `stop()` (idempotent) ends the station and frees the audio. */
+export function listenInApp(invite: string): Promise<InAppListen> {
+  const decoded = decodeSporeInvite(invite);
+  if (!decoded) return Promise.resolve({ error: "This station's invite cannot be used" });
+  const ctx = new AudioContext({ sampleRate: 48_000 });
+  void ctx.resume().catch(() => {});
+  const out = ctx.createMediaStreamDestination();
+  let stopped = false;
+  let alive: ReturnType<typeof setInterval> | undefined;
+  const sink = opusSink(ctx, out, { channels: 2, leadS: 0.25, maxAheadS: 1.0, onError: (e) => console.warn("[Radio] decoder:", e) });
+  const off = onRadioEvent((e) => {
+    if (e.ev === "radio_audio") for (const p of e.packets) sink.push(p);
+  });
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    rtcHost({ v: 1, op: "radio_stop" });
+    off();
+    clearInterval(alive);
+    sink.close();
+    void ctx.close().catch(() => {});
+  };
+  return requestRadio(decoded).then((r) => {
+    if (r?.state !== "playing") {
+      stop();
+      return { error: r?.error || "The app did not start the station" };
+    }
+    alive = setInterval(() => rtcHost({ v: 1, op: "radio_alive" }), 5_000);
+    return { stream: out.stream, route: r.route, stop };
+  });
 }

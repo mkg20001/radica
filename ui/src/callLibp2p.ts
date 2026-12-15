@@ -7,6 +7,7 @@
 import { changedInputs, openCapture, type CallDevices, type DeviceKind } from "./callDevices.ts";
 import { serialQueue, withoutDevice, type CallMedia, type CallMediaDeps, type CallVideoStats } from "./callMedia.ts";
 import type { CallDescription, CallMediaKind, P2pInfo } from "./calls.ts";
+import { opusSink } from "./opusPlayback.ts";
 import { RtcNode, type Framing, type RtcChannel } from "./rtcNode.ts";
 
 export const VIDEO_PROTOCOL = "/radica/call/video/1";
@@ -545,29 +546,8 @@ export function createCallLibp2p(
   /** The other side's audio, with a small jitter buffer (media.js). */
   function audioSink(): (chunk: Chunk) => void {
     const { ctx, out } = audio!;
-    let next = 0;
-    const decoder = keep(
-      new AudioDecoder({
-        output: (data) => {
-          const buffer = ctx.createBuffer(1, data.numberOfFrames, data.sampleRate);
-          data.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: "f32-planar" });
-          data.close();
-          // behind (a gap): restart 60 ms ahead; far ahead (a burst): drop, to keep latency low
-          if (next < ctx.currentTime) next = ctx.currentTime + 0.06;
-          if (next > ctx.currentTime + 0.3) return;
-          const source = ctx.createBufferSource();
-          source.buffer = buffer;
-          source.connect(out);
-          source.start(next);
-          next += buffer.duration;
-        },
-        error: fail,
-      }),
-    );
-    decoder.configure({ codec: "opus", sampleRate: 48_000, numberOfChannels: 1 });
-    return (c) => {
-      if (decoder.state === "configured") decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: c.timestamp, data: c.data }));
-    };
+    const sink = keep(opusSink(ctx, out, { channels: 1, leadS: 0.06, maxAheadS: 0.3, onError: fail }));
+    return (c) => sink.push(c.data, c.timestamp);
   }
 
   /** Asks the sender of `channel` (the video we receive) for a keyframe, at most once a second. */

@@ -96,7 +96,7 @@ Docs: `updates.ts` entry (user-visible fix). `#guide-modal`: none (no new capabi
 - [x] [core] core-2 (after: core-1): `ui/src/freenet.ts`: the own-inbox poll timer started in `connect()` (once,
   `chatOnly` too), `lastPoll` reset on a persona change in `setIdentity`; `onLoaded` marks `dmRefSeeded` for
   `inbox/<me>`. No other file.
-- [ ] [ui] ui-1 (after: core-2, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top, e.g. "**Fixed: first
+- [x] [ui] ui-1 (after: core-2, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top, e.g. "**Fixed: first
   messages arrive right away**: a direct message to someone nobody had written to before now shows up on their side
   within seconds, without reopening the app or turning calls on. Nothing to do." No `#guide-modal` change.
 - [ ] [test] test-1 (after: core-1): `ui/tests/refresh.test.ts`: `ownInboxPollDue`: live (any `liveAge` number) never

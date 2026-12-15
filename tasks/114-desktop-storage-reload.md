@@ -58,7 +58,7 @@ Goal: a page load inside the running app sees the storage as last written, not a
 - CHANGELOG fix entry, updates entry (users saw Sign Out "not working" in the desktop app).
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-15)
 
 ## Plan
 
@@ -397,18 +397,31 @@ Not applicable, as in rev 1: storage plumbing only, no user-generated content.
   > `(declined)` (`false`), `(request failed)` (throw/reject). `tsc`, `npm test` (1631 pass), `npm run build`
   > (await kept in the `storage-*.js` chunk) and `npm run cli:build` pass. Harness round-trip time: not measured
   > here (needs core-3); core-3's done note quotes the `[storage] host answered in N ms` line.
-- [ ] [test] test-1 (after: core-2): `ui/tests/whoiam.test.ts`: with a stub `__radicaNative` (spy `setAll`) and a stub
+- [x] [test] test-1 (after: core-2): `ui/tests/whoiam.test.ts`: with a stub `__radicaNative` (spy `setAll`) and a stub
   `window` / `parent.postMessage`, `safeStorage.removeItem(...)` then `restart()`: `setAll` is called (without the
   removed key) before the `navigate` post; with nothing pending, `restart()` posts `navigate` and does not call
   `setAll`.
-- [ ] [test] test-5 (after: core-4): `ui/tests/storage.test.ts`, `waitForNativeStorage`: no bridge / no `loadAll` ->
+  > done (tester, 2026-12-15): 3 tests in `ui/tests/whoiam.test.ts` (`whoiam / restart: …`): a removal then
+  > `restart()` -> `setAll` (blob without `radica_session`, other keys kept) strictly before the one `navigate` post
+  > (to `linkBase()`, target `"*"` from the opaque origin); nothing pending -> only the `navigate` post; two restarts
+  > in a row -> one `setAll`, two navigates. The first and third fail against the pre-core-2 `whoiam.ts` (checked).
+- [x] [test] test-5 (after: core-4): `ui/tests/storage.test.ts`, `waitForNativeStorage`: no bridge / no `loadAll` ->
   `"none"` at once, no warn; `loadAll` resolves `true` -> `"fresh"`; `false` -> `"launch"` + one warn; rejects or
   throws -> `"launch"` + warn; never settles -> `"launch"` after `ms` (small `ms` or mock timers) + warn, and a late
   `true` changes nothing; timer cleared on the fast path (no pending handle). Replace: a stub bridge whose `getAll`
   returns the launch blob until `loadAll` resolves and the fresh blob after; after the wait, `new SafeStorage()`
   has the fresh keys and not a key only in the launch blob (e.g. `radica_session`). Importing `storage.ts` with no
   bridge still works (existing tests). `npm test`.
-- [ ] [test] test-2 (after: core-3, core-4, core-2): `ui/testnet/e2e/signout-reload.mjs` (header comment with the command, run
+  > done (tester, 2026-12-15): 9 tests in `ui/tests/storage.test.ts` (`waitForNativeStorage: …`, `storage.ts
+  > module: …`): `"none"` for no bridge / `null` / no or non-function `loadAll` (no warn, no timer, no delay);
+  > `true` -> `"fresh"`, called once as a bridge method, timer cleared (wrapped `setTimeout`/`clearTimeout`, 0 pending),
+  > one `[storage] host answered in N ms` debug line without the store; `false` -> `"launch"` + one `(declined)` warn;
+  > reject / sync throw -> `"launch"` + `(request failed)` warn each; never settles -> `"launch"` after `ms` (40 ms) +
+  > one `within 40 ms` warn, a late `true` adds no warn and no debug line; replace: after the wait `new SafeStorage()`
+  > has the fresh keys, not `radica_session` / a launch-only key; without the wait the constructor reads the launch
+  > copy (the bug); a fresh module instance of `storage.ts` (`?query` import) with a desktop bridge makes one request
+  > and its `safeStorage` hydrates the fresh blob; a host that declines leaves the launch copy and one warn.
+- [x] [test] test-2 (after: core-3, core-4, core-2): `ui/testnet/e2e/signout-reload.mjs` (header comment with the command, run
   after `e2e-signin`, no `--fresh`, `--no-fedlink`): `skip` unless A launched signed in as Alice; check
   `getAll()` holds `radica_session`; `signOut(h, "A")` (lib.mjs) reaches the guest banner; reload in-app the way
   `restart()` does (`parent.postMessage({__freenet_shell__: true, type: "navigate", href: h.urls.radica}, "*")`);
@@ -419,12 +432,58 @@ Not applicable, as in rev 1: storage plumbing only, no user-generated content.
   > read the store with `await __radicaNative.loadAll(); __radicaNative.getAll()` (memoised, no second request) or
   > through the page's `safeStorage`, never a bare `getAll()` right after the reload. Also set and check one
   > non-sensitive key (e.g. `radica_sound_enabled`) across the reload (the "settings revert" half).
-- [ ] [test] test-3 (after: test-2): `ui/scripts/ci-e2e-lib.mjs`: required step `e2e-signout` right after `e2e-signin`
+  > done (tester, 2026-12-15): `ui/testnet/e2e/signout-reload.mjs`. Reads the store only as booleans / the sound
+  > value (`loadAll()` then `getAll()` in the frame; falls back to `getAll()` with `fresh: false` on a host without
+  > `loadAll`, so it also runs on the pre-fix code). Steps: launched as Alice (else `skip`), one timed `storage-read`
+  > round trip, flip Settings' sound switch, `signOut`, store has no session and the new sound value, in-app
+  > `navigate` reload, guest for 30 s (15 checks), store `fresh` with no session and the new sound value, the switch
+  > shows it; `signInViaMock` Alice, wait out the 1 s write debounce, reload, Alice again with a session in the store;
+  > sound switch put back as found. Harness port 7620, `--no-fedlink`, after a `--fresh` `signin-alice.mjs`
+  > (run `20261215-060900`):
+  > - pre-fix (`965b9d78` web.rs, storage.ts, platformBridge.ts, whoiam.ts checked out, restored after, `git diff
+  >   HEAD` of those paths empty): run `20261215-060959`, exit 1, `A: guest banner after signing out Alice (testnet):
+  >   timed out after 90 s` (failure shot: Alice's profile back after Sign Out; no `storage-read` reply).
+  > - HEAD: run `20261215-061237`, exit 0, `PASS: Sign Out sticks across in-app reloads, settings survive them, a new
+  >   sign-in sticks`; `storage-read` round trip from the frame 15 ms; in-app reload to a complete document 318 / 346 ms.
+  >   The boot-time `[storage] host answered in N ms` debug line is not captured (the harness has no page console).
+- [x] [test] test-3 (after: test-2): `ui/scripts/ci-e2e-lib.mjs`: required step `e2e-signout` right after `e2e-signin`
   (`HEADLESS_NO_FEDLINK`, no `--fresh`, ~15 min, `needs` like `e2e-signin`); `ui/tests/ciE2e.test.ts` expectations
   (order, required list, script path).
-- [ ] [test] test-4 (after: all): `cargo test -p radica-desktop`, `npm test`, `npm run build`; the e2e alone and via
+  > done (tester, 2026-12-15): step `e2e-signout` (required, A alone, `--no-fedlink`, no `--fresh`, 15 min, needs as
+  > `e2e-signin`) right after `e2e-signin`; `ciE2e.test.ts`: order, harness list, the A-alone exception, the exact
+  > cmd / script / kind / timeout / needs, "right after e2e-signin". `README.md`'s CI step list names it.
+- [x] [test] test-4 (after: all): `cargo test -p radica-desktop`, `npm test`, `npm run build`; the e2e alone and via
   `npm run ci:e2e -- --only e2e-signin,e2e-signout,e2e-two-users` with your own `RADICA_HARNESS_PORT`; AGENTS.md
   rules; `CHANGELOG.md` FIX entry (5.9.0 block); under TASK-113 test-2's blocker note add "> fixed by TASK-114"; in
   the PR description, the TASK-112 6b interaction from the Plan; check CONTEXT **Live storage read** matches what
   shipped; then tell the orchestrator TASK-113 test-3 / test-4 (Bob -> Carol -> Bob) are unblocked; close this spec
   and its `ISSUES.md` row.
+  > done (tester, 2026-12-15), all at HEAD `8f4ed00d` + the test files:
+  > - `cargo test -p radica-desktop` (in `nix develop .#e2e`): 206 + 1 passed, 0 failed (incl. `storage_ipc_…`,
+  >   `read_storage_now_…`, `storage_reply_script_…`). `npm test`: 1643 pass, 0 fail. `npm run build`: OK (top-level
+  >   await kept); `npm run cli:build`: OK.
+  > - e2e alone: see test-2 (pre-fix run `20261215-060959` fails at Sign Out, HEAD run `20261215-061237` passes).
+  > - `RADICA_HARNESS_PORT=7620 RADICA_E2E_CALL_REQUIRED=1 npm run ci:e2e -- --only
+  >   e2e-signin,e2e-signout,e2e-two-users,e2e-call` (in `nix develop .#e2e`, no `DISPLAY`/`WAYLAND_DISPLAY`): exit 0,
+  >   4/4 passed: e2e-signin 50.6 s (`20261215-061451`), e2e-signout 1 min 04 s (`20261215-061542`, round trip 2 ms,
+  >   reloads 275 / 335 ms), e2e-two-users 36.3 s (`20261215-061646`), e2e-call (required) 44.5 s (`20261215-061722`).
+  >   Screenshots read: guest page with "Read-only mode" after Sign Out and after the reload; Alice's profile after
+  >   signing in again and reloading (the fresh-boot shot still shows the `@G1Fs…` placeholder handle before the
+  >   handles log is in, as on any boot; not a storage issue).
+  > - AGENTS.md: `updates.ts` entry (ui-1) present; no `#guide-modal` / README Key Features change (a fix, no new
+  >   capability; README's CI step list names `e2e-signout`); moderation n/a (storage plumbing, no user content);
+  >   `CONTEXT.md` **Live storage read** matches the shipped code (`storage-read`, `__radicaStorageReply`,
+  >   `NATIVE_STORAGE_WAIT_MS` 1500, `restart()` flush). `CHANGELOG.md` FIX entry in the 5.9.0 block.
+  > - Not done by request of the orchestrator: the "> fixed by TASK-114" line under TASK-113 test-2's blocker note
+  >   (`tasks/113-*.md` is another tester's file): the orchestrator adds it. TASK-113 test-3 / test-4 (Bob -> Carol ->
+  >   Bob) are unblocked.
+
+## PR description note (TASK-112 interaction)
+TASK-112 (`feat/fedlink-autostart`, PR #546, not merged) relies on the bug fixed here: its fedlink e2e phase 6b gets a
+clean reload from `--drop-storage` because "a reload inside a running app gets the launch-time blob back". With
+TASK-114 an in-app reload reads the storage file as it is now, which holds the `radica_fedlink_*` keys written
+during the run, so `--drop-storage` alone no longer makes 6b clean. Whichever PR merges second must: in 6b, strip the
+keys from the native store in the same evaluation as the `window.name` strip
+(`__radicaNative.setAll(JSON.stringify(<getAll() minus radica_fedlink_*>))`, then shadow `__radicaNative.setAll`
+with a no-op on the old page so its `pagehide` flush cannot write them back), and change CONTEXT's `--drop-storage`
+sentence to say it only shapes the first load.

@@ -60,6 +60,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
     "desktop-test",
     "desktop-build",
     "e2e-signin",
+    "e2e-signout",
     "e2e-two-users",
     "e2e-close-b",
     "e2e-fedi-nobridge",
@@ -88,7 +89,7 @@ test("STEPS: the planned order, ids unique, kinds and timeouts", () => {
 
 test("STEPS: harness steps run the headless harness on existing e2e scripts, the first one fresh", () => {
   const harness = STEPS.filter((s) => s.harness);
-  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-two-users", "e2e-close-b", "e2e-fedi-nobridge", "e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
+  assert.deepEqual(harness.map((s) => s.id), ["e2e-signin", "e2e-signout", "e2e-two-users", "e2e-close-b", "e2e-fedi-nobridge", "e2e-call", "e2e-call-matrix", "e2e-call-video", "e2e-call-devices", "e2e-call-hangup", "e2e-fedlink"]);
   for (const s of harness) {
     assert.deepEqual(s.cmd.slice(0, 3), ["node", "ui/scripts/testnet-headless.mjs", "run"]);
     assert.equal(s.cmd.at(-1), s.script);
@@ -98,8 +99,8 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   assert.ok(harness[0].cmd.includes("--fresh"));
   for (const s of harness.slice(1)) {
     assert.ok(!s.cmd.includes("--fresh"), `${s.id} reuses the testnet`);
-    // e2e-fedlink (TASK-105) and e2e-fedi-nobridge (TASK-102) run A alone
-    if (s.id !== "e2e-fedlink" && s.id !== "e2e-fedi-nobridge") assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
+    // e2e-fedlink (TASK-105), e2e-fedi-nobridge (TASK-102) and e2e-signout (TASK-114) run A alone
+    if (!["e2e-fedlink", "e2e-fedi-nobridge", "e2e-signout"].includes(s.id)) assert.ok(s.cmd.includes("--b"), `${s.id} starts B`);
     // TASK-102: fedlink is on by default; every harness step but e2e-fedlink keeps it off, right after `run`
     if (s.id === "e2e-fedlink") assert.ok(!s.cmd.includes("--no-fedlink") && !s.cmd.includes("--fedlink"), "e2e-fedlink proves the default");
     else {
@@ -111,6 +112,14 @@ test("STEPS: harness steps run the headless harness on existing e2e scripts, the
   // TASK-112: A launches without the fedlink cache and claim marker, so fedlink.mjs's clean reload proves the autostart
   assert.deepEqual(fed.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--drop-storage", "radica_fedlink_", "--script", "ui/testnet/e2e/fedlink.mjs"]);
   assert.ok(!fed.cmd.includes("--b"));
+  // TASK-114: the sign-out step: required, A alone, right after e2e-signin (whose stored session it signs out)
+  const so = STEPS.find((s) => s.id === "e2e-signout");
+  assert.deepEqual(so.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--no-fedlink", "--script", "ui/testnet/e2e/signout-reload.mjs"]);
+  assert.equal(so.script, "ui/testnet/e2e/signout-reload.mjs");
+  assert.equal(so.kind, "required");
+  assert.equal(so.timeoutMin, 15);
+  assert.deepEqual(so.needs, STEPS.find((s) => s.id === "e2e-signin").needs);
+  assert.equal(IDS.indexOf("e2e-signout"), IDS.indexOf("e2e-signin") + 1, "right after e2e-signin");
   // TASK-102: the no-bridge step: required, A alone, right after e2e-close-b, no extra tools
   const nob = STEPS.find((s) => s.id === "e2e-fedi-nobridge");
   assert.deepEqual(nob.cmd, ["node", "ui/scripts/testnet-headless.mjs", "run", "--no-fedlink", "--script", "ui/testnet/e2e/fedi-nobridge.mjs"]);

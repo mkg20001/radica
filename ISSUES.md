@@ -92,7 +92,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
 | `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
-| `TASK-114` | Desktop app restores launch-time storage on in-app reload (Sign Out does not stick) | 🟡 IN_PROGRESS | High | [`tasks/114-desktop-storage-reload.md`](tasks/114-desktop-storage-reload.md) |
+| `TASK-114` | Desktop app restores launch-time storage on in-app reload (Sign Out does not stick) | 🟢 DONE (2026-12-15) | High | [`tasks/114-desktop-storage-reload.md`](tasks/114-desktop-storage-reload.md) |
 | `TASK-113` | A call to someone who never wrote back says why it cannot ring | 🟡 IN_PROGRESS | High | [`tasks/113-call-first-contact.md`](tasks/113-call-first-contact.md) |
 | `TASK-112` | The fediverse bridge starts with the app after a reload | 🟢 DONE (2026-12-15) | High | [`tasks/112-fedlink-autostart.md`](tasks/112-fedlink-autostart.md) |
 | `TASK-110` | One self-hosting guide for the whole infrastructure | 🟢 DONE (2026-12-14) | Medium | [`tasks/110-self-hosting-guide.md`](tasks/110-self-hosting-guide.md) |

@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NATIVE_BLOB_BUDGET, SafeStorage, safeStorage } from "../src/storage.ts";
+import {
+  NATIVE_BLOB_BUDGET,
+  NATIVE_STORAGE_WAIT_MS,
+  SafeStorage,
+  safeStorage,
+  waitForNativeStorage,
+} from "../src/storage.ts";
 
 test("safeStorage: stores and retrieves items without throwing", () => {
   safeStorage.setItem("test_key", "test_val");
@@ -538,5 +544,233 @@ test("safeStorage: getItem('radica_secret_*') reads external window.localStorage
     if (origWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = origWindow;
     (safeStorage as any).localStorageAvailable = null;
+  }
+});
+
+// ---- TASK-114: waitForNativeStorage, a new desktop document waits for the host's current storage file ----
+
+/** Collects warn calls; silences and records console.debug (the round-trip line) for the duration of `fn`. */
+async function withConsole<T>(fn: (warns: unknown[][], debugs: unknown[][]) => Promise<T>): Promise<T> {
+  const warns: unknown[][] = [];
+  const debugs: unknown[][] = [];
+  const origDebug = console.debug;
+  console.debug = (...a: unknown[]) => void debugs.push(a);
+  try {
+    return await fn(warns, debugs);
+  } finally {
+    console.debug = origDebug;
+  }
+}
+
+/** Tracks setTimeout handles made while `fn` runs, to prove none is left pending. */
+async function trackTimers<T>(fn: () => Promise<T>): Promise<{ value: T; pending: number }> {
+  const origSet = globalThis.setTimeout;
+  const origClear = globalThis.clearTimeout;
+  const live = new Set<unknown>();
+  (globalThis as any).setTimeout = (cb: (...a: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+    const h = origSet(
+      (...a: unknown[]) => {
+        live.delete(h);
+        cb(...a);
+      },
+      ms,
+      ...rest,
+    );
+    live.add(h);
+    return h;
+  };
+  (globalThis as any).clearTimeout = (h: any) => {
+    live.delete(h);
+    origClear(h);
+  };
+  try {
+    const value = await fn();
+    return { value, pending: live.size };
+  } finally {
+    globalThis.setTimeout = origSet;
+    globalThis.clearTimeout = origClear;
+  }
+}
+
+test("waitForNativeStorage: no bridge or no loadAll -> \"none\" at once, no warn, no timer", async () => {
+  assert.equal(NATIVE_STORAGE_WAIT_MS, 1500);
+  await withConsole(async (warns, debugs) => {
+    const warn = (...a: unknown[]) => void warns.push(a);
+    for (const bridge of [undefined, null, {}, { getAll: () => "{}", setAll: () => {} }, { loadAll: "nope" } as any]) {
+      const t0 = Date.now();
+      const { value, pending } = await trackTimers(() => waitForNativeStorage(bridge, 10_000, warn));
+      assert.equal(value, "none");
+      assert.equal(pending, 0);
+      assert.ok(Date.now() - t0 < 1000, "no delay without loadAll");
+    }
+    assert.equal(warns.length, 0);
+    assert.equal(debugs.length, 0);
+  });
+});
+
+test("waitForNativeStorage: loadAll true -> \"fresh\", timer cleared, round trip logged without the store", async () => {
+  await withConsole(async (warns, debugs) => {
+    let calls = 0;
+    const secret = "do-not-log-this-session-blob";
+    const bridge = {
+      getAll: () => JSON.stringify({ radica_session: secret }),
+      loadAll: function (this: unknown) {
+        calls++;
+        assert.equal(this, bridge, "called as a bridge method");
+        return Promise.resolve(true);
+      },
+    };
+    const { value, pending } = await trackTimers(() =>
+      waitForNativeStorage(bridge, 60_000, (...a) => void warns.push(a)),
+    );
+    assert.equal(value, "fresh");
+    assert.equal(calls, 1);
+    assert.equal(pending, 0, "the fallback timer is cleared on the fast path");
+    assert.equal(warns.length, 0);
+    assert.equal(debugs.length, 1);
+    assert.match(String(debugs[0][0]), /^\[storage\] host answered in \d+ ms$/);
+    assert.ok(!JSON.stringify(debugs).includes(secret), "the store is never logged");
+  });
+});
+
+test("waitForNativeStorage: loadAll false -> \"launch\" with one warn", async () => {
+  await withConsole(async (warns, debugs) => {
+    const { value, pending } = await trackTimers(() =>
+      waitForNativeStorage({ loadAll: async () => false }, 60_000, (...a) => void warns.push(a)),
+    );
+    assert.equal(value, "launch");
+    assert.equal(pending, 0);
+    assert.equal(warns.length, 1);
+    assert.match(String(warns[0][0]), /declined.*launch copy/);
+    assert.equal(debugs.length, 0);
+  });
+});
+
+test("waitForNativeStorage: loadAll rejects or throws -> \"launch\" with one warn each", async () => {
+  await withConsole(async (warns) => {
+    const warn = (...a: unknown[]) => void warns.push(a);
+    const rejecting = { loadAll: () => Promise.reject(new Error("ipc gone")) };
+    const throwing = {
+      loadAll: (): Promise<boolean> => {
+        throw new Error("no ipc");
+      },
+    };
+    for (const bridge of [rejecting, throwing]) {
+      const { value, pending } = await trackTimers(() => waitForNativeStorage(bridge, 60_000, warn));
+      assert.equal(value, "launch");
+      assert.equal(pending, 0);
+    }
+    assert.equal(warns.length, 2);
+    for (const w of warns) assert.match(String(w[0]), /request failed.*launch copy/);
+    assert.ok(!warns.some((w) => String(w).includes("ipc gone")), "the error text is not needed in the warn");
+  });
+});
+
+test("waitForNativeStorage: a host that never answers -> \"launch\" after ms; a late true changes nothing", async () => {
+  await withConsole(async (warns, debugs) => {
+    let answer!: (v: boolean) => void;
+    const bridge = { loadAll: () => new Promise<boolean>((r) => (answer = r)) };
+    const t0 = Date.now();
+    const result = await waitForNativeStorage(bridge, 40, (...a) => void warns.push(a));
+    const took = Date.now() - t0;
+    assert.equal(result, "launch");
+    assert.ok(took >= 35, `waited ${took} ms`);
+    assert.ok(took < 1000, `waited ${took} ms`);
+    assert.equal(warns.length, 1);
+    assert.match(String(warns[0][0]), /within 40 ms.*launch copy/);
+
+    answer(true); // the host answers late
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(warns.length, 1, "no second warn");
+    assert.equal(debugs.length, 0, "a late answer is not reported as fresh");
+  });
+});
+
+test("waitForNativeStorage: after the wait a new SafeStorage hydrates the fresh blob, not the launch copy", async () => {
+  const origBridge = (globalThis as any).__radicaNative;
+  const launch = JSON.stringify({
+    radica_session: JSON.stringify({ persona: "ab".repeat(32), type: "viso" }),
+    radica_sound_enabled: "true",
+    radica_launch_only: "1",
+  });
+  const fresh = JSON.stringify({ radica_sound_enabled: "false", radica_fresh_only: "2" });
+  let loaded = false;
+  const bridge = {
+    getAll: () => (loaded ? fresh : launch),
+    setAll: () => {},
+    loadAll: () => new Promise<boolean>((r) => setTimeout(() => ((loaded = true), r(true)), 5)),
+  };
+  try {
+    (globalThis as any).__radicaNative = bridge;
+    await withConsole(async () => {
+      assert.equal(await waitForNativeStorage(bridge, 5_000, () => assert.fail("no warn expected")), "fresh");
+    });
+    const s = new SafeStorage();
+    assert.equal(s.getItem("radica_session"), null, "the signed-out session does not come back");
+    assert.equal(s.getItem("radica_launch_only"), null);
+    assert.equal(s.getItem("radica_sound_enabled"), "false", "a setting changed after launch survives");
+    assert.equal(s.getItem("radica_fresh_only"), "2");
+  } finally {
+    (globalThis as any).__radicaNative = origBridge;
+  }
+});
+
+test("waitForNativeStorage: without the wait the constructor would read the launch copy (the TASK-114 bug)", () => {
+  const origBridge = (globalThis as any).__radicaNative;
+  try {
+    (globalThis as any).__radicaNative = {
+      getAll: () => JSON.stringify({ radica_session: "launch-session" }),
+      setAll: () => {},
+      loadAll: () => new Promise<boolean>(() => {}),
+    };
+    assert.equal(new SafeStorage().getItem("radica_session"), "launch-session");
+  } finally {
+    (globalThis as any).__radicaNative = origBridge;
+  }
+});
+
+test("storage.ts module: with a desktop bridge, importing it waits for loadAll before safeStorage hydrates", async () => {
+  const origBridge = (globalThis as any).__radicaNative;
+  let loaded = false;
+  let requests = 0;
+  try {
+    (globalThis as any).__radicaNative = {
+      getAll: () =>
+        loaded ? JSON.stringify({ radica_theme: "dark" }) : JSON.stringify({ radica_session: "launch", radica_theme: "light" }),
+      setAll: () => {},
+      loadAll: () => {
+        requests++;
+        return new Promise<boolean>((r) => setTimeout(() => ((loaded = true), r(true)), 20));
+      },
+    };
+    await withConsole(async (_w, debugs) => {
+      const mod = await import("../src/storage.ts?task114-fresh");
+      assert.equal(requests, 1, "one request per document");
+      assert.equal(mod.safeStorage.getItem("radica_session"), null);
+      assert.equal(mod.safeStorage.getItem("radica_theme"), "dark");
+      assert.equal(debugs.length, 1);
+    });
+  } finally {
+    (globalThis as any).__radicaNative = origBridge;
+  }
+});
+
+test("storage.ts module: a desktop host that declines leaves the launch copy in safeStorage", async () => {
+  const origBridge = (globalThis as any).__radicaNative;
+  const origWarn = console.warn;
+  const warns: unknown[][] = [];
+  try {
+    console.warn = (...a: unknown[]) => void warns.push(a);
+    (globalThis as any).__radicaNative = {
+      getAll: () => JSON.stringify({ radica_session: "launch" }),
+      setAll: () => {},
+      loadAll: async () => false,
+    };
+    const mod = await import("../src/storage.ts?task114-declined");
+    assert.equal(mod.safeStorage.getItem("radica_session"), "launch");
+    assert.equal(warns.filter((w) => /launch copy/.test(String(w[0]))).length, 1);
+  } finally {
+    console.warn = origWarn;
+    (globalThis as any).__radicaNative = origBridge;
   }
 });

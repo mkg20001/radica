@@ -66,6 +66,17 @@ export const STEPS = [
     harness: true,
   },
   {
+    // TASK-114: A launched with e2e-signin's stored session signs out, and stays signed out across in-app reloads
+    id: "e2e-signout",
+    title: "E2E: Sign Out sticks across in-app reloads",
+    cmd: [...HEADLESS_NO_FEDLINK, "--script", "ui/testnet/e2e/signout-reload.mjs"],
+    script: "ui/testnet/e2e/signout-reload.mjs",
+    timeoutMin: 15,
+    kind: "required",
+    needs: ["build", "tools", "desktop-build"],
+    harness: true,
+  },
+  {
     id: "e2e-two-users",
     title: "E2E: two users (follow, DM)",
     cmd: [...HEADLESS_NO_FEDLINK, "--b", "--script", "ui/testnet/e2e/two-users.mjs"],

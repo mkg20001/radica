@@ -6,6 +6,10 @@
 // TASK-102: fedlink is on by default, so no flag is needed (the harness gives A's runner `--fedlink`):
 //   nix run .#desktop-testnet-headless -- run --script ui/testnet/e2e/fedlink.mjs
 //   npm run app:testnet-headless -- run --script ui/testnet/e2e/fedlink.mjs    (inside nix develop .#testnet or .#e2e-fedlink)
+// TASK-112: phase 6b (a clean reload: the bridge starts again without opening the tab) needs A's storage file without
+// fedlink keys at launch, so add `--drop-storage radica_fedlink_` (the CI step `e2e-fedlink` does); without it the phase
+// is skipped with a log line and the rest runs:
+//   npm run app:testnet-headless -- run --drop-storage radica_fedlink_ --script ui/testnet/e2e/fedlink.mjs
 // Never the production bridge: the build points at the local one (status.json `bridge.domain`, `localhost:<port>`), and
 // the Fediverse tab names exactly that domain and shows it as connected.
 import { clickWhere, log, openFediverseTab, signInViaMock, signedInName, skip, sleep, until } from "./lib.mjs";
@@ -61,7 +65,7 @@ export default async (h) => {
   // ---- 1. Alice signs in, opens Identity → Fediverse: the local bridge is connected ----
   await signInViaMock(h, "A", "Alice (testnet)");
   if ((await signedInName(h, "A")) !== "Alice (testnet)") throw new Error("A is not Alice");
-  const p = await h.page("A");
+  let p = await h.page("A");
   await openFediverseTab(h, p);
   const domainShown = await textOf(p, "fedi-bridge-domain");
   log(`Fediverse tab: bridge shown as "${domainShown}"`);
@@ -203,6 +207,85 @@ export default async (h) => {
   const mention = await until("GTS: mention notification", async () => (await notifications(api, ["mention"])).find((n) => n.status?.id === desc.id), 60_000, 3000).catch(() => null);
   log(mention ? `GTS mention notification for gerda (${mention.id})` : "no mention notification for gerda (the bridge's mention may be missing)");
   if (!mention) throw new Error("gerda got no mention notification for Alice's reply");
+
+  // ---- 6b. clean reload (TASK-112): the bridge starts with the app, without opening Identity → Fediverse ----
+  // What a clean reload has to drop, and how. In the desktop app `safeStorage` hydrates (storage.ts constructor) from:
+  // - `window.__radicaNative.getAll()`: the storage file read ONCE when the app launched (web.rs
+  //   `native_storage_script`, `var initial = <launch blob>`); every new document gets that launch-time blob back,
+  //   whatever was written since. No in-page change reaches the next document, so only `--drop-storage
+  //   radica_fedlink_` (keys stripped from A's storage file before A starts) keeps them out of it.
+  // - `window.name`: it survives the navigation below. Measured on this harness (TASK-112 test-4): the shell's
+  //   `navigate` (the path `restart()` takes, whoiam.ts `goTo`) keeps the frame's `window.name`, so the new page got the
+  //   fedlink cache back from it. A user's real reload starts a new frame with an empty name. So this phase strips
+  //   every `radica_fedlink_*` key (cache AND claim marker: only the node's durable copy may bring the marker back) from
+  //   `window.name` through the real setter, then shadows `window.name` on the old page so its last sync (`pagehide`
+  //   flush, a poll's write) cannot put them back, and navigates in the same evaluation.
+  // - the `#auth_state` hash: the plain URL has none (and fedlink keys are not hash-safe).
+  // The node and its delegate are kept, so the durable marker can come back from the node, and nothing else can.
+  const dropsFedlink = (h.dropStorage ?? []).some((pre) => "radica_fedlink_".startsWith(pre));
+  if (!dropsFedlink) {
+    log(`6b skipped: A's launch storage may hold the fedlink cache (no --drop-storage radica_fedlink_; got ${js(h.dropStorage ?? [])}), so a reload would not be clean`);
+  } else {
+    const fedKeys = `(() => { const out = { native: [], name: [] }; try { out.native = Object.keys(JSON.parse(window.__radicaNative?.getAll?.() || "{}")).filter((k) => k.startsWith("radica_fedlink_")); } catch (e) { out.native = ["(unreadable: " + e.message + ")"]; } try { const n = String(window.name || ""); out.name = n.startsWith("__radica_store__:") ? Object.keys(JSON.parse(n.slice("__radica_store__:".length))).filter((k) => k.startsWith("radica_fedlink_")) : []; } catch { out.name = ["(unreadable)"]; } return out; })()`;
+    // not an assertion by itself: code without the marker (before TASK-112) must fail at the decisive wait below, the
+    // bridge not coming back after the reload, not here
+    const marker = await until("A: claim marker in page storage", async () => {
+      const k = await p.eval(fedKeys);
+      return k.native.find((x) => x.startsWith("radica_fedlink_claimed_")) ?? null;
+    }, 60_000, 1000).catch(() => null);
+    log(marker
+      ? `6b: claim marker ${marker.slice(0, 40)}… in page storage; waiting 10 s for the durable save (1.5 s delay) to reach the node`
+      : "6b: NO claim marker in page storage after 60 s (code without TASK-112?); reloading anyway, the bridge must still come back");
+    await sleep(10_000);
+    // leave Identity (a rail page) for Home, so nothing of the old page's tab state is in play
+    await p.clickElement("#rail-home-btn").catch(() => p.eval(`document.getElementById("rail-home-btn")?.click()`));
+    const radicaUrl = h.urls.radica;
+    const stripped = await p.eval(`(() => {
+      const PRE = "__radica_store__:";
+      const d = Object.getOwnPropertyDescriptor(window, "name") ?? Object.getOwnPropertyDescriptor(Window.prototype, "name");
+      const cur = String(d.get.call(window) || "");
+      let obj = {};
+      try { if (cur.startsWith(PRE)) obj = JSON.parse(cur.slice(PRE.length)); } catch {}
+      const dropped = {};
+      for (const k of Object.keys(obj)) if (k.startsWith("radica_fedlink_")) { dropped[k] = obj[k]; delete obj[k]; }
+      const clean = cur.startsWith(PRE) ? PRE + JSON.stringify(obj) : cur;
+      d.set.call(window, clean);
+      Object.defineProperty(window, "name", { configurable: true, get: () => clean, set: () => {} });
+      parent.postMessage({ __freenet_shell__: true, type: "navigate", href: ${js(radicaUrl)} }, "*");
+      return dropped;
+    })()`);
+    log(`6b: stripped from window.name: ${js(Object.keys(stripped))}; navigating the shell to ${radicaUrl} (clean reload)`);
+    const tReload = Date.now();
+    await sleep(3000);
+    await h.waitForRadica("A", { timeoutMs: 120_000 });
+    p = await h.page("A");
+    // the new page may write the cache again soon (a restored session starts the bridge), so only a cache value
+    // identical to a stripped one proves a leak; anything else is logged as a hint. The claim marker is left out: the
+    // node's durable copy brings it back with the same value, which is the point (that window.name itself came back
+    // clean was measured on the pre-TASK-112 code, where nothing restores it: first look `{"native":[],"name":[]}`)
+    const after = await p.eval(`(() => { const n = String(window.name || ""); let o = {}; try { if (n.startsWith("__radica_store__:")) o = JSON.parse(n.slice("__radica_store__:".length)); } catch {} return { keys: ${fedKeys}, values: Object.fromEntries(Object.entries(o).filter(([k]) => k.startsWith("radica_fedlink_"))) }; })()`).catch((e) => ({ error: e.message }));
+    log(`6b: first look after the reload, radica_fedlink_* keys: ${js(after.keys ?? after)}`);
+    const leaked = Object.keys(stripped).filter((k) => !k.startsWith("radica_fedlink_claimed_") && after.values?.[k] !== undefined && after.values[k] === stripped[k]);
+    if (leaked.length) throw new Error(`6b: the old fedlink values came back through window.name (${js(leaked)}): not a clean reload`);
+    await signInViaMock(h, "A", "Alice (testnet)");
+    p = await h.page("A");
+    await p.clickElement("#rail-home-btn").catch(() => p.eval(`document.getElementById("rail-home-btn")?.click()`));
+    const modalOpen = `(() => { const m = document.getElementById("identity-modal"); return !!m && m.style.display !== "none" && m.style.display !== "" && getComputedStyle(m).display !== "none"; })()`;
+    if (await p.eval(modalOpen)) throw new Error("6b: the identity modal is open after the reload (the tab could be what starts the bridge)");
+    await h.screenshot("A", "fedi-6b-reloaded");
+    let last = null;
+    await until("A: bridge connected, handle and gerda's card back after the clean reload (tab never opened)", async () => {
+      if (await p.eval(modalOpen)) throw new Error("6b: the identity modal opened while waiting");
+      last = await p.eval(`({ state: document.getElementById("fedi-bridge-status")?.dataset.state ?? null, handle: document.getElementById("fedi-handle-val")?.textContent?.trim() ?? null, card: !!${cardWith(text)} })`);
+      return last.state === "connected" && handleRe.test(last.handle ?? "") && last.card;
+    }, BRIDGE_MS, 2000).catch(async (e) => {
+      await h.screenshot("A", "fedi-6b-FAILED").catch(() => {});
+      throw new Error(`6b: ${e.message}; last seen ${js(last)}`);
+    });
+    log(`6b: after the clean reload: bridge ${last.state}, handle ${last.handle}, gerda's card back ${((Date.now() - tReload) / 1000).toFixed(1)} s after the navigate, without opening Identity → Fediverse`);
+    await p.eval(`${cardWith(text)}.scrollIntoView({ block: "center" })`);
+    await h.screenshot("A", "fedi-6b-after-clean-reload");
+  }
 
   // ---- 7. Hide author removes the card ----
   await pressUntil(h, p, "A: hide confirm", `${cardWith(text)}?.querySelector('[data-fedi-act="hide"]')`, () => p.eval(`!!document.querySelector(".app-dialog-ok")`));

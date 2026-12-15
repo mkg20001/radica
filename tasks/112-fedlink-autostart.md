@@ -26,7 +26,7 @@ clean reload that lost all page storage, without opening the tab.
 - Updates entry, CHANGELOG (a fix: no Guide or README change unless behaviour visible to users changes).
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-15)
 
 ## Reality check (2026-12-15)
 Nothing of this task has shipped (`git log`, `updates.ts` top entry is 2026-12-14). The cause in Context holds, checked in code:
@@ -175,7 +175,7 @@ Nothing to add. The e2e keeps asserting Report and Hide author on the card.
     come back on their own when you claimed a handle, with no need to open the tab first.
   - `main.ts`: the comment at the `fediSignedIn()` call says "claimed a handle on this bridge (durable marker)".
   - No Guide or README change. `npm run build`.
-- [ ] [test] test-1 (after: core-3): `ui/tests/fedlinkAutostart.test.ts`.
+- [x] [test] test-1 (after: core-3): `ui/tests/fedlinkAutostart.test.ts`.
   - Marker key and parse: damaged, other `v`, missing handle.
   - `writeFedlinkClaim` does not rewrite the same value (count `onWrite`/`setItem`); null removes.
   - `isDurableStorageKey(marker)` is true; the cache key and the settings are not durable; the marker is neither
@@ -193,15 +193,26 @@ Nothing to add. The e2e keeps asserting Report and Hide author on the card.
     (missing or damaged file: left as is, with a log line); exposes `h.dropStorage`; `HARNESS_USAGE` documented.
   - `ci-e2e-lib.mjs` step `e2e-fedlink` adds `--drop-storage radica_fedlink_`.
   - Unit tests in `ui/tests/testnetHarness.test.ts`.
-- [ ] [test] test-3 (after: test-2, core-3): `ui/testnet/e2e/fedlink.mjs` phase 6b "clean reload" as in the Plan, plus
+- [x] [test] test-3 (after: test-2, core-3): `ui/testnet/e2e/fedlink.mjs` phase 6b "clean reload" as in the Plan, plus
   a header usage line with `--drop-storage radica_fedlink_`. Skipped with a log when `h.dropStorage` lacks the prefix.
-- [ ] [test] test-4 (after: test-1, test-3, ui-1): checks and close-out.
+- [x] [test] test-4 (after: test-1, test-3, ui-1): checks and close-out.
   - From `ui/`: `npm test`, then `npm run build`.
   - Desktop/harness change, so run the CI e2e locally, at least `--only e2e-fedlink` inside `nix develop .#e2e-fedlink`
     (own `RADICA_HARNESS_PORT`, never 7509/7510 or `.testnet/`, `DISPLAY`/`WAYLAND_DISPLAY` unset). Also show phase 6b
     failing on the pre-fix `ui/src` and passing after.
   - Read the PNGs. Check the AGENTS.md rules on the diff.
   - Add the `CHANGELOG.md` fix entry. Set the status to `🟢 DONE` + `ISSUES.md`.
+  - tester note (2026-12-15): the shell's `navigate` does NOT reset the frame's `window.name` in the desktop app (measured:
+    the pre-fix code got the fedlink cache back from it and showed gerda's card after the "reload"). So phase 6b strips
+    every `radica_fedlink_*` key from `window.name` through the real setter, shadows `window.name` on the old page so
+    its `pagehide` flush cannot write them back, and navigates in the same evaluation; `--drop-storage` covers the
+    native launch blob. Only a cache value identical to a stripped one counts as a leak (the marker comes back from
+    the node with the same value by design).
+  - tester results: `npm test` 1640/1640 (new `tests/fedlinkAutostart.test.ts`: 14), `npm run build` OK. Pre-fix
+    `ui/src` (b143b497), harness run `20261215-035910`: first look after the reload `{"native":[],"name":[]}`, then
+    `6b: … timed out after 300 s; last seen {"state":"idle","handle":"Not claimed","card":false}`. Fix, `ci:e2e --only
+    e2e-fedlink` run `20261215-040923`: `bridge connected, handle @alice_testnet@radica.localhost:7781, gerda's card
+    back 4.9 s after the navigate, without opening Identity → Fediverse`, step passed.
 
 Risks:
 - The shell's `navigate` must replace the frame. If it only reloads the iframe in place, `window.name` (which holds the

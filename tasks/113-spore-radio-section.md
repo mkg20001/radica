@@ -344,6 +344,23 @@ CONTEXT.md terms (added in this pass): Radio stream, Live item.
 
 ### Tasks
 - [ ] [test] p2-test-0: spike, run before p2-core-2. In the headless harness (`npm run app:testnet-headless -- --hold`, own `RADICA_HARNESS_PORT`, never 7509/7510), serve any stereo `.opus`/`.ogg` file from `python3 -m http.server --bind 127.0.0.1 <free port>`. Then `ctl eval` in the node-served page sets `#global-audio-el.src` to it and records `canplay`/`playing` vs `error` (+ `error.code`). Write the result under this task. If it fails (CSP or codec), stop and hand back to the architect: option B needs another URL path, or option A.
+  > fail: `media-src http://127.0.0.1:37439/<64 hex>/live` (securitypolicyviolation), `error.code=4`, the probe server got no request.
+  > Harness run 20261215-062257 (RADICA_HARNESS_PORT=7547, WebKitGTK 605.1.15, page `self.origin` "null"):
+  > - The node serves the sandboxed page (`?__sandbox=1`) with `content-security-policy: sandbox allow-scripts ...; default-src
+  >   http://127.0.0.1:<node port> 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src http://127.0.0.1:<node port> blob: data:`.
+  >   No `media-src`, so media falls back to `default-src`: only the node's own origin, `blob:` and `data:`. Any other loopback
+  >   port is blocked before a request, for both the Content-Length file and the endless chunked `audio/ogg` URL. `fetch` to
+  >   it is blocked too (`connect-src`). The CSP comes from freenet-core, so Radica cannot change it.
+  > - Codec and autoplay are fine: the same stereo 48 kHz Ogg/Opus as a `blob:` URL in `#global-audio-el` -> `canplay`,
+  >   `playing`, `play()` resolved without a user gesture, currentTime 3.27 s after 3 s (readyState 4).
+  >   `canPlayType("audio/ogg; codecs=opus")` = "probably".
+  > - Possible paths for the architect (not tested end to end): the host pushes packets to the page over the existing
+  >   `post_rtc_to_page` bridge, and the page plays them through `MediaSource` (`isTypeSupported` webm/opus true, ogg/opus
+  >   false) on a `blob:` URL, or through `AudioDecoder` + `AudioContext` (both present). Either way the loopback HTTP server
+  >   of p2-core-2 does not work. Back to the architect: option B needs another delivery path, or option A.
+  > Container setup for reruns (flake inputs on github.com are blocked here, so no `nix develop`): apt webkit2gtk-4.1/gtk3/
+  > libsoup3/alsa dev, xdotool, x11-utils, gstreamer plugins base/good/bad/libav, glib-networking; freenet/fdev v0.2.177 musl
+  > release tarballs (sha256 checked against ui/testnet pins) on PATH; `GST_PLUGIN_SYSTEM_PATH_1_0=/usr/lib/x86_64-linux-gnu/gstreamer-1.0`.
 - [ ] [core] p2-core-1: `rtc_client.rs`: `SPORE_RADIO_PREFIX`, hello scopes `["/radica/", "/spore/radio/"]`, `subscribe_request` + `Client::subscribe`, `FakeNode` `subscribe` (reply `ch`, then data frames via `channel_event`), and the hello test updated. `rtc_node.rs`: `random_token` becomes `pub(crate)`.
 - [ ] [core] p2-core-2: `radio.rs` `Stream`: loopback Ogg/Opus server (`127.0.0.1:0`, token path, 404 for others, `audio/ogg` close-delimited, one `rtc::media::io::ogg_writer::OggWriter` per client fed from a `broadcast<Bytes>`, +960 per packet, 4-client/4 KiB/5 s caps, idle-15 s signal) (after: p2-test-0).
 - [ ] [core] p2-core-3: `radio.rs` `Request::parse` + `listen()`: connect (approval event), ticket, subscribe-first / direct fallback / presence + follow-the-new-ticket, packets into the broadcast, `Event`s, cleanup on drop (after: p2-core-1, p2-core-2).

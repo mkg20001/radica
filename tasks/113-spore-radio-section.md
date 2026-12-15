@@ -117,9 +117,28 @@ next to the calls switches.
 CONTEXT.md terms: Spore lobby, Public station, Shared station invite, Hidden station (added in this pass).
 
 ## Tasks
-- [ ] [core] core-1: `sporeRadio.ts` lobby: `LOBBY_CODE_HASH`, `LOBBY_ROOM`, `lobbyInstance`, `parseLobbyStations`, `stationTarget`, `visibleStations`.
-- [ ] [core] core-2: `sporeRadio.ts` `parseRadioState` returns the shared `invite`; `sporeRadioCard` hidden `.spore-radio-web-btn`, shown/filled by `fillSporeRadio` (online + invite), `SPORE_WEB_LISTEN = "https://sporefm.scobrudot.dev/listen/#"`.
-- [ ] [core] core-3: hidden stations (`hiddenStations`/`hideStation`/`unhideStation`, key `radica_hidden_spore_stations`) in `sporeRadio.ts` + registry entry in `storageKeys.ts`.
+- [x] [core] core-1: `sporeRadio.ts` lobby: `LOBBY_CODE_HASH`, `LOBBY_ROOM`, `lobbyInstance`, `parseLobbyStations`, `stationTarget`, `visibleStations`.
+- [x] [core] core-2: `sporeRadio.ts` `parseRadioState` returns the shared `invite`; `sporeRadioCard` hidden `.spore-radio-web-btn`, shown/filled by `fillSporeRadio` (online + invite), `SPORE_WEB_LISTEN = "https://sporefm.scobrudot.dev/listen/#"`.
+- [x] [core] core-3: hidden stations (`hiddenStations`/`hideStation`/`unhideStation`, key `radica_hidden_spore_stations`) in `sporeRadio.ts` + registry entry in `storageKeys.ts`.
+  > builder findings (2026-12-15):
+  > - Lobby GET on a node that never saw the contract: works the same as the radio rooms. `freenet.appContract(id)` ->
+  >   `net.getByInstance(id, fetchCode=false)` -> `getRawWithKey(ContractKey.fromInstanceId(id))`: a plain GET by
+  >   instance id; the node fetches the state from the network and needs no code for a read (`fetchCode` only matters
+  >   before an update). A miss returns `null` (or throws on timeout): treat both as "no stations". Call it as
+  >   `parseLobbyStations(await freenet.appContract(lobbyInstance()).catch(() => null))`.
+  > - `policy.reportedTargets` (`getModerationPolicy()`, `moderationPolicy.ts`) is a `Set<string>` of `<author>:<id>`
+  >   strings: the keys of `reportedBy(curator)` for every trusted curator (and me), plus `freenet.aiHeldTargets()`.
+  >   `reportPost("spore:" + peer, room, ...)` writes target `spore:<peer>:<room>` = `stationTarget(peer, room)`; nothing
+  >   validates the author part, so it lands in that set once the blocklist is read. Passing
+  >   `{reported: policy.reportedTargets}` alone already covers AI holds; `held` is there for callers without a policy.
+  > - Station key is the lobby map key (Spore's peer_id slot), not the `peer_id` field inside it.
+  > - Hidden key registered `sensitive: true` like `radica_hidden_users` (keeps it out of `#auth_state=`), durable, and
+  >   added to `stateBackup.ts` `ARRAY_SETS` so a restore unions it like the hidden users list.
+  > - Note for test-1: the existing test "a state is read with type checks" needs `invite: ""` in its expected object
+  >   (`parseRadioState` now returns `invite`); that is the only failing test.
+  > - Note for ui-2: the Listen in browser link is in every `sporeRadioCard`, hidden until `fillSporeRadio` sees the room
+  >   online with a shared invite; no extra wiring. CSS: `.spore-radio-web-btn[hidden]{display:none}` if a button rule
+  >   overrides `hidden`.
 - [ ] [ui] ui-1: `index.html` sidebar Radio button, `#radio-modal` markup, CSS for the actions row; `#guide-modal` Radio `<details>` (lobby listing, Tune In, Listen in browser and its IP note, Hide/Report).
 - [ ] [ui] ui-2: `main.ts` wiring: nav tables, lobby GET on open + every 30 s while open, render cards + actions (Hide, Report, masked genre), one `fillSporeRadio` pass on the list (after: core-1, core-3).
 - [ ] [ui] ui-3: `updates.ts` entry dated 2026-12-15 (Radio section, where, Listen in browser, in-app listening not yet).

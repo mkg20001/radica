@@ -5,12 +5,89 @@
 import { maskText } from "./caption.ts";
 import { keyOf } from "./contractKey.ts";
 import { escapeHtml as esc } from "./html.ts";
+import { safeStorage } from "./storage.ts";
 
 export const SPORE_REPO = "https://github.com/scobru/spore";
 // shortcut: BLAKE3 of spore's src/wasm/radio_contract.wasm, pinned; a rebuilt contract reads "unknown" until bumped.
 export const RADIO_CODE_HASH = "7af8146c5a92e797d9cfd23e1ffd8f52d3a987a4f44b91201f1d7525ce7ca3c2";
 
-export const radioInstance = (roomId: string): string => keyOf(RADIO_CODE_HASH, new TextEncoder().encode(roomId)).encode();
+export const radioInstance = (roomId: string): string => roomInstance(RADIO_CODE_HASH, roomId);
+
+// shortcut: BLAKE3 of spore's src/wasm/lobby_contract.wasm, pinned like RADIO_CODE_HASH; a rebuilt lobby reads empty until bumped.
+export const LOBBY_CODE_HASH = "0141ab1245fb026623c77e56e27b7c033953ae8c8ba086874f66fb2908de3cc0";
+export const LOBBY_ROOM = "spore-lobby-v1";
+export const lobbyInstance = (): string => roomInstance(LOBBY_CODE_HASH, LOBBY_ROOM);
+function roomInstance(codeHash: string, room: string): string {
+  return keyOf(codeHash, new TextEncoder().encode(room)).encode();
+}
+
+/** Spore's web listener: the `lp2p:` invite goes in the fragment, so nothing about it reaches the server. */
+export const SPORE_WEB_LISTEN = "https://sporefm.scobrudot.dev/listen/#";
+
+/** A station listed in Spore's lobby (unsigned: every string is untrusted). `peer` is its lobby slot, `room` its radio room. */
+export interface PublicStation {
+  peer: string;
+  room: string;
+  station_name: string;
+  dj_name: string;
+  genre: string;
+  ts: number;
+}
+
+/** Stations on air in the lobby state, newest first: a `spore:radio:` link and `0 <= now - ts < 120 s` (Spore's liveStations). */
+export function parseLobbyStations(bytes: Uint8Array | null, now = Date.now()): PublicStation[] {
+  if (!bytes) return [];
+  let state: unknown;
+  try {
+    state = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return [];
+  }
+  const stations = (state as { stations?: unknown } | null)?.stations;
+  if (!stations || typeof stations !== "object" || Array.isArray(stations)) return [];
+  const out: PublicStation[] = [];
+  for (const [peer, st] of Object.entries(stations as Record<string, unknown>)) {
+    if (!st || typeof st !== "object") continue;
+    const s = st as Record<string, unknown>;
+    const room = sporeRadioLink(str(s.link))?.djKey;
+    const ts = typeof s.ts === "number" ? s.ts : NaN;
+    if (!room || !(now - ts >= 0 && now - ts < 120_000)) continue;
+    out.push({ peer, room, station_name: str(s.station_name), dj_name: str(s.dj_name), genre: str(s.genre), ts });
+  }
+  return out.sort((a, b) => b.ts - a.ts);
+}
+
+/** Report/hold target of a lobby station: what `freenet.reportPost("spore:" + peer, room, ...)` writes. */
+export const stationTarget = (peer: string, room: string): string => `spore:${peer}:${room}`;
+
+/** Lobby stations minus locally hidden peers and reported or AI-held targets (`policy.reportedTargets` already holds both). */
+export function visibleStations(
+  list: PublicStation[],
+  opts: { hidden?: Iterable<string>; reported?: Set<string>; held?: Set<string> },
+): PublicStation[] {
+  const hidden = new Set(opts.hidden ?? []);
+  return list.filter((s) => {
+    const t = stationTarget(s.peer, s.room);
+    return !hidden.has(s.peer) && !opts.reported?.has(t) && !opts.held?.has(t);
+  });
+}
+
+export const HIDDEN_STATIONS_KEY = "radica_hidden_spore_stations";
+const MAX_HIDDEN_STATIONS = 500;
+
+/** Lobby peer ids this reader hid. */
+export function hiddenStations(): string[] {
+  try {
+    const v = JSON.parse(safeStorage.getItem(HIDDEN_STATIONS_KEY) || "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const saveHidden = (list: string[]) => safeStorage.setItem(HIDDEN_STATIONS_KEY, JSON.stringify(list.slice(-MAX_HIDDEN_STATIONS)));
+export const hideStation = (peer: string): void => saveHidden([...hiddenStations().filter((p) => p !== peer), peer]);
+export const unhideStation = (peer: string): void => saveHidden(hiddenStations().filter((p) => p !== peer));
 
 export interface SporeRadioRef {
   djKey: string;
@@ -23,11 +100,34 @@ export interface RadioStation {
   now_playing: string;
   live: boolean;
   ts: number;
+  /** Newest ticketless `lp2p:` invite in the room's signals (Spore's sharedStationInvite), "" when none. */
+  invite: string;
 }
 
 export type RadioStatus = "online" | "offline" | "unknown";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+// base64 only, so the invite is safe as is in an href fragment
+const INVITE_RE = /^lp2p:[A-Za-z0-9+/]+={0,2}$/;
+function sharedInvite(signals: unknown): string {
+  if (!signals || typeof signals !== "object") return "";
+  let best = "";
+  let bestTs = -Infinity;
+  for (const sig of Object.values(signals as Record<string, unknown>)) {
+    const offer = str((sig as { offer?: unknown } | null)?.offer).trim();
+    const ts = Number((sig as { ts?: unknown }).ts) || 0;
+    if (!INVITE_RE.test(offer) || ts <= bestTs) continue;
+    try {
+      const inv = JSON.parse(atob(offer.slice(5)));
+      if (typeof inv?.peer !== "string" || inv.ticket !== undefined) continue;
+    } catch {
+      continue;
+    }
+    [best, bestTs] = [offer, ts];
+  }
+  return best;
+}
 
 /** The station in a radio room's state, or null when it cannot be read. A state without a station is off air. */
 export function parseRadioState(bytes: Uint8Array | null): RadioStation | null {
@@ -42,6 +142,7 @@ export function parseRadioState(bytes: Uint8Array | null): RadioStation | null {
       now_playing: str(s.now_playing),
       live: s.live === true,
       ts: typeof s.ts === "number" ? s.ts : 0,
+      invite: sharedInvite(state.signals),
     };
   } catch {
     return null;
@@ -108,6 +209,9 @@ export function sporeRadioCard(caption: string): string {
     `<a class="btn-primary btn-xs spore-radio-listen-btn" href="${esc(sporeUri)}" target="_blank" rel="noopener noreferrer" title="Tune in via Spore Desktop Client">` +
     `&#x25B6; Tune In on Spore` +
     `</a>` +
+    `<a class="btn-secondary btn-xs spore-radio-web-btn" hidden target="_blank" rel="noopener noreferrer" title="Opens Spore's web listener: the DJ or relay sees your IP address">` +
+    `&#x1F3A7; Listen in browser` +
+    `</a>` +
     `<a class="btn-secondary btn-xs" href="${esc(SPORE_REPO)}" target="_blank" rel="noopener noreferrer" title="About Spore Client">` +
     `About Spore \u2197` +
     `</a>` +
@@ -153,6 +257,13 @@ export async function fillSporeRadio(
       if (station?.station_name) set(".spore-radio-station-title", maskText(station.station_name));
       set(".spore-radio-meta b", djText(id, station));
       set(".spore-radio-np-text", nowText(station));
+      const web = card.querySelector<HTMLAnchorElement>(".spore-radio-web-btn");
+      if (web) {
+        const href = status === "online" && station?.invite ? SPORE_WEB_LISTEN + station.invite : "";
+        if (href) web.setAttribute("href", href);
+        else web.removeAttribute("href");
+        web.hidden = !href;
+      }
     }),
   );
 }

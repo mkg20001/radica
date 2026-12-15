@@ -9162,7 +9162,7 @@ async function init() {
   refreshOpenProfileExtrasUI();
   renderIdentityModal();
   updateNotificationsBadge();
-  void fediSignedIn(); // talks to the fediverse bridge only if this persona claimed a handle on this device before
+  void fediSignedIn(); // talks to the fediverse bridge only if this persona claimed a handle on this bridge (durable marker), or the tab is open
   void maybeShowWelcome();
   if (!isMessengerMode()) void refreshSupporters();
   // a post I was writing when the page closed

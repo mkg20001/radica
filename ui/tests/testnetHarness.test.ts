@@ -24,6 +24,7 @@ import {
   clickPlan,
   ctlCommand,
   displayNumber,
+  dropStorageKeys,
   flattenFrames,
   gstMissingMessage,
   gstPluginDir,
@@ -36,6 +37,7 @@ import {
   isBlockedGstPlugin,
   isCallUrl,
   isCallWindow,
+  isStoragePrefix,
   layout,
   matchesTitle,
   missingTools,
@@ -154,7 +156,7 @@ test("xdgOpenShim: logs and exits 0, quotes the log path", () => {
 
 test("parseHarnessArgs: defaults, flags, commands", () => {
   const d = parseHarnessArgs([], {});
-  assert.deepEqual(d, { cmd: "run", fresh: false, b: false, messenger: false, hold: false, script: null, port: 7520, screen: DEFAULT_SCREEN, ctl: null });
+  assert.deepEqual(d, { cmd: "run", fresh: false, b: false, messenger: false, hold: false, script: null, port: 7520, screen: DEFAULT_SCREEN, ctl: null, dropStorage: [] });
   assert.equal(HARNESS_DEFAULT_PORT, 7520);
   assert.deepEqual(HARNESS_REFUSED_PORTS, [7509, 7510]);
   const r = parseHarnessArgs(["run", "--fresh", "--b", "--messenger", "--hold", "--port", "7530", "--screen", "1920x1080"], {});
@@ -648,4 +650,110 @@ test("harnessPaths: the run's alsa.conf and gst-plugins, the shared xdg-data", (
   assert.equal(none.alsaConf, null);
   assert.equal(none.gstPlugins, null);
   assert.equal(none.xdgData, "/repo/.testnet-harness/xdg-data");
+});
+
+// TASK-112 test-2: --drop-storage <prefix> strips keys from A's native storage blob before the app launches
+test("parseHarnessArgs: --drop-storage is repeatable, needs a value, refused with ctl / stop", () => {
+  assert.deepEqual(parseHarnessArgs([], {}).dropStorage, []);
+  assert.deepEqual(parseHarnessArgs(["run", "--drop-storage", "radica_fedlink_", "--script", "x.mjs"], {}).dropStorage, ["radica_fedlink_"]);
+  const o = parseHarnessArgs(["--drop-storage", "radica_fedlink_", "--fresh", "--drop-storage=freenet_feed_", "--drop-storage", "radica_fedlink_"], {});
+  assert.deepEqual(o.dropStorage, ["radica_fedlink_", "freenet_feed_"], "in order, deduplicated");
+  assert.ok(o.fresh);
+  assert.equal(o.script, null);
+  // a value is required: absent, a flag in its place, empty, or no prefix at all
+  assert.throws(() => parseHarnessArgs(["--drop-storage"], {}), /--drop-storage needs a value[\s\S]*Usage:/);
+  assert.throws(() => parseHarnessArgs(["--drop-storage", "--hold"], {}), /--drop-storage needs a value/);
+  assert.throws(() => parseHarnessArgs(["--drop-storage="], {}), /--drop-storage needs a storage key prefix/);
+  assert.throws(() => parseHarnessArgs(["--drop-storage", ""], {}), /needs a storage key prefix/);
+  assert.throws(() => parseHarnessArgs(["--drop-storage", "a b"], {}), /needs a storage key prefix/);
+  assert.throws(() => parseHarnessArgs(["--drop-storage", "../x"], {}), /needs a storage key prefix/);
+  // ctl and stop take no run options
+  assert.throws(() => parseHarnessArgs(["stop", "--drop-storage", "radica_fedlink_"], {}), /takes no arguments/);
+  assert.throws(() => parseHarnessArgs(["ctl", "--drop-storage", "radica_fedlink_"], {}));
+  assert.throws(() => parseHarnessArgs(["ctl", "windows", "--drop-storage", "radica_fedlink_"], {}));
+  assert.ok(isStoragePrefix("radica_fedlink_claimed_"));
+  for (const bad of ["", " ", "a/b", "x\n", 3, null, "x".repeat(201)]) assert.ok(!isStoragePrefix(bad), JSON.stringify(bad));
+  assert.match(HARNESS_USAGE, /\[--drop-storage PREFIX\]/);
+  assert.match(HARNESS_USAGE, /storage-testnet\.json/);
+  assert.match(HARNESS_USAGE, /h\.dropStorage/);
+});
+
+test("dropStorageKeys: removes only the matching keys; damaged blobs are refused, unmatched ones unchanged", () => {
+  const blob = { radica_fedlink_ab_K1: "{\"inbox\":[]}", radica_fedlink_claimed_ab_K1: "{\"v\":1,\"handle\":\"@a\"}", radica_fedlink_bridge: "x", freenet_auth: "s", my_radica_fedlink_x: "keep" };
+  const r = dropStorageKeys(JSON.stringify(blob), ["radica_fedlink_"]);
+  assert.ok(r.ok);
+  assert.deepEqual(r.dropped, ["radica_fedlink_ab_K1", "radica_fedlink_claimed_ab_K1", "radica_fedlink_bridge"]);
+  assert.deepEqual(JSON.parse(r.text), { freenet_auth: "s", my_radica_fedlink_x: "keep" }, "prefix match, not substring");
+  const two = dropStorageKeys(JSON.stringify(blob), ["radica_fedlink_claimed_", "freenet_"]);
+  assert.deepEqual(two.dropped, ["radica_fedlink_claimed_ab_K1", "freenet_auth"]);
+  const none = dropStorageKeys(JSON.stringify({ a: "1" }), ["radica_fedlink_"]);
+  assert.deepEqual(none, { ok: true, text: null, dropped: [] }, "nothing matched: no rewrite");
+  assert.deepEqual(dropStorageKeys("{}", ["x"]), { ok: true, text: null, dropped: [] });
+  for (const bad of ["", "{", "null", "[]", "\"s\"", "42"]) {
+    const d = dropStorageKeys(bad, ["radica_fedlink_"]);
+    assert.equal(d.ok, false, JSON.stringify(bad));
+    assert.match(d.reason, /not (JSON|a JSON object)/);
+  }
+});
+
+test("dropStorageFile: rewrites A's storage file 0600 without the keys; missing or damaged files are left with a log line", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { dropStorageFile } = await import("../scripts/harness.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "radica-drop-storage-"));
+  try {
+    const file = path.join(dir, "storage-testnet.json");
+    const lines: string[] = [];
+    const log = (m: string) => lines.push(m);
+    // missing
+    assert.deepEqual(dropStorageFile(file, ["radica_fedlink_"], log), []);
+    assert.ok(!fs.existsSync(file), "not created");
+    assert.match(lines.at(-1)!, /not read \(ENOENT\)/);
+    // damaged
+    fs.writeFileSync(file, "{not json", { mode: 0o644 });
+    assert.deepEqual(dropStorageFile(file, ["radica_fedlink_"], log), []);
+    assert.equal(fs.readFileSync(file, "utf8"), "{not json");
+    assert.match(lines.at(-1)!, /left as is: not JSON/);
+    // nothing to drop: file untouched (mode too)
+    fs.writeFileSync(file, JSON.stringify({ freenet_auth: "s" }));
+    fs.chmodSync(file, 0o644);
+    assert.deepEqual(dropStorageFile(file, ["radica_fedlink_"], log), []);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o644);
+    assert.match(lines.at(-1)!, /no key .* starts with radica_fedlink_/);
+    // the real case
+    fs.writeFileSync(file, JSON.stringify({ freenet_auth: "s", radica_fedlink_ab_K: "c", radica_fedlink_claimed_ab_K: "m" }));
+    assert.deepEqual(dropStorageFile(file, ["radica_fedlink_"], log), ["radica_fedlink_ab_K", "radica_fedlink_claimed_ab_K"]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { freenet_auth: "s" });
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600, "private, like the app's write_private");
+    assert.match(lines.at(-1)!, /removed 2 key\(s\)/);
+    assert.deepEqual(fs.readdirSync(dir), ["storage-testnet.json"], "no temp file left");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("startHarness / testnet-headless / ci:e2e: --drop-storage reaches startA, h.dropStorage and the e2e-fedlink step (static check)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ROOT = path.resolve(import.meta.dirname, "..", "..");
+  const harness = readFileSync(path.join(ROOT, "ui/scripts/harness.mjs"), "utf8");
+  assert.match(harness, /\n {2}dropStorage = \[\],\n/, "startHarness defaults to no prefixes");
+  // stripped in startA, before the runner (which launches the app) starts, only in the harness state's desktop dir
+  const startA = harness.slice(harness.indexOf("async function startA("), harness.indexOf("async function startB("));
+  const drop = startA.indexOf('dropStorageFile(path.join(T.desktop, "storage-testnet.json"), dropStorage, log)');
+  assert.ok(drop > 0 && drop < startA.indexOf('startRunner("A"'), "dropped before runner A starts");
+  assert.match(harness, /const T = testnetPaths\(root, P\.state\)/, "T is the harness state, never .testnet/");
+  assert.match(harness, /dropStorage: Object\.freeze\(\[\.\.\.dropStorage\]\)/, "h.dropStorage");
+  const headless = readFileSync(path.join(ROOT, "ui/scripts/testnet-headless.mjs"), "utf8");
+  assert.match(headless, /dropStorage: o\.dropStorage/);
+  // the app reads this file name (apps/desktop web.rs profile_paths: storage{suffix}.json, suffix "-testnet")
+  const web = readFileSync(path.join(ROOT, "apps/desktop/src/web.rs"), "utf8");
+  assert.match(web, /storage: under\(format!\("storage\{suffix\}\.json"\)\)/);
+  assert.match(web, /p\.storage, Some\(profile\.join\("storage-testnet\.json"\)\)/);
+  const { STEPS } = await import("../scripts/ci-e2e-lib.mjs");
+  const fed = STEPS.find((s: { id: string }) => s.id === "e2e-fedlink");
+  const parsed = parseHarnessArgs(fed.cmd.slice(2), {});
+  assert.deepEqual(parsed.dropStorage, ["radica_fedlink_"]);
+  assert.equal(parsed.script, "ui/testnet/e2e/fedlink.mjs");
+  for (const s of STEPS.filter((s: { harness?: boolean; id: string }) => s.harness && s.id !== "e2e-fedlink"))
+    assert.ok(!s.cmd.includes("--drop-storage"), `${s.id} keeps its storage`);
 });

@@ -16,6 +16,7 @@ import {
   setCallTransportEnabled,
   syncHostConfig,
   SETUP_CALL,
+  unheardCallText,
   type CallController,
   type CallMediaKind,
   type CallTransport,
@@ -62,8 +63,10 @@ function calls(): CallController | null {
           callHost(msg);
         },
         canRing: (peer) => freenet.canRingMe(peer),
+        heardFrom: (peer) => freenet.hasHeardFrom(peer),
         peerName: (peer) => deps.peerName(peer),
-        notify: (text) => showToast(text, "info"),
+        // TASK-113: the unheard ring timeout's reason stays 10 s
+        notify: (text, long) => showToast(text, "info", long ? 10_000 : undefined),
         debug: getDebugMode,
         // TASK-106: only a host that knows the field gets it (Android and older desktops: defaults, as before)
         devices: () => (hasCallDevices() ? getCallDevices() : undefined),
@@ -84,8 +87,14 @@ export async function enableCalls(t: CallTransport = defaultCallTransport(callCa
   return true;
 }
 
-/** Call `peer`; with calls off, asks to turn the default transport on first. */
+/** Call `peer`; when they never wrote to me, warns first (TASK-113: their side will not ring; **Call anyway** still
+ *  calls, my copy may miss a reply from their other device); with calls off, then asks to turn the default transport on
+ *  (after the warning, so a Cancel there never turns a setting on). */
 export async function startCall(peer: string, media: CallMediaKind): Promise<void> {
+  if (deps.identity() && !freenet.hasHeardFrom(peer)) {
+    const ok = await confirmDialog(unheardCallText(deps.peerName(peer)), { okLabel: "Call anyway", cancelLabel: "Cancel" });
+    if (!ok) return;
+  }
   if (!getCallsEnabled() && !(await enableCalls())) return;
   calls()?.start(peer, media);
 }

@@ -1598,6 +1598,7 @@ test("calls: the page re-reads my inbox while a call waits and while idle on scr
   let onSignal: (s: CallSignal, author: string, ts: number) => void = () => {};
   Object.assign(freenet, {
     canRingMe: () => true,
+    hasHeardFrom: () => true, // TASK-113: no unheard warning here
     isBlocked: () => false,
     sendCallSignal: async () => {},
     onCallSignal: (cb: typeof onSignal) => ((onSignal = cb), () => {}),
@@ -1922,6 +1923,7 @@ test("calls 106 glue: devices with the capability only; ev devices is saved; set
   let onSignal: (s: CallSignal, author: string, ts: number) => void = () => {};
   Object.assign(freenet, {
     canRingMe: () => true,
+    hasHeardFrom: () => true, // TASK-113: no unheard warning here
     isBlocked: () => false,
     sendCallSignal: async (_: unknown, __: string, s: CallSignal) => void sent.push(s),
     onCallSignal: (cb: typeof onSignal) => ((onSignal = cb), () => {}),

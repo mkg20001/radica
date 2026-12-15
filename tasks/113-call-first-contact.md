@@ -115,11 +115,11 @@ Risks:
   B's sign-in (`two-users.mjs`).
 
 ## Tasks
-- [ ] [core] core-1: `ui/src/calls.ts`: `hasMessageFrom`, `unheardCallText`, deps `heardFrom?` and `notify(text,
+- [x] [core] core-1: `ui/src/calls.ts`: `hasMessageFrom`, `unheardCallText`, deps `heardFrom?` and `notify(text,
   long?)`, `Current.unheard` set in `start()`, caller ring timeout says `unheardCallText` (long) when unheard and no
   `setup`. Doc comments; no other behaviour change.
-- [ ] [core] core-2 (after: core-1): `ui/src/freenet.ts`: `hasHeardFrom(peer)`; `canRingMe` on `hasMessageFrom`.
-- [ ] [core] core-3 (after: core-1, core-2): `ui/src/callGlue.ts`: the warning confirm in `startCall` before
+- [x] [core] core-2 (after: core-1): `ui/src/freenet.ts`: `hasHeardFrom(peer)`; `canRingMe` on `hasMessageFrom`.
+- [x] [core] core-3 (after: core-1, core-2): `ui/src/callGlue.ts`: the warning confirm in `startCall` before
   `enableCalls` (Call anyway / Cancel); `heardFrom` and the long `notify` (10 s toast) in the controller deps.
 - [ ] [ui] ui-1 (after: core-1, for the wording): `ui/src/updates.ts`: entry 2026-12-15 at the top: calling someone
   who has not written to you yet now warns first (they can only be rung by people they wrote to), **Call anyway**

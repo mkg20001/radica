@@ -29,9 +29,14 @@ export interface FragmentedMp4Streamer {
   cancel(): void;
 }
 
+/** Seconds of already-played video kept in the SourceBuffer when its quota is full. */
+const KEEP_BEHIND_SEC = 30;
+
 /**
  * Progressively stream fragmented-MP4 chunks into `video` via `MediaSource`, falling back cleanly to
  * assigning `fullUrl` when the runtime lacks `MediaSource` support, the clip isn't fragmented, or append fails.
+ * A long video outgrows the SourceBuffer quota: what was played more than 30 s ago is dropped, and when nothing can be
+ * dropped the append waits for playback to move on. After `finish`, a seek into a dropped stretch switches to `fullUrl`.
  */
 export function createFragmentedMp4Streamer(
   video: HTMLVideoElement,
@@ -46,6 +51,8 @@ export function createFragmentedMp4Streamer(
   let streaming = typeof MediaSource !== "undefined";
   let cancelled = false;
   let queue = Promise.resolve();
+  let wakeUp: (() => void) | null = null;
+  let evicted = false;
 
   const revokeMsUrl = () => {
     if (!msUrl) return;
@@ -87,13 +94,76 @@ export function createFragmentedMp4Streamer(
     if (!cancelled) opts.onStreamReady?.();
   };
 
-  const appendPart = (part: Uint8Array) =>
+  // runs a SourceBuffer operation (appendBuffer / remove throw synchronously on quota) and waits for it to end
+  const sbOp = (op: (b: SourceBuffer) => void) =>
     new Promise<void>((resolve, reject) => {
       if (cancelled || !sb) return reject(new Error("cancelled"));
+      op(sb);
       sb.addEventListener("updateend", () => resolve(), { once: true });
       sb.addEventListener("error", () => reject(new Error("append failed")), { once: true });
-      sb.appendBuffer(part as BufferSource);
     });
+
+  // drop what was played more than KEEP_BEHIND_SEC ago; false when there is nothing (at least 1 s) to drop
+  const evictPlayed = async (): Promise<boolean> => {
+    const end = video.currentTime - KEEP_BEHIND_SEC;
+    if (!sb || !sb.buffered.length || !(end - sb.buffered.start(0) >= 1)) return false;
+    await sbOp((b) => b.remove(0, end));
+    evicted = true;
+    return true;
+  };
+
+  const waitForPlayback = () =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        video.removeEventListener("timeupdate", done);
+        wakeUp = null;
+        resolve();
+      };
+      wakeUp = done;
+      video.addEventListener("timeupdate", done);
+    });
+
+  const appendPart = async (part: Uint8Array) => {
+    for (;;) {
+      try {
+        return await sbOp((b) => b.appendBuffer(part as BufferSource));
+      } catch (err) {
+        if (cancelled || (err as DOMException)?.name !== "QuotaExceededError") throw err;
+        if (await evictPlayed()) continue;
+        // seeked back into a dropped stretch: nothing to append into, stop streaming (finish plays the whole file there)
+        if (!inBuffered(video.currentTime)) throw err;
+        await waitForPlayback();
+      }
+    }
+  };
+
+  const inBuffered = (t: number) => {
+    const r = video.buffered;
+    for (let i = 0; i < r.length; i++) if (r.start(i) <= t + 0.1 && t <= r.end(i) + 0.1) return true;
+    return false;
+  };
+
+  // the whole file instead of the stream; once playback moved, at the same point and play/pause state
+  const switchToFull = (fullUrl: string) => {
+    const t = video.currentTime;
+    if (t > 0) {
+      video.autoplay = !video.paused;
+      video.addEventListener("loadedmetadata", () => (video.currentTime = t), { once: true });
+    }
+    revokeMsUrl();
+    video.src = fullUrl;
+  };
+
+  // after the stream ended, a seek into a dropped stretch plays the whole file from that point instead
+  const fallBackOnSeek = (fullUrl: string) => {
+    const check = () => {
+      if (cancelled || inBuffered(video.currentTime)) return;
+      video.removeEventListener("seeking", check);
+      switchToFull(fullUrl);
+    };
+    video.addEventListener("seeking", check);
+    check();
+  };
 
   return {
     onPart(part: Uint8Array, index: number) {
@@ -120,13 +190,14 @@ export function createFragmentedMp4Streamer(
         try {
           ms.endOfStream();
         } catch {}
+        if (evicted) fallBackOnSeek(fullUrl);
       } else {
         revokeMsUrl();
         if (cancelled) {
           silenceVideo();
           return false;
         }
-        video.src = fullUrl;
+        switchToFull(fullUrl);
         opts.onFallback?.(fullUrl);
       }
       return !cancelled;
@@ -135,6 +206,7 @@ export function createFragmentedMp4Streamer(
       if (cancelled) return;
       cancelled = true;
       streaming = false;
+      wakeUp?.();
       silenceVideo();
       if (ms?.readyState === "open") {
         try {

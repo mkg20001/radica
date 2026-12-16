@@ -151,12 +151,29 @@ New term **Post video cap** (invariant: 128 MiB, FEC K + M <= 256, cap passed pe
 entry no longer lists `radica-video-blob:`.
 
 ## Tasks
-- [ ] [core] core-1 `chatMedia.ts`: `MAX_VIDEO_FILE_BYTES`; `maxBytes` param on `sealChatMediaChunked`, `publishSealedWithPoster`, `fetchChatMedia`, `resolveChatMediaUrl`; sealer throws past 256 shards; manifest validation (Plan 4); `scanTimes(duration, maxSamples)`; `uploadChatMedia` 3 attempts with pause.
-- [ ] [core] core-2 `chatMedia.ts`: bounded pool `FETCH_PARALLEL = 4`, data-first FEC fetch with parity only on demand, sorted shards before `decodeFEC`, skip decode when all data shards are here, internal `fetchChatMediaParts` + `keepChatMediaUrl` accepting parts (Plan 5, 6). after: core-1
-- [ ] [core] core-3 `fecWorker.ts` (new) + `sealChatMediaChunked` off-thread with inline fallback (Plan 7). after: core-1
-- [ ] [core] core-4 `video.ts`: budget from `MAX_VIDEO_FILE_BYTES`, `MIN_VIDEO_BPS` 200k, 240p rung, `MAX_SCAN_FRAMES` 600, `RAW_FALLBACK_MAX_SEC` 600 in `canFallbackRawVideo` and the fallback scan, encoded-size check, `publishVideo` / `videoUrl` pass the video cap; header comment. after: core-1
-- [ ] [core] core-5 `mediaStream.ts`: `QuotaExceededError` eviction + retry on `timeupdate`, seek outside `buffered` after finish falls back to the full URL at `currentTime` (Plan 9).
-- [ ] [core] core-6 `reels.ts`: drop `formatBlobVideoCaption`, `VIDEO_BLOB_PREFIX` export, blob cases in `isVideoReelPost` / `filterVideoReels`; keep `parseBlobVideoRef` with a legacy comment (moderation only).
+- [x] [core] core-1 `chatMedia.ts`: `MAX_VIDEO_FILE_BYTES`; `maxBytes` param on `sealChatMediaChunked`, `publishSealedWithPoster`, `fetchChatMedia`, `resolveChatMediaUrl`; sealer throws past 256 shards; manifest validation (Plan 4); `scanTimes(duration, maxSamples)`; `uploadChatMedia` 3 attempts with pause.
+- [x] [core] core-2 `chatMedia.ts`: bounded pool `FETCH_PARALLEL = 4`, data-first FEC fetch with parity only on demand, sorted shards before `decodeFEC`, skip decode when all data shards are here, internal `fetchChatMediaParts` + `keepChatMediaUrl` accepting parts (Plan 5, 6). after: core-1
+- [x] [core] core-3 `fecWorker.ts` (new) + `sealChatMediaChunked` off-thread with inline fallback (Plan 7). after: core-1
+- [x] [core] core-4 `video.ts`: budget from `MAX_VIDEO_FILE_BYTES`, `MIN_VIDEO_BPS` 200k, 240p rung, `MAX_SCAN_FRAMES` 600, `RAW_FALLBACK_MAX_SEC` 600 in `canFallbackRawVideo` and the fallback scan, encoded-size check, `publishVideo` / `videoUrl` pass the video cap; header comment. after: core-1
+- [x] [core] core-5 `mediaStream.ts`: `QuotaExceededError` eviction + retry on `timeupdate`, seek outside `buffered` after finish falls back to the full URL at `currentTime` (Plan 9).
+- [x] [core] core-6 `reels.ts`: drop `formatBlobVideoCaption`, `VIDEO_BLOB_PREFIX` export, blob cases in `isVideoReelPost` / `filterVideoReels`; keep `parseBlobVideoRef` with a legacy comment (moderation only).
+  > builder notes (core-1..6 done): new exports for UI/tests: `chatMedia.ts` `MAX_VIDEO_FILE_BYTES`, `FETCH_PARALLEL`,
+  > `isValidFecManifest(manifest, maxBytes?)`, `scanTimes(duration, maxSamples?)`, trailing `maxBytes` on
+  > `fetchChatMedia` / `resolveChatMediaUrl` / `sealChatMediaChunked`, `publishSealedWithPoster({ maxBytes })`,
+  > `keepChatMediaUrl` accepts `Uint8Array[]`; `fecWorker.ts` `sealFecShards(bytes, keyHex, shardSize)`, `sealWithKey`,
+  > `MAX_FEC_SHARDS` (chatMedia re-exports `sealWithKey`); `video.ts` `MAX_SCAN_FRAMES`, `RAW_FALLBACK_MAX_SEC`.
+  > `reels.ts` no longer exports `formatBlobVideoCaption` / `VIDEO_BLOB_PREFIX`; `parseBlobVideoRef` stays (legacy), so
+  > `main.ts` / `reelsPlayer.ts` still compile until ui-1 removes their blob branches.
+  > Deviations: the worker imports `freenet-blob/fec` (untyped subpath, `@ts-expect-error`) because the package root
+  > pulled freenet-stdlib into the inline worker (227 KB -> 14 KB); the worker posts `{ready}` on load and the page falls
+  > back inline after 10 s without it (sandboxed WebViews that never start a worker). Data shards of the wrong length
+  > count as missing. The sealer error now says "over the N MB limit" (no "chat attachment", it serves videos too).
+  > `mediaStream.ts`: the seek fallback is armed only after an eviction; a playhead inside a dropped stretch while still
+  > streaming stops streaming (no deadlock), and the full-URL fallback keeps position and play/pause once playback moved.
+  > Existing tests failing only by intent (for test-1/2/5): `video.test.ts` "videoPlan fits any allowed length..."
+  > (ladder), `chatMedia.test.ts` "fetchChatMedia reports progress..." (`[5,5,0]` -> `[3,3,0]`, parity not fetched),
+  > `reels.test.ts` (imports `formatBlobVideoCaption`; blob-token reel cases). `uploadChatMedia` tests now take 1-4 s
+  > longer (real 1-2 s pause between attempts).
 - [ ] [ui] ui-1 `main.ts`: remove the `radica-video-blob:` branch of `mountVideo` (and the `parseBlobVideoRef` import); `reelsPlayer.ts`: drop the "Long-form Blob" badge and import. after: core-6
 - [ ] [ui] ui-2 `updates.ts` entry (2026-12-16): post videos up to about an hour, stream while loading, older Radica versions may not open them; `#guide-modal` Moments/Media section: video length up to ~60 min, quality drops with length, long videos best posted from a computer.
 - [ ] [test] test-1 `video.test.ts`: `MAX_VIDEO_SEC` 3600..3700, `videoPlan` ladder (720/480/360/240, even heights, null past cap), `canFallbackRawVideo` uses 600 s and 25 MB. after: core-4

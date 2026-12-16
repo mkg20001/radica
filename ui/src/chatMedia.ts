@@ -11,9 +11,10 @@ import { renderIcon } from "./icons.ts";
 import { analyzeImageFile, checkUploadImage, NSFW_BLOCK, type ImageModerationResult } from "./moderation.ts";
 import { createFragmentedMp4Streamer, frameBlockReason, isFragmentedMp4 } from "./mediaStream.ts";
 import { getNativeVoiceBridge, type NativeVoiceBridge } from "./platformBridge.ts";
-import { encodeFEC, decodeFEC } from "freenet-blob";
+import { decodeFEC } from "freenet-blob";
+import { CHUNK_MANIFEST_FEC_MAGIC, MAX_FEC_SHARDS, sealFecShards, sealWithKey } from "./fecWorker.ts";
 
-export { isFragmentedMp4 };
+export { isFragmentedMp4, sealWithKey };
 
 /** Hard cap enforced by media-contract/src/lib.rs (`MAX_MEDIA = 768 * 1024`). */
 export const MAX_CHAT_MEDIA_SEALED = 768 * 1024;
@@ -22,8 +23,11 @@ export const MAX_CHAT_MEDIA_PLAIN = MAX_CHAT_MEDIA_SEALED - 28;
 
 /** Bigger files are split into sealed chunks (one media contract each) plus a sealed manifest listing them. */
 export const MAX_CHAT_FILE_BYTES = 25 * 1024 * 1024;
+/** Post videos (video.ts): 128 MiB is 228 FEC shards, under the 256-shard Reed-Solomon ceiling (~144 MiB). Readers pass it per kind. */
+export const MAX_VIDEO_FILE_BYTES = 128 * 1024 * 1024;
+/** Chunk GETs in flight per attachment: leaves 2 of network.ts's 6 foreground slots for the rest of the page. */
+export const FETCH_PARALLEL = 4;
 const CHUNK_MANIFEST_MAGIC = "radica-chunks1\n";
-const CHUNK_MANIFEST_FEC_MAGIC = "radica-fec1\n";
 
 /** Longest voice note: the chat token stores durations up to an hour. */
 export const MAX_VOICE_SEC = 3600;
@@ -116,10 +120,11 @@ export function videoNotePlan(
   return { size, bitrate };
 }
 
-/** Seconds to sample for on-device frame moderation: every 2s, plus near the end. */
-export function scanTimes(duration: number): number[] {
+/** Seconds to sample for on-device frame moderation: every 2s (wider when that is over `maxSamples`), plus near the end. */
+export function scanTimes(duration: number, maxSamples = Infinity): number[] {
   const out: number[] = [];
-  for (let t = 0; t < duration; t += VNOTE_SCAN_EVERY_SEC) out.push(t);
+  const step = Math.max(VNOTE_SCAN_EVERY_SEC, duration / maxSamples);
+  for (let t = 0; t < duration; t += step) out.push(t);
   if (duration > 0 && out[out.length - 1] < duration - 0.5) out.push(duration - 0.5);
   return out;
 }
@@ -453,10 +458,11 @@ function safeMimeForKind(kind: ChatMediaKind, mime: string): string {
   return SAFE_AUDIO_MIMES.has(mime) ? mime : "audio/webm";
 }
 
+/** `plainBytes` may be the attachment's ordered pieces: the Blob joins them, so no full in-memory copy is made. */
 export function keepChatMediaUrl(
   hash: string,
   keyHex: string,
-  plainBytes: Uint8Array,
+  plainBytes: Uint8Array | Uint8Array[],
   kind: ChatMediaKind,
   mime: string
 ): string {
@@ -464,7 +470,7 @@ export function keepChatMediaUrl(
   const existing = blobCache.get(ck);
   if (existing) return existing;
   const safeMime = safeMimeForKind(kind, mime);
-  const url = URL.createObjectURL(new Blob([plainBytes as BlobPart], { type: safeMime }));
+  const url = URL.createObjectURL(new Blob((Array.isArray(plainBytes) ? plainBytes : [plainBytes]) as BlobPart[], { type: safeMime }));
   blobCache.set(ck, url);
   if (blobCache.size > MAX_BLOB_URLS) {
     const [oldestKey, oldestUrl] = blobCache.entries().next().value as [string, string];
@@ -482,13 +488,14 @@ export function resolveChatMediaUrl(
   onProgress?: ChunkProgress,
   onPart?: (part: Uint8Array, index: number) => void,
   signal?: AbortSignal,
+  maxBytes = MAX_CHAT_FILE_BYTES,
 ): Promise<string | null> {
   if (signal?.aborted) return Promise.resolve(null);
   const ck = cacheKeyOf(item.hash, item.keyHex);
   const hit = blobCache.get(ck);
   if (hit) return Promise.resolve(hit);
   if (signal) {
-    return fetchChatMedia(item.hash, item.keyHex, getSealed, onProgress, onPart, signal)
+    return fetchChatMediaParts(item.hash, item.keyHex, getSealed, onProgress, onPart, signal, maxBytes)
       .then((plain) => {
         if (signal.aborted || !plain) return null;
         return keepChatMediaUrl(item.hash, item.keyHex, plain, item.kind, item.mime);
@@ -497,7 +504,7 @@ export function resolveChatMediaUrl(
   }
   let p = inflightResolves.get(ck);
   if (!p) {
-    p = fetchChatMedia(item.hash, item.keyHex, getSealed, onProgress, onPart)
+    p = fetchChatMediaParts(item.hash, item.keyHex, getSealed, onProgress, onPart, undefined, maxBytes)
       .then((plain) => {
         if (!plain) return null;
         return keepChatMediaUrl(item.hash, item.keyHex, plain, item.kind, item.mime);
@@ -540,11 +547,11 @@ function dataUriToBytesAndMime(uri: string): { bytes: Uint8Array; mime: string }
 }
 
 /**
- * Seal an attachment of any size up to MAX_CHAT_FILE_BYTES. Small ones give one blob, as before. Bigger ones are cut
- * into chunks sealed with the same key, followed by a sealed manifest of their hashes; `hash` names the manifest, so
- * the chat token format does not change. Publish every blob in `blobs`.
+ * Seal an attachment of any size up to `maxBytes` (chat cap by default, post videos pass MAX_VIDEO_FILE_BYTES). Small
+ * ones give one blob, as before. Bigger ones are FEC shards sealed with the same key, followed by a sealed manifest of
+ * their hashes; `hash` names the manifest, so the chat token format does not change. Publish every blob in `blobs`.
  */
-export async function sealChatMediaChunked(plainBytes: Uint8Array): Promise<{
+export async function sealChatMediaChunked(plainBytes: Uint8Array, maxBytes = MAX_CHAT_FILE_BYTES): Promise<{
   blobs: Uint8Array[];
   hash: string;
   keyHex: string;
@@ -553,39 +560,61 @@ export async function sealChatMediaChunked(plainBytes: Uint8Array): Promise<{
     const { sealed, hash, keyHex } = await sealChatMedia(plainBytes);
     return { blobs: [sealed], hash, keyHex };
   }
-  if (plainBytes.byteLength > MAX_CHAT_FILE_BYTES) {
+  if (plainBytes.byteLength > maxBytes) {
     throw new Error(
-      `File is ${Math.round(plainBytes.byteLength / 1024 / 1024)} MB, over the ${MAX_CHAT_FILE_BYTES / 1024 / 1024} MB chat attachment limit.`
+      `File is ${Math.round(plainBytes.byteLength / 1024 / 1024)} MB, over the ${Math.floor(maxBytes / 1024 / 1024)} MB limit.`
     );
   }
   const keyHex = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-  const blobs: Uint8Array[] = [];
-  const hashes: string[] = [];
-
-  const fecRes = encodeFEC(plainBytes, { shardSize: MAX_CHAT_MEDIA_PLAIN });
-  for (let i = 0; i < fecRes.totalShards; i++) {
-    const shard = fecRes.shards[i];
-    const sealed = await sealWithKey(shard.data, keyHex);
-    blobs.push(sealed);
-    hashes.push(mediaHashOf(sealed));
-  }
-
-  const manifestData = JSON.stringify({
-    k: fecRes.k,
-    m: fecRes.m,
-    total: fecRes.totalShards,
-    shardSize: fecRes.shardSize,
-    originalSize: fecRes.originalSize,
-    hashes,
-  });
-  const manifest = await sealWithKey(new TextEncoder().encode(CHUNK_MANIFEST_FEC_MAGIC + manifestData), keyHex);
-  blobs.push(manifest);
-  return { blobs, hash: mediaHashOf(manifest), keyHex };
+  const { blobs, hash } = await sealFecOffThread(plainBytes, keyHex, MAX_CHAT_MEDIA_PLAIN);
+  return { blobs, hash, keyHex };
 }
 
+/** `sealFecShards` in a worker, so a big file does not freeze the page; inline when the worker cannot run. */
+async function sealFecOffThread(bytes: Uint8Array, keyHex: string, shardSize: number): Promise<{ blobs: Uint8Array[]; hash: string }> {
+  if (typeof Worker !== "undefined") {
+    try {
+      const { default: FecWorker } = await import("./fecWorker.ts?worker&inline");
+      return await new Promise((resolve, reject) => {
+        const w = new FecWorker();
+        const fail = (err: unknown) => {
+          clearTimeout(boot);
+          w.terminate();
+          reject(err);
+        };
+        const boot = setTimeout(() => fail(new Error("FEC worker did not start")), 10_000);
+        w.onmessage = (e: MessageEvent<{ ready?: true; error?: string; blobs?: Uint8Array[]; hash?: string }>) => {
+          if (e.data.ready) return clearTimeout(boot);
+          if (e.data.error || !e.data.blobs || !e.data.hash) return fail(new Error(e.data.error || "FEC worker failed"));
+          w.terminate();
+          resolve({ blobs: e.data.blobs, hash: e.data.hash });
+        };
+        w.onerror = fail;
+        w.onmessageerror = fail;
+        w.postMessage({ bytes, keyHex, shardSize }); // copied, not transferred: callers keep `bytes` for a retry
+      });
+    } catch {
+      // fall through: same work on this thread
+    }
+  }
+  return sealFecShards(bytes, keyHex, shardSize);
+}
+
+/** Runs `run` on every item, at most `parallel` at a time, in item order. */
+async function inPool<T>(items: T[], run: (item: T) => Promise<void>, parallel = FETCH_PARALLEL): Promise<void> {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) await run(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, items.length) }, lane));
+}
+
+const PUT_ATTEMPTS = 3;
+
 /**
- * Publish sealed blobs, a few at a time (each is a contract PUT that can take many seconds). A failed blob is tried once
- * more before giving up. `onProgress(done, total)` runs after each blob, so the sender sees how far the upload is.
+ * Publish sealed blobs, a few at a time (each is a contract PUT that can take many seconds). A failed blob is tried up to
+ * 3 times, 1-2 s apart (a long video is ~230 PUTs). `onProgress(done, total)` runs after each blob, so the sender sees
+ * how far the upload is.
  */
 export async function uploadChatMedia(
   blobs: Uint8Array[],
@@ -593,17 +622,24 @@ export async function uploadChatMedia(
   onProgress?: (done: number, total: number) => void,
   parallel = 3
 ): Promise<void> {
-  let next = 0;
   let done = 0;
   onProgress?.(0, blobs.length);
-  const worker = async () => {
-    while (next < blobs.length) {
-      const blob = blobs[next++];
-      await put(blob).catch(() => put(blob));
+  await inPool(
+    blobs,
+    async (blob) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await put(blob);
+          break;
+        } catch (err) {
+          if (attempt >= PUT_ATTEMPTS) throw err;
+          await new Promise((r) => setTimeout(r, 1000 + Math.random() * 1000));
+        }
+      }
       onProgress?.(++done, blobs.length);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(parallel, blobs.length) }, worker));
+    },
+    parallel
+  );
 }
 
 /** Seal `bytes` in FEC chunks, optionally seal `posterBlob` under the same key, cache locally, and upload all blobs. */
@@ -614,8 +650,9 @@ export async function publishSealedWithPoster(opts: {
   posterBlob?: Blob | null;
   put: (blob: Uint8Array) => Promise<unknown>;
   onProgress?: (done: number, total: number) => void;
+  maxBytes?: number;
 }): Promise<{ hash: string; keyHex: string; posterHash?: string }> {
-  const { blobs, hash, keyHex } = await sealChatMediaChunked(opts.bytes);
+  const { blobs, hash, keyHex } = await sealChatMediaChunked(opts.bytes, opts.maxBytes);
   keepChatMediaUrl(hash, keyHex, opts.bytes, opts.kind, opts.mime);
   let posterHash: string | undefined;
   if (opts.posterBlob) {
@@ -663,16 +700,6 @@ export async function sendChatAttachment(
   });
 }
 
-export async function sealWithKey(plainBytes: Uint8Array, keyHex: string): Promise<Uint8Array> {
-  const cryptoKey = await crypto.subtle.importKey("raw", hexToBytes(keyHex) as BufferSource, { name: "AES-GCM" }, false, ["encrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv as BufferSource }, cryptoKey, plainBytes as BufferSource);
-  const sealed = new Uint8Array(12 + cipherBuf.byteLength);
-  sealed.set(iv, 0);
-  sealed.set(new Uint8Array(cipherBuf), 12);
-  return sealed;
-}
-
 /** Pieces of a chunked attachment fetched so far (`done` of `total`), and how many of them failed. */
 export type ChunkProgress = (done: number, total: number, missing: number) => void;
 
@@ -695,6 +722,39 @@ async function fetchPieceWithRetry(
   return open();
 }
 
+interface FecManifest {
+  k: number;
+  m: number;
+  total: number;
+  shardSize: number;
+  originalSize: number;
+  hashes: string[];
+}
+
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+/** A FEC manifest is a trust boundary: anything inconsistent, or bigger than `maxBytes`, is refused before any GET. */
+export function isValidFecManifest(x: unknown, maxBytes = MAX_CHAT_FILE_BYTES): x is FecManifest {
+  const f = x as FecManifest;
+  const pos = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
+  return Boolean(
+    f &&
+      pos(f.k) &&
+      pos(f.m) &&
+      pos(f.shardSize) &&
+      pos(f.originalSize) &&
+      f.total === f.k + f.m &&
+      f.total <= MAX_FEC_SHARDS &&
+      Array.isArray(f.hashes) &&
+      f.hashes.length === f.total &&
+      f.hashes.every((h) => typeof h === "string" && HASH_RE.test(h)) &&
+      f.shardSize <= MAX_CHAT_MEDIA_PLAIN &&
+      (f.k - 1) * f.shardSize < f.originalSize &&
+      f.originalSize <= f.k * f.shardSize &&
+      f.originalSize <= maxBytes
+  );
+}
+
 /** Fetch and open an attachment; a chunk manifest is followed and its chunks joined. Null if any piece is missing or cancelled. */
 export async function fetchChatMedia(
   hash: string,
@@ -703,7 +763,30 @@ export async function fetchChatMedia(
   onProgress?: ChunkProgress,
   onPart?: (part: Uint8Array, index: number) => void,
   signal?: AbortSignal,
+  maxBytes = MAX_CHAT_FILE_BYTES,
 ): Promise<Uint8Array | null> {
+  const parts = await fetchChatMediaParts(hash, keyHex, getSealed, onProgress, onPart, signal, maxBytes);
+  if (!parts) return null;
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.byteLength;
+  }
+  return out;
+}
+
+/** Same as `fetchChatMedia`, but the attachment comes back as its ordered pieces (a Blob joins them without a copy). */
+async function fetchChatMediaParts(
+  hash: string,
+  keyHex: string,
+  getSealed: (hash: string) => Promise<Uint8Array | null>,
+  onProgress?: ChunkProgress,
+  onPart?: (part: Uint8Array, index: number) => void,
+  signal?: AbortSignal,
+  maxBytes = MAX_CHAT_FILE_BYTES,
+): Promise<Uint8Array[] | null> {
   if (signal?.aborted) return null;
   const sealed = await getSealed(hash);
   if (signal?.aborted) return null;
@@ -714,59 +797,71 @@ export async function fetchChatMedia(
   const textHead = new TextDecoder().decode(plain.subarray(0, Math.min(plain.byteLength, 32)));
   if (textHead.startsWith(CHUNK_MANIFEST_FEC_MAGIC)) {
     try {
-      const jsonStr = new TextDecoder().decode(plain.subarray(CHUNK_MANIFEST_FEC_MAGIC.length));
-      const { k, m, total, shardSize, originalSize, hashes } = JSON.parse(jsonStr);
+      const manifest: unknown = JSON.parse(new TextDecoder().decode(plain.subarray(CHUNK_MANIFEST_FEC_MAGIC.length)));
+      if (!isValidFecManifest(manifest, maxBytes)) {
+        console.warn("[Radica FEC] Invalid or oversized manifest, not fetched.");
+        return null;
+      }
+      const { k, m, total, shardSize, originalSize, hashes } = manifest;
+      const chunkLen = (i: number) => (i === k - 1 ? originalSize - (k - 1) * shardSize : shardSize);
       let done = 0;
       let missing = 0;
-      onProgress?.(0, hashes.length, 0);
+      let planned = k;
+      onProgress?.(0, planned, 0);
 
+      // Data shards first, in order, so `onPart` streams steadily; parity only for the data shards that failed.
       const receivedShards: Array<{ index: number; data: Uint8Array }> = [];
-      const ready: (Uint8Array | null | undefined)[] = [];
+      const ready: (Uint8Array | undefined)[] = [];
       let next = 0;
       const flush = () => {
-        if (!onPart || signal?.aborted) return;
-        while (ready[next] !== undefined && next < k) {
-          if (signal?.aborted) return;
-          onPart(ready[next]!, next++);
+        if (!onPart) return;
+        while (!signal?.aborted && next < k && ready[next]) onPart(ready[next]!, next++);
+      };
+      const fetchShard = async (i: number) => {
+        if (signal?.aborted) return;
+        const part = await fetchPieceWithRetry(hashes[i], keyHex, getSealed, signal);
+        if (signal?.aborted) return;
+        if (!part || part.byteLength !== shardSize) {
+          missing++;
+        } else {
+          receivedShards.push({ index: i, data: part });
+          if (i < k) {
+            ready[i] = part.subarray(0, chunkLen(i));
+            flush();
+          }
         }
+        onProgress?.(++done, planned, missing);
       };
 
-      await Promise.all(
-        hashes.map(async (h: string, i: number) => {
-          if (signal?.aborted) return;
-          const part = await fetchPieceWithRetry(h, keyHex, getSealed, signal);
-          if (signal?.aborted) return;
-          if (!part) {
-            missing++;
-          } else {
-            receivedShards.push({ index: i, data: part });
-            if (i < k) {
-              const chunkLen = (i === k - 1) ? (originalSize - (k - 1) * shardSize) : shardSize;
-              ready[i] = part.subarray(0, chunkLen);
-              flush();
-            }
-          }
-          onProgress?.(++done, hashes.length, missing);
-        })
-      );
+      await inPool(Array.from({ length: k }, (_, i) => i), fetchShard);
+      let nextParity = k;
+      while (!signal?.aborted && receivedShards.length < k && nextParity < total) {
+        const n = Math.min(k - receivedShards.length, total - nextParity);
+        planned += n;
+        await inPool(Array.from({ length: n }, (_, j) => nextParity + j), fetchShard);
+        nextParity += n;
+      }
 
       if (signal?.aborted) return null;
       if (receivedShards.length < k) {
         console.warn(`[Radica FEC] Too many shards lost (${receivedShards.length}/${k} available).`);
         return null;
       }
+      // every data shard here: no decode, no full copy
+      if (receivedShards.filter((s) => s.index < k).length === k) return ready as Uint8Array[];
 
+      // decodeFEC's slow path uses the first K shards: data shards first keeps the matrix near identity
+      receivedShards.sort((a, b) => a.index - b.index);
       const decoded = decodeFEC(receivedShards, { enabled: true, k, m, total, shardSize, originalSize });
       if (signal?.aborted) return null;
-      if (onPart && next < k) {
+      if (onPart) {
         for (let i = next; i < k; i++) {
           if (signal?.aborted) return null;
           const start = i * shardSize;
-          const end = Math.min(start + shardSize, originalSize);
-          onPart(decoded.subarray(start, end), i);
+          onPart(decoded.subarray(start, Math.min(start + shardSize, originalSize)), i);
         }
       }
-      return signal?.aborted ? null : decoded;
+      return signal?.aborted ? null : [decoded];
     } catch (e) {
       if (!signal?.aborted) {
         console.error("[Radica FEC] Failed to decode resilient attachment:", e);
@@ -777,42 +872,33 @@ export async function fetchChatMedia(
 
   // 2. Legacy linear chunk manifest
   const head = new TextDecoder().decode(plain.subarray(0, CHUNK_MANIFEST_MAGIC.length));
-  if (head !== CHUNK_MANIFEST_MAGIC) return plain;
+  if (head !== CHUNK_MANIFEST_MAGIC) return [plain];
   const hashes = new TextDecoder().decode(plain.subarray(CHUNK_MANIFEST_MAGIC.length)).split("\n");
-  if (!hashes.length || hashes.some((h) => !/^[0-9a-f]{64}$/.test(h))) return null;
+  if (!hashes.length || hashes.length > Math.ceil(maxBytes / MAX_CHAT_MEDIA_PLAIN) || hashes.some((h) => !HASH_RE.test(h))) return null;
   let done = 0;
   let missing = 0;
   onProgress?.(0, hashes.length, 0);
   // `onPart` gets the chunks in order, each as soon as it and all before it are here (a player can start early)
-  const ready: (Uint8Array | null | undefined)[] = [];
+  const parts: (Uint8Array | null | undefined)[] = [];
   let next = 0;
   const flush = () => {
-    while (!signal?.aborted && ready[next]) onPart!(ready[next]!, next++);
+    while (onPart && !signal?.aborted && parts[next]) onPart(parts[next]!, next++);
   };
-  const parts = await Promise.all(
-    hashes.map(async (h, i) => {
-      if (signal?.aborted) return null;
+  await inPool(
+    hashes.map((h, i) => [h, i] as const),
+    async ([h, i]) => {
+      if (signal?.aborted) return;
       const part = await fetchPieceWithRetry(h, keyHex, getSealed, signal);
-      if (signal?.aborted) return null;
+      if (signal?.aborted) return;
+      parts[i] = part;
       if (!part) missing++;
-      else if (onPart) {
-        ready[i] = part;
-        flush();
-      }
+      else flush();
       onProgress?.(++done, hashes.length, missing);
-      return part;
-    })
+    }
   );
-  if (signal?.aborted || parts.some((part) => !part)) return null;
-  const total = parts.reduce((n, part) => n + part!.byteLength, 0);
-  if (total > MAX_CHAT_FILE_BYTES) return null;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const part of parts) {
-    out.set(part!, off);
-    off += part!.byteLength;
-  }
-  return out;
+  if (signal?.aborted || parts.length < hashes.length || parts.some((part) => !part)) return null;
+  if (parts.reduce((n, part) => n + part!.byteLength, 0) > maxBytes) return null;
+  return parts as Uint8Array[];
 }
 
 function measureImageDimensions(src: string): Promise<{ width: number; height: number }> {

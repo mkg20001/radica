@@ -1,9 +1,7 @@
-// Pure Vertical Video Reels & freenet-blob long-form video helpers (TASK-006).
-// Zero DOM dependencies so it can be unit-tested in Node.
+// Pure Vertical Video Reels helpers (TASK-006). Zero DOM dependencies so it can be unit-tested in Node.
 import { videoRef } from "./video.ts";
 import type { Post } from "./types.ts";
 
-export const VIDEO_BLOB_PREFIX = "radica-video-blob:";
 const VIDEO_BLOB_RE = /(?:^|\s)radica-video-blob:([0-9a-f]{64})(?:\|(\d+))?(?=\s|$)/i;
 
 export interface BlobVideoRef {
@@ -11,7 +9,11 @@ export interface BlobVideoRef {
   durationSec?: number;
 }
 
-/** Extract a `radica-video-blob:<64-hex-hash>[|<durationSec>]` reference from a post caption, or null. */
+/**
+ * Legacy, moderation only: extract a `radica-video-blob:<64-hex-hash>[|<durationSec>]` reference from a post caption.
+ * Nothing publishes or plays that token any more (one unencrypted <= 768 KB object, TASK-120); `postMediaHash` still
+ * reads it so a report of that hash keeps hiding any post that carries it.
+ */
 export function parseBlobVideoRef(caption?: string): BlobVideoRef | null {
   if (!caption) return null;
   const m = VIDEO_BLOB_RE.exec(caption);
@@ -23,17 +25,9 @@ export function parseBlobVideoRef(caption?: string): BlobVideoRef | null {
   };
 }
 
-/** Format a post caption carrying a `freenet-blob` long-form video manifest reference. */
-export function formatBlobVideoCaption(text: string, hash: string, durationSec?: number): string {
-  const token = durationSec && durationSec > 0
-    ? `${VIDEO_BLOB_PREFIX}${hash.toLowerCase()}|${Math.round(durationSec)}`
-    : `${VIDEO_BLOB_PREFIX}${hash.toLowerCase()}`;
-  return [text.trim(), token].filter(Boolean).join("\n\n");
-}
-
-/** True when a post carries either a standard `radica-video:` or a `radica-video-blob:` video. */
-export function isVideoReelPost(post: Pick<Post, "media_uri" | "caption">): boolean {
-  return Boolean(videoRef(post.media_uri) || parseBlobVideoRef(post.caption));
+/** True when a post carries a `radica-video:` video. */
+export function isVideoReelPost(post: Pick<Post, "media_uri">): boolean {
+  return Boolean(videoRef(post.media_uri));
 }
 
 /**
@@ -63,7 +57,7 @@ export function filterVideoReels(
     if (p.author !== me) {
       if (opts.hiddenAuthors?.has(p.author)) continue;
       if (opts.reported?.has(key)) continue;
-      const mh = videoRef(p.media_uri)?.hash ?? parseBlobVideoRef(p.caption)?.hash;
+      const mh = videoRef(p.media_uri)?.hash;
       if (mh && opts.reportedMedia?.has(mh)) continue;
     }
     if (opts.onlyFollowing && opts.following && !opts.following.has(p.author) && p.author !== me) continue;

@@ -1,27 +1,11 @@
 // Pure Vertical Video Reels & freenet-blob long-form video helpers (TASK-006).
 // Zero DOM dependencies so it can be unit-tested in Node.
 import { videoRef } from "./video.ts";
+import { parseBlobVideoRef, type BlobVideoRef } from "./videoRefs.ts";
+export { parseBlobVideoRef, type BlobVideoRef };
 import type { Post } from "./types.ts";
 
 export const VIDEO_BLOB_PREFIX = "radica-video-blob:";
-const VIDEO_BLOB_RE = /(?:^|\s)radica-video-blob:([0-9a-f]{64})(?:\|(\d+))?(?=\s|$)/i;
-
-export interface BlobVideoRef {
-  hash: string;
-  durationSec?: number;
-}
-
-/** Extract a `radica-video-blob:<64-hex-hash>[|<durationSec>]` reference from a post caption, or null. */
-export function parseBlobVideoRef(caption?: string): BlobVideoRef | null {
-  if (!caption) return null;
-  const m = VIDEO_BLOB_RE.exec(caption);
-  if (!m) return null;
-  const durationSec = m[2] ? Number(m[2]) : undefined;
-  return {
-    hash: m[1].toLowerCase(),
-    ...(durationSec && Number.isFinite(durationSec) && durationSec > 0 ? { durationSec } : {}),
-  };
-}
 
 /** Format a post caption carrying a `freenet-blob` long-form video manifest reference. */
 export function formatBlobVideoCaption(text: string, hash: string, durationSec?: number): string {

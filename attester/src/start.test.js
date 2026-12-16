@@ -25,6 +25,11 @@ if [ "$1" = "src/main.js" ]; then
   [ -n "$ATTESTER_EXIT_AFTER" ] && { ${REAL_SLEEP} "$ATTESTER_EXIT_AFTER"; exit 3; }
   exec ${REAL_SLEEP} 30
 fi
+case "$*" in "--experimental-strip-types /app/archive/src/main.js")
+  echo "run" >> "${dir}/archive.runs"
+  echo "archive DATA_DIR=$DATA_DIR"
+  exit 1 ;;
+esac
 case "$1" in *bridge-telegram*)
   echo "run" >> "${dir}/telegram.runs"
   echo "telegram DATA_DIR=$DATA_DIR"
@@ -147,7 +152,7 @@ test("start.sh: unknown service -> exit 2, error names it and the valid values, 
   let runs = -1;
   const { out, code } = await run(dir, { ...MATRIX, RADICA_SERVICES: "attester,foo" }, (d) => { runs = lines(d, "bridge.runs").length; return false; });
   assert.equal(code, 2);
-  assert.match(out, /RADICA_SERVICES: unknown service 'foo' \(valid: attester, bridge, telegram\)/);
+  assert.match(out, /RADICA_SERVICES: unknown service 'foo' \(valid: attester, bridge, telegram, archive\)/);
   assert.doesNotMatch(out, /attester DATA_DIR|\[bridge\]|^services:/m);
   assert.ok(runs <= 0);
   assert.ok(!out.includes(TOKEN), "token never in output");
@@ -156,7 +161,7 @@ test("start.sh: unknown service -> exit 2, error names it and the valid values, 
 test("start.sh: list with no service (',,') -> exit 2", async () => {
   const { out, code } = await run(setup(), { RADICA_SERVICES: " , ," });
   assert.equal(code, 2);
-  assert.match(out, /RADICA_SERVICES: no service listed .*\(valid: attester, bridge, telegram\)/);
+  assert.match(out, /RADICA_SERVICES: no service listed .*\(valid: attester, bridge, telegram, archive\)/);
 });
 
 test("start.sh: RADICA_SERVICES=bridge without MATRIX_ACCESS_TOKEN -> exit 2, clear error", async () => {
@@ -215,6 +220,33 @@ test("start.sh: RADICA_SERVICES=telegram without the token -> exit 2", async () 
   assert.equal(code, 2);
   assert.match(out, /^RADICA_SERVICES includes telegram but TELEGRAM_BOT_TOKEN is not set$/m);
   assert.doesNotMatch(out, /^services:|\[telegram\]|attester DATA_DIR/m);
+});
+
+// TASK-120: the public archive in the same container.
+test("start.sh: RADICA_SERVICES unset -> archive never runs", async () => {
+  let runs;
+  const { out } = await run(setup(), { ...MATRIX, TELEGRAM_BOT_TOKEN: TG_TOKEN }, (d) => {
+    runs = lines(d, "archive.runs").length;
+    return lines(d, "telegram.runs").length >= 2;
+  });
+  assert.match(out, /^services: freenet attester bridge telegram$/m);
+  assert.equal(runs, 0);
+  assert.doesNotMatch(out, /\[archive\]/);
+});
+
+test("start.sh: RADICA_SERVICES=archive -> only it, own DATA_DIR, restarted on crash", async () => {
+  let runs, bridges;
+  const { out, code } = await run(setup(), { ...MATRIX, RADICA_SERVICES: "archive" }, (d) => {
+    runs = lines(d, "archive.runs").length;
+    bridges = lines(d, "bridge.runs").length;
+    return runs >= 2;
+  });
+  assert.equal(code, null, "script keeps running");
+  assert.match(out, /^services: freenet archive$/m);
+  assert.match(out, /^\[archive\] archive DATA_DIR=\/data\/archive$/m);
+  assert.match(out, /^\[archive\] exited with code 1, restarting in 5s$/m);
+  assert.equal(bridges, 0);
+  assert.doesNotMatch(out, /attester DATA_DIR/);
 });
 
 // TASK-073: update at boot, so the node does not restart right after the services come up.

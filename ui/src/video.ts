@@ -3,6 +3,8 @@
 // chatMedia.ts), so nodes hold ciphertext. A post names one as "radica-video:<manifest hash>:<key hex>[:<poster hash>]",
 // the poster being the first scanned frame (a JPEG), sealed with the same key.
 import type { ImageModerationResult } from "./moderation";
+import { videoRef } from "./videoRefs.ts";
+export { videoRef };
 import { createFragmentedMp4Streamer, isFragmentedMp4, isFrameBlocked } from "./mediaStream.ts";
 import { type ChunkProgress, MAX_CHAT_FILE_BYTES, normalizeVideoMime, resolveChatMediaUrl, publishSealedWithPoster, scanTimes, type ChatMediaItem } from "./chatMedia.ts";
 
@@ -58,11 +60,6 @@ export function videoPlan(duration: number, sourceHeight: number): { bitrate: nu
   const target = Math.min(sourceHeight, bitrate >= 800_000 ? 720 : bitrate >= 450_000 ? 480 : 360);
   const evenHeight = target >= 2 ? (target & ~1) : 2;
   return { bitrate, height: evenHeight };
-}
-
-export function videoRef(uri?: string): { hash: string; keyHex: string; posterHash?: string } | null {
-  const m = /^radica-video:([0-9a-f]{64}):([0-9a-f]{64})(?::([0-9a-f]{64}))?$/.exec(uri ?? "");
-  return m ? { hash: m[1], keyHex: m[2], ...(m[3] ? { posterHash: m[3] } : {}) } : null;
 }
 
 const item = (hash: string, keyHex: string): ChatMediaItem => ({ raw: "", kind: "file", mime: "video/mp4", hash, keyHex });

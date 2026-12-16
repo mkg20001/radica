@@ -92,6 +92,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
 | `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
+| `TASK-122` | Tube page: browse and watch post videos | ⚪ TODO | Medium | [`tasks/122-tube-page.md`](tasks/122-tube-page.md) |
 | `TASK-121` | Long-form video in posts (groundwork for Tube) | 🟢 DONE | Medium | [`tasks/121-long-form-video.md`](tasks/121-long-form-video.md) |
 | `TASK-120` | Archive app: compressed backup of public posts | 🟡 IN_PROGRESS | Medium | [`tasks/120-archive-app.md`](tasks/120-archive-app.md) |
 | `TASK-119` | My profile page header looks disorganised (avatar, bio, actions) | 🟢 DONE | Low | [`tasks/119-profile-head-layout.md`](tasks/119-profile-head-layout.md) |

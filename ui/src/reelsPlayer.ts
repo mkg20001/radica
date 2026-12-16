@@ -1,6 +1,6 @@
 // Vertical Short-Video Reels Player inside Moments (#media-modal) — TASK-006.
 import { escapeHtml as esc } from "./html.ts";
-import { filterVideoReels, parseBlobVideoRef, stepReelIndex } from "./reels.ts";
+import { filterVideoReels, stepReelIndex } from "./reels.ts";
 import { videoRef } from "./video.ts";
 import { maskProfanity } from "./moderation.ts";
 import type { Post } from "./types.ts";
@@ -86,8 +86,7 @@ export function createReelsPlayer(deps: ReelsPlayerDeps) {
     const likedByMe = Boolean(me && post.likes?.[me]?.liked);
     const commentCount = Object.keys(post.comments || {}).length;
     const vref = videoRef(post.media_uri);
-    const blobRef = parseBlobVideoRef(post.caption);
-    const badgeLabel = blobRef ? "Long-form Blob" : vref ? "Moment Video" : "Video";
+    const badgeLabel = vref ? "Moment Video" : "Video";
 
     container.innerHTML =
       `<div class="reels-stage">` +

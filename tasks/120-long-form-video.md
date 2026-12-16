@@ -174,8 +174,8 @@ entry no longer lists `radica-video-blob:`.
   > (ladder), `chatMedia.test.ts` "fetchChatMedia reports progress..." (`[5,5,0]` -> `[3,3,0]`, parity not fetched),
   > `reels.test.ts` (imports `formatBlobVideoCaption`; blob-token reel cases). `uploadChatMedia` tests now take 1-4 s
   > longer (real 1-2 s pause between attempts).
-- [ ] [ui] ui-1 `main.ts`: remove the `radica-video-blob:` branch of `mountVideo` (and the `parseBlobVideoRef` import); `reelsPlayer.ts`: drop the "Long-form Blob" badge and import. after: core-6
-- [ ] [ui] ui-2 `updates.ts` entry (2026-12-16): post videos up to about an hour, stream while loading, older Radica versions may not open them; `#guide-modal` Moments/Media section: video length up to ~60 min, quality drops with length, long videos best posted from a computer.
+- [x] [ui] ui-1 `main.ts`: remove the `radica-video-blob:` branch of `mountVideo` (and the `parseBlobVideoRef` import); `reelsPlayer.ts`: drop the "Long-form Blob" badge and import. after: core-6
+- [x] [ui] ui-2 `updates.ts` entry (2026-12-16): post videos up to about an hour, stream while loading, older Radica versions may not open them; `#guide-modal` Moments/Media section: video length up to ~60 min, quality drops with length, long videos best posted from a computer.
 - [ ] [test] test-1 `video.test.ts`: `MAX_VIDEO_SEC` 3600..3700, `videoPlan` ladder (720/480/360/240, even heights, null past cap), `canFallbackRawVideo` uses 600 s and 25 MB. after: core-4
 - [ ] [test] test-2 `chatMedia.test.ts`: chat cap still enforced for chat, video cap accepted only with `maxBytes`; hostile manifests rejected before any GET (too many hashes, bad hex, k+m > 256, originalSize > maxBytes); never more than 4 GETs in flight; parity fetched only when a data shard is missing and recovery still works; `onPart` order; `scanTimes` with `maxSamples`; progress tuples updated. after: core-2
 - [ ] [test] test-3 sealer: > 256 shards throws; inline fallback path seals/reads round-trip in Node (no Worker). after: core-3

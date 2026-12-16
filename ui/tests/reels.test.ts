@@ -36,7 +36,7 @@ test("reels: parseBlobVideoRef still reads the legacy token (moderation only)", 
   assert.deepEqual(parseBlobVideoRef(`radica-video-blob:${HASH1.toUpperCase()}`), { hash: HASH1 });
   assert.equal(parseBlobVideoRef("plain post"), null);
   assert.equal(parseBlobVideoRef(`radica-video-blob:${HASH1}x`), null);
-  // the publisher is gone (TASK-120)
+  // the publisher is gone (TASK-121)
   const mod = (await import("../src/reels.ts")) as Record<string, unknown>;
   assert.equal(mod.formatBlobVideoCaption, undefined);
   assert.equal(mod.VIDEO_BLOB_PREFIX, undefined);

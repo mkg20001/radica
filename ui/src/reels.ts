@@ -1,29 +1,9 @@
 // Pure Vertical Video Reels helpers (TASK-006). Zero DOM dependencies so it can be unit-tested in Node.
 import { videoRef } from "./video.ts";
+import { parseBlobVideoRef, type BlobVideoRef } from "./videoRefs.ts";
+export { parseBlobVideoRef, type BlobVideoRef };
 import type { Post } from "./types.ts";
 
-const VIDEO_BLOB_RE = /(?:^|\s)radica-video-blob:([0-9a-f]{64})(?:\|(\d+))?(?=\s|$)/i;
-
-export interface BlobVideoRef {
-  hash: string;
-  durationSec?: number;
-}
-
-/**
- * Legacy, moderation only: extract a `radica-video-blob:<64-hex-hash>[|<durationSec>]` reference from a post caption.
- * Nothing publishes or plays that token any more (one unencrypted <= 768 KB object, TASK-120); `postMediaHash` still
- * reads it so a report of that hash keeps hiding any post that carries it.
- */
-export function parseBlobVideoRef(caption?: string): BlobVideoRef | null {
-  if (!caption) return null;
-  const m = VIDEO_BLOB_RE.exec(caption);
-  if (!m) return null;
-  const durationSec = m[2] ? Number(m[2]) : undefined;
-  return {
-    hash: m[1].toLowerCase(),
-    ...(durationSec && Number.isFinite(durationSec) && durationSec > 0 ? { durationSec } : {}),
-  };
-}
 
 /** True when a post carries a `radica-video:` video. */
 export function isVideoReelPost(post: Pick<Post, "media_uri">): boolean {

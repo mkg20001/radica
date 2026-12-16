@@ -623,7 +623,7 @@ test("prepareChatImageFile: a flagged image is refused before any canvas work", 
 });
 
 // ---------------------------------------------------------------------------
-// TASK-120: post video cap, manifest validation, bounded data-first fetch, sealer limits
+// TASK-121: post video cap, manifest validation, bounded data-first fetch, sealer limits
 // ---------------------------------------------------------------------------
 
 const KEY = "ab".repeat(32);
@@ -645,7 +645,7 @@ function fecFile(k: number, extra = 0) {
   return plain;
 }
 
-test("TASK-120: video cap is larger than the chat cap and under the 256-shard FEC ceiling", () => {
+test("TASK-121: video cap is larger than the chat cap and under the 256-shard FEC ceiling", () => {
   assert.equal(MAX_CHAT_FILE_BYTES, 25 * 1024 * 1024);
   assert.equal(MAX_VIDEO_FILE_BYTES, 128 * 1024 * 1024);
   const k = Math.ceil(MAX_VIDEO_FILE_BYTES / MAX_CHAT_MEDIA_PLAIN);
@@ -653,7 +653,7 @@ test("TASK-120: video cap is larger than the chat cap and under the 256-shard FE
   assert.equal(FETCH_PARALLEL, 4);
 });
 
-test("TASK-120: the chat cap still applies to chat, the video cap only when asked for", async () => {
+test("TASK-121: the chat cap still applies to chat, the video cap only when asked for", async () => {
   const plain = new Uint8Array(MAX_CHAT_FILE_BYTES + 4096).map((_, i) => (i * 31) & 0xff);
   await assert.rejects(sealChatMediaChunked(plain), /over the 25 MB limit/);
   const { blobs, hash, keyHex } = await sealChatMediaChunked(plain, MAX_VIDEO_FILE_BYTES);
@@ -676,7 +676,7 @@ test("TASK-120: the chat cap still applies to chat, the video cap only when aske
   URL.revokeObjectURL(url!);
 });
 
-test("TASK-120: hostile FEC manifests are refused before any shard GET", async () => {
+test("TASK-121: hostile FEC manifests are refused before any shard GET", async () => {
   const ok = { k: 2, m: 2, total: 4, shardSize: 1000, originalSize: 1500, hashes: [0, 1, 2, 3].map(hashOf) };
   assert.equal(isValidFecManifest(ok), true);
   const bad: Array<[string, unknown]> = [
@@ -714,7 +714,7 @@ test("TASK-120: hostile FEC manifests are refused before any shard GET", async (
   assert.deepEqual(asked, [hash]);
 });
 
-test("TASK-120: a legacy linear manifest naming too many chunks is refused before any GET", async () => {
+test("TASK-121: a legacy linear manifest naming too many chunks is refused before any GET", async () => {
   const tooMany = Math.ceil(MAX_CHAT_FILE_BYTES / MAX_CHAT_MEDIA_PLAIN) + 1;
   const body = "radica-chunks1\n" + Array.from({ length: tooMany }, (_, i) => hashOf(i)).join("\n");
   const sealed = await sealWithKey(new TextEncoder().encode(body), KEY);
@@ -731,7 +731,7 @@ test("TASK-120: a legacy linear manifest naming too many chunks is refused befor
   assert.deepEqual(asked, [h2]);
 });
 
-test("TASK-120: never more than FETCH_PARALLEL shard GETs in flight, data shards only, in order", async () => {
+test("TASK-121: never more than FETCH_PARALLEL shard GETs in flight, data shards only, in order", async () => {
   const plain = fecFile(12);
   const { blobs, hash, keyHex } = await sealChatMediaChunked(plain);
   const k = 12;
@@ -761,7 +761,7 @@ test("TASK-120: never more than FETCH_PARALLEL shard GETs in flight, data shards
   assert.deepEqual(seen.at(-1), [k, k, 0]);
 });
 
-test("TASK-120: a missing data shard pulls just enough parity, recovers, and still streams in order", async () => {
+test("TASK-121: a missing data shard pulls just enough parity, recovers, and still streams in order", async () => {
   const plain = fecFile(6, 333);
   const { blobs, hash, keyHex } = await sealChatMediaChunked(plain);
   const k = 6; // m = 2
@@ -794,7 +794,7 @@ test("TASK-120: a missing data shard pulls just enough parity, recovers, and sti
   assert.equal(await fetchChatMedia(hash, keyHex, get), null);
 });
 
-test("TASK-120: scanTimes widens its step past maxSamples, keeps 2 s below it", () => {
+test("TASK-121: scanTimes widens its step past maxSamples, keeps 2 s below it", () => {
   assert.deepEqual(scanTimes(5), [0, 2, 4, 4.5]);
   assert.deepEqual(scanTimes(10, 2), [0, 5, 9.5]);
   assert.deepEqual(scanTimes(10, 100), [0, 2, 4, 6, 8, 9.5]);
@@ -802,7 +802,7 @@ test("TASK-120: scanTimes widens its step past maxSamples, keeps 2 s below it", 
   assert.deepEqual(scanTimes(0, 600), []);
 });
 
-test("TASK-120: the sealer refuses more than 256 FEC shards, and 256 still round-trips", async () => {
+test("TASK-121: the sealer refuses more than 256 FEC shards, and 256 still round-trips", async () => {
   const shard = 64;
   // k = 193 -> m = 64 -> 257 shards
   await assert.rejects(sealFecShards(new Uint8Array(193 * shard), KEY, shard), /257 pieces, over the 256 piece limit/);
@@ -816,7 +816,7 @@ test("TASK-120: the sealer refuses more than 256 FEC shards, and 256 still round
   assert.deepEqual(await fetchChatMedia(hash, KEY, async (h) => store.get(h) ?? null), plain);
 });
 
-test("TASK-120: without a Worker (Node) sealChatMediaChunked seals inline and round-trips", async () => {
+test("TASK-121: without a Worker (Node) sealChatMediaChunked seals inline and round-trips", async () => {
   assert.equal(typeof (globalThis as { Worker?: unknown }).Worker, "undefined");
   const plain = fecFile(3);
   const copy = plain.slice();

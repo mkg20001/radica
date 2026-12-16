@@ -1,4 +1,4 @@
-// FEC encode + seal of a big attachment (TASK-120). chatMedia.ts runs it in a Vite inline worker (one blob: URL, like
+// FEC encode + seal of a big attachment (TASK-121). chatMedia.ts runs it in a Vite inline worker (one blob: URL, like
 // pow.ts, so it also works in Freenet's sandboxed page) and inline where no Worker works (Node tests, odd WebViews).
 // Kept free of DOM and storage imports: it is the worker's whole bundle.
 // @ts-expect-error untyped subpath: the package root would also pull freenet-stdlib into the worker bundle

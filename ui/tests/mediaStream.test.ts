@@ -114,7 +114,7 @@ describe("mediaStream frame moderation & fMP4 helpers", () => {
 });
 
 // ---------------------------------------------------------------------------
-// TASK-120: long videos outgrow the SourceBuffer quota
+// TASK-121: long videos outgrow the SourceBuffer quota
 // ---------------------------------------------------------------------------
 
 /** A tiny real fragmented MP4 (one AAC track) so mediabunny can read its MIME type, as in the app. */
@@ -230,7 +230,7 @@ async function withFakeMse(run: (f: ReturnType<typeof fakeMse>) => Promise<void>
   }
 }
 
-describe("createFragmentedMp4Streamer on a long video (TASK-120)", () => {
+describe("createFragmentedMp4Streamer on a long video (TASK-121)", () => {
   it("drops what was played more than 30 s ago on QuotaExceededError and retries the append", async () => {
     const head = await tinyFragmentedMp4();
     assert.equal(isFragmentedMp4(head), true);

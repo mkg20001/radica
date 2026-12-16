@@ -3,9 +3,8 @@
 // Zero DOM or WASM dependencies so both the web app and Terminal chat (`ui/cli`) share one source of truth.
 import { fediReportMeta, isFediKey, type FediReportMeta } from "./fediKeys.ts";
 import { mediaRef, mediaUris } from "./media.ts";
-import { parseBlobVideoRef } from "./reels.ts";
+import { parseBlobVideoRef, videoRef } from "./videoRefs.ts";
 import { RADICA_MAINTAINER, type Comment, type Community, type Post } from "./types.ts";
-import { videoRef } from "./video.ts";
 
 export const HIDDEN_USERS_KEY = "radica_hidden_users";
 export const TRUSTED_BLOCKLISTS_KEY = "radica_trusted_blocklists";

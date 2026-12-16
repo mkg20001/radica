@@ -22,7 +22,7 @@ import { anchorElementInViewport } from "./scrollAnchor.ts";
 import { initShortcuts } from "./shortcuts";
 import { parseArticleCaption, renderArticleFeedCardHtml } from "./articles.ts";
 import { createReelsPlayer } from "./reelsPlayer.ts";
-import { isVideoReelPost, parseBlobVideoRef } from "./reels.ts";
+import { isVideoReelPost } from "./reels.ts";
 import {
   addItemToBoard,
   boardPermalink,
@@ -8534,30 +8534,8 @@ const reelsPlayer = createReelsPlayer({
         },
       };
     }
-    const bref = parseBlobVideoRef(post.caption);
-    let cancelled = false;
-    let blobUrl = "";
-    if (bref) {
-      void freenet.getMedia(bref.hash).then((bytes) => {
-        if (cancelled) return;
-        if (!bytes) {
-          onProgress(0, 0, 1);
-          return;
-        }
-        blobUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "video/mp4" }));
-        const v = document.createElement("video");
-        v.src = blobUrl;
-        onReady(v);
-      });
-    } else {
-      onProgress(0, 0, 1);
-    }
-    return {
-      cleanup: () => {
-        cancelled = true;
-        if (blobUrl) URL.revokeObjectURL(blobUrl);
-      },
-    };
+    onProgress(0, 0, 1);
+    return { cleanup: () => {} };
   },
   toggleLike: async (author, postId) => {
     if (!requireIdentity("like videos") || !currentIdentity) return;

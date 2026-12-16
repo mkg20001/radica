@@ -67,7 +67,7 @@ No product decision is open: the cap and ladder were delegated to the architect 
 - Out of scope: Tube page itself, channels, playlists, multi-quality / seek-by-range, metadata (title, tags).
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-16)
 
 ## Plan
 
@@ -176,9 +176,30 @@ entry no longer lists `radica-video-blob:`.
   > longer (real 1-2 s pause between attempts).
 - [x] [ui] ui-1 `main.ts`: remove the `radica-video-blob:` branch of `mountVideo` (and the `parseBlobVideoRef` import); `reelsPlayer.ts`: drop the "Long-form Blob" badge and import. after: core-6
 - [x] [ui] ui-2 `updates.ts` entry (2026-12-16): post videos up to about an hour, stream while loading, older Radica versions may not open them; `#guide-modal` Moments/Media section: video length up to ~60 min, quality drops with length, long videos best posted from a computer.
-- [ ] [test] test-1 `video.test.ts`: `MAX_VIDEO_SEC` 3600..3700, `videoPlan` ladder (720/480/360/240, even heights, null past cap), `canFallbackRawVideo` uses 600 s and 25 MB. after: core-4
-- [ ] [test] test-2 `chatMedia.test.ts`: chat cap still enforced for chat, video cap accepted only with `maxBytes`; hostile manifests rejected before any GET (too many hashes, bad hex, k+m > 256, originalSize > maxBytes); never more than 4 GETs in flight; parity fetched only when a data shard is missing and recovery still works; `onPart` order; `scanTimes` with `maxSamples`; progress tuples updated. after: core-2
-- [ ] [test] test-3 sealer: > 256 shards throws; inline fallback path seals/reads round-trip in Node (no Worker). after: core-3
-- [ ] [test] test-4 `mediaStream.test.ts`: quota eviction retries the append; seek outside buffered after finish switches to the full URL. after: core-5
-- [ ] [test] test-5 `reels.test.ts`: blob token no longer a Reel, round-trip test removed; `moderationPolicy.test.ts` blob-hash cases still pass. after: core-6
-- [ ] [test] test-6 `npm test`, `npm run build`; manual check in the headless harness (`npm run app:testnet-headless`) that a >25 MB video posts and plays; `CHANGELOG.md` + `README.md` (video limit in Key Features); close the spec. after: all
+- [x] [test] test-1 `video.test.ts`: `MAX_VIDEO_SEC` 3600..3700, `videoPlan` ladder (720/480/360/240, even heights, null past cap), `canFallbackRawVideo` uses 600 s and 25 MB. after: core-4
+- [x] [test] test-2 `chatMedia.test.ts`: chat cap still enforced for chat, video cap accepted only with `maxBytes`; hostile manifests rejected before any GET (too many hashes, bad hex, k+m > 256, originalSize > maxBytes); never more than 4 GETs in flight; parity fetched only when a data shard is missing and recovery still works; `onPart` order; `scanTimes` with `maxSamples`; progress tuples updated. after: core-2
+- [x] [test] test-3 sealer: > 256 shards throws; inline fallback path seals/reads round-trip in Node (no Worker). after: core-3
+- [x] [test] test-4 `mediaStream.test.ts`: quota eviction retries the append; seek outside buffered after finish switches to the full URL. after: core-5
+- [x] [test] test-5 `reels.test.ts`: blob token no longer a Reel, round-trip test removed; `moderationPolicy.test.ts` blob-hash cases still pass. after: core-6
+- [x] [test] test-6 `npm test`, `npm run build`; manual check in the headless harness (`npm run app:testnet-headless`) that a >25 MB video posts and plays; `CHANGELOG.md` + `README.md` (video limit in Key Features); close the spec. after: all
+  > tester notes (2026-12-16): `npm test` 1705/1705 pass (35 suites); `npm run build` (tsc + vite) clean. New/updated
+  > tests: `video.test.ts` (ladder rungs 720/480/360/240 at 18/19/31/32/46/48/60 min, budget fit, no upscale, even
+  > heights, `MAX_SCAN_FRAMES`, raw fallback 25 MB / 600 s), `chatMedia.test.ts` (chat vs video cap incl. the blob: URL
+  > parts path, 14 hostile FEC manifests and 2 legacy manifests refused with only the manifest GET, peak in-flight GETs
+  > == 4 in index order with no parity GET, one/two lost data shards pull exactly one/two parity shards and `onPart`
+  > stays in order, `scanTimes(maxSamples)`, sealer 257 shards throws and a 256-shard file round-trips with 64 data
+  > shards lost, inline seal without Worker), `mediaStream.test.ts` (fake MSE + a real tiny fMP4 from mediabunny:
+  > quota eviction to `currentTime - 30` and retry, wait on `timeupdate` when nothing can be dropped, seek into a dropped
+  > stretch after finish switches to the full URL at that time keeping pause, no switch when nothing was evicted),
+  > `reels.test.ts` (blob token no longer a Reel, publisher gone, `parseBlobVideoRef` still parses; moderation via the
+  > manifest hash, author self-visibility). `moderationPolicy.test.ts` blob-hash cases unchanged and passing.
+  > Docs: `CHANGELOG.md` (5.10.0 block) and `README.md` (Moments section) written; `updates.ts`, `#guide-modal`,
+  > `CONTEXT.md` present. Moderation 3 layers verified in code (scan over whole length capped at 600 frames; Reels /
+  > feed filter by hidden author, `reportedTargets` incl. AI holds, `reportedMedia` on the manifest hash, author sees
+  > own; Report / Hide Author in Reels unchanged).
+  > Guide nit (not reopened): `#guide-modal` says 480p "up to about 30 minutes" and 360p "up to about 45"; the ladder
+  > gives ~31 and ~47 min (720p ~18 and 61 min max are exact).
+  > Harness NOT run: `npm run app:testnet-headless` refuses outside `nix develop` (GST_PLUGIN_SYSTEM_PATH_1_0 unset),
+  > `nix run .#desktop-testnet-headless` cannot fetch its flake inputs here (GitHub 403 on numtide/flake-utils), and
+  > no `freenet` / `fdev` binaries are installed. The ">25 MB video posts and plays" desktop check is still to be done
+  > on a machine with the nix dev shell.

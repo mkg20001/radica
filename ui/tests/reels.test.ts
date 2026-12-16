@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   filterVideoReels,
-  formatBlobVideoCaption,
   isVideoReelPost,
   parseBlobVideoRef,
   resolveMomentsBackAction,
@@ -29,27 +28,41 @@ function makePost(overrides: Partial<Post>): Post {
   };
 }
 
-test("reels: formatBlobVideoCaption and parseBlobVideoRef round-trip", () => {
-  const cap = formatBlobVideoCaption("Sunset timelapse", HASH1, 42);
-  const parsed = parseBlobVideoRef(cap);
-  assert.deepEqual(parsed, { hash: HASH1, durationSec: 42 });
+const KEY = "c".repeat(64);
+const video = (hash: string) => `radica-video:${hash}:${KEY}`;
 
+test("reels: parseBlobVideoRef still reads the legacy token (moderation only)", async () => {
+  assert.deepEqual(parseBlobVideoRef(`Sunset timelapse\n\nradica-video-blob:${HASH1}|42`), { hash: HASH1, durationSec: 42 });
+  assert.deepEqual(parseBlobVideoRef(`radica-video-blob:${HASH1.toUpperCase()}`), { hash: HASH1 });
   assert.equal(parseBlobVideoRef("plain post"), null);
+  assert.equal(parseBlobVideoRef(`radica-video-blob:${HASH1}x`), null);
+  // the publisher is gone (TASK-120)
+  const mod = (await import("../src/reels.ts")) as Record<string, unknown>;
+  assert.equal(mod.formatBlobVideoCaption, undefined);
+  assert.equal(mod.VIDEO_BLOB_PREFIX, undefined);
 });
 
-test("reels: isVideoReelPost detects standard videoRef and blob video refs", () => {
+test("reels: isVideoReelPost detects radica-video: posts only; a blob token is no longer a Reel", () => {
   assert.equal(isVideoReelPost(makePost({ media_uri: `radica-video:${HASH1}|001122` })), false);
-  const validKey = "c".repeat(64);
-  assert.equal(isVideoReelPost(makePost({ media_uri: `radica-video:${HASH1}:${validKey}` })), true);
-  assert.equal(isVideoReelPost(makePost({ caption: `Watch\n\nradica-video-blob:${HASH2}|90` })), true);
+  assert.equal(isVideoReelPost(makePost({ media_uri: video(HASH1) })), true);
+  assert.equal(isVideoReelPost(makePost({ caption: `Watch\n\nradica-video-blob:${HASH2}|90` })), false);
   assert.equal(isVideoReelPost(makePost({ caption: "Just text", media_uri: "radica-media:" + HASH1 })), false);
+});
+
+test("reels: filterVideoReels drops blob-token posts (unplayable) even from their author", () => {
+  const posts: Post[] = [
+    makePost({ id: "b1", author: AUTH1, caption: `radica-video-blob:${HASH1}` }),
+    makePost({ id: "b2", author: AUTH2, caption: `radica-video-blob:${HASH2}` }),
+    makePost({ id: "v1", author: AUTH2, media_uri: video(HASH1) }),
+  ];
+  assert.deepEqual(filterVideoReels(posts, { myPubkey: AUTH1 }).map((p) => p.id), ["v1"]);
 });
 
 test("reels: filterVideoReels applies moderation (hidden, reported, own-post exception) and sorts newest first", () => {
   const posts: Post[] = [
-    makePost({ id: "v1", author: AUTH1, timestamp: 100, caption: `radica-video-blob:${HASH1}` }),
-    makePost({ id: "v2", author: AUTH2, timestamp: 300, caption: `radica-video-blob:${HASH2}` }),
-    makePost({ id: "v3", author: AUTH2, timestamp: 200, caption: `radica-video-blob:${HASH1}` }),
+    makePost({ id: "v1", author: AUTH1, timestamp: 100, media_uri: video(HASH1) }),
+    makePost({ id: "v2", author: AUTH2, timestamp: 300, media_uri: video(HASH2) }),
+    makePost({ id: "v3", author: AUTH2, timestamp: 200, media_uri: video(HASH1) }),
   ];
 
   // Reported v2 is hidden for others, but v3 stays
@@ -66,12 +79,16 @@ test("reels: filterVideoReels applies moderation (hidden, reported, own-post exc
   });
   assert.deepEqual(res2.map((p) => p.id), ["v1"]);
 
-  // Reported media hash filters radica-video-blob: posts from others while preserving own posts
+  // Reported media hash (the manifest hash) filters others' videos while preserving own posts
   const res3 = filterVideoReels(posts, {
     myPubkey: AUTH1,
     reportedMedia: new Set([HASH1]),
   });
   assert.deepEqual(res3.map((p) => p.id), ["v2", "v1"]);
+
+  // the author still sees their own reported / hidden-author video
+  const res4 = filterVideoReels(posts, { myPubkey: AUTH2, hiddenAuthors: new Set([AUTH2]), reported: new Set([`${AUTH2}:v2`]), reportedMedia: new Set([HASH2]) });
+  assert.deepEqual(res4.map((p) => p.id), ["v2", "v3", "v1"]);
 });
 
 test("reels: stepReelIndex clamps safely", () => {

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_VIDEO_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, playVideo, scanTimes, videoPlan, videoRef } from "../src/video.ts";
+import { MAX_SCAN_FRAMES, MAX_VIDEO_SEC, RAW_FALLBACK_MAX_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, playVideo, scanTimes, videoPlan, videoRef } from "../src/video.ts";
 import { createFragmentedMp4Streamer } from "../src/mediaStream.ts";
-import { fetchChatMedia, sealWithKey } from "../src/chatMedia.ts";
+import { MAX_CHAT_FILE_BYTES, MAX_VIDEO_FILE_BYTES, fetchChatMedia, sealWithKey } from "../src/chatMedia.ts";
 import { mediaHashOf } from "../src/media.ts";
 
 test("videoRef reads hash and key, rejects anything else", () => {
@@ -20,15 +20,38 @@ test("scanTimes samples every 2 s and the end", () => {
   assert.deepEqual(scanTimes(0), []);
 });
 
-test("videoPlan fits any allowed length in the cap, lowering quality as it grows", () => {
+test("videoPlan fits any allowed length in the 128 MiB post video cap, lowering quality as it grows", () => {
+  const budget = MAX_VIDEO_FILE_BYTES * 0.9;
+  const fits = (sec: number) => ((videoPlan(sec, 1080)!.bitrate + 64_000) * sec) / 8 <= budget;
+  assert.ok(MAX_VIDEO_SEC >= 3600 && MAX_VIDEO_SEC <= 3700);
   assert.deepEqual(videoPlan(60, 1080), { bitrate: 1_200_000, height: 720 });
   assert.deepEqual(videoPlan(60, 360), { bitrate: 1_200_000, height: 360 });
-  const p = videoPlan(285, 1080)!;
-  assert.equal(p.height, 480);
-  assert.ok(((p.bitrate + 64_000) * 285) / 8 < 25 * 1024 * 1024 * 0.9);
-  assert.ok(MAX_VIDEO_SEC >= 590 && MAX_VIDEO_SEC <= 610);
-  assert.equal(videoPlan(MAX_VIDEO_SEC, 1080)?.height, 360);
+  // a clip that fitted the old 25 MB cap (285 s, 480p) now keeps the top bitrate
+  assert.deepEqual(videoPlan(285, 1080), { bitrate: 1_200_000, height: 720 });
+  // the rungs: 720p to ~18 min, 480p to ~31, 360p to ~47, 240p to the cap
+  assert.equal(videoPlan(18 * 60, 1080)?.height, 720);
+  assert.equal(videoPlan(19 * 60, 1080)?.height, 480);
+  assert.equal(videoPlan(31 * 60, 1080)?.height, 480);
+  assert.equal(videoPlan(32 * 60, 1080)?.height, 360);
+  assert.equal(videoPlan(46 * 60, 1080)?.height, 360);
+  assert.equal(videoPlan(48 * 60, 1080)?.height, 240);
+  assert.equal(videoPlan(60 * 60, 1080)?.height, 240);
+  assert.equal(videoPlan(MAX_VIDEO_SEC, 1080)?.height, 240);
+  assert.ok(videoPlan(MAX_VIDEO_SEC, 1080)!.bitrate >= 200_000);
+  for (const sec of [60, 285, 764, 1118, 1880, 2809, 3600, MAX_VIDEO_SEC]) assert.ok(fits(sec), `${sec} s fits`);
   assert.equal(videoPlan(MAX_VIDEO_SEC + 5, 1080), null);
+  assert.equal(videoPlan(2 * 3600, 1080), null);
+  // a small source is never upscaled
+  assert.equal(videoPlan(60 * 60, 144)?.height, 144);
+});
+
+test("videoPlan bitrate never drops as a clip gets shorter", () => {
+  let prev = 0;
+  for (let sec = MAX_VIDEO_SEC; sec >= 10; sec -= 37) {
+    const p = videoPlan(sec, 1080)!;
+    assert.ok(p.bitrate >= prev);
+    prev = p.bitrate;
+  }
 });
 
 test("isFragmentedMp4 spots the mvex box of a streamable MP4", () => {
@@ -55,13 +78,29 @@ test("canFallbackRawVideo enforces safe MIME, size cap, and duration limit", () 
   assert.deepEqual(canFallbackRawVideo("video/webm", "a.webm", 1024, 10), { ok: true, mime: "video/webm" });
   assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 0, 5).ok, false);
   assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 26 * 1024 * 1024, 5).ok, false);
-  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 1024, MAX_VIDEO_SEC + 10).ok, false);
+  // raw fallback keeps the old chat limits (25 MB, 10 min): its 12-frame scan never covers an hour
+  assert.equal(RAW_FALLBACK_MAX_SEC, 600);
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", MAX_CHAT_FILE_BYTES, 600).ok, true);
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", MAX_CHAT_FILE_BYTES + 1, 5).ok, false);
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 1024, 601).ok, false);
+  assert.equal(canFallbackRawVideo("video/mp4", "a.mp4", 1024, MAX_VIDEO_SEC).ok, false);
   assert.equal(canFallbackRawVideo("video/x-msvideo", "a.avi", 1024, 5).ok, false);
 });
 
 test("videoPlan returns even H.264 heights", () => {
   const odd = videoPlan(60, 719)!;
   assert.equal(odd.height % 2, 0);
+  for (const sec of [60, 1500, 2500, MAX_VIDEO_SEC]) for (const h of [143, 239, 359, 479, 1081]) assert.equal(videoPlan(sec, h)!.height % 2, 0);
+});
+
+test("scanTimes caps a long video at MAX_SCAN_FRAMES, short clips still every 2 s", () => {
+  assert.equal(MAX_SCAN_FRAMES, 600);
+  const t20 = scanTimes(20 * 60, MAX_SCAN_FRAMES);
+  assert.equal(t20[1] - t20[0], 2);
+  const t60 = scanTimes(60 * 60, MAX_SCAN_FRAMES);
+  assert.ok(t60.length <= MAX_SCAN_FRAMES + 1);
+  assert.equal(t60[1], 6);
+  assert.equal(t60.at(-1), 60 * 60 - 0.5); // the end is still scanned
 });
 
 test("fetchChatMedia stops and returns null when AbortSignal aborts", async () => {

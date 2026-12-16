@@ -29,8 +29,17 @@ import {
   hasNativeVoiceBridge,
   startVideoNoteRecording,
   startVoiceRecording,
+  MAX_CHAT_FILE_BYTES,
+  MAX_VIDEO_FILE_BYTES,
+  FETCH_PARALLEL,
+  isValidFecManifest,
+  resolveChatMediaUrl,
+  scanTimes,
+  sealWithKey,
 } from "../src/chatMedia.ts";
+import { MAX_FEC_SHARDS, sealFecShards } from "../src/fecWorker.ts";
 import { mediaHashOf } from "../src/media.ts";
+import { resolveObjectURL } from "node:buffer";
 
 test("chatMedia: formatMediaDuration formats seconds properly", () => {
   assert.equal(formatMediaDuration(0), "0:00");
@@ -322,7 +331,7 @@ test("fetchChatMedia reports progress, retries a piece once, counts the missing 
   const seen: number[][] = [];
   assert.deepEqual(await fetchChatMedia(hash, keyHex, get, (d, t, m) => seen.push([d, t, m])), plain);
   assert.equal(flakyAsks, 2);
-  assert.deepEqual(seen.at(-1), [5, 5, 0]);
+  assert.deepEqual(seen.at(-1), [3, 3, 0]); // K = 3 data shards; parity (M = 2) is not fetched when none is missing
 
   // FEC tolerates missing shards, but if we delete enough shards to drop below K, it fails
   store.delete(mediaHashOf(blobs[0]));
@@ -611,4 +620,208 @@ test("prepareChatImageFile: a flagged image is refused before any canvas work", 
     message: "Image flagged for adult content.",
   });
   await assert.rejects(prepareChatImageFile(png, async () => ({ isNSFW: false, score: 0, label: "", unverified: true })), /scanner is unavailable/);
+});
+
+// ---------------------------------------------------------------------------
+// TASK-120: post video cap, manifest validation, bounded data-first fetch, sealer limits
+// ---------------------------------------------------------------------------
+
+const KEY = "ab".repeat(32);
+const hashOf = (i: number) => i.toString(16).padStart(64, "0");
+
+/** A sealed FEC manifest blob for `manifest`, and a getter that counts every GET. */
+async function hostileManifest(manifest: unknown) {
+  const sealed = await sealWithKey(new TextEncoder().encode("radica-fec1\n" + JSON.stringify(manifest)), KEY);
+  const hash = mediaHashOf(sealed);
+  const asked: string[] = [];
+  const get = async (h: string) => (asked.push(h), h === hash ? sealed : null);
+  return { hash, get, asked };
+}
+
+function fecFile(k: number, extra = 0) {
+  const plain = new Uint8Array(MAX_CHAT_MEDIA_PLAIN * (k - 1) + 1000 + extra);
+  for (let i = 0; i < plain.length; i += 4096) plain[i] = (i / 4096) & 0xff;
+  plain[plain.length - 1] = 7;
+  return plain;
+}
+
+test("TASK-120: video cap is larger than the chat cap and under the 256-shard FEC ceiling", () => {
+  assert.equal(MAX_CHAT_FILE_BYTES, 25 * 1024 * 1024);
+  assert.equal(MAX_VIDEO_FILE_BYTES, 128 * 1024 * 1024);
+  const k = Math.ceil(MAX_VIDEO_FILE_BYTES / MAX_CHAT_MEDIA_PLAIN);
+  assert.ok(k + Math.min(64, Math.ceil(k * 0.33)) <= MAX_FEC_SHARDS);
+  assert.equal(FETCH_PARALLEL, 4);
+});
+
+test("TASK-120: the chat cap still applies to chat, the video cap only when asked for", async () => {
+  const plain = new Uint8Array(MAX_CHAT_FILE_BYTES + 4096).map((_, i) => (i * 31) & 0xff);
+  await assert.rejects(sealChatMediaChunked(plain), /over the 25 MB limit/);
+  const { blobs, hash, keyHex } = await sealChatMediaChunked(plain, MAX_VIDEO_FILE_BYTES);
+  const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
+  const asked: string[] = [];
+  const get = async (h: string) => (asked.push(h), store.get(h) ?? null);
+
+  // a chat reader refuses it after reading the manifest alone
+  assert.equal(await fetchChatMedia(hash, keyHex, get), null);
+  assert.deepEqual(asked, [hash]);
+  // a video reader gets it back whole
+  assert.deepEqual(await fetchChatMedia(hash, keyHex, get, undefined, undefined, undefined, MAX_VIDEO_FILE_BYTES), plain);
+
+  // the blob: URL path joins the parts without decode and gives the same bytes
+  const url = await resolveChatMediaUrl({ raw: "", kind: "file", mime: "video/mp4", hash, keyHex }, get, undefined, undefined, undefined, MAX_VIDEO_FILE_BYTES);
+  assert.ok(url?.startsWith("blob:"));
+  const blob = resolveObjectURL(url!);
+  assert.equal(blob?.type, "video/mp4");
+  assert.deepEqual(new Uint8Array(await blob!.arrayBuffer()), plain);
+  URL.revokeObjectURL(url!);
+});
+
+test("TASK-120: hostile FEC manifests are refused before any shard GET", async () => {
+  const ok = { k: 2, m: 2, total: 4, shardSize: 1000, originalSize: 1500, hashes: [0, 1, 2, 3].map(hashOf) };
+  assert.equal(isValidFecManifest(ok), true);
+  const bad: Array<[string, unknown]> = [
+    ["null", null],
+    ["too many hashes", { ...ok, k: 200, m: 100, total: 300, originalSize: 199 * 1000 + 1, hashes: Array.from({ length: 300 }, (_, i) => hashOf(i)) }],
+    ["millions of hashes named", { ...ok, k: 2_000_000, m: 64, total: 2_000_064, originalSize: 2_000_000 * 1000 }],
+    ["k + m > 256", { ...ok, k: 200, m: 57, total: 257, originalSize: 199 * 1000 + 1, hashes: Array.from({ length: 257 }, (_, i) => hashOf(i)) }],
+    ["bad hex", { ...ok, hashes: [hashOf(0), hashOf(1), hashOf(2), "Z".repeat(64)] }],
+    ["upper-case / short hash", { ...ok, hashes: [hashOf(0), hashOf(1), hashOf(2), "ab"] }],
+    ["hashes length != total", { ...ok, hashes: ok.hashes.slice(0, 3) }],
+    ["total != k + m", { ...ok, total: 5, hashes: [...ok.hashes, hashOf(4)] }],
+    ["originalSize too big for k shards", { ...ok, originalSize: 2001 }],
+    ["originalSize too small for k shards", { ...ok, originalSize: 1000 }],
+    ["shard over one media contract", { ...ok, shardSize: MAX_CHAT_MEDIA_PLAIN + 1, originalSize: MAX_CHAT_MEDIA_PLAIN + 2 }],
+    ["fractional k", { ...ok, k: 1.5 }],
+    ["string sizes", { ...ok, shardSize: "1000" }],
+    ["zero parity", { ...ok, m: 0, total: 2, hashes: ok.hashes.slice(0, 2) }],
+  ];
+  for (const [name, manifest] of bad) {
+    assert.equal(isValidFecManifest(manifest), false, name);
+    const { hash, get, asked } = await hostileManifest(manifest);
+    assert.equal(await fetchChatMedia(hash, KEY, get), null, name);
+    assert.deepEqual(asked, [hash], `${name}: no shard GET`);
+  }
+
+  // originalSize over the cap: refused for chat, allowed (by the check) for video
+  const k = Math.ceil((MAX_CHAT_FILE_BYTES + 1) / MAX_CHAT_MEDIA_PLAIN);
+  const big = { k, m: 2, total: k + 2, shardSize: MAX_CHAT_MEDIA_PLAIN, originalSize: MAX_CHAT_FILE_BYTES + 1, hashes: Array.from({ length: k + 2 }, (_, i) => hashOf(i)) };
+  assert.equal(isValidFecManifest(big), false);
+  assert.equal(isValidFecManifest(big, MAX_VIDEO_FILE_BYTES), true);
+  const huge = { ...big, originalSize: MAX_VIDEO_FILE_BYTES + 1 };
+  assert.equal(isValidFecManifest(huge, MAX_VIDEO_FILE_BYTES), false);
+  const { hash, get, asked } = await hostileManifest(big);
+  assert.equal(await fetchChatMedia(hash, KEY, get), null);
+  assert.deepEqual(asked, [hash]);
+});
+
+test("TASK-120: a legacy linear manifest naming too many chunks is refused before any GET", async () => {
+  const tooMany = Math.ceil(MAX_CHAT_FILE_BYTES / MAX_CHAT_MEDIA_PLAIN) + 1;
+  const body = "radica-chunks1\n" + Array.from({ length: tooMany }, (_, i) => hashOf(i)).join("\n");
+  const sealed = await sealWithKey(new TextEncoder().encode(body), KEY);
+  const hash = mediaHashOf(sealed);
+  const asked: string[] = [];
+  const get = async (h: string) => (asked.push(h), h === hash ? sealed : null);
+  assert.equal(await fetchChatMedia(hash, KEY, get), null);
+  assert.deepEqual(asked, [hash]);
+
+  const badHex = await sealWithKey(new TextEncoder().encode("radica-chunks1\n" + hashOf(1) + "\nnot-a-hash"), KEY);
+  asked.length = 0;
+  const h2 = mediaHashOf(badHex);
+  assert.equal(await fetchChatMedia(h2, KEY, async (h) => (asked.push(h), h === h2 ? badHex : null)), null);
+  assert.deepEqual(asked, [h2]);
+});
+
+test("TASK-120: never more than FETCH_PARALLEL shard GETs in flight, data shards only, in order", async () => {
+  const plain = fecFile(12);
+  const { blobs, hash, keyHex } = await sealChatMediaChunked(plain);
+  const k = 12;
+  assert.equal(blobs.length, k + 4 + 1); // m = ceil(12 * 0.33) = 4, + manifest
+  const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
+  const index = new Map(blobs.map((b, i) => [mediaHashOf(b), i]));
+  let inFlight = 0;
+  let peak = 0;
+  const asked: number[] = [];
+  const get = async (h: string) => {
+    if (h !== hash) asked.push(index.get(h)!);
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    await new Promise((r) => setTimeout(r, 2 + Math.random() * 8));
+    inFlight--;
+    return store.get(h) ?? null;
+  };
+  const order: number[] = [];
+  const seen: number[][] = [];
+  const got = await fetchChatMedia(hash, keyHex, get, (d, t, m) => seen.push([d, t, m]), (_, i) => order.push(i));
+  assert.deepEqual(got, plain);
+  assert.equal(peak, FETCH_PARALLEL);
+  assert.deepEqual([...asked].sort((a, b) => a - b), Array.from({ length: k }, (_, i) => i)); // no parity GET
+  assert.deepEqual(asked.slice(0, FETCH_PARALLEL), [0, 1, 2, 3]); // requested in index order
+  assert.deepEqual(order, Array.from({ length: k }, (_, i) => i));
+  assert.deepEqual(seen[0], [0, k, 0]);
+  assert.deepEqual(seen.at(-1), [k, k, 0]);
+});
+
+test("TASK-120: a missing data shard pulls just enough parity, recovers, and still streams in order", async () => {
+  const plain = fecFile(6, 333);
+  const { blobs, hash, keyHex } = await sealChatMediaChunked(plain);
+  const k = 6; // m = 2
+  const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
+  const index = new Map(blobs.map((b, i) => [mediaHashOf(b), i]));
+  store.delete(mediaHashOf(blobs[2]));
+  const asked: number[] = [];
+  const get = async (h: string) => (h !== hash && asked.push(index.get(h)!), store.get(h) ?? null);
+  const order: number[] = [];
+  const parts: Uint8Array[] = [];
+  const seen: number[][] = [];
+  const got = await fetchChatMedia(hash, keyHex, get, (d, t, m) => seen.push([d, t, m]), (p, i) => (order.push(i), parts.push(p.slice())));
+  assert.deepEqual(got, plain);
+  assert.deepEqual(order, [0, 1, 2, 3, 4, 5]);
+  const joined = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  parts.reduce((off, p) => (joined.set(p, off), off + p.byteLength), 0);
+  assert.deepEqual(joined, plain);
+  assert.deepEqual(asked.filter((i) => i >= k), [k]); // one parity shard for one lost data shard
+  assert.equal(asked.filter((i) => i === 2).length, 2); // the lost one was retried once
+  assert.deepEqual(seen.at(-1), [k + 1, k + 1, 1]);
+
+  // two lost data shards: both parity shards, still whole
+  store.delete(mediaHashOf(blobs[4]));
+  asked.length = 0;
+  assert.deepEqual(await fetchChatMedia(hash, keyHex, get), plain);
+  assert.deepEqual(asked.filter((i) => i >= k).sort(), [k, k + 1]);
+
+  // a lost data shard and a lost parity shard with no parity left: null, no crash
+  store.delete(mediaHashOf(blobs[k]));
+  assert.equal(await fetchChatMedia(hash, keyHex, get), null);
+});
+
+test("TASK-120: scanTimes widens its step past maxSamples, keeps 2 s below it", () => {
+  assert.deepEqual(scanTimes(5), [0, 2, 4, 4.5]);
+  assert.deepEqual(scanTimes(10, 2), [0, 5, 9.5]);
+  assert.deepEqual(scanTimes(10, 100), [0, 2, 4, 6, 8, 9.5]);
+  assert.equal(scanTimes(3600, 600).length, 601);
+  assert.deepEqual(scanTimes(0, 600), []);
+});
+
+test("TASK-120: the sealer refuses more than 256 FEC shards, and 256 still round-trips", async () => {
+  const shard = 64;
+  // k = 193 -> m = 64 -> 257 shards
+  await assert.rejects(sealFecShards(new Uint8Array(193 * shard), KEY, shard), /257 pieces, over the 256 piece limit/);
+  // k = 192 -> m = 64 -> exactly 256: the last Vandermonde rows must still encode correctly
+  const plain = new Uint8Array(191 * shard + 5).map((_, i) => (i * 7 + 3) & 0xff);
+  const { blobs, hash } = await sealFecShards(plain, KEY, shard);
+  assert.equal(blobs.length, 257); // 256 shards + manifest
+  const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
+  // drop 64 data shards: only the highest parity rows can rebuild them
+  for (let i = 0; i < 64; i++) store.delete(mediaHashOf(blobs[i * 3]));
+  assert.deepEqual(await fetchChatMedia(hash, KEY, async (h) => store.get(h) ?? null), plain);
+});
+
+test("TASK-120: without a Worker (Node) sealChatMediaChunked seals inline and round-trips", async () => {
+  assert.equal(typeof (globalThis as { Worker?: unknown }).Worker, "undefined");
+  const plain = fecFile(3);
+  const copy = plain.slice();
+  const { blobs, hash, keyHex } = await sealChatMediaChunked(plain, MAX_VIDEO_FILE_BYTES);
+  assert.deepEqual(plain, copy); // the caller's bytes are left intact for a retry
+  const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
+  assert.deepEqual(await fetchChatMedia(hash, keyHex, async (h) => store.get(h) ?? null, undefined, undefined, undefined, MAX_VIDEO_FILE_BYTES), plain);
 });

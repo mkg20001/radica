@@ -2,8 +2,10 @@
 // Provides a curated library of reaction GIFs across popular categories, real-time tag search,
 // and custom GIF/image URL insertion.
 
-import { heavyUrl } from "./heavyAssets.ts";
+import { ensureHeavy, heavyReason, heavyUrl } from "./heavyAssets.ts";
+import { escapeHtml } from "./html.ts";
 import { imeComposing } from "./messengerLogic.ts";
+import { atCustomDomain } from "./nodeAddress.ts";
 
 export interface GifItem {
   id: string;
@@ -244,6 +246,9 @@ export function openGifPicker(options: { onSelect: (url: string) => void }): voi
 
   let activeCategory: "all" | "reactions" | "emotions" | "memes" = "all";
   let searchQuery = "";
+  // At a custom domain the stock GIFs come over the node's WebSocket (TASK-124): null while they download.
+  let gifsReady: boolean | null = atCustomDomain() ? null : true;
+  let gifsProgress = "";
 
   modal.innerHTML = `
     <div class="gif-picker-modal">
@@ -330,6 +335,16 @@ export function openGifPicker(options: { onSelect: (url: string) => void }): voi
     }
 
     useUrlBtn.style.display = "none";
+
+    if (gifsReady !== true) {
+      grid.innerHTML = `
+        <div class="gif-empty-state" role="status">
+          <p>${gifsReady === null ? `Loading GIFs from Freenet…${gifsProgress}` : `GIFs are unavailable here: ${escapeHtml(heavyReason("assets") ?? "")}`}</p>
+          <p><small>Tip: Paste any direct GIF link in the search box to insert it!</small></p>
+        </div>
+      `;
+      return;
+    }
 
     const filtered = CURATED_GIFS.filter((item) => {
       if (activeCategory !== "all" && item.category !== activeCategory) return false;
@@ -418,6 +433,21 @@ export function openGifPicker(options: { onSelect: (url: string) => void }): voi
   activeModal = modal;
   document.body.appendChild(modal);
   renderGrid();
+  if (gifsReady === null) {
+    const onHeavy = (e: Event) => {
+      const { container, state, progress } = (e as CustomEvent<{ container: string; state: string; progress?: number }>).detail;
+      if (activeModal !== modal) return removeEventListener("radica:heavy", onHeavy);
+      if (container !== "assets" || state !== "loading" || progress == null) return;
+      gifsProgress = ` ${Math.round(progress * 100)}%`;
+      if (!safeDirectUrl(searchQuery)) renderGrid(); // a pasted link's preview stays put
+    };
+    addEventListener("radica:heavy", onHeavy);
+    void ensureHeavy("assets").then((ok) => {
+      removeEventListener("radica:heavy", onHeavy);
+      gifsReady = ok;
+      if (activeModal === modal) renderGrid();
+    });
+  }
   setTimeout(() => input.focus(), 50);
 }
 

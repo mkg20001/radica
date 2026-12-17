@@ -171,11 +171,33 @@ Radica needs from it.
 5. **Check** the records at `https://freenet-gateway.scobrudot.dev/v1/hosted/domains`, then open
    `https://radica.scobrudot.dev/`.
 
-What works at a custom domain: reading, text posts and comments, chat, groups, sign-in, and links to other apps
-(they open on the node's public origin). What does not, yet: publishing pictures and videos (the on-device image
-filter is a separate container, which a custom domain does not serve to the page; Radica blocks the post and says
-why), fediverse pictures (stay hidden), Translate, stock GIFs and GhostKey. The node's own URL keeps all of them.
-TASK-124 plans to load those containers over the node WebSocket instead.
+What works at a custom domain: everything the node URL has except GhostKey; links to other apps open on the node's
+public origin. The node serves only Radica's own container there (any other `/v1/contract/web/<id>/` path answers
+404), so Radica gets its other containers as contracts over the node's WebSocket (`/v1/contract/command`, which stays
+open at a custom domain): a second connection with the visitor's token (not another user for
+`--hosted-max-active-users`), one container at a time, only on first need, closed when the container is in.
+
+| Needed for | Containers | Download per visit |
+| --- | --- | --- |
+| Pictures and videos (posting them, fediverse pictures, chat and call images) | `radica-filter` + `radica-litert` | ~35 MB |
+| Stock GIFs, and Translate's engine | `radica-assets` | ~8 to 12 MB |
+| Translate, per language other than English | `radica-lang-<code>` | ~44 MB each |
+
+- **No cache.** Radica runs in the node's sandboxed frame (no IndexedDB, Cache API or localStorage), so the files stay
+  in memory for that page only: each visit, and each reload, downloads again what it uses.
+- **Verified before use.** Radica unpacks each container in the browser and compares it with the fingerprint compiled
+  into the app (`fingerprints` and `langFingerprints` in `ui/freenet-assets.json`). A container that does not match is
+  refused and nothing in it runs. When a download fails or does not match, or the device has less than 2 GB of memory,
+  the feature stays off with its reason: pictures and videos are never posted unchecked (the composer says why),
+  fediverse pictures stay hidden, and the GIF picker and Translate say they are unavailable. A reload tries again.
+- **Republish the app after updating a container.** After `npm run freenet:<name>:update`, a custom domain refuses the
+  new container until `npm run freenet:update` publishes an app that pins its fingerprint; the node URL takes it at
+  once. The usual order (containers first, `freenet:update` last) already does this.
+- **Pin each language.** A language is offered at a custom domain only with a fingerprint: run
+  `npm run freenet:lang -- <code>` (with or without `--publish`) once per language. It writes
+  `langFingerprints.<code>` into `ui/freenet-assets.json`; commit it, then `npm run freenet:update`. If Mozilla's
+  models changed since that language was published, its fingerprint does not match the published container and the
+  language stays off there: publish it again (`--publish`), then `npm run freenet:update`.
 
 Identity and trust:
 

@@ -34,7 +34,7 @@ the node URL. Everything still comes from Freenet: no extra server, works on any
 - Depends on TASK-123 (`atCustomDomain()`, `heavyAvailable()`).
 
 ## Status
-🟡 IN_PROGRESS (architect plan 2026-12-17)
+🟢 DONE (2026-12-17)
 
 ## Reality check (2026-12-17)
 Read against HEAD `bdf253aa` (TASK-123 shipped and closed). Nothing of TASK-124 exists yet (no `updates.ts` entry, no
@@ -336,7 +336,7 @@ per language), with the same automatic triggers as the node URL, kept in memory 
   GIFs and Translate now work at a custom domain, downloaded from Freenet over the node's connection on first use each
   visit, refused if they do not match this version); `ui/index.html` `#guide-modal`: rewrite the custom-domain sentence
   in "Links to pages"; `docs/SELF-HOSTING.md` custom-domain section per the Plan.
-- [ ] [test] test-1 (after: core-2): capture the Mock Viso container's state from the harness as
+- [x] [test] test-1 (after: core-2): capture the Mock Viso container's state from the harness as
   `ui/tests/fixtures/web-container-viso.bin` (~35 KB); `ui/tests/webContainer.test.ts`:
   - the fixture unpacks to `main.js`, `index.html`, `style.css`;
   - it refuses a truncated state, wrong lengths, a non-xz archive, a tar entry with `../`, an absolute name, a symlink
@@ -344,13 +344,41 @@ per language), with the same automatic triggers as the node URL, kept in memory 
   - `verifiedFiles` throws on a wrong pin;
   - `fingerprintOf` equals a `node:crypto` reference built as the old split script did;
   - when `ui/dist` holds the litert files, their `fingerprintOf` equals `freenet-assets.json` `litert` (else skip).
-- [ ] [test] test-2 (after: core-3, core-4, core-5): `ui/tests/heavyAssets.test.ts`:
+  > tester: fixture cut read-only from `radica-radio/.testnet-harness/.../db` (34836 bytes; it decodes byte-identical to
+  > Python's `lzma` + `tarfile`, sha256 per file in the test). Malformed states are built in the test without an xz
+  > encoder (`tests/webContainerFixtures.ts`: GNU tar + xz of stored LZMA2 chunks, CRC32; checked against Python's lzma
+  > and `xz -t`); an xz bomb fixture (`fixtures/xz-bomb-64mib.xz`, 9.9 KB of xz for 64 MiB + 512 bytes) comes from
+  > Python's lzma. Refused, each with its message: truncated/padded state, every bad length (incl. 2^64-1), trailing
+  > bytes, raw tar, gzip, zeros, truncated xz, flipped bytes in the real CRC64 stream, a stored chunk that no longer
+  > matches its CRC32, the bomb (`archive too large`), `..`/`.`/empty/absolute segments (13 names), entry types
+  > `1 2 3 4 6 7 L K x g S V M N`, a tar without end blocks, a size past the end, non-octal sizes. `verifiedFiles`:
+  > wrong/empty/upper-case pin, an extra or changed file, refused; any root `index.html` verifies but is never handed
+  > out, a nested one is pinned. `fetchContainerState` over a fake node (fake `WebSocket`, the stdlib's own flatbuffers):
+  > one GET to `wss://<host>/v1/contract/command?authToken=…`, out-of-order chunks with progress 0.25..1, other
+  > contracts' GetResponse/NotFound ignored (only those: idle timeout), and NotFound, Error, close, silence (idle),
+  > empty state, 257/0 chunks, index past total, duplicate chunk, changing total, garbage stream all reject with the
+  > socket closed. The dist LiteRT fingerprint equals its pin here (test ran, not skipped). 14 tests.
+- [x] [test] test-2 (after: core-3, core-4, core-5): `ui/tests/heavyAssets.test.ts`:
   - off a custom domain, `ensureHeavy` is true and loads nothing, and `heavyUrl` is unchanged;
   - at a custom domain without pins, `heavyAvailable(c)` is false with a reason, `ensureHeavy` is false, `heavyUrl`
     returns the path.
   `ui/tests/moderation.test.ts`: `getModerator()` is null and `checkUploadImage` blocks when `ensureHeavy` fails.
   `ui/tests/translate.test.ts`: at a custom domain, a language needs both its key and its pin.
-- [ ] [test] test-3 (after: ui-3, test-1, test-2):
+  > tester: `webContainerFixtures.ts` sets the build's keys and pins before `heavyAssets.ts` is imported, and a
+  > resolve hook gives `pageSession(module)` (a fresh instance of every `src/` module, so per-session load state can be
+  > tested again). `heavyAssets.test.ts` (+6): off a custom domain (node URL, gateway, dev, `radica.local`, Node; even
+  > with `deviceMemory` 0.5) true at once, no socket, no event, no blob, `heavyUrl` = `heavyUrlFor`; no key / no pin /
+  > a build without pins or keys: false with the reason, nothing loaded, `heavyUrl` = path; `deviceMemory` < 2 refused
+  > and not kept; a pinned container: one GET for concurrent calls, events `loading 0, 1/3, 2/3, 1, ready`, typed blobs
+  > (`image/gif`, `application/wasm`, `text/javascript`), root `index.html` not served, `heavyUrl` maps `./`, bare and
+  > `/` paths; a mismatch: false, no blob created, reason kept, no retry; missing / closed / truncated / bomb: all
+  > false, never a rejection, one socket at a time (`maxOpen` 1). `moderation.test.ts` (+1): filter swapped (LiteRT not
+  > downloaded), LiteRT swapped, LiteRT missing: `getModerator()` null twice, `__radicaFilterWasm` never set,
+  > `analyzeImageFile` unverified, `checkUploadImage` blocked. `translate.test.ts` (+1): `availableLangs()` =
+  > `["en", "it"]` (es/de key only, fr pin only), `["en"]` on low memory; `translateText` throws `Translation is not
+  > available here: <reason>` for unpinned, unpublished, mismatched languages and a missing engine container; no GET for
+  > an unpinned language.
+- [x] [test] test-3 (after: ui-3, test-1, test-2):
   - `npm test` and `npm run build`; the main chunk holds no `XzReadableStream`, a lazy chunk does, and the dist JS
     holds the three pins;
   - AGENTS checks (`updates.ts`, guide, `CHANGELOG.md`, `README.md` self-hosting line, `CONTEXT.md`); close the spec.
@@ -360,3 +388,26 @@ per language), with the same automatic triggers as the node URL, kept in memory 
     - the GIF picker works;
     - Translate it to en works;
     - DevTools shows no 404s and a second WebSocket that closes after each download.
+  > tester (2026-12-17): `npm test` 1773/1773 pass (22 of them new); `npm run build` exit 0; Playwright smoke
+  > (`npx playwright test`, CI's step) 76/76. Bundle: `XzReadableStream` (and the xz wasm) only in
+  > `dist/assets/webContainer-*.js` (25 KB, 11.5 KB gzip), reached only through `import()` from the moderation chunk;
+  > not in the entry `index-*.js` nor in any modulepreload of `dist/index.html`. The three pins are in the moderation
+  > chunk. **CI pin check:** CI cannot fail on it: `.github/workflows` never runs `split-freenet-dist.mjs app` without
+  > `--testnet` (nodejs.yml builds and tests; e2e runs `testnet.mjs`, which calls `app --testnet`, a branch before both
+  > fingerprint checks). Locally `app` stops at the old `stale` check for radica-filter (gzip of the wasm differs on
+  > this machine, as on HEAD), before the new check; `app --testnet` passes. The new check was run on a fake dist: pins
+  > all present passes; one dropped (`radica-filter`) or a `langFingerprints` entry not built in (`radica-lang-it`)
+  > fails with its message. AGENTS: `updates.ts` entry, `#guide-modal` "Links to pages", `CONTEXT.md` (3 new terms, 1
+  > updated), `docs/SELF-HOSTING.md` done by ui/builder; `CHANGELOG.md` (5.10.0) and the `README.md` self-hosting line
+  > written by the tester. Moderation: no new user content; layer 1 fail-closed proven above, layers 2/3 unchanged.
+  > Headless Chromium (own http server, sandboxed frame without `allow-same-origin`, the node's CSP): a script from
+  > `<blob>#.js`, `fetch(<blob>#/moderator.tflite)`, wasm from a blob, SRI on a blob URL (a wrong hash refused) and a
+  > blob worker whose `fetch`/`importScripts` map the fake base to the page's blob URLs all work; the real LiteRT 2.5.3
+  > runtime from `dist` loads from blob URLs with `Module.locateFile` (asked for `litert_wasm_internal.wasm`, `Module`
+  > cleared after). Not run: the desktop harness (`nix develop .#e2e` fails: flake inputs unreachable from this session)
+  > and the harness would not cover a custom domain anyway.
+  > Still for the maintainer at the domain (not reproducible here): the real CSP of the custom domain, the full Moderator
+  > (filter wasm + model) and Bergamot worker in Chrome, Firefox and Safari, and the language pins: `npm run
+  > freenet:lang -- <code>` for it, es, fr, de, commit `langFingerprints`, `npm run freenet:update`, then Translate
+  > it to en. Expect 404s for `./gifs/*` in a comment until radica-assets is in (that failed load is what starts its
+  > download, ui-1 note); any other 404 is a bug.

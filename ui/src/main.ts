@@ -86,7 +86,7 @@ import {
   appPath,
 } from "./whoiam";
 import { atCustomDomain } from "./nodeAddress.ts";
-import { heavyAvailable } from "./heavyAssets.ts";
+import { ensureHeavy, heavyAvailable, heavyReason, heavyUrl } from "./heavyAssets.ts";
 import { freenet } from "./freenet";
 import { linfaOf, linfaGreenhouseWeight, stageOf } from "./linfa.ts";
 import { linfaPanel } from "./plant.ts";
@@ -1478,7 +1478,7 @@ mediaPublishBtn.addEventListener("click", async () => {
     return;
   }
   if (mediaQuickUnverified) {
-    showToast("The on-device scanner is unavailable, so this media cannot be verified.", "warning");
+    showToast(scannerOffMsg("media"), "warning");
     return;
   }
   if (currentMediaNsfw || currentMediaNsfwScore >= NSFW_BLOCK) {
@@ -3353,7 +3353,7 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
                   <button type="button" class="comment-btn-media comment-btn-file" data-post-id="${escapeHtml(post.id)}" title="Attach photo or GIF" aria-label="Attach photo or GIF">
                     ${renderIcon("image", { className: "icon-xs" })}
                   </button>
-                  ${heavyAvailable() ? `<button type="button" class="comment-btn-media comment-btn-gif" data-post-id="${escapeHtml(post.id)}" title="Choose a GIF" aria-label="Choose a GIF">
+                  ${heavyAvailable("assets") ? `<button type="button" class="comment-btn-media comment-btn-gif" data-post-id="${escapeHtml(post.id)}" title="Choose a GIF" aria-label="Choose a GIF">
                     <span class="comment-gif-badge">GIF</span>
                   </button>` : ""}
                   ${draftTranslateHtml(`${domPrefix}comment-input-${post.id}`)}
@@ -5200,11 +5200,12 @@ function blockPublishBtnForNsfw(label: string, score: number) {
   }
 }
 
+const SCANNING_LABEL = "Moderation scan in progress...";
 function setPublishBtnScanning() {
   publishBtn.disabled = true;
   publishBtn.style.opacity = "0.7";
   publishBtn.style.cursor = "not-allowed";
-  publishBtn.textContent = "Moderation scan in progress...";
+  publishBtn.textContent = SCANNING_LABEL;
 
   if (moderationStatus && moderationBadgeText) {
     moderationStatus.style.display = "flex";
@@ -5214,12 +5215,40 @@ function setPublishBtnScanning() {
   }
 }
 
-/** Why media cannot be scanned: at a custom domain the filter container is not reachable yet (TASK-124). */
+/** Why media cannot be scanned; at a custom domain, why the image checks could not come over the node's connection. */
 function scannerOffMsg(what: string): string {
-  return atCustomDomain()
-    ? `Image checks are not available at this address yet, so this ${what} cannot be verified. Post it from Radica's address on the Freenet node, which has them.`
-    : `The on-device scanner is unavailable, so this ${what} cannot be verified.`;
+  const why = atCustomDomain() ? (heavyReason("filter") ?? heavyReason("litert")) : null;
+  return why
+    ? `Image checks could not be downloaded from Freenet here (${why}), so this ${what} cannot be verified. Reload to try again, or post it from Radica's address on the Freenet node.`
+    : `The on-device scanner is unavailable, so this ${what} cannot be verified. Remove it or reload the app and try again.`;
 }
+
+// TASK-124: at a custom domain the image checks and stock GIFs come over the node's WebSocket on first need.
+const STOCK_GIF = /^\.?\/?gifs\//;
+globalThis.addEventListener?.("radica:heavy", (e) => {
+  const { container, state, progress } = (e as CustomEvent<{ container: string; state: string; progress?: number }>).detail;
+  if (container === "assets" && state === "ready") {
+    document.querySelectorAll("img").forEach((img) => {
+      const src = img.getAttribute("src") ?? "";
+      if (STOCK_GIF.test(src)) img.src = heavyUrl(src);
+    });
+  } else if ((container === "filter" || container === "litert") && state !== "failed") {
+    const text =
+      state === "loading"
+        ? `Downloading image checks from Freenet…${progress == null ? "" : ` ${Math.round(progress * 100)}%`}`
+        : "Scanning on-device with Desert Ant Moderator...";
+    if (mediaQuickScanning) mediaUploadProgress.textContent = text;
+    if (publishBtn.textContent === SCANNING_LABEL) moderationBadgeText.textContent = text;
+  }
+});
+// A stock GIF in a comment is a first need, as on the node URL: its failed load here starts the download.
+document.addEventListener(
+  "error",
+  (e) => {
+    if (e.target instanceof HTMLImageElement && STOCK_GIF.test(e.target.getAttribute("src") ?? "") && atCustomDomain()) void ensureHeavy("assets");
+  },
+  true,
+);
 
 // Fail closed: if the on-device scan could not run, do not let the image through unchecked.
 function blockPublishBtnForUnverified() {
@@ -5233,7 +5262,7 @@ function blockPublishBtnForUnverified() {
     moderationStatus.style.display = "flex";
     moderationStatus.style.background = "#fffbeb";
     moderationStatus.style.border = "1px solid #fbbf24";
-    moderationBadgeText.innerHTML = `<span style="color: #92400e; font-weight: 600; font-size: 0.8rem;">${atCustomDomain() ? scannerOffMsg("image") : `${scannerOffMsg("image")} Remove it or reload the app and try again.`}</span>`;
+    moderationBadgeText.innerHTML = `<span style="color: #92400e; font-weight: 600; font-size: 0.8rem;">${escapeHtml(scannerOffMsg("image"))}</span>`;
   }
 }
 

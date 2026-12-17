@@ -287,12 +287,15 @@ per language), with the same automatic triggers as the node URL, kept in memory 
 - [ ] [core] core-5 (after: core-3): `ui/src/translate.ts` at a custom domain: `availableLangs()` from pins,
   `translateText` ensures assets + needed languages, translator rebuilt when the loaded set grows, `loadRegistry` from
   blob URLs, worker boot base mapping (Plan).
-- [ ] [ui] ui-1 (after: core-3): `ui/src/main.ts`: GIF button `heavyAvailable("assets")`; `scannerOffMsg` with
+- [x] [ui] ui-1 (after: core-3): `ui/src/main.ts`: GIF button `heavyAvailable("assets")`; `scannerOffMsg` with
   `heavyReason`; `radica:heavy` listener (composer badge progress while filter/litert load, swap `./gifs/` images on
   assets ready).
-- [ ] [ui] ui-2 (after: core-3): `ui/src/gifPicker.ts`: "Loading GIFs…" until `ensureHeavy("assets")` settles, then
+  > note (ui): assumes the `radica:heavy` detail `progress` is a 0..1 fraction. Also added: a capture-phase `error`
+  > listener starts `ensureHeavy("assets")` when a `./gifs/` image fails at a custom domain (a stock GIF in a comment
+  > is a first need, as on the node URL). The badge goes back to "Scanning on-device…" on filter/litert `ready`.
+- [x] [ui] ui-2 (after: core-3): `ui/src/gifPicker.ts`: "Loading GIFs…" until `ensureHeavy("assets")` settles, then
   the grid, or the reason (link paste still works).
-- [ ] [ui] ui-3 (after: ui-1, ui-2, core-4, core-5): `ui/src/updates.ts` entry dated 2026-12-17 (pictures, videos,
+- [x] [ui] ui-3 (after: ui-1, ui-2, core-4, core-5): `ui/src/updates.ts` entry dated 2026-12-17 (pictures, videos,
   GIFs and Translate now work at a custom domain, downloaded from Freenet over the node's connection on first use each
   visit, refused if they do not match this version); `ui/index.html` `#guide-modal`: rewrite the custom-domain sentence
   in "Links to pages"; `docs/SELF-HOSTING.md` custom-domain section per the Plan.

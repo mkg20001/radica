@@ -7,12 +7,14 @@
 import type { ImageModerationResult } from "./moderation";
 import { videoRef } from "./videoRefs.ts";
 export { videoRef };
-import { createFragmentedMp4Streamer, isFragmentedMp4, isFrameBlocked } from "./mediaStream.ts";
+import { createFragmentedMp4Streamer, isFragmentedMp4 } from "./mediaStream.ts";
 import { type ChunkProgress, MAX_CHAT_FILE_BYTES, MAX_VIDEO_FILE_BYTES, normalizeVideoMime, resolveChatMediaUrl, forgetChatMediaUrl, publishSealedWithPoster, scanTimes, type ChatMediaItem } from "./chatMedia.ts";
 
 export { scanTimes, isFragmentedMp4 };
 
 export const VIDEO_PREFIX = "radica-video:";
+// not isFrameBlocked: its isNSFW clause stops at the model's 0.5, dropping the 0.5..stopAt videos posted as sensitive
+export const postFrameBlocked = (res: ImageModerationResult, stopAt: number): boolean => Boolean(res.unverified || res.score >= stopAt);
 // The MP4 must fit the post video cap: the longer the video, the lower the bitrate (and height), down to MIN_VIDEO_BPS
 // (about 61 min). 10% kept for the MP4 container and encoder overshoot.
 const BUDGET_BITS = MAX_VIDEO_FILE_BYTES * 0.9 * 8;
@@ -181,7 +183,7 @@ async function sampleAndScanFallbackVideo(
       scannedCount++;
       onProgress?.("scan", (i + 1) / times.length);
       if (r.unverified || r.score > worst.score) worst = r;
-      if (isFrameBlocked(r, stopAt)) {
+      if (postFrameBlocked(r, stopAt)) {
         return { durationSec, worst, poster, scannedCount };
       }
     }
@@ -197,7 +199,8 @@ async function sampleAndScanFallbackVideo(
 /**
  * Scan `file` frame by frame with `scan`; stops at the first unverified or blocked (>= stopAt) frame. When nothing
  * stopped it, transcode it (falling back to scanned raw MP4/WebM bytes if WebCodecs is unavailable).
- * Returns the worst scan, a poster blob, and the MP4/WebM bytes (absent when stopped).
+ * Returns the worst scan, a poster blob, and the MP4/WebM bytes, absent only when `worst.unverified` or
+ * `worst.score >= stopAt` (callers refuse to publish on exactly that); every other failure throws.
  */
 export async function prepareVideo(
   file: Blob,
@@ -237,7 +240,7 @@ export async function prepareVideo(
       const r = await scan(c);
       scannedCount++;
       if (r.unverified || r.score > worst.score) worst = r;
-      if (isFrameBlocked(r, stopAt)) return { worst, poster };
+      if (postFrameBlocked(r, stopAt)) return { worst, poster };
     }
     if (scannedCount === 0) throw new Error("Could not decode video frames for moderation.");
     scannedAllSafe = true;
@@ -273,7 +276,7 @@ export async function prepareVideo(
       durationSec = sampled.durationSec;
       worst = sampled.worst;
       if (sampled.poster) poster = sampled.poster;
-      if (sampled.scannedCount === 0 || isFrameBlocked(worst, stopAt)) {
+      if (sampled.scannedCount === 0 || postFrameBlocked(worst, stopAt)) {
         return { worst, poster };
       }
     } else {

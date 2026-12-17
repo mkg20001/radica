@@ -216,7 +216,7 @@ radica/
   rustup target add wasm32-unknown-unknown
   ```
 
-> Running your own Radica infrastructure (node, published web app, attester, donation contract, bridges)? See the [Self-hosting guide](docs/SELF-HOSTING.md): the order to bring each piece up, how they connect, and what to back up.
+> Running your own Radica infrastructure (node, published web app, attester, donation contract, bridges)? See the [Self-hosting guide](docs/SELF-HOSTING.md): the order to bring each piece up, how they connect, and what to back up. A hosted-mode Freenet node can also serve Radica at a domain of your own (e.g. `https://radica.scobrudot.dev/`, same network as every node; picture/video posting, Translate and stock GIFs stay on the node's own URL for now): see its **Custom domain** section.
 
 ---
 

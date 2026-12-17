@@ -246,7 +246,11 @@ Bergamot also checks every model file against its registry hash (SRI). Blob URLs
 **CONTEXT.md:** update **Heavy files at a custom domain** (now loaded over the socket, fallback as TASK-123); new
 **Web container state**, **Heavy socket**, **Heavy pins**.
 
-## Open questions
+## Decisions (maintainer, 2026-12-17)
+Option A: all five recommendations below accepted. Everything loads on first need (filter + litert, GIFs, translation
+per language), with the same automatic triggers as the node URL, kept in memory for the page session.
+
+## Open questions (resolved, see Decisions)
 1. **No persistent cache (sandboxed frame).** Each visit at a custom domain downloads again what it uses: image checks
    about 35 MB (filter + litert), GIFs and translation engine about 8 to 12 MB, about 44 MB per language.
    *Recommendation:* accept it, keep everything in memory for the page session, load only on first need.

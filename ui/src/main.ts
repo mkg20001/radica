@@ -6895,7 +6895,7 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
           return `<div class="uview-video-card" data-post-id="${escapeHtml(p.id)}" data-author="${escapeHtml(pubkey)}">
             <div class="uview-video-thumb">
               <span class="uview-video-badge">${badge}</span>
-              <button type="button" class="btn-primary btn-sm uview-watch-btn" data-post-id="${escapeHtml(p.id)}" data-media="${escapeHtml(p.media_uri || "")}">▶ Watch</button>
+              <button type="button" class="btn-primary btn-sm uview-watch-btn" data-post-id="${escapeHtml(p.id)}" aria-label="Watch video">▶ Watch</button>
             </div>
             <div class="uview-video-info">
               <div class="uview-video-title">${renderCaption(cap.slice(0, 110), getAuthorDisplayName)}</div>
@@ -6907,13 +6907,8 @@ async function openUserProfile(pubkey: string, initialTab: "posts" | "reposts" |
       uviewPostsGallery.querySelectorAll<HTMLButtonElement>(".uview-watch-btn").forEach((btn) => {
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          const uri = btn.dataset.media;
-          if (uri && videoRef(uri)) {
-            playVideoFullscreen(uri);
-          } else if (btn.dataset.postId) {
-            userProfileModal.style.display = "none";
-            void showMyPost(btn.dataset.postId, pubkey);
-          }
+          // the watch view, as in Tube: sensitive gate, Report, Hide author; it overlays the profile
+          if (btn.dataset.postId) void openSinglePostModal(btn.dataset.postId, pubkey, { watch: true });
         });
       });
       return;

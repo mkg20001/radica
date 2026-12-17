@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_SCAN_FRAMES, MAX_VIDEO_SEC, RAW_FALLBACK_MAX_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, playVideo, scanTimes, videoPlan, videoRef } from "../src/video.ts";
-import { createFragmentedMp4Streamer } from "../src/mediaStream.ts";
+import { MAX_SCAN_FRAMES, MAX_VIDEO_SEC, RAW_FALLBACK_MAX_SEC, canFallbackRawVideo, classifyMomentFile, isFragmentedMp4, playVideo, postFrameBlocked, scanTimes, videoPlan, videoRef } from "../src/video.ts";
+import { createFragmentedMp4Streamer, isFrameBlocked } from "../src/mediaStream.ts";
+import { NSFW_BLOCK } from "../src/moderation.ts";
 import { MAX_CHAT_FILE_BYTES, MAX_VIDEO_FILE_BYTES, fetchChatMedia, sealWithKey } from "../src/chatMedia.ts";
 import { mediaHashOf } from "../src/media.ts";
 
@@ -218,4 +219,15 @@ test("playVideo().cancel() aborts fetch, never fires onReady, and resolves done=
     if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
     else Object.defineProperty(globalThis, "document", { configurable: true, value: prevDoc });
   }
+});
+
+test("post video frames stop only when unverified or at/above stopAt (TASK-125)", () => {
+  // the maintainer's clip: the model's isNSFW is score >= 0.5, so it is true at 0.56
+  const reported = { isNSFW: true, score: 0.56, label: "NSFW (Explicit)" };
+  assert.equal(postFrameBlocked(reported, NSFW_BLOCK), false);
+  assert.equal(postFrameBlocked({ isNSFW: true, score: 0.79, label: "NSFW (Explicit)" }, NSFW_BLOCK), false);
+  assert.equal(postFrameBlocked({ isNSFW: true, score: 0.8, label: "NSFW (Explicit)" }, NSFW_BLOCK), true);
+  assert.equal(postFrameBlocked({ isNSFW: false, score: 0, label: "Unmoderated", unverified: true }, NSFW_BLOCK), true);
+  // chat video notes and calls keep their stricter gate
+  assert.equal(isFrameBlocked(reported, NSFW_BLOCK), true);
 });

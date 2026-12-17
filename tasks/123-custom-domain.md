@@ -145,16 +145,12 @@ in the app container and keep working. Layers 2 and 3 (curator/WoT/AI holds, Rep
 **CONTEXT.md:** new section "Custom domain (TASK-123)": terms **Custom domain**, **Served by a node**, **Heavy files
 at a custom domain**.
 
-## Open questions
-1. **Images at a custom domain** (product decision). Freenet serves only the mapped contract there, and Radica's image
-   filter, translation models and stock GIFs live in four other containers, so this plan blocks image/video publishing
-   and translation at the custom domain (reading, text posts, chat, sign-in work). Options: (a) accept, the node URL
-   keeps everything (this plan); (b) a follow-up spec loading the heavy containers' state over the WebSocket (needs the
-   web-container state format, a tar.xz decoder in the browser, ~75 MB over the socket); (c) ask freenet-core for a
-   TXT key naming companion containers the domain may also serve same-origin (e.g. `also=<id>,<id>`).
-   **Recommendation:** (a) now, and open (c) upstream; (b) only if upstream declines.
-2. **Identity handoff** for `freenet-gateway.scobrudot.dev` -> `radica.scobrudot.dev` (operator choice, same site,
-   both owned by the maintainer): recommended, documented as optional in SELF-HOSTING.
+## Decisions (maintainer, 2026-12-17)
+1. **Images at a custom domain:** option (b). The heavy containers (filter, litert, assets, langs) will be loaded over
+   the node WebSocket in a follow-up, **TASK-124** (`tasks/124-heavy-over-websocket.md`). TASK-123 ships as planned:
+   `heavyAvailable()` false at a custom domain, with the reason shown, so TASK-124 has a clean fallback when the
+   WebSocket load fails. Option (c) upstream is still worth asking for, not blocking.
+2. **Identity handoff:** documented as optional in `docs/SELF-HOSTING.md` (no code; the maintainer did not object).
 
 ## Tasks
 - [ ] [core] core-1: `ui/src/nodeAddress.ts`: add `atCustomDomain(loc)`, `servedByNode(loc)`, `nodeHost()`, `nodeOrigin()` as in the Plan (loc parameter for tests, default `globalThis.location`, false/off-node when absent).

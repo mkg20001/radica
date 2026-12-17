@@ -146,21 +146,21 @@ harness e2e for a second persona.
 - [x] [ui] ui-2: `ui/src/updates.ts`: a new top entry dated 2026-12-17, user-facing, 1 or 2 sentences. Videos you post
   now reach other people's feeds, Tube and profiles (their app was leaving them out), and your profile's Videos tab
   lists them. Watch from a profile opens the video page with its sensitive-content gate.
-- [ ] [test] test-1 (after: core-1): `ui/tests/feedlight.test.ts`, in the "re-split" test or a new one: a post with
+- [x] [test] test-1 (after: core-1): `ui/tests/feedlight.test.ts`, in the "re-split" test or a new one: a post with
   `radica-video:<64>:<64>` and one with `radica-video:<64>:<64>:<64>` are kept. These are dropped:
   `radica-video:<63hex>:<64>`, uppercase hex, `radica-video:<64>` alone, four segments. In
   `ui/tests/feedStore.test.ts` "feedlight WORKER_SRC …", add a video post to `raw` and assert that the worker output
   (equal to `lightFeedOf(raw)`) contains it.
-- [ ] [test] test-2 (after: core-1): `ui/tests/feedStore.test.ts` "a reader keeps a signed v3 video post (TASK-126)":
+- [x] [test] test-2 (after: core-1): `ui/tests/feedStore.test.ts` "a reader keeps a signed v3 video post (TASK-126)":
   store the author's feed with a signed v3 `moment` (`community_id: "art"`, `is_nsfw: true`,
   `media_uri: radica-video:<a64>:<b64>:<d64>`), with `me()` set to another key. Both `peerPosts(author)` and
   `getFeed(author).posts` contain it. Show that it fails before the fix, against
   `git show HEAD:ui/src/feedlight.ts`.
-- [ ] [test] test-3 (after: core-2): `ui/tests/feedStore.test.ts` "peerPosts(me) never rewrites my stored feed
+- [x] [test] test-3 (after: core-2): `ui/tests/feedStore.test.ts` "peerPosts(me) never rewrites my stored feed
   (TASK-126)": store my own feed with a canonical post plus a signed v3 post whose media the whitelist still rejects
   (for example `ipfs://x`), then `await store.peerPosts(me.pubkey)`. The stored string is unchanged and
   `getFeed(me).posts` still has both. Show that it fails before the fix, against `git show HEAD:ui/src/feedStore.ts`.
-- [ ] [test] test-4 (after: test-1, test-2, test-3, ui-1, ui-2): run `npm test` and `npm run build` (zero errors).
+- [x] [test] test-4 (after: test-1, test-2, test-3, ui-1, ui-2): run `npm test` and `npm run build` (zero errors).
   grep that the two regex copies in `feedlight.ts` list the same forms. Add a `CHANGELOG.md` **FIX** entry under the
   current release heading: video posts were dropped by every reader, and by the author's own profile when their key was
   among Explore's preferred keys, because `isCanonicalPost` did not know `radica-video:`; profile Watch now opens the
@@ -169,4 +169,4 @@ harness e2e for a second persona.
   maintainer: reopen your profile and see Videos (1); from a second persona, Tube and your profile list the video.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-17)

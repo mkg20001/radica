@@ -34,12 +34,15 @@ import {
   FETCH_PARALLEL,
   isValidFecManifest,
   resolveChatMediaUrl,
+  forgetChatMediaUrl,
+  revokeChatMediaInText,
   scanTimes,
   sealWithKey,
 } from "../src/chatMedia.ts";
 import { MAX_FEC_SHARDS, sealFecShards } from "../src/fecWorker.ts";
 import { mediaHashOf } from "../src/media.ts";
 import { resolveObjectURL } from "node:buffer";
+import { forgetVideoUrl } from "../src/video.ts";
 
 test("chatMedia: formatMediaDuration formats seconds properly", () => {
   assert.equal(formatMediaDuration(0), "0:00");
@@ -824,4 +827,73 @@ test("TASK-121: without a Worker (Node) sealChatMediaChunked seals inline and ro
   assert.deepEqual(plain, copy); // the caller's bytes are left intact for a retry
   const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
   assert.deepEqual(await fetchChatMedia(hash, keyHex, async (h) => store.get(h) ?? null, undefined, undefined, undefined, MAX_VIDEO_FILE_BYTES), plain);
+});
+
+async function cachedFile(seed: number) {
+  const plain = new Uint8Array(3000).map((_, i) => (i * seed) & 0xff);
+  const { blobs, hash, keyHex } = await sealChatMediaChunked(plain);
+  const store = new Map(blobs.map((b) => [mediaHashOf(b), b]));
+  let gets = 0;
+  const get = async (h: string) => (gets++, store.get(h) ?? null);
+  const item = { raw: "", kind: "file" as const, mime: "video/mp4", hash, keyHex };
+  return { item, hash, keyHex, get, gets: () => gets, resolve: () => resolveChatMediaUrl(item, get) };
+}
+
+test("TASK-122: forgetChatMediaUrl revokes the cached URL and the next resolve fetches again", async () => {
+  const f = await cachedFile(7);
+  const url = await f.resolve();
+  assert.ok(url?.startsWith("blob:"));
+  const firstGets = f.gets();
+  assert.ok(firstGets > 0);
+  // cached: same URL, no fetch
+  assert.equal(await f.resolve(), url);
+  assert.equal(f.gets(), firstGets);
+
+  forgetChatMediaUrl(f.hash, f.keyHex);
+  assert.equal(resolveObjectURL(url!), undefined, "blob URL revoked");
+  const again = await f.resolve();
+  assert.ok(again?.startsWith("blob:"));
+  assert.notEqual(again, url);
+  assert.ok(f.gets() > firstGets, "fetched again");
+
+  // nothing cached / unknown: no-op, no throw
+  forgetChatMediaUrl(f.hash, f.keyHex);
+  forgetChatMediaUrl(f.hash, f.keyHex);
+  forgetChatMediaUrl("0".repeat(64), "1".repeat(64));
+});
+
+test("TASK-122: revokeChatMediaInText still revokes every attachment a message names, and only those", async () => {
+  const a = await cachedFile(11);
+  const b = await cachedFile(13);
+  const keep = await cachedFile(17);
+  const [ua, ub, uk] = [await a.resolve(), await b.resolve(), await keep.resolve()];
+  const tok = (f: typeof a) => encodeChatMediaToken({ kind: "file", mime: "video/mp4", hash: f.hash, keyHex: f.keyHex, sizeBytes: 3000, filename: "v.mp4" });
+  revokeChatMediaInText(`two files\n${tok(a)}\n${tok(b)}`);
+  assert.equal(resolveObjectURL(ua!), undefined);
+  assert.equal(resolveObjectURL(ub!), undefined);
+  assert.ok(resolveObjectURL(uk!), "an attachment the text does not name stays");
+  revokeChatMediaInText("no attachments here");
+  revokeChatMediaInText("");
+  assert.equal(await keep.resolve(), uk);
+  forgetChatMediaUrl(keep.hash, keep.keyHex);
+});
+
+test("TASK-122: forgetVideoUrl drops a radica-video: file (with or without poster), no-op on other URIs", async () => {
+  const f = await cachedFile(19);
+  const url = await f.resolve();
+  // other URIs and garbage leave the cache alone
+  for (const uri of [undefined, "", "radica-media:" + f.hash, `radica-video:${f.hash}|${f.keyHex}`, `radica-video:${f.hash.toUpperCase()}:${f.keyHex}`, `https://x/${f.hash}`]) {
+    forgetVideoUrl(uri);
+  }
+  assert.ok(resolveObjectURL(url!), "still cached after non-video URIs");
+  assert.equal(await f.resolve(), url);
+
+  forgetVideoUrl(`radica-video:${f.hash}:${f.keyHex}:${"e".repeat(64)}`);
+  assert.equal(resolveObjectURL(url!), undefined);
+  const gets = f.gets();
+  const again = await f.resolve();
+  assert.ok(f.gets() > gets);
+  forgetVideoUrl(`radica-video:${f.hash}:${f.keyHex}`);
+  assert.equal(resolveObjectURL(again!), undefined);
+  forgetVideoUrl(`radica-video:${f.hash}:${f.keyHex}`);
 });

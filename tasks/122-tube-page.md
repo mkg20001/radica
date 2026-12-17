@@ -29,7 +29,7 @@ horizontal player with caption and comments, and a per-author "channel" view. No
 - Out of scope: separate title/tags metadata, playlists, search, quality selection, view counts, recommendations.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-17)
 
 ## Reality check (2026-12-16)
 Nothing of Tube exists yet: no rail button, page, route, `updates.ts` entry or code (`grep -wi tube` finds nothing).
@@ -159,8 +159,20 @@ CONTEXT.md: new term **Tube** (added in this pass).
 - [x] [ui] ui-2 `tubePage.ts` (new): `createTubePage(deps)` with grid, tabs, channel view, render signature, card actions (Plan, Files). after: core-1, ui-1
 - [x] [ui] ui-3 `main.ts`: `knownPosts()`, rail tables + route `"tube"`, open/close wiring, `renderTimeline` hook, `openSinglePostModal(..., { watch })` with autostart rules, defect 1 fix (keep live media node), defect 2 fix (release + `forgetVideoUrl` + remove `.tube-watch` on close). after: core-2, core-3, ui-2
 - [x] [ui] ui-4 `updates.ts` entry (2026-12-16): Tube in the rail (More on phones), grid of every video post, All / Following, channels, watch with comments; posting stays in the composer / Moments.
-- [ ] [test] test-1 `reels.test.ts`: `author` keeps only that author, still drops hidden / reported / reported-media / AI-held, keeps own posts, combines with `onlyFollowing`; `videoTitle`: first non-blank line, mention -> name, Markdown link -> text, whitespace collapsed, 100-char cap, empty / whitespace caption -> fallback. after: core-1
-- [ ] [test] test-2 `pageHash.test.ts`: 19 page names incl. `tube`, `#page=tube` round-trips. after: core-2
-- [ ] [test] test-3 `chatMedia.test.ts`: `forgetChatMediaUrl` revokes the cached URL and the next `resolveChatMediaUrl` fetches again; `revokeChatMediaInText` unchanged; `forgetVideoUrl` on a `radica-video:` URI and no-op on others. after: core-3
-- [ ] [test] test-4 `npm test`, `npm run build`; review ui-3 against the reality-check repros (like a post while a video plays in the watch view: it keeps playing; close after a full download: no `src`, blob URL revoked); 3 moderation layers in code; `CHANGELOG.md` + `README.md` Key Features (Tube); harness check if a nix dev shell is available; close the spec. after: all
+- [x] [test] test-1 `reels.test.ts`: `author` keeps only that author, still drops hidden / reported / reported-media / AI-held, keeps own posts, combines with `onlyFollowing`; `videoTitle`: first non-blank line, mention -> name, Markdown link -> text, whitespace collapsed, 100-char cap, empty / whitespace caption -> fallback. after: core-1
+- [x] [test] test-2 `pageHash.test.ts`: 19 page names incl. `tube`, `#page=tube` round-trips. after: core-2
+- [x] [test] test-3 `chatMedia.test.ts`: `forgetChatMediaUrl` revokes the cached URL and the next `resolveChatMediaUrl` fetches again; `revokeChatMediaInText` unchanged; `forgetVideoUrl` on a `radica-video:` URI and no-op on others. after: core-3
+- [x] [test] test-4 `npm test`, `npm run build`; review ui-3 against the reality-check repros (like a post while a video plays in the watch view: it keeps playing; close after a full download: no `src`, blob URL revoked); 3 moderation layers in code; `CHANGELOG.md` + `README.md` Key Features (Tube); harness check if a nix dev shell is available; close the spec. after: all
   > note (ui): `#tube-modal` is a new `.rail-page`, so `tests/popupFocus.test.ts` "every page is a named region, never modal" must expect 21 pages (was 20). The `updates.ts` entry is dated 2026-12-17 (the day it was written).
+  > tester (2026-12-17): `npm test` 1737/1737 pass (new `tests/tubePage.test.ts`: grid with a stub DOM, moderation,
+  > masking, Report / Hide, tabs, channel, render signature; plus source checks of the two single post view fixes, as
+  > `moments.test.ts` does, since `main.ts` cannot run under node). `npm run build` clean. ui-3 reviewed: a re-render
+  > keeps `#single-media-<id>` while it holds a `<video>` or a disabled (loading) Play button, and the node is put back
+  > synchronously, so a playing video is never paused by the detach; close / switch / hidden post call
+  > `releaseSinglePostVideos` (cancel unfinished entries, pause, remove `src`, `load()`, `forgetVideoUrl`). Moderation:
+  > layers 1-3 present on cards and in the watch view. Harness not run: `nix develop .#e2e` cannot fetch flake inputs
+  > (GitHub 403) and the harness refuses to start without `GST_PLUGIN_SYSTEM_PATH_1_0`.
+  > Non-blocking follow-up: a video that streamed to the end through MediaSource keeps its MediaSource object URL
+  > registered after close (the entry left `activeInlineVideos`, so `cancel()` / `revokeMsUrl` never runs); detached by
+  > `removeAttribute("src")`, so its buffers go, only the empty object stays until reload. Same in the feed before this
+  > task.

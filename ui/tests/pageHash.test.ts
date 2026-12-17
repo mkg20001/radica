@@ -15,10 +15,10 @@ const PK = "ab".repeat(32);
 const PK2 = "0123456789abcdef".repeat(4);
 const PK_UPPER = PK.toUpperCase();
 
-test("PAGE_NAMES lists the 18 rail pages and ROUTE_KEYS the 9 route keys", () => {
-  assert.equal(PAGE_NAMES.length, 18);
-  assert.equal(new Set(PAGE_NAMES).size, 18);
-  for (const n of ["chat", "mail", "notifs", "identity", "settings", "updates", "support", "guide", "greenhouse", "apps", "media", "tree", "communities", "articles", "music", "blocklists", "welcome", "debug"]) {
+test("PAGE_NAMES lists the 19 rail pages and ROUTE_KEYS the 9 route keys", () => {
+  assert.equal(PAGE_NAMES.length, 19);
+  assert.equal(new Set(PAGE_NAMES).size, 19);
+  for (const n of ["chat", "mail", "notifs", "identity", "settings", "updates", "support", "guide", "greenhouse", "apps", "media", "tree", "communities", "articles", "music", "tube", "blocklists", "welcome", "debug"]) {
     assert.ok((PAGE_NAMES as readonly string[]).includes(n), n);
   }
   assert.deepEqual([...ROUTE_KEYS], ["page", "user", "wall", "post", "author", "article", "greenhouse", "seed", "board"]);
@@ -258,4 +258,15 @@ test("isWaitingLink after withRoute: a page route is never waiting; feed keeps a
   assert.equal(isWaitingLink(withRoute(`#auth_state=x&user=${PK}`, "feed")), false);
   // withRoute leaves a post= link on the feed route (unchanged route): boot still treats it as waiting
   assert.equal(isWaitingLink(withRoute(`#auth_state=x&post=p1`, "feed")), true);
+});
+
+test("TASK-122: #page=tube round-trips and replaces another route", () => {
+  assert.equal(pageNameOfHash("#page=tube"), "tube");
+  assert.equal(routeOfHash("#page=tube"), "page:tube");
+  assert.equal(withRoute("", "page:tube"), "#page=tube");
+  assert.equal(routeOfHash(withRoute("#post=p1&auth_state=x", "page:tube")), "page:tube");
+  assert.equal(withRoute("#page=music&auth_state=x", "page:tube"), "#page=tube&auth_state=x");
+  assert.equal(withRoute("#page=tube", "feed"), "");
+  assert.equal(routeOfHash("#page=Tube"), "feed");
+  assert.equal(isWaitingLink("#page=tube"), false);
 });

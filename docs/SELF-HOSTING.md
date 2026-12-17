@@ -170,6 +170,30 @@ Radica needs from it.
    `header_up X-Freenet-Client-IP {client_ip}` on both sites.
 5. **Check** the records at `https://freenet-gateway.scobrudot.dev/v1/hosted/domains`, then open
    `https://radica.scobrudot.dev/`.
+6. **Link previews (optional).** Crawlers (X, Mastodon, Telegram, Discord, WhatsApp, ...) run no JS and open no
+   iframe, and at `/` the node answers its shell page (`<title>Freenet</title>`, no app meta), so a shared link shows
+   no card. Point them to `/index.html`, which the node serves raw, with Radica's card meta, to a request without
+   `Sec-Fetch-Dest`. Inside the catch-all `https:// { … }` site (Caddy runs `rewrite` before `reverse_proxy`):
+
+   ```caddyfile
+       # Link previews: at "/" the node answers its shell page, which has no app meta. Crawlers get Radica's
+       # index.html instead, which the node serves raw to a request without Sec-Fetch-Dest (browsers still get the shell).
+       @linkpreview {
+           host radica.scobrudot.dev
+           path /
+           header_regexp User-Agent "(?i)(twitterbot|facebookexternalhit|linkedinbot|slackbot|discordbot|telegrambot|whatsapp|mastodon|cardyb|synapse|skypeuripreview|redditbot|embedly|iframely)"
+       }
+       rewrite @linkpreview /index.html
+   ```
+
+   Node URL too (optional): the same matcher on the public host's site, with
+   `path /v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/` and `rewrite` to that path plus `index.html`
+   (inside its path allowlist). After `caddy reload`: `curl -s -A Twitterbot/1.0 https://radica.scobrudot.dev/ | grep -E 'og:|twitter:'`
+   shows the meta; `curl -sI -A Twitterbot/1.0 https://radica.scobrudot.dev/icon-512.png` is `200`, `image/png`;
+   `curl -s https://radica.scobrudot.dev/ | grep '<title>'` is still `<title>Freenet</title>` (the shell browsers get).
+   Without the rule, sharing `https://radica.scobrudot.dev/index.html` already shows the card. X, Mastodon instances
+   and Telegram keep an earlier card-less preview for days; `/?s=1` is a new URL to them. A freenet-core shell that
+   copies the app's `<title>`, description, `og:` and `twitter:` meta into its `<head>` would make this rule unnecessary.
 
 What works at a custom domain: everything the node URL has except GhostKey; links to other apps open on the node's
 public origin. The node serves only Radica's own container there (any other `/v1/contract/web/<id>/` path answers

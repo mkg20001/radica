@@ -3,7 +3,7 @@ import { sha512 } from "@noble/hashes/sha2.js";
 import { fromBase58, toBase58 } from "./base58.ts";
 import { resolveLocalSeedInput } from "./nostrImport.ts";
 import { connectMessage as sharedConnectMessage } from "../../shared/protocol.js";
-import { nodeOverride } from "./nodeAddress.ts";
+import { atCustomDomain, nodeOverride } from "./nodeAddress.ts";
 import { TESTNET } from "./testnetConfig.ts";
 
 // Ensure noble ed25519 uses sha512
@@ -131,7 +131,9 @@ export const appPath = (): string => {
   if (location.protocol === "radica:" || /^radica\.local(host)?$/.test(location.hostname)) return RADICA_APP_PATH;
   // same app, same contracts: "…/<key>", "…/<key>/" and "…/<key>/index.html" must not become different networks
   const m = /^\/v1\/contract\/web\/[^/]+/.exec(location.pathname);
-  return m ? `${m[0]}/` : location.pathname;
+  if (m) return `${m[0]}/`;
+  // a custom domain serves the published app at "/": same contracts as on every node
+  return atCustomDomain(location) ? RADICA_APP_PATH : location.pathname;
 };
 
 import { safeStorage, takeHandedKey } from "./storage.ts";

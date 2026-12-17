@@ -4,6 +4,7 @@
 // Off the gateway (dev server) they come from ui/translation-models; shortcut: Electron has none, ship them if it needs it.
 import { heavyUrl } from "./heavyAssets.ts";
 import { safeStorage } from "./storage.ts";
+import { atCustomDomain } from "./nodeAddress.ts";
 
 declare const __RADICA_LANG_KEYS__: Record<string, string>;
 
@@ -43,6 +44,7 @@ let cachedAvail: string[] = [];
 
 /** Languages we can translate between here: on the gateway, English plus those with a published radica-lang. */
 export function availableLangs(): string[] {
+  if (atCustomDomain()) return ["en"]; // the radica-lang containers cannot be fetched at a custom domain
   const gw = gateway();
   if (gw !== cachedGw) {
     cachedGw = gw;

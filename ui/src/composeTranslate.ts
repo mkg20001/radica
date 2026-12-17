@@ -29,6 +29,7 @@ export async function translateKeeping(
 
 /** The 🌐 menu for the box with id `forId`. */
 export function draftTranslateHtml(forId: string): string {
+  if (availableLangs().length < 2) return ""; // nothing to translate into
   const langs = availableLangs().map((l) => `<option value="${l}">→ ${LANGS[l]}</option>`).join("");
   return `<select class="draft-translate" data-for="${forId}" title="Translate what you wrote" aria-label="Translate what you wrote"><option value="">🌐</option>${langs}<option value="undo">↩ Undo</option></select>`;
 }

@@ -1,5 +1,5 @@
 import type { Moderator, Moderation } from "@desert-ant-labs/moderator";
-import { heavyUrl } from "./heavyAssets.ts";
+import { heavyAvailable, heavyUrl } from "./heavyAssets.ts";
 import { filterWasmResponse } from "./filterWasm.ts";
 
 // The package instantiates its 46 MB wasm core at import time (top-level await): a static import would download and
@@ -13,6 +13,7 @@ let loadPromise: Promise<Moderator | null> | null = null;
  * Cached in browser cache after first load (~9-10 MB).
  */
 export async function getModerator(): Promise<Moderator | null> {
+  if (!heavyAvailable()) return null; // no filter files here: images stay unverified (fail closed), nothing fetched
   if (moderatorInstance) return moderatorInstance;
   if (loadPromise) return loadPromise;
 

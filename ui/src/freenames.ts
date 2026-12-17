@@ -6,6 +6,7 @@ import type { ContractKey } from "@freenetorg/freenet-stdlib";
 import { keyOf } from "./contractKey.ts";
 import { hexToBytes } from "./crypto.ts";
 import { escapeHtml as escape } from "./html.ts";
+import { nodeOrigin } from "./nodeAddress.ts";
 
 export const FREENAMES_KEY = "CDC7PTxNxfaNnJ3RJs8UrNHTScpT2NTujhvUiwirVejE";
 const FREENAMES_PATH = `/v1/contract/web/${FREENAMES_KEY}/`;
@@ -248,11 +249,7 @@ export async function resolveName(
   return { owner: res.owner, target: res.target, canonical: uri.canonical, subpath: uri.subpath };
 }
 
-export function defaultNodeOrigin(): string {
-  const loc = globalThis.location;
-  const onNode = loc && (loc.port === "7509" || loc.pathname?.includes("/v1/contract/"));
-  return onNode ? loc.origin : "http://127.0.0.1:7509";
-}
+export const defaultNodeOrigin = nodeOrigin;
 
 const shortKey = (k: string) => (k.length > 12 ? `${k.slice(0, 6)}\u2026${k.slice(-4)}` : k);
 

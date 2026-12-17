@@ -132,10 +132,10 @@ is redundant, but harmless after fix 2); a Sensitive label on the profile video 
 harness e2e for a second persona.
 
 ## Tasks
-- [ ] [core] core-1: `ui/src/feedlight.ts`: add `radica-video:[0-9a-f]{64}:[0-9a-f]{64}(?::[0-9a-f]{64})?` to the
+- [x] [core] core-1: `ui/src/feedlight.ts`: add `radica-video:[0-9a-f]{64}:[0-9a-f]{64}(?::[0-9a-f]{64})?` to the
   media regex of `isCanonicalPost` (:30) and to the same regex in `WORKER_SRC` (:62, escaped as its neighbours are).
   Update the doc comment's list of forms. Nothing else in the file.
-- [ ] [core] core-2: `ui/src/feedStore.ts` `peerPosts`: `const canonical = pubkey !== this.deps.me();`; the cache hit
+- [x] [core] core-2: `ui/src/feedStore.ts` `peerPosts`: `const canonical = pubkey !== this.deps.me();`; the cache hit
   becomes `vHit?.raw === raw && vHit.canonical === canonical`; call `ensureVerifiedStored(pubkey, raw, canonical)`. Add
   a one-line why: my own feed is never checked canonically, or a reader-only filter rewrites my stored feed. Do not
   touch `takeFeed`, `refresh` or `saveFeed`.

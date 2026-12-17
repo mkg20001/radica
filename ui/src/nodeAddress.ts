@@ -32,3 +32,23 @@ export function nodeOverride(): NodeOverride | null {
 
 /** The node host the client uses off-node: the override's, else the default local node. */
 export const offNodeHost = (): string => nodeOverride()?.host ?? "127.0.0.1:7509";
+
+/** Served by a node at a Freenet custom domain (`https://radica.example/`: the node maps `/` to the app's web container).
+ * Same hostname rule as freenet-core's custom domains (no IP, no `localhost`/`*.localhost`, two labels or more), minus
+ * Android's bundled origin `radica.local`; `https:` only, as hosted nodes are behind TLS (keeps every dev server out). */
+export function atCustomDomain(loc: Partial<Location> | undefined = globalThis.location): boolean {
+  const host = loc?.hostname ?? "";
+  if (loc?.protocol !== "https:" || /\/v[12]\/contract\//.test(loc.pathname ?? "")) return false;
+  if (!host.includes(".") || host.includes(":") || host.startsWith("[") || /^\d+(\.\d+){3}$/.test(host)) return false;
+  return !/(^|\.)localhost$/.test(host) && host !== "radica.local";
+}
+
+/** The page is served by a Freenet node (its default port, a web container path, or a custom domain). */
+export const servedByNode = (loc: Partial<Location> | undefined = globalThis.location): boolean =>
+  !!loc && (loc.port === "7509" || (loc.pathname ?? "").includes("/v1/contract/") || atCustomDomain(loc));
+
+/** `host:port` of the node to talk to: the serving one, else the off-node default (Node: `RADICA_WEB_URL`'s). */
+export const nodeHost = (): string => (servedByNode() ? globalThis.location.host : offNodeHost());
+
+/** The reader's node origin for links: this page's origin when served by a node, else the default local one. */
+export const nodeOrigin = (): string => (servedByNode() ? globalThis.location.origin : "http://127.0.0.1:7509");

@@ -1,3 +1,4 @@
+import "./webContainerFixtures.ts"; // first: this build's heavy keys and pins (TASK-124), read by heavyAssets.ts when imported
 import test from "node:test";
 import assert from "node:assert/strict";
 import { censorTextAndPII, analyzeTextContent } from "../src/moderation.ts";
@@ -127,4 +128,34 @@ test("checkUploadImage: blocks at NSFW_BLOCK and above, passes below, fails clos
   assert.deepEqual(await checkUploadImage(img, stub({ score: 0.3 })), { block: null, score: 0.3 });
   assert.match((await checkUploadImage(img, stub({ score: 0, unverified: true }))).block ?? "", /scanner is unavailable/);
   assert.match((await checkUploadImage(img, stub(new Error("model missing")))).block ?? "", /scanner is unavailable/);
+});
+
+// ---- TASK-124 test-2: at a custom domain the filter's files come over the node's WebSocket; any failure fails closed ----
+import { CD, containerState, FILES, KEYS as IDS, inPage, node, pageSession, STATES } from "./webContainerFixtures.ts";
+
+test("custom domain: getModerator() is null and uploads are blocked when the filter or LiteRT cannot be had", async () => {
+  const g = globalThis as { __radicaFilterWasm?: unknown };
+  const img = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+  const cases: [string, () => void, string[]][] = [
+    // the filter does not match its pin: LiteRT is not even downloaded
+    ["filter swapped", () => (node.states.set(IDS.filter, containerState({ ...FILES.filter, "moderation/model/moderator.tflite": "other model" })), node.states.set(IDS.litert, STATES.litert)), [IDS.filter]],
+    // the filter is fine, LiteRT does not match its pin
+    ["litert swapped", () => (node.states.set(IDS.filter, STATES.filter), node.states.set(IDS.litert, containerState({ ...FILES.litert, "moderation/litert/litert_wasm_internal.js": "evil()" }))), [IDS.filter, IDS.litert]],
+    // LiteRT is not on the node
+    ["litert missing", () => node.states.set(IDS.filter, STATES.filter), [IDS.filter, IDS.litert]],
+  ];
+  for (const [what, setup, gets] of cases) {
+    node.reset();
+    setup();
+    delete g.__radicaFilterWasm;
+    const m: typeof import("../src/moderation.ts") = await pageSession("moderation.ts");
+    await inPage(CD, async () => {
+      assert.equal(await m.getModerator(), null, what);
+      assert.equal(g.__radicaFilterWasm, undefined, `${what}: the loader never started`);
+      assert.deepEqual(await m.analyzeImageFile(img), { isNSFW: false, score: 0, label: "Unmoderated", unverified: true }, what);
+      assert.match((await m.checkUploadImage(img)).block ?? "", /cannot be verified/, what);
+      assert.equal(await m.getModerator(), null, `${what}: still null, not cached as a moderator`);
+    });
+    assert.deepEqual(node.gets, gets, `${what}: one download each per page session`);
+  }
 });

@@ -7,6 +7,7 @@ import { pointerKey as pointerKeyOf, verifyPointer as verifyPointerOf } from "./
 import { safeStorage } from "./storage.ts";
 import { escapeHtml as escape } from "./html.ts";
 import { cleanExcerpt } from "./orto.ts";
+import { nodeOrigin } from "./nodeAddress.ts";
 
 /** Delta's web app. */
 export const DELTA_WEB = "EqJ5YpEEV3XLqEvKWLQHFhGAac2qXzSUoE6k2zbdnXBr";
@@ -170,11 +171,7 @@ export function deltaInCaption(caption: string): DeltaUri | null {
   return null;
 }
 
-export function defaultNodeOrigin(): string {
-  const loc = globalThis.location;
-  const onNode = loc && (loc.port === "7509" || loc.pathname?.includes("/v1/contract/"));
-  return onNode ? loc.origin : "http://127.0.0.1:7509";
-}
+export const defaultNodeOrigin = nodeOrigin;
 
 /** Render a placeholder for a Delta blog card in a post if it links to Delta. */
 export function deltaCard(caption: string, origin = defaultNodeOrigin()): string {

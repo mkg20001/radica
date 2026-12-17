@@ -8,11 +8,10 @@
 // Freenet 0.2.161+ node unpacks (LIMITS in heavy.mjs), or the script fails: the node answers "failed unpacking contract".
 // The local testnet (scripts/testnet.mjs) runs `app --testnet --dist <dir> --out <dir>`: another build directory and output,
 // no key or fingerprint checks (the heavy containers are not on the testnet), and freenet-assets.json is never written.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONTAINERS, LIMITS, containerOf } from "./heavy.mjs";
+import { CONTAINERS, LIMITS, containerOf, fingerprintOf } from "./heavy.mjs";
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -51,11 +50,7 @@ function copy(rels, out) {
   }
 }
 
-const fingerprintOf = (rels) => {
-  const hash = createHash("sha256");
-  for (const rel of rels) hash.update(rel + "\0").update(fs.readFileSync(path.join(dist, rel)));
-  return hash.digest("hex");
-};
+const fingerprintOfFiles = (rels) => fingerprintOf(rels.map((rel) => [rel, fs.readFileSync(path.join(dist, rel))]));
 
 /** Fails when a container would not unpack on a node: too big, a file too big, or too many entries (directories count). */
 function checkLimits(name, rels) {
@@ -85,7 +80,7 @@ if (CONTAINERS.includes(mode)) {
   copy(rels, path.join(ui, `dist-${mode}`));
   fs.writeFileSync(path.join(ui, `dist-${mode}`, "index.html"), `<!doctype html><meta charset=utf-8><title>Radica ${mode}</title><p>Files used by Radica.</p>\n`);
   const { fingerprint: _old, ...rest } = cfg;
-  fs.writeFileSync(cfgPath, JSON.stringify({ ...rest, fingerprints: { ...cfg.fingerprints, [mode]: fingerprintOf(rels) } }, null, 2) + "\n");
+  fs.writeFileSync(cfgPath, JSON.stringify({ ...rest, fingerprints: { ...cfg.fingerprints, [mode]: fingerprintOfFiles(rels) } }, null, 2) + "\n");
   console.log(`ui/dist-${mode} ready (fingerprint saved to ui/freenet-assets.json)`);
 } else if (mode === "app" && opts.testnet) {
   const app = all.filter((rel) => !containerOf(rel));
@@ -99,9 +94,17 @@ if (CONTAINERS.includes(mode)) {
     console.error(`No key in ui/freenet-assets.json for: ${missing.map((c) => `radica-${c} ("${KEY_FIELD[c]}")`).join(", ")}. Publish those containers first (README).`);
     process.exit(1);
   }
-  const stale = CONTAINERS.filter((c) => cfg.fingerprints?.[c] !== fingerprintOf(all.filter((rel) => containerOf(rel) === c)));
+  const stale = CONTAINERS.filter((c) => cfg.fingerprints?.[c] !== fingerprintOfFiles(all.filter((rel) => containerOf(rel) === c)));
   if (stale.length) {
     console.error(`The files of ${stale.map((c) => `radica-${c}`).join(", ")} changed since it was last published. Run first: ${stale.map((c) => `npm run freenet:${c}:update`).join(" && ")}`);
+    process.exit(1);
+  }
+  // at a custom domain the app loads a container only when it matches the pin built into it (src/heavyAssets.ts)
+  const js = all.filter((rel) => !containerOf(rel) && rel.endsWith(".js")).map((rel) => fs.readFileSync(path.join(dist, rel), "utf8")).join("\n");
+  const pins = { ...cfg.fingerprints, ...Object.fromEntries(Object.entries(cfg.langFingerprints ?? {}).map(([l, f]) => [`lang-${l}`, f])) };
+  const unpinned = Object.keys(pins).filter((c) => !js.includes(pins[c]));
+  if (unpinned.length) {
+    console.error(`This build does not pin ${unpinned.map((c) => `radica-${c}`).join(", ")} as in ui/freenet-assets.json (built before it changed): build again (npm run freenet:build).`);
     process.exit(1);
   }
   const app = all.filter((rel) => !containerOf(rel));

@@ -126,3 +126,110 @@ test("appPath: in a page the override is ignored (served path / bundled branch u
     assert.equal(inPage("http://localhost:5173/", appPath), "/");
   });
 });
+
+// TASK-123 test-1: custom domain detection and the node the page talks to (atCustomDomain, servedByNode, nodeHost, nodeOrigin).
+import { atCustomDomain, nodeHost, nodeOrigin, servedByNode } from "../src/nodeAddress.ts";
+import { nodeOrigin as captionNodeOrigin } from "../src/caption.ts";
+import { defaultNodeOrigin as deltaOrigin } from "../src/delta.ts";
+import { defaultNodeOrigin as freenamesOrigin } from "../src/freenames.ts";
+import { defaultNodeOrigin as ortoOrigin } from "../src/orto.ts";
+
+const CD = "https://radica.scobrudot.dev";
+const NOT_CUSTOM = [
+  `${CD}/v1/contract/web/${KEY}/`, // the node URL of a hosted node
+  `${CD}/v1/contract/web/${KEY}/?__sandbox=1&authToken=t`,
+  `${CD}/v2/contract/web/${KEY}/`,
+  `https://freenet-gateway.scobrudot.dev/v1/contract/web/${KEY}/?__sandbox=1&authToken=t`,
+  `http://127.0.0.1:7509/v1/contract/web/${KEY}/`,
+  `http://127.0.0.1:7510/v1/contract/web/${KEY}/`, // testnet
+  "http://localhost:5173/",
+  "http://box.lan:5173/",
+  "http://radica.scobrudot.dev/", // no TLS: never a hosted custom domain
+  "https://192.168.1.2/",
+  "https://10.0.0.1:8443/",
+  "https://[::1]/",
+  "https://[2001:db8::1]/",
+  "https://localhost/",
+  "https://localhost:5173/",
+  "https://radica.localhost/", // desktop bundle
+  "https://a.b.localhost/",
+  "https://radica.local/", // Android bundle
+  "https://radica.local/index.html",
+  "https://single/",
+  "radica://localhost/index.html",
+  "radica://app/",
+];
+
+test("atCustomDomain: true at an https hostname outside /v1|v2/contract/ (any path, query or port)", () => {
+  for (const href of [`${CD}/`, `${CD}/about`, `${CD}/?__sandbox=1`, `${CD}/?__sandbox=1&authToken=t#post=x`, `${CD}:8443/`, "https://a.b.c.example/x/y", "https://localhost.example.com/"]) {
+    assert.equal(atCustomDomain(new URL(href)), true, href);
+    assert.equal(inPage(href, () => atCustomDomain()), true, `${href} (globalThis.location)`);
+  }
+});
+
+test("atCustomDomain: false on node URLs, the testnet, dev servers, IPs, localhost, bundled origins, single labels", () => {
+  for (const href of NOT_CUSTOM) {
+    assert.equal(atCustomDomain(new URL(href)), false, href);
+    assert.equal(inPage(href, () => atCustomDomain()), false, `${href} (globalThis.location)`);
+  }
+});
+
+test("atCustomDomain / servedByNode: false with no location (Node) or a partial one", () => {
+  assert.equal(atCustomDomain(), false);
+  assert.equal(atCustomDomain(undefined), false);
+  assert.equal(atCustomDomain({}), false);
+  assert.equal(atCustomDomain({ protocol: "https:" }), false); // no hostname
+  assert.equal(atCustomDomain({ protocol: "https:", hostname: "radica.scobrudot.dev" }), true); // no pathname: "/"
+  assert.equal(servedByNode(), false);
+  assert.equal(servedByNode(undefined), false);
+  assert.equal(servedByNode({}), false);
+});
+
+test("servedByNode: the old rule everywhere but at a custom domain, where it is now true", () => {
+  const old = (l: URL) => l.port === "7509" || l.pathname.includes("/v1/contract/"); // the 8 copies it replaced
+  for (const href of NOT_CUSTOM) assert.equal(servedByNode(new URL(href)), old(new URL(href)), href);
+  for (const href of [`${CD}/`, `${CD}/about`, `${CD}/?__sandbox=1`]) {
+    assert.equal(old(new URL(href)), false, `${href}: the bug`);
+    assert.equal(servedByNode(new URL(href)), true, href);
+  }
+});
+
+test("nodeHost / nodeOrigin: the serving host on a node or custom domain, the local node elsewhere", () => {
+  withEnv(undefined, () => {
+    const at = (href: string) => inPage(href, () => [nodeHost(), nodeOrigin()]);
+    assert.deepEqual(at(`http://127.0.0.1:7509/v1/contract/web/${KEY}/`), ["127.0.0.1:7509", "http://127.0.0.1:7509"]);
+    assert.deepEqual(at(`http://192.168.1.7:7509/`), ["192.168.1.7:7509", "http://192.168.1.7:7509"]); // a node on the LAN
+    assert.deepEqual(at(`http://127.0.0.1:7510/v1/contract/web/${KEY}/`), ["127.0.0.1:7510", "http://127.0.0.1:7510"]); // testnet
+    assert.deepEqual(at(`https://freenet-gateway.scobrudot.dev/v1/contract/web/${KEY}/?__sandbox=1&authToken=t`), [
+      "freenet-gateway.scobrudot.dev",
+      "https://freenet-gateway.scobrudot.dev",
+    ]);
+    assert.deepEqual(at(`${CD}/?__sandbox=1&authToken=t`), ["radica.scobrudot.dev", CD]); // was 127.0.0.1:7509, the visitor's machine
+    assert.deepEqual(at(`${CD}:8443/about`), ["radica.scobrudot.dev:8443", `${CD}:8443`]);
+    for (const href of ["http://localhost:5173/", "http://box.lan:5173/", "https://radica.local/index.html", "https://radica.localhost/", "radica://localhost/index.html"]) {
+      assert.deepEqual(at(href), ["127.0.0.1:7509", "http://127.0.0.1:7509"], href);
+    }
+  });
+});
+
+test("nodeHost / nodeOrigin in Node (terminal chat, testnet seed): unchanged, RADICA_WEB_URL moves the host only", () => {
+  withEnv(undefined, () => {
+    assert.equal(nodeHost(), "127.0.0.1:7509");
+    assert.equal(nodeOrigin(), "http://127.0.0.1:7509");
+  });
+  withEnv(`http://127.0.0.1:7510/v1/contract/web/${KEY}/`, () => {
+    assert.equal(nodeHost(), "127.0.0.1:7510");
+    assert.equal(nodeOrigin(), "http://127.0.0.1:7509"); // links: as before (the 8 copies never read the override)
+  });
+  withEnv("http://127.0.0.1:7510/", () => assert.throws(() => nodeHost(), /RADICA_WEB_URL must be/));
+  // in a page the variable is ignored, a custom domain included
+  withEnv(`http://127.0.0.1:7510/v1/contract/web/${KEY}/`, () => {
+    assert.equal(inPage(`${CD}/`, nodeHost), "radica.scobrudot.dev");
+    assert.equal(inPage("http://localhost:5173/", nodeHost), "127.0.0.1:7509");
+  });
+});
+
+test("caption, delta, freenames, orto: their node origin is nodeOrigin (callers unchanged)", () => {
+  for (const f of [captionNodeOrigin, deltaOrigin, freenamesOrigin, ortoOrigin]) assert.equal(f, nodeOrigin);
+  assert.equal(inPage(`${CD}/`, ortoOrigin), CD); // asocial / ecosystem links land on the serving origin
+});

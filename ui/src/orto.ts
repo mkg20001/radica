@@ -5,6 +5,7 @@ import { ContractKey } from "@freenetorg/freenet-stdlib";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex, hexToBytes } from "./crypto.ts";
 import { escapeHtml as escape } from "./html.ts";
+import { nodeOrigin } from "./nodeAddress.ts";
 
 export const ORTO_SITE = "9eBjDkH6ZXA6ehUyWBBjT6Xg4tQE4ALZjSsgXERds4yZ";
 export const ORTO_PATH = `/v1/contract/web/${ORTO_SITE}/`;
@@ -55,11 +56,7 @@ export function cleanExcerpt(md: string, maxLength = 160): string {
   return plain.length > maxLength ? plain.slice(0, maxLength - 1) + "…" : plain;
 }
 
-export function defaultNodeOrigin(): string {
-  const loc = globalThis.location;
-  const onNode = loc && (loc.port === "7509" || loc.pathname?.includes("/v1/contract/"));
-  return onNode ? loc.origin : "http://127.0.0.1:7509";
-}
+export const defaultNodeOrigin = nodeOrigin;
 
 /** Compute the Freenet contract key for an Orto vault derived from a Viso persona (32-byte hex). */
 export async function ortoVaultKey(personaHex: string): Promise<ContractKey> {

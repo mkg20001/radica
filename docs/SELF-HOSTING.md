@@ -129,3 +129,87 @@ Not secrets, no need to hunt for them:
 - the `Radica bridge key` and `attester key` lines printed at start, and the fedlink key in Settings, are public halves;
 - `BASE_RPC` and `BASE_SEPOLIA_RPC` are not secret;
 - the donation contract has no owner or admin key: after deploy, `DEPLOYER_KEY` controls nothing in `RadicaSupport`.
+
+## 9. Custom domain (optional)
+
+A hosted-mode Freenet node can serve Radica at a name of your own, such as `https://radica.scobrudot.dev/`, instead
+of `https://<node host>/v1/contract/web/<id>/`. It is the same Radica on the same network: Radica binds its contracts,
+signatures and Viso delegations to its published app path, not to the address bar. The reference for the DNS
+convention, the node and the proxy is freenet-core's
+[docs/custom-domains.md](https://github.com/freenet/freenet-core/blob/main/docs/custom-domains.md); this is what
+Radica needs from it.
+
+1. **Use a separate hosted node.** A hosted node refuses every WebSocket that has no user token (403), so the
+   attester, the bridges and fedlink cannot use it. **Never turn on hosted mode on the services node** (step 1): run
+   the hosted node beside it, e.g. `freenet-gateway.scobrudot.dev`. Nothing needs publishing there: check first that
+   Radica loads at `https://freenet-gateway.scobrudot.dev/v1/contract/web/Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw/`.
+2. **Node `config.toml`** (top-level keys, no table):
+
+   ```toml
+   hosted-mode = true
+   allowed-host = ["freenet-gateway.scobrudot.dev"]
+   custom-domain-targets = ["freenet-gateway.scobrudot.dev"]
+   ```
+
+   Put the node's public host first in `custom-domain-targets`: it is the public origin, named by the verification
+   page, and links from Radica to other apps (Viso, FreeTunes, Mail, ...) land there.
+3. **DNS** at the domain's provider:
+
+   ```text
+   radica.scobrudot.dev.            CNAME  freenet-gateway.scobrudot.dev.
+   _freenet.radica.scobrudot.dev.   TXT    "contract=Ex88TLL48HQPA6CuYQuhc2zKFjcEdUeHbreNBrfVL2Sw"
+   ```
+
+   The id is the `radica` web container (the one in the app's URL). It comes from the `radica` fdev key (step 2), so
+   it stays the same across Radica updates and the record never needs changing. A fork uses its own id.
+4. **Reverse proxy.** Copy the Caddy example from freenet-core's doc: `on_demand_tls` asking
+   `http://127.0.0.1:<port>/v1/hosted/custom-domains/authorize`, a catch-all `https://` site that sets
+   `X-Freenet-Custom-Domain-Site 1` and answers 421 when the Host is not the TLS name, and, on the public host's own
+   site, `header_up -X-Freenet-Custom-Domain-Site` and `/v1/hosted/domains*` added to its path allowlist. Pass the
+   browser's Host through (a proxy that rewrites it to `localhost` gets 421) and set
+   `header_up X-Freenet-Client-IP {client_ip}` on both sites.
+5. **Check** the records at `https://freenet-gateway.scobrudot.dev/v1/hosted/domains`, then open
+   `https://radica.scobrudot.dev/`.
+
+What works at a custom domain: everything the node URL has except GhostKey; links to other apps open on the node's
+public origin. The node serves only Radica's own container there (any other `/v1/contract/web/<id>/` path answers
+404), so Radica gets its other containers as contracts over the node's WebSocket (`/v1/contract/command`, which stays
+open at a custom domain): a second connection with the visitor's token (not another user for
+`--hosted-max-active-users`), one container at a time, only on first need, closed when the container is in.
+
+| Needed for | Containers | Download per visit |
+| --- | --- | --- |
+| Pictures and videos (posting them, fediverse pictures, chat and call images) | `radica-filter` + `radica-litert` | ~35 MB |
+| Stock GIFs, and Translate's engine | `radica-assets` | ~8 to 12 MB |
+| Translate, per language other than English | `radica-lang-<code>` | ~44 MB each |
+
+- **No cache.** Radica runs in the node's sandboxed frame (no IndexedDB, Cache API or localStorage), so the files stay
+  in memory for that page only: each visit, and each reload, downloads again what it uses.
+- **Verified before use.** Radica unpacks each container in the browser and compares it with the fingerprint compiled
+  into the app (`fingerprints` and `langFingerprints` in `ui/freenet-assets.json`). A container that does not match is
+  refused and nothing in it runs. When a download fails or does not match, or the device has less than 2 GB of memory,
+  the feature stays off with its reason: pictures and videos are never posted unchecked (the composer says why),
+  fediverse pictures stay hidden, and the GIF picker and Translate say they are unavailable. A reload tries again.
+- **Republish the app after updating a container.** After `npm run freenet:<name>:update`, a custom domain refuses the
+  new container until `npm run freenet:update` publishes an app that pins its fingerprint; the node URL takes it at
+  once. The usual order (containers first, `freenet:update` last) already does this.
+- **Pin each language.** A language is offered at a custom domain only with a fingerprint: run
+  `npm run freenet:lang -- <code>` (with or without `--publish`) once per language. It writes
+  `langFingerprints.<code>` into `ui/freenet-assets.json`; commit it, then `npm run freenet:update`. If Mozilla's
+  models changed since that language was published, its fingerprint does not match the published container and the
+  language stays off there: publish it again (`--publish`), then `npm run freenet:update`.
+
+Identity and trust:
+
+- Hosted identities are per browser origin: the key the node keeps for a visitor at the gateway URL is not the one it
+  keeps at the custom domain, so each user signs in to Radica once more there (Viso or their key).
+- Optional: the identity handoff copies the hosted key from the gateway to the custom domain, since both are yours
+  and on the same site (`scobrudot.dev`). Add `/v1/hosted/handoff` to the public host's allowlist **first**, then set
+  `identity-handoff-source = "https://freenet-gateway.scobrudot.dev"` and
+  `identity-handoff-origins = ["https://radica.scobrudot.dev"]`, following the deploy order in freenet-core's doc.
+  List only origins you control: the key unlocks every app's data for that user.
+- Visitors of a custom domain trust whoever controls its DNS, which can repoint it to other code at any time, as on
+  the ordinary web.
+- `--hosted-max-active-users` is one pool for the gateway and all its custom domains. On a custom domain a reload is
+  not recognised as a returning visitor, because the shell's token cookie is scoped to `/v1/contract/web/`
+  (freenet-core #6593): near the cap, a user who reloads there can get the busy page.

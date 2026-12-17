@@ -2,6 +2,7 @@
 import { mediaRef } from "./media.ts";
 import { escapeHtml as escape } from "./html.ts";
 import { heavyUrl } from "./heavyAssets.ts";
+import { nodeOrigin } from "./nodeAddress.ts";
 import { maskProfanity } from "./moderation.ts";
 import { parseFreenameUri, getResolvedFreename, nameHref } from "./freenames.ts";
 import { parseEventLine } from "./events.ts";
@@ -82,12 +83,7 @@ const withTags = (nameOf: NameOf) => (t: string) => {
   return out + escMd(t.slice(last));
 };
 
-/** The reader's node: this page's origin when served by a node, else the default local one. */
-export function nodeOrigin(): string {
-  const loc = globalThis.location;
-  const onNode = loc && (loc.port === "7509" || loc.pathname.includes("/v1/contract/"));
-  return onNode ? loc.origin : "http://127.0.0.1:7509";
-}
+export { nodeOrigin };
 
 // a contract link, from `freenet:<id>[/path]` or any node's `/v1/contract/web/<id>[/path]` (absolute or relative)
 const CONTRACT_RE = /^(?:freenet:|(?:https?:\/\/[^/\s]+)?\/v[12]\/contract\/(?:web\/)?)([1-9A-HJ-NP-Za-km-z]{8,})\/?([^\s]*)$/;

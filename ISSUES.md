@@ -92,6 +92,7 @@ Each non-trivial task or bug has a dedicated specification file in the `tasks/` 
 | `TASK-108` | Testnet personas claim their @handles | 🟢 DONE (2026-12-14) | Low | [`tasks/108-testnet-handles.md`](tasks/108-testnet-handles.md) |
 | `TASK-111` | Move a Mastodon account's followers to the fedlink handle (aliases) | 🟢 DONE (2026-12-14) | Medium | [`tasks/111-fedlink-aliases.md`](tasks/111-fedlink-aliases.md) |
 | `TASK-109` | Update notes show raw markdown | 🟢 DONE (2026-12-14) | Low | [`tasks/109-updates-markdown.md`](tasks/109-updates-markdown.md) |
+| `TASK-123` | Radica served from a Freenet custom domain (hosted node) | ⚪ TODO | Medium | [`tasks/123-custom-domain.md`](tasks/123-custom-domain.md) |
 | `TASK-122` | Tube page: browse and watch post videos | 🟢 DONE | Medium | [`tasks/122-tube-page.md`](tasks/122-tube-page.md) |
 | `TASK-121` | Long-form video in posts (groundwork for Tube) | 🟢 DONE | Medium | [`tasks/121-long-form-video.md`](tasks/121-long-form-video.md) |
 | `TASK-120` | Archive app: compressed backup of public posts | 🟡 IN_PROGRESS | Medium | [`tasks/120-archive-app.md`](tasks/120-archive-app.md) |

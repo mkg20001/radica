@@ -139,11 +139,11 @@ harness e2e for a second persona.
   becomes `vHit?.raw === raw && vHit.canonical === canonical`; call `ensureVerifiedStored(pubkey, raw, canonical)`. Add
   a one-line why: my own feed is never checked canonically, or a reader-only filter rewrites my stored feed. Do not
   touch `takeFeed`, `refresh` or `saveFeed`.
-- [ ] [ui] ui-1: `ui/src/main.ts` profile Videos tab (`.uview-watch-btn` handler, about lines 6907-6918): Watch calls
+- [x] [ui] ui-1: `ui/src/main.ts` profile Videos tab (`.uview-watch-btn` handler, about lines 6907-6918): Watch calls
   `void openSinglePostModal(btn.dataset.postId, pubkey, { watch: true })` instead of `playVideoFullscreen` / `showMyPost`.
   Check that the single post view opens above the profile (otherwise set `userProfileModal.style.display = "none"`
   first). Remove the dead `else` branch.
-- [ ] [ui] ui-2: `ui/src/updates.ts`: a new top entry dated 2026-12-17, user-facing, 1 or 2 sentences. Videos you post
+- [x] [ui] ui-2: `ui/src/updates.ts`: a new top entry dated 2026-12-17, user-facing, 1 or 2 sentences. Videos you post
   now reach other people's feeds, Tube and profiles (their app was leaving them out), and your profile's Videos tab
   lists them. Watch from a profile opens the video page with its sensitive-content gate.
 - [ ] [test] test-1 (after: core-1): `ui/tests/feedlight.test.ts`, in the "re-split" test or a new one: a post with

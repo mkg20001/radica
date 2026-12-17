@@ -83,7 +83,10 @@ import {
   localIdentityKey,
   goTo,
   certShowsHost,
+  appPath,
 } from "./whoiam";
+import { atCustomDomain } from "./nodeAddress.ts";
+import { heavyAvailable } from "./heavyAssets.ts";
 import { freenet } from "./freenet";
 import { linfaOf, linfaGreenhouseWeight, stageOf } from "./linfa.ts";
 import { linfaPanel } from "./plant.ts";
@@ -1411,7 +1414,7 @@ async function stageMediaFile(file: File) {
       if (mediaPreviewBadge) mediaPreviewBadge.style.display = "inline-flex";
       if (worst.unverified) {
         mediaQuickUnverified = true;
-        showToast("The on-device scanner is unavailable, so this video cannot be verified.", "warning");
+        showToast(scannerOffMsg("video"), "warning");
       } else if (worst.score >= NSFW_BLOCK) {
         currentMediaNsfw = true;
         showToast("Media blocked: explicit content (" + Math.round(worst.score * 100) + "% confidence).", "error");
@@ -1435,7 +1438,7 @@ async function stageMediaFile(file: File) {
       if (token !== mediaQuickStageSeq) return;
       if (res.unverified) {
         mediaQuickUnverified = true;
-        showToast("The on-device scanner is unavailable, so this image cannot be verified.", "warning");
+        showToast(scannerOffMsg("image"), "warning");
       } else if (res.score >= NSFW_BLOCK) {
         currentMediaNsfw = true;
         showToast("Media blocked: explicit content (" + Math.round(res.score * 100) + "% confidence).", "error");
@@ -3350,9 +3353,9 @@ function buildPostCardHtml(post: Post, opts: BuildPostCardOptions): string {
                   <button type="button" class="comment-btn-media comment-btn-file" data-post-id="${escapeHtml(post.id)}" title="Attach photo or GIF" aria-label="Attach photo or GIF">
                     ${renderIcon("image", { className: "icon-xs" })}
                   </button>
-                  <button type="button" class="comment-btn-media comment-btn-gif" data-post-id="${escapeHtml(post.id)}" title="Choose a GIF" aria-label="Choose a GIF">
+                  ${heavyAvailable() ? `<button type="button" class="comment-btn-media comment-btn-gif" data-post-id="${escapeHtml(post.id)}" title="Choose a GIF" aria-label="Choose a GIF">
                     <span class="comment-gif-badge">GIF</span>
-                  </button>
+                  </button>` : ""}
                   ${draftTranslateHtml(`${domPrefix}comment-input-${post.id}`)}
                 </div>
               </div>
@@ -5211,6 +5214,13 @@ function setPublishBtnScanning() {
   }
 }
 
+/** Why media cannot be scanned: at a custom domain the filter container is not reachable yet (TASK-124). */
+function scannerOffMsg(what: string): string {
+  return atCustomDomain()
+    ? `Image checks are not available at this address yet, so this ${what} cannot be verified. Post it from Radica's address on the Freenet node, which has them.`
+    : `The on-device scanner is unavailable, so this ${what} cannot be verified.`;
+}
+
 // Fail closed: if the on-device scan could not run, do not let the image through unchecked.
 function blockPublishBtnForUnverified() {
   currentMediaNsfw = true;
@@ -5223,7 +5233,7 @@ function blockPublishBtnForUnverified() {
     moderationStatus.style.display = "flex";
     moderationStatus.style.background = "#fffbeb";
     moderationStatus.style.border = "1px solid #fbbf24";
-    moderationBadgeText.innerHTML = `<span style="color: #92400e; font-weight: 600; font-size: 0.8rem;">The on-device scanner is unavailable, so this image cannot be verified. Remove it or reload the app and try again.</span>`;
+    moderationBadgeText.innerHTML = `<span style="color: #92400e; font-weight: 600; font-size: 0.8rem;">${atCustomDomain() ? scannerOffMsg("image") : `${scannerOffMsg("image")} Remove it or reload the app and try again.`}</span>`;
   }
 }
 
@@ -5540,7 +5550,7 @@ publishBtn.addEventListener("click", async () => {
     return;
   }
   // a repost carries the permalink of the post it shares after my own words (repost.ts)
-  const caption = stagedRepost ? repostCaption(ownWords, repostLink(window.location.pathname, stagedRepost)) : ownWords;
+  const caption = stagedRepost ? repostCaption(ownWords, repostLink(appPath(), stagedRepost)) : ownWords;
 
   // 4. Duplicate content check (prevent spamming identical text)
   const normalizedCaption = caption.toLowerCase().replace(/\s+/g, " ");

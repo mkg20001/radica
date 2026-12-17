@@ -1,23 +1,29 @@
 // Post videos. Made on-device: frames sampled and scanned first (a blocked video is never encoded), then transcoded to
-// a small H.264 + AAC MP4 with Mediabunny (WebCodecs). Published like a big chat attachment (sealed chunks + manifest,
-// chatMedia.ts), so nodes hold ciphertext. A post names one as "radica-video:<manifest hash>:<key hex>[:<poster hash>]",
-// the poster being the first scanned frame (a JPEG), sealed with the same key.
+// a small fragmented H.264 + AAC MP4 with Mediabunny (WebCodecs). Published like a big chat attachment (sealed FEC chunks
+// + manifest, chatMedia.ts) but under its own cap, MAX_VIDEO_FILE_BYTES (128 MiB, ~1 h), so nodes hold ciphertext.
+// Readers stream it as it arrives (mediaStream.ts). A post names one as
+// "radica-video:<manifest hash>:<key hex>[:<poster hash>]", the poster being the first scanned frame (a JPEG), sealed
+// with the same key.
 import type { ImageModerationResult } from "./moderation";
 import { videoRef } from "./videoRefs.ts";
 export { videoRef };
 import { createFragmentedMp4Streamer, isFragmentedMp4, isFrameBlocked } from "./mediaStream.ts";
-import { type ChunkProgress, MAX_CHAT_FILE_BYTES, normalizeVideoMime, resolveChatMediaUrl, publishSealedWithPoster, scanTimes, type ChatMediaItem } from "./chatMedia.ts";
+import { type ChunkProgress, MAX_CHAT_FILE_BYTES, MAX_VIDEO_FILE_BYTES, normalizeVideoMime, resolveChatMediaUrl, forgetChatMediaUrl, publishSealedWithPoster, scanTimes, type ChatMediaItem } from "./chatMedia.ts";
 
 export { scanTimes, isFragmentedMp4 };
 
 export const VIDEO_PREFIX = "radica-video:";
-// The MP4 must fit the 25 MB chunked attachment cap, and readers download it whole: the longer the video, the lower
-// the bitrate (and height), down to MIN_VIDEO_BPS. 10% kept for the MP4 container and encoder overshoot.
-const BUDGET_BITS = MAX_CHAT_FILE_BYTES * 0.9 * 8;
+// The MP4 must fit the post video cap: the longer the video, the lower the bitrate (and height), down to MIN_VIDEO_BPS
+// (about 61 min). 10% kept for the MP4 container and encoder overshoot.
+const BUDGET_BITS = MAX_VIDEO_FILE_BYTES * 0.9 * 8;
 const AUDIO_BPS = 64_000;
-const MIN_VIDEO_BPS = 250_000;
+const MIN_VIDEO_BPS = 200_000;
 const MAX_VIDEO_BPS = 1_200_000;
 export const MAX_VIDEO_SEC = Math.floor(BUDGET_BITS / (MIN_VIDEO_BPS + AUDIO_BPS));
+/** Frames scanned before encoding: every 2 s up to 20 min, spread wider beyond. */
+export const MAX_SCAN_FRAMES = 600;
+/** Raw upload without WebCodecs: unencoded, not streamable, 12 frames scanned, so it keeps the old 25 MB / 10 min limits. */
+export const RAW_FALLBACK_MAX_SEC = 600;
 
 const VIDEO_EXTS = new Set(["mp4", "m4v", "mov", "webm", "mkv", "3gp", "3gpp", "ogv"]);
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "heic", "heif"]);
@@ -47,8 +53,8 @@ export function canFallbackRawVideo(
     const mb = Math.round((byteLength / 1024 / 1024) * 10) / 10;
     return { ok: false, mime, reason: `Video is ${mb} MB, over the ${MAX_CHAT_FILE_BYTES / 1024 / 1024} MB limit when browser encoding is unavailable.` };
   }
-  if (Number.isFinite(durationSec) && durationSec > MAX_VIDEO_SEC) {
-    return { ok: false, mime, reason: `Video is ${Math.round(durationSec)} s, over the ${Math.floor(MAX_VIDEO_SEC / 60)} min limit.` };
+  if (Number.isFinite(durationSec) && durationSec > RAW_FALLBACK_MAX_SEC) {
+    return { ok: false, mime, reason: `Video is ${Math.round(durationSec)} s, over the ${RAW_FALLBACK_MAX_SEC / 60} min limit when browser encoding is unavailable.` };
   }
   return { ok: true, mime };
 }
@@ -57,7 +63,7 @@ export function canFallbackRawVideo(
 export function videoPlan(duration: number, sourceHeight: number): { bitrate: number; height: number } | null {
   const bitrate = Math.min(MAX_VIDEO_BPS, Math.floor(BUDGET_BITS / duration) - AUDIO_BPS);
   if (!(bitrate >= MIN_VIDEO_BPS)) return null;
-  const target = Math.min(sourceHeight, bitrate >= 800_000 ? 720 : bitrate >= 450_000 ? 480 : 360);
+  const target = Math.min(sourceHeight, bitrate >= 800_000 ? 720 : bitrate >= 450_000 ? 480 : bitrate >= 280_000 ? 360 : 240);
   const evenHeight = target >= 2 ? (target & ~1) : 2;
   return { bitrate, height: evenHeight };
 }
@@ -129,7 +135,7 @@ async function sampleAndScanFallbackVideo(
       return { durationSec: 0, worst: unverified, poster: null, scannedCount: 0 };
     }
     const durationSec = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
-    const rawTimes = durationSec > 0 ? scanTimes(Math.min(durationSec, MAX_VIDEO_SEC)) : [0];
+    const rawTimes = durationSec > 0 ? scanTimes(Math.min(durationSec, RAW_FALLBACK_MAX_SEC)) : [0];
     const times = subsampleTimes(rawTimes.length ? rawTimes : [0]);
 
     const maxH = Math.min(512, v.videoHeight);
@@ -218,7 +224,7 @@ export async function prepareVideo(
     const plan = videoPlan(duration, track.displayHeight);
     if (!plan) throw new Error(`Video is ${Math.round(duration)} s, over the ${Math.floor(MAX_VIDEO_SEC / 60)} min limit.`);
 
-    const times = scanTimes(duration);
+    const times = scanTimes(duration, MAX_SCAN_FRAMES);
     const sink = new M.CanvasSink(track, { height: Math.min(512, track.displayHeight), fit: "contain" });
     let i = 0;
     let scannedCount = 0;
@@ -251,7 +257,7 @@ export async function prepareVideo(
     conversion.onProgress = (p) => onProgress?.("encode", p);
     await conversion.execute();
     const bytes = new Uint8Array(output.target.buffer!);
-    if (bytes.byteLength > MAX_CHAT_FILE_BYTES) throw new Error("Encoded video is too big; try a shorter clip.");
+    if (bytes.byteLength > MAX_VIDEO_FILE_BYTES) throw new Error("Encoded video is too big; try a shorter clip.");
     return { worst, poster, bytes, audioDropped };
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
@@ -292,8 +298,15 @@ export async function publishVideo(bytes: Uint8Array, put: (b: Uint8Array) => Pr
     posterBlob: poster,
     put,
     onProgress,
+    maxBytes: MAX_VIDEO_FILE_BYTES,
   });
   return `${VIDEO_PREFIX}${hash}:${keyHex}${posterHash ? `:${posterHash}` : ""}`;
+}
+
+/** Drop and revoke the cached decrypted file of the video a media_uri names; no-op for a non-video URI. */
+export function forgetVideoUrl(uri?: string): void {
+  const ref = videoRef(uri);
+  if (ref) forgetChatMediaUrl(ref.hash, ref.keyHex);
 }
 
 /** A blob: URL for the poster a media_uri names; null for a video posted without one, or when it is missing. */
@@ -362,5 +375,5 @@ export function videoUrl(
   signal?: AbortSignal,
 ): Promise<string | null> {
   const ref = videoRef(uri);
-  return ref ? resolveChatMediaUrl(item(ref.hash, ref.keyHex), get, onProgress, onPart, signal) : Promise.resolve(null);
+  return ref ? resolveChatMediaUrl(item(ref.hash, ref.keyHex), get, onProgress, onPart, signal, MAX_VIDEO_FILE_BYTES) : Promise.resolve(null);
 }

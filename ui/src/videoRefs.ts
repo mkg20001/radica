@@ -12,7 +12,11 @@ export interface BlobVideoRef {
   durationSec?: number;
 }
 
-/** Extract a `radica-video-blob:<64-hex-hash>[|<durationSec>]` reference from a post caption, or null. */
+/**
+ * Legacy, moderation only: extract a `radica-video-blob:<64-hex-hash>[|<durationSec>]` reference from a post caption.
+ * Nothing publishes or plays that token any more (TASK-121); `postMediaHash` still reads it so a report of that hash
+ * keeps hiding any post that carries it.
+ */
 export function parseBlobVideoRef(caption?: string): BlobVideoRef | null {
   if (!caption) return null;
   const m = VIDEO_BLOB_RE.exec(caption);

@@ -1,23 +1,14 @@
-// Pure Vertical Video Reels & freenet-blob long-form video helpers (TASK-006).
-// Zero DOM dependencies so it can be unit-tested in Node.
+// Pure Vertical Video Reels helpers (TASK-006). Zero DOM dependencies so it can be unit-tested in Node.
 import { videoRef } from "./video.ts";
 import { parseBlobVideoRef, type BlobVideoRef } from "./videoRefs.ts";
 export { parseBlobVideoRef, type BlobVideoRef };
 import type { Post } from "./types.ts";
+import { plainMentions, type NameOf } from "./caption.ts";
 
-export const VIDEO_BLOB_PREFIX = "radica-video-blob:";
 
-/** Format a post caption carrying a `freenet-blob` long-form video manifest reference. */
-export function formatBlobVideoCaption(text: string, hash: string, durationSec?: number): string {
-  const token = durationSec && durationSec > 0
-    ? `${VIDEO_BLOB_PREFIX}${hash.toLowerCase()}|${Math.round(durationSec)}`
-    : `${VIDEO_BLOB_PREFIX}${hash.toLowerCase()}`;
-  return [text.trim(), token].filter(Boolean).join("\n\n");
-}
-
-/** True when a post carries either a standard `radica-video:` or a `radica-video-blob:` video. */
-export function isVideoReelPost(post: Pick<Post, "media_uri" | "caption">): boolean {
-  return Boolean(videoRef(post.media_uri) || parseBlobVideoRef(post.caption));
+/** True when a post carries a `radica-video:` video. */
+export function isVideoReelPost(post: Pick<Post, "media_uri">): boolean {
+  return Boolean(videoRef(post.media_uri));
 }
 
 /**
@@ -32,6 +23,8 @@ export function filterVideoReels(
     myPubkey?: string;
     following?: Set<string>;
     onlyFollowing?: boolean;
+    /** Keep only this author's videos (a Tube channel); moderation still applies. */
+    author?: string;
   } = {}
 ): Post[] {
   const me = opts.myPubkey || "";
@@ -40,6 +33,7 @@ export function filterVideoReels(
 
   for (const p of posts) {
     if (!p || !isVideoReelPost(p)) continue;
+    if (opts.author && p.author !== opts.author) continue;
     const key = `${p.author}:${p.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -47,7 +41,7 @@ export function filterVideoReels(
     if (p.author !== me) {
       if (opts.hiddenAuthors?.has(p.author)) continue;
       if (opts.reported?.has(key)) continue;
-      const mh = videoRef(p.media_uri)?.hash ?? parseBlobVideoRef(p.caption)?.hash;
+      const mh = videoRef(p.media_uri)?.hash;
       if (mh && opts.reportedMedia?.has(mh)) continue;
     }
     if (opts.onlyFollowing && opts.following && !opts.following.has(p.author) && p.author !== me) continue;
@@ -55,6 +49,13 @@ export function filterVideoReels(
   }
 
   return out.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/** A video's title: the caption's first non-blank line as plain text, capped at 100 chars; `fallback` when empty. */
+export function videoTitle(caption: string, fallback: string, nameOf?: NameOf): string {
+  const line = (caption || "").split(/\r?\n/).find((l) => l.trim()) ?? "";
+  const title = plainMentions(line, nameOf).replace(/\s+/g, " ").trim();
+  return title ? (title.length > 100 ? `${title.slice(0, 99)}…` : title) : fallback;
 }
 
 /** Clamp reel navigation index within `[0, total - 1]`. */

@@ -51,7 +51,7 @@ test("the Messenger's three popups are modal dialogs with a name", () => {
 
 test("every page is a named region, never modal", () => {
   const pages = tagsWithClass(html, "chat-page", "rail-page");
-  assert.equal(pages.length, 20);
+  assert.equal(pages.length, 21);
   for (const tag of pages) {
     assert.equal(attr(tag, "role"), "region", tag);
     assert.ok(attr(tag, "aria-label")?.trim(), tag);

@@ -22,7 +22,8 @@ import { anchorElementInViewport } from "./scrollAnchor.ts";
 import { initShortcuts } from "./shortcuts";
 import { parseArticleCaption, renderArticleFeedCardHtml } from "./articles.ts";
 import { createReelsPlayer } from "./reelsPlayer.ts";
-import { isVideoReelPost, parseBlobVideoRef } from "./reels.ts";
+import { createTubePage } from "./tubePage.ts";
+import { isVideoReelPost } from "./reels.ts";
 import {
   addItemToBoard,
   boardPermalink,
@@ -204,7 +205,7 @@ import { growRoots } from "./rootsfx.ts";
 import { fillFreetunes, freetunesCard, freetunesProfileCard, fillFreetunesProfile, localFreetunesArtist, localFreetunesReleases } from "./freetunes.ts";
 import { createPoll, fillFreepolls, freepollsCard, freepollsLink, type PollNet } from "./freepolls.ts";
 import { keepMedia, dataUrlBytes, mediaRef, mediaUrl, mediaUris, MEDIA_PREFIX } from "./media.ts";
-import { classifyMomentFile, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
+import { classifyMomentFile, forgetVideoUrl, playVideo, prepareVideo, publishVideo, videoPosterUrl, videoRef } from "./video.ts";
 import { LANGS, readerLang, translatableFrom, translateText } from "./translate.ts";
 import { initPostActions, toggleCommentLikeFromButton, deleteCommentFromCard, modDeleteFromCard, deletePostFromCard, toggleLikeFromCard, toggleDislikeFromCard, submitCommentFromCard, openSharePostModal, reactionsByHtml, editingCommentsOf, collapsedKeysForPost, commentThreadStateOf, commentReplyBannerHtml, commentEditBtnHtml, commentEditorHtml } from "./postActions.ts";
 import { initCommunities, selectCommunity, renderCommunities, populateEventRoomPicker } from "./communities.ts";
@@ -333,6 +334,7 @@ const musicModal = document.getElementById("music-modal") as HTMLElement;
 const openMusicBtn = document.getElementById("open-music-btn") as HTMLButtonElement | null;
 const radioModal = document.getElementById("radio-modal") as HTMLElement;
 const radioList = document.getElementById("radio-list") as HTMLElement;
+const tubeModal = document.getElementById("tube-modal") as HTMLElement;
 const appsModal = document.getElementById("apps-modal") as HTMLElement;
 const openAppsBtn = document.getElementById("open-apps-btn") as HTMLButtonElement | null;
 
@@ -3375,12 +3377,34 @@ const singlePostBody = document.getElementById("single-post-body") as HTMLElemen
 let activeSinglePost: { id: string; author: string } | null = null;
 let singlePostListenersBound = false;
 
+/** Stop and free the single post view's video: abort its fetch, empty the player, drop its decrypted file's URL. */
+function releaseSinglePostVideos(): void {
+  if (!singlePostBody) return;
+  for (const entry of Array.from(activeInlineVideos)) {
+    if (entry.host !== singlePostBody) continue;
+    entry.cancel();
+    activeInlineVideos.delete(entry);
+  }
+  singlePostBody.querySelectorAll<HTMLVideoElement>("video").forEach((v) => {
+    v.pause();
+    v.removeAttribute("src");
+    v.load();
+    if (v.dataset.video) forgetVideoUrl(v.dataset.video);
+  });
+}
+
 function closeSinglePostModal(): void {
   activeSinglePost = null;
-  if (singlePostModal) singlePostModal.style.display = "none";
+  if (singlePostModal) {
+    singlePostModal.style.display = "none";
+    singlePostModal.classList.remove("tube-watch");
+  }
   stopActiveVideos({
     keepHost: document.body.classList.contains("page-open") ? null : document.getElementById("feed-view"),
   });
+  // a fully downloaded video has left activeInlineVideos: without this it keeps its src and its cached file
+  releaseSinglePostVideos();
+  if (singlePostBody) singlePostBody.innerHTML = "";
 }
 
 function renderSinglePostContent(post: Post): void {
@@ -3418,10 +3442,15 @@ function renderSinglePostContent(post: Post): void {
       : deletedInComm
         ? "This post was removed by community moderators."
         : "This post is hidden by active moderation or AI safety hold.";
+    releaseSinglePostVideos(); // e.g. Hide author pressed while it plays
     singlePostBody.innerHTML = `<div class="single-post-empty"><p>${escapeHtml(reason)}</p></div>`;
     return;
   }
 
+  // a feed refresh re-renders this view: a playing or loading video stays, instead of being cut off
+  const mediaId = `single-media-${post.id}`;
+  const liveMedia = document.getElementById(mediaId);
+  const keepMedia = liveMedia && singlePostBody.contains(liveMedia) && liveMedia.querySelector("video, .video-load:disabled") ? liveMedia : null;
   singlePostBody.innerHTML = buildPostCardHtml(post, {
     allKnownPosts,
     repostCounts,
@@ -3430,6 +3459,7 @@ function renderSinglePostContent(post: Post): void {
     topWot,
     singleView: true,
   });
+  if (keepMedia) document.getElementById(mediaId)?.replaceWith(keepMedia);
 
   if (!singlePostListenersBound) {
     bindPostCardListeners(singlePostBody);
@@ -3456,6 +3486,7 @@ function renderSinglePostIfOpen(postId?: string): void {
     timelinePosts.find((p) => p.id === activeSinglePost!.id && p.author === activeSinglePost!.author) ??
     Object.values(freenet.peerCache).find((p) => p?.id === activeSinglePost!.id && p?.author === activeSinglePost!.author);
   if (!latest) {
+    releaseSinglePostVideos();
     singlePostBody.innerHTML = `<div class="single-post-empty"><p>This post is no longer available.</p></div>`;
     return;
   }
@@ -3463,17 +3494,25 @@ function renderSinglePostIfOpen(postId?: string): void {
 }
 
 /** Open a standalone Single Post View modal from a Communities thread, feed card, or deep link. */
-async function openSinglePostModal(postId: string, author: string): Promise<void> {
+async function openSinglePostModal(postId: string, author: string, opts?: { watch?: boolean }): Promise<void> {
   if (!singlePostModal || !singlePostBody || !SAFE_ID.test(postId) || !HEX64.test(author)) return;
+  if (activeSinglePost && (activeSinglePost.id !== postId || activeSinglePost.author !== author)) releaseSinglePostVideos();
   activeSinglePost = { id: postId, author };
   if (singlePostContext) singlePostContext.textContent = "Post";
+  singlePostModal.classList.toggle("tube-watch", Boolean(opts?.watch));
   singlePostModal.style.display = "flex";
+  // Tube: start playing, unless the post is sensitive or shielded (their overlay asks first, as in the feed)
+  const show = (post: Post) => {
+    renderSinglePostContent(post);
+    if (!opts?.watch || post.is_nsfw || singlePostBody.querySelector(".gram-card.wot-shielded")) return;
+    singlePostBody.querySelector<HTMLButtonElement>(".video-load:not(:disabled)")?.click();
+  };
 
   const localPost =
     timelinePosts.find((p) => p.id === postId && p.author === author) ??
     Object.values(freenet.peerCache).find((p) => p?.id === postId && p?.author === author);
   if (localPost) {
-    renderSinglePostContent(localPost);
+    show(localPost);
     return;
   }
 
@@ -3482,7 +3521,7 @@ async function openSinglePostModal(postId: string, author: string): Promise<void
     const feed = await freenet.getFeed(author);
     if (!activeSinglePost || activeSinglePost.id !== postId || !isOpen(singlePostModal)) return;
     const remotePost = feed?.posts?.[postId];
-    if (remotePost) renderSinglePostContent(remotePost);
+    if (remotePost) show(remotePost);
     else singlePostBody.innerHTML = `<div class="single-post-empty"><p>Post not found on this Freenet node yet.</p></div>`;
   } catch {
     if (!activeSinglePost || activeSinglePost.id !== postId || !isOpen(singlePostModal)) return;
@@ -3611,6 +3650,7 @@ function renderTimeline() {
   }
   postsContainer.classList.remove("media-grid");
   if (communitiesModal && isOpen(communitiesModal)) renderCommunitiesPage();
+  if (isOpen(tubeModal)) tubePage.render();
   renderSinglePostIfOpen();
 
   const signedIn = Boolean(currentIdentity);
@@ -4721,6 +4761,7 @@ function bindPostCardListeners(container: HTMLElement) {
         }
         // shown as soon as it can play: with the first pieces when it streams, else once whole
         v.poster = poster?.src ?? "";
+        v.dataset.video = btn.dataset.video; // closeSinglePostModal frees its cached file by this
         poster?.remove();
         btn.replaceWith(v);
       });
@@ -7309,6 +7350,7 @@ const railPages: [HTMLElement, string][] = [
   [articlesModal, "open-articles-btn"],
   [musicModal, "open-music-btn"],
   [radioModal, "open-radio-btn"],
+  [tubeModal, "open-tube-btn"],
   [welcomeModal, ""], // first steps: no rail button
   [blocklistsModal, "blocklists-open-btn"],
   [userProfileModal, ""], // someone's profile: no rail button
@@ -7336,6 +7378,7 @@ const railPageNames = new Map<HTMLElement, PageName>([
   [communitiesModal, "communities"],
   [articlesModal, "articles"],
   [musicModal, "music"],
+  [tubeModal, "tube"],
   [welcomeModal, "welcome"],
   [blocklistsModal, "blocklists"],
   [debugModal, "debug"],
@@ -8508,13 +8551,45 @@ document.addEventListener("click", async (e) => {
   });
 });
 
-const reelsPlayer = createReelsPlayer({
-  getPosts: () => {
-    const byKey = new Map<string, Post>();
-    for (const p of timelinePosts) if (p) byKey.set(`${p.author}:${p.id}`, p);
-    for (const p of Object.values(freenet.peerCache || {})) if (p) byKey.set(`${p.author}:${p.id}`, p);
-    return [...byKey.values()];
+/** Every post this node holds (my timeline and the peer cache), once each: what Reels and Tube pick videos from. */
+function knownPosts(): Post[] {
+  const byKey = new Map<string, Post>();
+  for (const p of timelinePosts) if (p) byKey.set(`${p.author}:${p.id}`, p);
+  for (const p of Object.values(freenet.peerCache || {})) if (p) byKey.set(`${p.author}:${p.id}`, p);
+  return [...byKey.values()];
+}
+
+// ---- Tube (TASK-122): video grid and channels; a video plays in the single post view in watch mode ----
+const tubePage = createTubePage({
+  getPosts: knownPosts,
+  getMyPubkey: () => currentIdentity?.pubkey || "",
+  getHiddenAuthors: () => getModerationPolicy().hiddenAuthors,
+  getReportedTargets: () => getModerationPolicy().reportedTargets,
+  getReportedMedia: () => getModerationPolicy().reportedMedia,
+  getFollowing: () => new Set(followingKeys),
+  getCaption: (p) => freenet.postEdit(p.author, p.id)?.caption ?? p.caption,
+  getAuthorName: (pk) => getAuthorDisplayName(pk),
+  getAuthorAvatar: (pk) => getAuthorAvatarUrl(pk),
+  formatTimeAgo,
+  showMedia,
+  openWatch: (p) => void openSinglePostModal(p.id, p.author, { watch: true }),
+  reportPost: (author, id) => reportContentTarget(author, id),
+  hideAuthor: (pk) => hideAuthorWithToast(pk),
+  openComposer: () => {
+    tubeModal.style.display = "none";
+    setTimeout(() => postCaption.focus(), 50);
   },
+  requireIdentity: (action) => requireIdentity(action),
+});
+document.getElementById("open-tube-btn")?.addEventListener("click", () => {
+  closeRailPages(tubeModal);
+  tubeModal.style.display = "flex";
+  tubePage.open();
+});
+document.getElementById("tube-close-btn")?.addEventListener("click", () => (tubeModal.style.display = "none"));
+
+const reelsPlayer = createReelsPlayer({
+  getPosts: knownPosts,
   getMyPubkey: () => currentIdentity?.pubkey || "",
   getHiddenAuthors: () => getModerationPolicy().hiddenAuthors,
   getReportedTargets: () => getModerationPolicy().reportedTargets,
@@ -8534,30 +8609,8 @@ const reelsPlayer = createReelsPlayer({
         },
       };
     }
-    const bref = parseBlobVideoRef(post.caption);
-    let cancelled = false;
-    let blobUrl = "";
-    if (bref) {
-      void freenet.getMedia(bref.hash).then((bytes) => {
-        if (cancelled) return;
-        if (!bytes) {
-          onProgress(0, 0, 1);
-          return;
-        }
-        blobUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "video/mp4" }));
-        const v = document.createElement("video");
-        v.src = blobUrl;
-        onReady(v);
-      });
-    } else {
-      onProgress(0, 0, 1);
-    }
-    return {
-      cleanup: () => {
-        cancelled = true;
-        if (blobUrl) URL.revokeObjectURL(blobUrl);
-      },
-    };
+    onProgress(0, 0, 1);
+    return { cleanup: () => {} };
   },
   toggleLike: async (author, postId) => {
     if (!requireIdentity("like videos") || !currentIdentity) return;

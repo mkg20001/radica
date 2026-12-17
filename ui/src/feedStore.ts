@@ -15,6 +15,7 @@ import {
   sanitizeFeedState,
   verifyFeedComment,
   verifyFeedDeletion,
+  verifyFeedPost,
   verifyFeedProfile,
   type FeedVerifyFn,
 } from "./feedVerify.ts";
@@ -245,7 +246,7 @@ export class FeedStore {
     if (!same) this.deps.onChanged();
   }
 
-  /** Re-queue verified deletions kept locally that are missing on the network so deleted posts do not resurrect. */
+  /** Lost own records: keep and re-queue verified local deletions (so deleted posts do not resurrect) and verified local posts (so a stale read does not drop a new post) the network read lacks. */
   public async requeueLostDeletions(feed: FeedState): Promise<void> {
     const key = `${FEED_KEY_PREFIX}${feed.owner}`;
     const raw = this.deps.storage.getItem(key);
@@ -266,8 +267,15 @@ export class FeedStore {
         lost.push([id, del]);
       }
     }
-    if (!lost.length) return;
-    const d: FeedState = { owner: feed.owner, posts: {}, following: [], deleted: Object.fromEntries(lost) };
+    const rawPosts = local.posts && typeof local.posts === "object" && !Array.isArray(local.posts) ? local.posts : {};
+    const posts: FeedState["posts"] = {};
+    for (const [id, p] of Object.entries(rawPosts)) {
+      if (feed.posts[id] || feed.deleted?.[id] || rawDeleted[id]) continue;
+      // bare header: unverified local comments must not make the contract reject the whole delta
+      if (await verifyFeedPost(feed.owner, id, p, this.verify)) posts[id] = { ...p, comments: {}, likes: {} };
+    }
+    if (!lost.length && !Object.keys(posts).length) return;
+    const d: FeedState = { owner: feed.owner, posts, following: [], deleted: Object.fromEntries(lost) };
     overlayFeed(feed, d);
     this.pending.set(feed.owner, [...(this.pending.get(feed.owner) ?? []), d]);
     this.lastRefresh.delete(feed.owner);

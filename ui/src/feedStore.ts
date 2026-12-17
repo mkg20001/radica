@@ -322,12 +322,14 @@ export class FeedStore {
     const raw = this.deps.storage.getItem(`${FEED_KEY_PREFIX}${pubkey}`);
     void this.refresh(pubkey);
     if (!raw) return [];
+    // My own feed is never checked canonically, or a reader-only filter would rewrite my stored feed (TASK-126).
+    const canonical = pubkey !== this.deps.me();
     const hit = this.peerPostsCache.get(pubkey);
     const vHit = this.verifiedRaw.get(pubkey);
-    if (hit?.raw === raw && vHit?.raw === raw && vHit.canonical) return hit.posts;
+    if (hit?.raw === raw && vHit?.raw === raw && vHit.canonical === canonical) return hit.posts;
     let rawToUse: string;
     try {
-      rawToUse = (await this.ensureVerifiedStored(pubkey, raw, true)).raw;
+      rawToUse = (await this.ensureVerifiedStored(pubkey, raw, canonical)).raw;
     } catch {
       return [];
     }

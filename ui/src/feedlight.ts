@@ -21,13 +21,14 @@ export function lightFeedOf(raw: string, delta?: string): LightFeed {
 
 /** False for a post whose fields could have been re-split by whoever relayed it. The signed message joins the fields with ":"
  *  (contract `post_msg`), so text can move across a boundary and keep the signature valid. The fields between the free-text ones
- *  (caption, location) only take forms that cannot absorb such text. Self-contained: it is also copied into the worker below.
+ *  (caption, location) only take forms that cannot absorb such text (media: radica-media, radica-video, http(s), data: base64).
+ *  Self-contained: it is also copied into the worker below.
  *  shortcut: client-side only, a contract v2 with length-prefixed signatures removes the cause. */
 export function isCanonicalPost(p: Post): boolean {
   const media = (p.media_uri ?? "").split(" ").filter(Boolean);
   return (
     (p.category === "thought" || p.category === "moment" || p.category === "event") &&
-    media.every((u) => /^(radica-media:[0-9a-f]{64}|https?:\/\/\S+|data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(u)) &&
+    media.every((u) => /^(radica-media:[0-9a-f]{64}|radica-video:[0-9a-f]{64}:[0-9a-f]{64}(?::[0-9a-f]{64})?|https?:\/\/\S+|data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(u)) &&
     (!p.community_id || /^[A-Za-z0-9_-]{1,100}$/.test(p.community_id)) &&
     (!p.event_date || /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(p.event_date))
   );
@@ -59,7 +60,7 @@ function isCanonicalPost(p) {
   const media = (p.media_uri ?? "").split(" ").filter(Boolean);
   return (
     (p.category === "thought" || p.category === "moment" || p.category === "event") &&
-    media.every((u) => /^(radica-media:[0-9a-f]{64}|https?:\\/\\/\\S+|data:[a-z]+\\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(u)) &&
+    media.every((u) => /^(radica-media:[0-9a-f]{64}|radica-video:[0-9a-f]{64}:[0-9a-f]{64}(?::[0-9a-f]{64})?|https?:\\/\\/\\S+|data:[a-z]+\\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(u)) &&
     (!p.community_id || /^[A-Za-z0-9_-]{1,100}$/.test(p.community_id)) &&
     (!p.event_date || /^\\d{4}-\\d{2}-\\d{2}(T[\\d:.]+Z?)?$/.test(p.event_date))
   );

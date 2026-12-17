@@ -55,3 +55,18 @@ test("a post whose signed fields were re-split is dropped", () => {
   const raw = JSON.stringify({ posts: Object.fromEntries([ok, ...bad].map((p) => [p.id, p])) });
   assert.deepEqual(lightFeed(raw).posts.map((p) => p.id), ["a"]);
 });
+
+test("a radica-video post is canonical, with or without poster; malformed video refs are dropped (TASK-126)", () => {
+  const [a, b, d] = ["aa", "bb", "dd"].map((x) => x.repeat(32));
+  const base = { category: "moment", caption: "LIGHT: OF SALVATION", community_id: "art", is_nsfw: true, timestamp: 1 };
+  const posts = [
+    { ...base, id: "v2", media_uri: `radica-video:${a}:${b}` },
+    { ...base, id: "v3", media_uri: `radica-video:${a}:${b}:${d}` },
+    { ...base, id: "short", media_uri: `radica-video:${a.slice(1)}:${b}` }, // 63 hex
+    { ...base, id: "upper", media_uri: `radica-video:${"AA".repeat(32)}:${b}` },
+    { ...base, id: "one", media_uri: `radica-video:${a}` },
+    { ...base, id: "four", media_uri: `radica-video:${a}:${b}:${d}:${d}` },
+  ];
+  const raw = JSON.stringify({ posts: Object.fromEntries(posts.map((p) => [p.id, p])) });
+  assert.deepEqual(lightFeed(raw).posts.map((p) => p.id).sort(), ["v2", "v3"]);
+});

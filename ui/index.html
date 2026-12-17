@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <meta name="referrer" content="no-referrer" />
     <title>Radica - Decentralized Social Network on Freenet</title>
+    <!-- no og:url: Facebook re-scrapes it, and at "/" crawlers get freenet-core's shell unless the operator's crawler rule is on (docs/SELF-HOSTING.md §9) -->
+    <meta name="description" content="Posts, communities and chat on Freenet. No servers, no company, no account." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Radica" />
+    <meta property="og:title" content="Radica - Decentralized Social Network on Freenet" />
+    <meta property="og:description" content="Posts, communities and chat on Freenet. No servers, no company, no account." />
+    <meta property="og:image" content="https://radica.scobrudot.dev/icon-512.png" />
+    <meta property="og:image:alt" content="Radica logo: a green sprout on a dark background" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:image:alt" content="Radica logo: a green sprout on a dark background" />
     <link rel="stylesheet" href="/src/style.css" />
     <!-- installable app (PWA) where Radica is the top-level page; inside Freenet's sandboxed shell the browser reads the shell's page instead -->
     <link rel="manifest" href="manifest.webmanifest" />

@@ -53,10 +53,14 @@ const asBytes = (b: Uint8Array): number[] => b as unknown as number[];
 const toU8 = (s: Uint8Array | number[]): Uint8Array => (s instanceof Uint8Array ? s : new Uint8Array(s));
 
 /** The node's WebSocket: same host when served by the node (web container or custom domain), else the default local node. */
-function wsUrl(): URL {
+export function wsUrl(): URL {
   // Node: RADICA_WEB_URL's node (the testnet), else 127.0.0.1:7509
   return new URL(`${globalThis.location?.protocol === "https:" ? "wss" : "ws"}://${nodeHost()}/v1/contract/command`);
 }
+
+/** The node's client token given to this page (hosted nodes need it on every socket); "" not undefined: the stdlib would
+ * read document.cookie, which throws in the sandboxed iframe. */
+export const pageAuthToken = (): string => new URLSearchParams(globalThis.location?.search ?? "").get("authToken") ?? "";
 
 // Separate foreground (media, active chat, user actions) vs background (Explore feeds, comment logs) queues
 // so slow/missing peer feeds never starve user clicks or media downloads for 45s.
@@ -354,7 +358,7 @@ export class FreenetNetwork {
             reject(new Error("Freenet WebSocket closed"));
             this.drop(api, opened);
           },
-        }, new URLSearchParams(globalThis.location?.search ?? "").get("authToken") ?? "")); // "" not undefined: the stdlib would read document.cookie, which throws in the sandboxed iframe
+        }, pageAuthToken()));
         // no node to connect to: a browser follows the error with a close, Node's WebSocket (the terminal chat) does not
         (api as unknown as { ws?: WebSocket }).ws?.addEventListener("error", () => opened || reject(new Error("Freenet WebSocket error")));
         this.sock = api;

@@ -1,5 +1,6 @@
 import type { Moderator, Moderation } from "@desert-ant-labs/moderator";
-import { heavyAvailable, heavyUrl } from "./heavyAssets.ts";
+import { ensureHeavy, heavyBlobUrl, heavyUrl, type HeavyContainer } from "./heavyAssets.ts";
+import { atCustomDomain } from "./nodeAddress.ts";
 import { filterWasmResponse } from "./filterWasm.ts";
 
 // The package instantiates its 46 MB wasm core at import time (top-level await): a static import would download and
@@ -13,7 +14,9 @@ let loadPromise: Promise<Moderator | null> | null = null;
  * Cached in browser cache after first load (~9-10 MB).
  */
 export async function getModerator(): Promise<Moderator | null> {
-  if (!heavyAvailable()) return null; // no filter files here: images stay unverified (fail closed), nothing fetched
+  // at a custom domain the filter's files come over the node's WebSocket (heavyAssets.ts); without them, or when they do
+  // not match this version, images stay unverified (fail closed)
+  if (!(await ensureHeavy("filter")) || !(await ensureHeavy("litert"))) return null;
   if (moderatorInstance) return moderatorInstance;
   if (loadPromise) return loadPromise;
 
@@ -23,13 +26,31 @@ export async function getModerator(): Promise<Moderator | null> {
       // Self-hosted first (the Freenet gateway's CSP blocks jsDelivr and Hugging Face); the model file
       // ui/public/moderation/model/moderator.tflite is optional, without it the default download is used.
       const here = (p: string) => new URL(heavyUrl(p), document.baseURI).href;
+      const blob = (c: HeavyContainer, p: string): string => heavyBlobUrl(c, p) ?? missing(p);
+      const socket = atCustomDomain();
       // the build swaps the package's own wasm fetch for this (vite.config.ts, moderatorWasmPlugin)
-      (globalThis as { __radicaFilterWasm?: () => Promise<Response> }).__radicaFilterWasm = () => filterWasmResponse(here("moderation/filter/ModeratorWeb.gz.bin"));
+      (globalThis as { __radicaFilterWasm?: () => Promise<Response> }).__radicaFilterWasm = () =>
+        filterWasmResponse(socket ? blob("filter", "moderation/filter/ModeratorWeb.gz.bin") : here("moderation/filter/ModeratorWeb.gz.bin"));
       const { Moderator } = await import("@desert-ant-labs/moderator");
-      moderatorInstance = await Moderator.load({
-        litertWasmDir: here("moderation/litert/"),
-        modelBaseUrl: here("moderation/model/"),
-      }).catch(() => Moderator.load());
+      if (socket) {
+        // blob: URLs are no directories. shortcut: the model is fetched as `${base}/moderator.tflite`, and a blob: URL
+        // ignores its fragment, so `<model blob>#` works while the moderator asks for that one file and no sidecars
+        const { supportsFeature } = await import("@litertjs/core");
+        const runtime = (await supportsFeature("relaxedSimd")) ? "litert_wasm_internal.js" : "litert_wasm_compat_internal.js";
+        // shortcut: LiteRT takes a path ending in .js as its loader script and emscripten finds the wasm through
+        // Module.locateFile (createWasmLib reads self.Module and clears it); breaks if @litertjs/core changes how it loads
+        (globalThis as { Module?: unknown }).Module = { locateFile: (f: string) => blob("litert", `moderation/litert/${f}`) };
+        // no default download here: Hugging Face and jsDelivr are outside the CSP, and the files must be the pinned ones
+        moderatorInstance = await Moderator.load({
+          litertWasmDir: `${blob("litert", `moderation/litert/${runtime}`)}#.js`,
+          modelBaseUrl: `${blob("filter", "moderation/model/moderator.tflite")}#`,
+        });
+      } else {
+        moderatorInstance = await Moderator.load({
+          litertWasmDir: here("moderation/litert/"),
+          modelBaseUrl: here("moderation/model/"),
+        }).catch(() => Moderator.load());
+      }
       console.log("[Moderation] Desert Ant Moderator loaded successfully on-device.");
       return moderatorInstance;
     } catch (err) {
@@ -40,6 +61,10 @@ export async function getModerator(): Promise<Moderator | null> {
 
   return loadPromise;
 }
+
+const missing = (path: string): never => {
+  throw new Error(`${path} missing from its container`);
+};
 
 export interface ImageModerationResult {
   isNSFW: boolean;

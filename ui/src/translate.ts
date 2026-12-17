@@ -2,7 +2,8 @@
 // radica-assets; the models (~22 MB per direction) live in one web container per language, radica-lang-<code>, holding
 // <code>→en and en→<code> (other pairs go through English). Nothing is downloaded until someone presses Translate.
 // Off the gateway (dev server) they come from ui/translation-models; shortcut: Electron has none, ship them if it needs it.
-import { heavyUrl } from "./heavyAssets.ts";
+// At a custom domain the engine and each language needed are downloaded over the node's WebSocket (heavyAssets.ts).
+import { ensureHeavy, heavyAvailable, heavyBlobUrl, heavyReason, heavyUrl, type HeavyContainer } from "./heavyAssets.ts";
 import { safeStorage } from "./storage.ts";
 import { atCustomDomain } from "./nodeAddress.ts";
 
@@ -42,9 +43,10 @@ const gateway = () => (typeof location === "undefined" ? null : /^(.*\/contract\
 let cachedGw: string | null | undefined;
 let cachedAvail: string[] = [];
 
-/** Languages we can translate between here: on the gateway, English plus those with a published radica-lang. */
+/** Languages we can translate between here: on the gateway, English plus those with a published radica-lang; at a
+ * custom domain, those also pinned in this build and not failed to load (with the engine's container). */
 export function availableLangs(): string[] {
-  if (atCustomDomain()) return ["en"]; // the radica-lang containers cannot be fetched at a custom domain
+  if (atCustomDomain()) return ["en", ...(heavyAvailable("assets") ? Object.keys(LANG_KEYS).filter((l) => LANGS[l] && heavyAvailable(`lang-${l}`)) : [])];
   const gw = gateway();
   if (gw !== cachedGw) {
     cachedGw = gw;
@@ -70,24 +72,33 @@ export function translatableFrom(text: string): string | null {
 
 type Registry = { from: string; to: string; files: Record<string, { name: string; expectedSha256Hash: string }> }[];
 
+/** Languages the registry lists: at a custom domain only those downloaded so far (translateText loads them first). */
+const registryLangs = (): string[] => availableLangs().filter((l) => l !== "en" && (!atCustomDomain() || !!heavyBlobUrl(`lang-${l}`, "registry.json")));
+
 /**
- * Model list with absolute file URLs: on the gateway from each radica-lang container; elsewhere from the models
- * downloaded into ui/translation-models (served by the dev server; Mozilla's bucket allows no browser downloads).
+ * Model list with absolute file URLs: on the gateway from each radica-lang container; at a custom domain from their
+ * blob: URLs; elsewhere from the models downloaded into ui/translation-models (served by the dev server; Mozilla's
+ * bucket allows no browser downloads).
  */
 async function loadRegistry(): Promise<Registry> {
   const gw = gateway();
-  const langs = availableLangs().filter((l) => l !== "en");
-  const sources = langs.map((l) => (gw ? `${gw}${LANG_KEYS[l]}/` : new URL(`translation-models/${l}/`, document.baseURI).href));
+  const socket = atCustomDomain();
+  const sources = registryLangs().map((l): ((name: string) => string | undefined) => {
+    if (socket) return (name) => heavyBlobUrl(`lang-${l}`, name);
+    const base = gw ? `${gw}${LANG_KEYS[l]}/` : new URL(`translation-models/${l}/`, document.baseURI).href;
+    return (name) => `${base}${name}`;
+  });
   const out: Registry = [];
-  for (const base of sources) {
+  for (const url of sources) {
     // a language not downloaded/published is skipped (the dev server answers it with the app's page)
-    const res = await fetch(`${base}registry.json`, { credentials: "omit" }).catch(() => null);
+    const res = await fetch(url("registry.json")!, { credentials: "omit" }).catch(() => null);
     const reg: Record<string, Registry[number]["files"]> | null = res?.ok ? await res.json().catch(() => null) : null;
     if (!reg) continue;
     for (const [pair, files] of Object.entries(reg)) {
       const [from, to] = [pair.slice(0, 2), pair.slice(2, 4)];
       if (!LANGS[from] || !LANGS[to]) continue;
-      const abs = Object.fromEntries(Object.entries(files).map(([part, f]) => [part, { ...f, name: `${base}${pair}/${f.name}` }]));
+      const abs = Object.fromEntries(Object.entries(files).map(([part, f]) => [part, { ...f, name: url(`${pair}/${f.name}`) ?? "" }]));
+      if (Object.values(abs).some((f) => !f.name)) continue; // a model file missing from its container
       out.push({ from, to, files: abs });
     }
   }
@@ -96,14 +107,38 @@ async function loadRegistry(): Promise<Registry> {
 }
 
 let translator: Promise<{ translate: (r: { from: string; to: string; text: string; html: boolean }) => Promise<{ target: { text: string } }> }> | null = null;
+let backing: { registry: Promise<Registry> } | null = null;
+let registryRead = ""; // registryLangs() when the translator's registry was last read
+
+/** At a custom domain the worker's engine files are blob: URLs, which cannot be a base: the worker gets this one, and its
+ * fetch and importScripts map it to them. */
+const HEAVY_BASE = "https://radica-heavy.invalid/translate/";
+const ENGINE = ["translator-worker.js", "bergamot-translator-worker.js", "bergamot-translator-worker.wasm"];
+
+/** The worker boot script: where the engine is, and at a custom domain the blob: URLs standing for that place. */
+function workerBoot(): string {
+  if (!atCustomDomain()) return `self.__bergamotBase=${JSON.stringify(new URL(heavyUrl("translate/"), document.baseURI).href)};`;
+  const map = Object.fromEntries(ENGINE.map((f) => [HEAVY_BASE + f, heavyBlobUrl("assets", `translate/${f}`) ?? missingEngine(f)]));
+  // in a function: top-level names here would clash with the engine scripts' own
+  return `(()=>{const m=${JSON.stringify(map)},f=self.fetch.bind(self),i=self.importScripts.bind(self);` +
+    `self.fetch=(u,o)=>f(m[String(u)]??u,o);self.importScripts=(...u)=>i(...u.map((x)=>m[String(x)]??x));})();` +
+    `self.__bergamotBase=${JSON.stringify(HEAVY_BASE)};`;
+}
+const missingEngine = (f: string): never => {
+  throw new Error(`translate/${f} missing from its container`);
+};
 
 function getTranslator() {
+  // at a custom domain the registry lists only the languages downloaded so far: read it again when one is added
+  // (the backing reads `registry` on every model lookup; the translator and its worker stay)
+  const langs = registryLangs().join();
+  if (backing && langs !== registryRead) backing.registry = loadRegistry();
+  registryRead = langs;
   return (translator ??= (async () => {
     const { BatchTranslator, TranslatorBacking } = await import("@browsermt/bergamot-translator/translator.js");
     // The app runs in an opaque-origin iframe: a worker must come from a blob: URL, which then loads the engine by
     // absolute URL (vite.config.ts rewrites the worker to read self.__bergamotBase).
-    const base = new URL(heavyUrl("translate/"), document.baseURI).href;
-    const boot = URL.createObjectURL(new Blob([`self.__bergamotBase=${JSON.stringify(base)};importScripts(self.__bergamotBase+"translator-worker.js");`], { type: "text/javascript" }));
+    const boot = URL.createObjectURL(new Blob([`${workerBoot()}importScripts(self.__bergamotBase+"translator-worker.js");`], { type: "text/javascript" }));
     class RadicaBacking extends TranslatorBacking {
       loadModelRegistery() {
         return loadRegistry();
@@ -123,15 +158,22 @@ function getTranslator() {
       }
     }
     const options = { pivotLanguage: "en", downloadTimeout: 0 };
-    return new BatchTranslator(options, new RadicaBacking(options));
+    const b = new RadicaBacking(options);
+    backing = b as unknown as { registry: Promise<Registry> };
+    return new BatchTranslator(options, b);
   })().catch((err) => {
     translator = null;
+    backing = null;
     throw err;
   }));
 }
 
-/** Plain text translated on this device; the first use downloads the engine and the models it needs. */
+/** Plain text translated on this device; the first use downloads the engine and the models it needs. At a custom domain
+ * the engine and the languages needed are downloaded first; throws with the reason when one cannot be had. */
 export async function translateText(text: string, from: string, to: string): Promise<string> {
+  for (const c of ["assets", ...[from, to].filter((l) => l !== "en").map((l) => `lang-${l}`)] as HeavyContainer[]) {
+    if (!(await ensureHeavy(c))) throw new Error(`Translation is not available here: ${heavyReason(c)}`);
+  }
   const t = await getTranslator();
   return (await t.translate({ from, to, text, html: false })).target.text;
 }

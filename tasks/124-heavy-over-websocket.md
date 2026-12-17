@@ -270,23 +270,60 @@ per language), with the same automatic triggers as the node URL, kept in memory 
    *Recommendation:* accept and document it; the usual publish order already ends with `freenet:update`.
 
 ## Tasks
-- [ ] [core] core-1: `ui/package.json`/lock: `xz-decompress` exactly `0.2.3`; `ui/scripts/heavy.mjs` + `heavy.d.mts`:
+- [x] [core] core-1: `ui/package.json`/lock: `xz-decompress` exactly `0.2.3`; `ui/scripts/heavy.mjs` + `heavy.d.mts`:
   `fingerprintOf(files)` (Plan); `split-freenet-dist.mjs` uses it (same values) and in `app` mode fails when a
   `freenet-assets.json` fingerprint is not in the built JS; `fetch-translation-models.mjs` writes
   `langFingerprints[<lang>]`; `ui/vite.config.ts` defines `__RADICA_HEAVY_PINS__`.
-- [ ] [core] core-2 (after: core-1): `ui/src/network.ts` exports `wsUrl()` and `pageAuthToken()` (no behaviour change);
+  > builder: `fingerprintOf` gives the same values as the old `node:crypto` function for all three containers of a fresh
+  > `ui/dist` (assets and litert also equal the pins; filter differs from its pin here, as on HEAD: this machine's
+  > build of the gzipped wasm is not the published one). The `app` check reads every non-heavy `.js` in `dist` for the
+  > pins, `langFingerprints` included (as `radica-lang-<code>`). The language script hashes the whole
+  > `translation-models/<lang>/` folder (what fdev publishes).
+- [x] [core] core-2 (after: core-1): `ui/src/network.ts` exports `wsUrl()` and `pageAuthToken()` (no behaviour change);
   new `ui/src/webContainer.ts`: `unpackWebContainer`, `verifiedFiles`, `fetchContainerState` (Plan). First check
   `xz-decompress` on a real state: run the headless harness (own `RADICA_HARNESS_PORT`) and GET the Mock Viso container
   by its key. If CRC64 is refused, stop and write a `> fail:` note (a decoder decision is needed).
-- [ ] [core] core-3 (after: core-2): `ui/src/heavyAssets.ts`: `heavyAvailable(container?)`, `heavyReason`,
+  > builder, decoder proof (passed): real states read from the harness store
+  > (`radica-radio/.testnet-harness/testnet/node/data/db/local/db`: find the xz magic `FD 37 7A 58 5A 00`; the
+  > metadata length (148) and archive length are the two u64 BE before it). The Mock Viso state is 34836 bytes
+  > (`main.js`, `index.html`, `style.css`); an app state is 1577252 bytes (58 files). Both are xz check 4 (CRC64),
+  > LZMA2 dictionary 8 MiB. `xz-decompress` 0.2.3 decodes both byte-identical to Python's `lzma`, refuses a changed
+  > stored CRC64 (code 7), corrupt data (7) and a truncated stream (8, no hang). The production chunk
+  > (`dist/assets/webContainer-*.js`) unpacks the app state in Node too (UMD interop checked). Running the harness was
+  > not needed for this.
+  > builder: `unpackWebContainer` also caps the unpacked tar at 64 MiB (xz bomb) and refuses `.` path segments and
+  > trailing bytes after the archive. It ignores the POSIX `prefix` field (fdev writes GNU tar; anything else fails
+  > the fingerprint). `verifiedFiles` drops the root `index.html`, which the fingerprint does not cover.
+  > `fetchContainerState` was checked against a local `ws` server: a 1.5 MB state in 256 KiB chunks sent out of order, with progress, another
+  > contract's answer ignored, token in the URL, socket closed; NotFound, Error and close reject.
+  > for test-1: `webContainer.ts` imports `network.ts`, so a Node test needs the `?url` resolve hook (as
+  > `networkSubscribe.test.ts`). `flatbuffers` is imported directly (the stdlib's dependency, as the tests do).
+- [x] [core] core-3 (after: core-2): `ui/src/heavyAssets.ts`: `heavyAvailable(container?)`, `heavyReason`,
   `ensureHeavy`, `heavyBlobUrl`, `heavyUrl` at a custom domain, `radica:heavy` event, `limiter(1)`, the
   `deviceMemory` guard, lazy `import("./webContainer.ts")`.
-- [ ] [core] core-4 (after: core-3): `ui/src/moderation.ts` `getModerator()` at a custom domain: `ensureHeavy`
+  > builder: as the UI relies on: `progress` is a 0..1 fraction; `ensureHeavy` resolves false and never rejects.
+  > `heavyReason` texts (short, lowercase, no period): "not published for this version of Radica" (no key), "no
+  > fingerprint pinned in this version of Radica", "too little memory on this device" (`deviceMemory` < 2), else the
+  > load's error: "files do not match this Radica version", "not found on the node", "connection closed", "no answer
+  > from the node", or the node's error text. Deviation: the `deviceMemory` guard is also in
+  > `heavyAvailable`/`heavyReason`, so a low-memory device is not offered what it would refuse. A refusal (no key, no
+  > pin, low memory) emits no event. Exported type `HeavyContainer`, event detail type `HeavyEvent`.
+  > for test-2: `heavyAssets.ts` reads `globalThis.__RADICA_ASSET_KEYS__` / `__RADICA_LANG_KEYS__` /
+  > `__RADICA_HEAVY_PINS__` when it is imported, so a test sets them first. A resolve hook can stand in for
+  > `./webContainer.ts`. Events reach a `globalThis.dispatchEvent` stub.
+- [x] [core] core-4 (after: core-3): `ui/src/moderation.ts` `getModerator()` at a custom domain: `ensureHeavy`
   filter + litert, blob URLs for the filter wasm, model (`#`) and LiteRT (variant + `#.js`, `globalThis.Module.locateFile`),
   no default-download fallback there; null on any failure.
-- [ ] [core] core-5 (after: core-3): `ui/src/translate.ts` at a custom domain: `availableLangs()` from pins,
+  > builder: `ensureHeavy` runs before the cached instance or promise, so a refusal is never cached as a null
+  > moderator. Off a custom domain nothing changed. A file missing from a verified container throws, which gives null.
+- [x] [core] core-5 (after: core-3): `ui/src/translate.ts` at a custom domain: `availableLangs()` from pins,
   `translateText` ensures assets + needed languages, translator rebuilt when the loaded set grows, `loadRegistry` from
   blob URLs, worker boot base mapping (Plan).
+  > builder, deviation: there is no delete-and-rebuild. When the set of loaded languages grows, the backing's
+  > `registry` promise is swapped for a new `loadRegistry()`. Bergamot 0.4.9 awaits `this.registry` on every model
+  > lookup, so this keeps the worker and does not cancel a translation still running for another language.
+  > `translateText` throws `Translation is not available here: <heavyReason>`. The worker boot's mapping runs in an
+  > IIFE (a top-level `const` would clash with the engine scripts' names); it was checked in a `vm` worker stand-in.
 - [ ] [ui] ui-1 (after: core-3): `ui/src/main.ts`: GIF button `heavyAvailable("assets")`; `scannerOffMsg` with
   `heavyReason`; `radica:heavy` listener (composer badge progress while filter/litert load, swap `./gifs/` images on
   assets ready).

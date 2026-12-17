@@ -14,6 +14,11 @@ const FREENET_ASSETS = JSON.parse(fs.readFileSync(path.resolve("freenet-assets.j
 const ASSET_KEYS: Record<string, string> = { assets: FREENET_ASSETS.key ?? "", filter: FREENET_ASSETS.filterKey ?? "", litert: FREENET_ASSETS.litertKey ?? "" };
 /** Keys of the radica-lang-<code> web containers holding translation models (see scripts/fetch-translation-models.mjs). */
 const LANG_KEYS: Record<string, string> = FREENET_ASSETS.langs ?? {};
+/** Fingerprint of each of those containers: at a custom domain the app uses one only when its files match (src/heavyAssets.ts). */
+const HEAVY_PINS: Record<string, string> = {
+  ...FREENET_ASSETS.fingerprints,
+  ...Object.fromEntries(Object.entries(FREENET_ASSETS.langFingerprints ?? {}).map(([l, f]) => [`lang-${l}`, f])),
+};
 
 function versionFilePlugin(): Plugin {
   return {
@@ -259,6 +264,7 @@ export default defineConfig({
     __RADICA_VERSION__: JSON.stringify(PKG.version),
     __RADICA_ASSET_KEYS__: JSON.stringify(ASSET_KEYS),
     __RADICA_LANG_KEYS__: JSON.stringify(LANG_KEYS),
+    __RADICA_HEAVY_PINS__: JSON.stringify(HEAVY_PINS),
     // the testnet runner's settings (mock Viso key, test PoH issuer); "null" in every other build
     __RADICA_TESTNET__: testnetDefine(process.env, fs.readFileSync),
   },

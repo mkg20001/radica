@@ -144,10 +144,13 @@ describe("feedlight WORKER_SRC", () => {
       posts: {
         p1: { id: "p1", author: "peer1", category: "thought", caption: "hello", media_uri: `radica-media:${"ab".repeat(32)}`, timestamp: 100, sig: "s1", likes: {}, comments: {} },
         bad: { id: "bad", author: "peer1", category: "thought:hi", caption: "x", timestamp: 200, sig: "s2", likes: {}, comments: {} },
+        pv: { id: "pv", author: "peer1", category: "moment", caption: "video", media_uri: `radica-video:${"aa".repeat(32)}:${"bb".repeat(32)}:${"dd".repeat(32)}`, timestamp: 50, sig: "s4", likes: {}, comments: {} },
+        badv: { id: "badv", author: "peer1", category: "moment", caption: "video", media_uri: `radica-video:${"AA".repeat(32)}:${"bb".repeat(32)}`, timestamp: 60, sig: "s5", likes: {}, comments: {} },
       },
     });
     selfStub.onmessage!({ data: { id: 1, raw } });
     assert.deepEqual(posted[0].feed, lightFeedOf(raw));
+    assert.deepEqual(posted[0].feed.posts.map((p: Post) => p.id), ["p1", "pv"]); // the worker's regex copy keeps video, drops malformed
     assert.equal(posted[0].feed.profile?.avatar_url, "data:image/webp;base64,AAA");
     assert.equal(posted[0].feed.profile?.display_name, "Ivvor");
 
@@ -159,7 +162,7 @@ describe("feedlight WORKER_SRC", () => {
     });
     selfStub.onmessage!({ data: { id: 2, raw, delta } });
     assert.equal(posted[1].feed.profile?.avatar_url, "data:image/webp;base64,BBB");
-    assert.deepEqual(posted[1].feed.posts.map((p: Post) => p.id), ["p2", "p1"]);
+    assert.deepEqual(posted[1].feed.posts.map((p: Post) => p.id), ["p2", "p1", "pv"]);
     assert.ok(JSON.parse(posted[1].feed.text).posts.p1);
 
     selfStub.onmessage!({ data: { id: 3, raw: "{oops" } });
@@ -758,5 +761,49 @@ describe("FeedStore", () => {
     await store.takeFeed(cleanPeer.pubkey, cleanText, cleanLight);
     assert.equal(lightCalls, 1);
     assert.deepEqual(seenProfiles, ["CleanPeer"]);
+  });
+
+  const offlineStore = (storage: FeedStorageLike, me: string) =>
+    new FeedStore({
+      storage,
+      net: { getText: async () => null, push: async () => {}, liveAge: () => null, liveIds: () => [] },
+      isConnected: () => false,
+      me: () => me,
+      onPeerProfile: () => {},
+      onChanged: () => {},
+      yieldToMain: async () => {},
+    });
+
+  it("a reader keeps a signed v3 video post (TASK-126)", async () => {
+    const storage = makeStorage();
+    const author = makeIdentity(21);
+    const reader = makeIdentity(22);
+    const p1 = await signPost(author, "p1", "photo", 100, { media_uri: `radica-media:${"ab".repeat(32)}` });
+    const pv = await signPost(author, "pv", "LIGHT OF SALVATION / old video art piece by me. #video #art", 200, {
+      category: "moment",
+      community_id: "art",
+      is_nsfw: true,
+      media_uri: `radica-video:${"aa".repeat(32)}:${"bb".repeat(32)}:${"dd".repeat(32)}`,
+    });
+    storage.setItem(`freenet_feed_${author.pubkey}`, JSON.stringify({ owner: author.pubkey, posts: { p1, pv }, following: [] }));
+
+    const store = offlineStore(storage, reader.pubkey);
+    assert.deepEqual((await store.peerPosts(author.pubkey)).map((p) => p.id), ["pv", "p1"]);
+    assert.ok((await store.getFeed(author.pubkey)).posts.pv);
+  });
+
+  it("peerPosts(me) never rewrites my stored feed (TASK-126)", async () => {
+    const storage = makeStorage();
+    const me = makeIdentity(23);
+    const p1 = await signPost(me, "p1", "canonical", 100);
+    const pi = await signPost(me, "pi", "media the reader whitelist rejects", 200, { media_uri: "ipfs://x" });
+    const key = `freenet_feed_${me.pubkey}`;
+    const stored = JSON.stringify({ owner: me.pubkey, posts: { p1, pi }, following: [] });
+    storage.setItem(key, stored);
+
+    const store = offlineStore(storage, me.pubkey);
+    await store.peerPosts(me.pubkey);
+    assert.equal(storage.getItem(key), stored);
+    assert.deepEqual(Object.keys((await store.getFeed(me.pubkey)).posts).sort(), ["p1", "pi"]);
   });
 });

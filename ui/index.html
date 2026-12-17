@@ -69,6 +69,10 @@
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             <span>Moments</span>
           </button>
+          <button class="rail-btn" id="open-tube-btn" title="Tube: browse and watch videos">
+            <svg viewBox="0 0 24 24" class="svg-icon icon-md" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><polygon points="10 8 15 11 10 14 10 8"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
+            <span>Tube</span>
+          </button>
           <button class="rail-btn" id="open-tree-btn" title="Living Tree: visual graph of Radica (g f)">
             <svg viewBox="0 0 24 24" class="svg-icon icon-md"><path d="M12 22v-8"/><path d="M12 14c-4 0-7-3-7-7 0-3.5 3-6 7-6s7 2.5 7 6c0 4-3 7-7 7z"/><path d="M12 18c-3 1.5-5 3-7 3"/><path d="M12 18c3 1.5 5 3 7 3"/><circle cx="9" cy="7" r="1"/><circle cx="15" cy="8" r="1"/><circle cx="12" cy="5" r="1"/></svg>
             <span>Tree</span>
@@ -1840,6 +1844,12 @@
           <p>Inside <b>Moments</b> (shortcut <code>g v</code>), switch to the <b>🎬 Reels</b> filter for a vertical short-video player with keyboard navigation (<code>↑</code>/<code>↓</code>) and mobile fullscreen swipe, likes, comments, and moderation controls.</p>
         </details>
 
+        <details><summary>📺 Tube</summary>
+          <p><b>Tube</b> in the left rail (behind <b>More</b> on small screens) shows every video posted on Radica as a grid, newest first: picture, title (the first line of the caption), author and date. <b>All</b> shows every video your node knows, <b>Following</b> only those of people you follow.</p>
+          <p>Press a video to watch it wide, with its caption and comments below; Back or ✕ returns to the grid and stops the video. Sensitive videos stay blurred and do not start until you choose to view them. Press an author's name to see only their videos (their channel); <b>← All videos</b> goes back.</p>
+          <p>Every card, and the video itself, has <b>Report</b> and <b>Hide author</b>. To post a video, use <b>＋ Post a video</b> (it opens the composer) or Moments, as before.</p>
+        </details>
+
         <details><summary>📻 Spore radio</summary>
           <p><b>Spore</b> is a desktop app for live peer-to-peer radio: get it from <b>Apps → Radio</b>. Paste a station link (<code>spore:radio:&lt;id&gt;</code>) in a post, chat or community message to show its radio card, or put it in your profile bio to show the card in your profile's <b>Connections</b> tab. <b>Tune In on Spore</b> opens the station in the Spore app.</p>
           <p>The card says <b>LIVE NOW</b>, <b>OFFLINE</b> or, when your node cannot read the station, <b>STATUS UNKNOWN</b>. It refreshes by itself, within about half a minute. With a Spore release that does not yet refresh its station while on air, a live station reads offline after 90 seconds; so does one whose computer clock is far off.</p>
@@ -2663,6 +2673,39 @@
           </div>
         </div>
         <div id="radio-list" class="music-releases-list"></div>
+      </div>
+    </div>
+
+    <!-- Tube: every post video as a grid, per-author channels; watching opens the post view (TASK-122) -->
+    <div id="tube-modal" class="rail-page" style="display: none;" role="region" aria-label="Tube">
+      <div class="modal-card music-page-card">
+        <div class="communities-page-header">
+          <div class="communities-header-title-wrap">
+            <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
+              <svg viewBox="0 0 24 24" class="svg-icon icon-md" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><polygon points="10 8 15 11 10 14 10 8"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
+              <span>Tube</span>
+            </h3>
+            <span class="communities-subtitle">Videos posted on Radica</span>
+          </div>
+          <div class="communities-header-actions">
+            <span class="moments-count-pill" id="tube-count-pill">0 videos</span>
+            <button type="button" class="btn-primary btn-sm" id="tube-post-btn" title="Post a video from the composer">＋ Post a video</button>
+            <button type="button" class="btn-secondary btn-sm" id="tube-close-btn" title="Close Tube" aria-label="Close Tube">✕</button>
+          </div>
+        </div>
+        <div class="articles-toolbar">
+          <div class="articles-filter-tabs" id="tube-filter-tabs" role="group" aria-label="Filter videos">
+            <button type="button" class="articles-filter-btn active" data-tube-tab="all" aria-pressed="true">All</button>
+            <button type="button" class="articles-filter-btn" data-tube-tab="following" aria-pressed="false">Following</button>
+          </div>
+        </div>
+        <div class="tube-channel-bar" id="tube-channel-bar" hidden>
+          <button type="button" class="btn-secondary btn-sm" id="tube-channel-back">← All videos</button>
+          <img class="tube-channel-avatar" id="tube-channel-avatar" alt="" />
+          <span class="tube-channel-name" id="tube-channel-name"></span>
+        </div>
+        <div id="tube-grid" class="tube-grid"></div>
+        <p class="empty-state" id="tube-empty" hidden>No videos yet. Post one from the composer or Moments.</p>
       </div>
     </div>
 

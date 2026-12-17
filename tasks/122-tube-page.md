@@ -152,9 +152,9 @@ Moderation, 3 layers:
 CONTEXT.md: new term **Tube** (added in this pass).
 
 ## Tasks
-- [ ] [core] core-1 `reels.ts`: `filterVideoReels` option `author`; `videoTitle(caption, fallback, nameOf?)` (Plan, Decision 5).
-- [ ] [core] core-2 `pageHash.ts`: add `"tube"` to `PAGE_NAMES`.
-- [ ] [core] core-3 `chatMedia.ts` `forgetChatMediaUrl(hash, keyHex)` (used by `revokeChatMediaInText`); `video.ts` `forgetVideoUrl(uri)`.
+- [x] [core] core-1 `reels.ts`: `filterVideoReels` option `author`; `videoTitle(caption, fallback, nameOf?)` (Plan, Decision 5).
+- [x] [core] core-2 `pageHash.ts`: add `"tube"` to `PAGE_NAMES`.
+- [x] [core] core-3 `chatMedia.ts` `forgetChatMediaUrl(hash, keyHex)` (used by `revokeChatMediaInText`); `video.ts` `forgetVideoUrl(uri)`.
 - [ ] [ui] ui-1 `index.html`: `open-tube-btn` in `#rail-more-group`, `#tube-modal` markup, `#guide-modal` Tube `<details>` (how to reach it, All / Following, channel, watch with comments, Report / Hide); CSS in `styles/16-reels-boards.css` (grid, thumbs, `.tube-watch` 16:9 player).
 - [ ] [ui] ui-2 `tubePage.ts` (new): `createTubePage(deps)` with grid, tabs, channel view, render signature, card actions (Plan, Files). after: core-1, ui-1
 - [ ] [ui] ui-3 `main.ts`: `knownPosts()`, rail tables + route `"tube"`, open/close wiring, `renderTimeline` hook, `openSinglePostModal(..., { watch })` with autostart rules, defect 1 fix (keep live media node), defect 2 fix (release + `forgetVideoUrl` + remove `.tube-watch` on close). after: core-2, core-3, ui-2

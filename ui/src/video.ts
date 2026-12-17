@@ -8,7 +8,7 @@ import type { ImageModerationResult } from "./moderation";
 import { videoRef } from "./videoRefs.ts";
 export { videoRef };
 import { createFragmentedMp4Streamer, isFragmentedMp4, isFrameBlocked } from "./mediaStream.ts";
-import { type ChunkProgress, MAX_CHAT_FILE_BYTES, MAX_VIDEO_FILE_BYTES, normalizeVideoMime, resolveChatMediaUrl, publishSealedWithPoster, scanTimes, type ChatMediaItem } from "./chatMedia.ts";
+import { type ChunkProgress, MAX_CHAT_FILE_BYTES, MAX_VIDEO_FILE_BYTES, normalizeVideoMime, resolveChatMediaUrl, forgetChatMediaUrl, publishSealedWithPoster, scanTimes, type ChatMediaItem } from "./chatMedia.ts";
 
 export { scanTimes, isFragmentedMp4 };
 
@@ -301,6 +301,12 @@ export async function publishVideo(bytes: Uint8Array, put: (b: Uint8Array) => Pr
     maxBytes: MAX_VIDEO_FILE_BYTES,
   });
   return `${VIDEO_PREFIX}${hash}:${keyHex}${posterHash ? `:${posterHash}` : ""}`;
+}
+
+/** Drop and revoke the cached decrypted file of the video a media_uri names; no-op for a non-video URI. */
+export function forgetVideoUrl(uri?: string): void {
+  const ref = videoRef(uri);
+  if (ref) forgetChatMediaUrl(ref.hash, ref.keyHex);
 }
 
 /** A blob: URL for the poster a media_uri names; null for a video posted without one, or when it is missing. */

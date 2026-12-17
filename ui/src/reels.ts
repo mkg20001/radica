@@ -3,6 +3,7 @@ import { videoRef } from "./video.ts";
 import { parseBlobVideoRef, type BlobVideoRef } from "./videoRefs.ts";
 export { parseBlobVideoRef, type BlobVideoRef };
 import type { Post } from "./types.ts";
+import { plainMentions, type NameOf } from "./caption.ts";
 
 
 /** True when a post carries a `radica-video:` video. */
@@ -22,6 +23,8 @@ export function filterVideoReels(
     myPubkey?: string;
     following?: Set<string>;
     onlyFollowing?: boolean;
+    /** Keep only this author's videos (a Tube channel); moderation still applies. */
+    author?: string;
   } = {}
 ): Post[] {
   const me = opts.myPubkey || "";
@@ -30,6 +33,7 @@ export function filterVideoReels(
 
   for (const p of posts) {
     if (!p || !isVideoReelPost(p)) continue;
+    if (opts.author && p.author !== opts.author) continue;
     const key = `${p.author}:${p.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -45,6 +49,13 @@ export function filterVideoReels(
   }
 
   return out.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/** A video's title: the caption's first non-blank line as plain text, capped at 100 chars; `fallback` when empty. */
+export function videoTitle(caption: string, fallback: string, nameOf?: NameOf): string {
+  const line = (caption || "").split(/\r?\n/).find((l) => l.trim()) ?? "";
+  const title = plainMentions(line, nameOf).replace(/\s+/g, " ").trim();
+  return title ? (title.length > 100 ? `${title.slice(0, 99)}…` : title) : fallback;
 }
 
 /** Clamp reel navigation index within `[0, total - 1]`. */

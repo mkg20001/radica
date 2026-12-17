@@ -516,19 +516,20 @@ export function resolveChatMediaUrl(
   return p;
 }
 
+/** Drop and revoke the cached decrypted Blob URL of one attachment (no-op when nothing is cached). */
+export function forgetChatMediaUrl(hash: string, keyHex: string): void {
+  const ck = cacheKeyOf(hash, keyHex);
+  const url = blobCache.get(ck);
+  if (!url) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {}
+  blobCache.delete(ck);
+}
+
 /** Revoke any cached decrypted Blob URLs referenced by a deleted/cleared message. */
 export function revokeChatMediaInText(text: string): void {
-  const { items } = parseChatMedia(text);
-  for (const item of items) {
-    const ck = cacheKeyOf(item.hash, item.keyHex);
-    const url = blobCache.get(ck);
-    if (url) {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {}
-      blobCache.delete(ck);
-    }
-  }
+  for (const item of parseChatMedia(text).items) forgetChatMediaUrl(item.hash, item.keyHex);
 }
 
 // ---------------------------------------------------------------------------

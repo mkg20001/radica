@@ -73,7 +73,7 @@ This repository is an architectural rewrite. The legacy Node.js/Express and Mong
 - **Every Page Has Its Own Link**: opening a page (Chat, Mail, Settings, Articles…) or someone's profile writes it to the URL hash (`#page=settings`, `#user=<pubkey>`) and tells the Freenet gateway shell, so a refresh, a copied link or a typed address lands on that page, and Back/Forward through hand-edited addresses reaches the app. Only page names and public keys go in the address.
 - **Interactive `#Hashtags` & Live Search**: Automatic hashtag tokenization, live keyword filtering, and category sorting (Thoughts, Moments, Events).
 - **Search all of Freenet**: while the Feed search has text, a link under it opens the same query on **Clover Search**, a community search engine, in a new tab. Nothing is sent to it until you click.
-- **Dual Runtime**: Runs as a progressive Web App via Vite or as an Electron desktop application.
+- **Dual Runtime**: Runs as a progressive Web App via Vite or in the desktop app (`apps/desktop`, a Rust wry window).
 
 ### 7. 🎨 Offline SVG Identicons & Custom Avatar Upload
 - **100% Offline Deterministic Avatars**: Generates vibrant, unique SVG identicons derived mathematically from each persona's Ed25519 public key. Eliminates external CDN dependencies (e.g. Dicebear) that fail in air-gapped or sandboxed Freenet environments.
@@ -200,7 +200,6 @@ radica/
 ├── donation-contract/           # RadicaSupport.sol (Hardhat): USDC donations -> Semaphore tier groups, on Base
 ├── donate-app/                  # Static donate page (Vite + viem + Semaphore), published to GitHub Pages
 ├── attester/                    # Bot: verifies ZK donation proofs on-chain, issues supporter receipts (Docker / CapRover)
-├── electron.js                  # Desktop container loading local UI bundle
 └── package.json                 # Monorepo development scripts
 ```
 
@@ -217,6 +216,8 @@ radica/
   ```
 
 > Running your own Radica infrastructure (node, published web app, attester, donation contract, bridges)? See the [Self-hosting guide](docs/SELF-HOSTING.md): the order to bring each piece up, how they connect, and what to back up. A hosted-mode Freenet node can also serve Radica at a domain of your own (e.g. `https://radica.scobrudot.dev/`, same network as every node; the image checks, Translate and stock GIFs are downloaded there from Freenet over the node's WebSocket on first use each visit, and used only when they match the fingerprints pinned in the app): see its **Custom domain** section.
+
+> Building on Freenet yourself? [Radica's stack on Freenet](docs/STACK.md) shows, with diagrams, how the pieces fit: contracts, delegate and keys, how a post is written and read, a browser without a node, what leaves Freenet, the traps we hit and where each part is in the code.
 
 ---
 
@@ -310,7 +311,7 @@ npm run freenet:litert:publish   # prints the radica-litert contract key
 
 Put the keys in `ui/freenet-assets.json` (`"key"` for radica-assets, `"filterKey"`, `"litertKey"`), commit it, then publish Radica as usual. `freenet:update` refuses to publish when a container's files changed (e.g. after upgrading the moderator package) and names the `npm run freenet:<name>:update` to run first, and when a key is missing. Publish the containers from the same machine that builds the app (the fingerprint covers the gzipped file).
 
-**Post translation** runs on the reader's device with [Bergamot](https://browser.mt/) (Mozilla's Firefox Translations engine): its engine is in `radica-assets`, and each language's models (to and from English, ~44 MB) are a web container of their own, `radica-lang-<code>`, published once. Languages: `it es de fr pt` (English is the pivot).
+**Post translation** runs on the reader's device with [Bergamot](https://browser.mt/) (Mozilla's Firefox Translations engine): its engine is in `radica-assets`, and each language's models (to and from English, ~44 MB) are a web container of their own, `radica-lang-<code>`, published once. Languages: `it es fr de` (English is the pivot).
 
 ```bash
 npm run freenet:lang -- it --publish   # download, verify and publish radica-lang-it; prints its contract key

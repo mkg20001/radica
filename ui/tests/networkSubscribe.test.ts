@@ -81,6 +81,7 @@ class FakeNode {
   /** ms until the node answers a GET; `failOnce`: instance ids whose next GET gets an Error naming them (not "missing"). */
   delay: (inst: string, fetch: boolean) => number = () => 15;
   failOnce = new Set<string>();
+  failSubscribeOnce = new Set<string>();
 
   receive(ws: FakeWs, bytes: Uint8Array) {
     const req = ClientRequest.getRootAsClientRequest(new flatbuffers.ByteBuffer(bytes)).unpack();
@@ -114,6 +115,14 @@ class FakeNode {
     } else if (cr.contractRequestType === ContractRequestType.Subscribe) {
       this.wire.push({ op: "subscribe", inst, ws });
       if ((pending.get(inst) ?? 0) > 0) this.overlaps.push(inst);
+      if (this.failSubscribeOnce.delete(inst)) {
+        st(() => {
+          if (ws.closed) return;
+          this.wire.push({ op: "error", inst, ws });
+          ws.deliver(new HostResponseT(HostResponseType.Error, new ErrorT(`client error: subscribe failed for ${inst}`)));
+        }, 10);
+        return;
+      }
       if (!this.subscribers.has(inst)) this.subscribers.set(inst, new Set());
       this.subscribers.get(inst)!.add(ws); // and no answer, like the node today
     }
@@ -386,4 +395,18 @@ test("getRawWithKey: with `watch` it subscribes (Freenet Mail), without it neith
   node.write(inst, `{"m":1}`);
   await sleep(20);
   assert.deepEqual(changes, [[id, { delta: `{"m":1}` }]]);
+});
+
+test("non-timeout Subscribe rejection clears liveAge so the next read subscribes again (TASK-130)", async () => {
+  const id = `log:inbox/${hex()}`;
+  const { net, insts: [inst] } = await setup(id);
+  node.failSubscribeOnce.add(inst);
+  await within(net.getText(id as never, true));
+  await sleep(30);
+  assert.equal(node.count("subscribe", inst), 1);
+  assert.equal(net.liveAge(id as never), null, "liveAge cleared after non-timeout Subscribe error");
+  await within(net.getText(id as never, true));
+  await sleep(20);
+  assert.equal(node.count("subscribe", inst), 2, "next read sends a fresh Subscribe");
+  assert.notEqual(net.liveAge(id as never), null);
 });

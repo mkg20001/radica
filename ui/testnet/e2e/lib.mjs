@@ -204,7 +204,14 @@ export async function waitForDm(h, w, peer, text, { liveMs = 60_000, reopenMs = 
   try {
     await until(`${w}: "${text}" live`, has, liveMs, 1000);
     return "live";
-  } catch {}
+  } catch {
+    const diag = await p
+      .eval(
+        `JSON.stringify({ modal: document.getElementById("chat-modal")?.style.display ?? "", header: document.getElementById("rm-header-title")?.textContent?.trim() ?? "", convs: [...document.querySelectorAll(".rm-conv-item")].map((e) => e.textContent?.replace(/\\s+/g, " ").trim().slice(0, 80)) })`,
+      )
+      .catch((e) => `(diag failed: ${e?.message ?? e})`);
+    log(`${w}: waitForDm live timeout (${liveMs / 1000} s) for ${peer}: ${diag}`);
+  }
   await openConversation(h, w, peer);
   await until(`${w}: "${text}" (not live within ${liveMs / 1000} s, nor after reopening the chat)`, has, reopenMs, 1000);
   return "after reopening the chat";

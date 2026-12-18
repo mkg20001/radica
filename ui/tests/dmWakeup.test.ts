@@ -183,3 +183,31 @@ test("keysFresh: forces the peer's profile and devices refresh, at most once per
   assert.deepEqual(refreshed, [[PEER, false, true]]);
   assert.deepEqual(devReads(), [[`devices/${PEER}`, false, false]]);
 });
+
+test("applyLog: a forced dm_ref whose dm/ read ends empty and unlive rolls back dmRefHandled (TASK-130)", async () => {
+  const { c, reads } = client();
+  const dmKey = `freenet_log_dm/${ROOM}`;
+  safeStorage.removeItem?.(dmKey);
+  safeStorage.setItem(dmKey, "{}");
+
+  const inbox = [ref(PEER, 100, ROOM)];
+  putInbox(ME, inbox);
+  c.applyLog(`inbox/${ME}`);
+
+  reads.length = 0;
+  inbox.push(ref(PEER, 200, ROOM));
+  putInbox(ME, inbox);
+  c.applyLog(`inbox/${ME}`);
+  assert.deepEqual(dmReads(reads), [[`dm/${ROOM}`, true, true]], "forced read on newer dm_ref");
+
+  await Promise.resolve();
+  reads.length = 0;
+  c.applyLog(`inbox/${ME}`);
+  assert.deepEqual(dmReads(reads), [[`dm/${ROOM}`, true, true]], "rolled back when dm/ stayed unlive and empty, so forced again");
+
+  safeStorage.setItem(dmKey, JSON.stringify({ [`${PEER}:m1`]: { author: PEER, id: "m1", ts: 201, sig: "s", body: "{}" } }));
+  await Promise.resolve();
+  reads.length = 0;
+  c.applyLog(`inbox/${ME}`);
+  assert.deepEqual(dmReads(reads), [[`dm/${ROOM}`, false, false]], "once dm/ has entries, dmRefHandled stays at 200");
+});

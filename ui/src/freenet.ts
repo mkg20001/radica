@@ -246,6 +246,14 @@ export class FreenetClient {
       let any = false;
       for (const [id, log] of this.unpushed) if (log === name) any = this.unpushed.delete(id);
       if (any) this.notifyListeners();
+      if (name.startsWith("dm/")) {
+        const roomId = name.slice(3);
+        const peer = this.pendingDmRefs.get(roomId);
+        if (peer) {
+          this.pendingDmRefs.delete(roomId);
+          this.sendDmRefs(roomId, peer);
+        }
+      }
     },
   });
   private feeds = new FeedStore({
@@ -814,6 +822,7 @@ export class FreenetClient {
     if (this.me !== identity.pubkey) {
       this.dmRefHandled.clear();
       this.dmRefSeeded = false;
+      this.pendingDmRefs.clear();
       this.ownInboxLastPoll = 0;
     }
     this.me = identity.pubkey;
@@ -1050,7 +1059,7 @@ export class FreenetClient {
   }
 
   /** Sign `body` as a new entry of log `name`, apply it here and send it to the network. */
-  private logAppend(name: string, body: object, opts?: { flush?: boolean }): Promise<void> {
+  private logAppend(name: string, body: object, opts?: { flush?: boolean; onPushed?: () => void }): Promise<void> {
     const id = (body as { type?: string; message?: { id?: unknown } }).type === "chat" ? (body as { message?: { id?: unknown } }).message?.id : undefined;
     if (typeof id === "string") this.unpushed.set(id, name);
     return this.logs.append(name, body, opts);
@@ -1959,13 +1968,25 @@ export class FreenetClient {
       }
       for (const roomId of roomsToRefresh) void this.refreshLog(`room/${roomId}`);
       // a newer dm_ref than the one handled means the conversation's log has news: read it even while it counts as live
-      // (the first fold after sign-in only records the stamps: a start reads every log anyway, nothing is live yet)
+      // (the first fold after sign-in only records the stamps: a start reads every log anyway, nothing is live yet).
+      // If a forced wake-up read settles with dm/ still unlive and empty, roll back dmRefHandled so a later read retries.
       const stamps = dmRefStamps(entries, this.me);
       for (const dmId of dmToRefresh) {
         const ts = stamps.get(dmId) ?? 0;
-        const newer = this.dmRefSeeded && ts > (this.dmRefHandled.get(dmId) ?? 0);
-        if (ts > (this.dmRefHandled.get(dmId) ?? 0)) this.dmRefHandled.set(dmId, ts);
-        void this.refreshLog(`dm/${dmId}`, newer, newer);
+        const prev = this.dmRefHandled.get(dmId) ?? 0;
+        const newer = this.dmRefSeeded && ts > prev;
+        if (ts > prev) this.dmRefHandled.set(dmId, ts);
+        const meNow = this.me;
+        const req = this.refreshLog(`dm/${dmId}`, newer, newer);
+        if (newer) {
+          void req.then(() => {
+            if (this.me !== meNow || this.dmRefHandled.get(dmId) !== ts) return;
+            if (this.net.liveAge(`log:dm/${dmId}`) === null && this.logEntries(`dm/${dmId}`).length === 0) {
+              if (prev > 0) this.dmRefHandled.set(dmId, prev);
+              else this.dmRefHandled.delete(dmId);
+            }
+          });
+        }
       }
       this.dmRefSeeded = true;
       // "mark all read" is a signed entry of mine, so it survives a re-login or a new device
@@ -2113,20 +2134,35 @@ export class FreenetClient {
     await this.logAppend(`devices/${me.pubkey}`, { type: "device_revoke", enc_pub: key });
   }
 
-  /** Append to a room's log. In a one-to-one conversation the other side's inbox gets a "this conversation changed"
-   *  entry (one per conversation and author, replaced each time: it wakes their client without growing the inbox),
-   *  and mine one too, once, so my other devices find the conversation. */
-  private async chatAppend(roomId: string, body: object): Promise<void> {
-    await this.logAppend(this.logOfRoom(roomId), body);
-    const peer = this.me ? dmPeerOf(roomId, this.me) : null;
-    if (!peer) return;
+  private sendDmRefs(roomId: string, peer: string): void {
     void this.logAppend(`inbox/${peer}`, { type: "dm_ref", room: roomId }).catch((e) => console.warn("[Freenet] dm_ref:", e));
     if (!this.dmRefsSent.has(roomId)) {
       this.dmRefsSent.add(roomId);
       void this.logAppend(`inbox/${this.me}`, { type: "dm_ref", room: roomId }).catch(() => this.dmRefsSent.delete(roomId));
     }
   }
+
+  /** Append to a room's log. In a one-to-one conversation the other side's inbox gets a "this conversation changed"
+   *  entry (one per conversation and author, replaced each time: it wakes their client without growing the inbox),
+   *  and mine one too, once, so my other devices find the conversation — sent after the dm/ push lands. */
+  private async chatAppend(roomId: string, body: object): Promise<void> {
+    const peer = this.me ? dmPeerOf(roomId, this.me) : null;
+    if (!peer) {
+      await this.logAppend(this.logOfRoom(roomId), body);
+      return;
+    }
+    this.pendingDmRefs.set(roomId, peer);
+    await this.logAppend(this.logOfRoom(roomId), body, {
+      onPushed: () => {
+        const p = this.pendingDmRefs.get(roomId);
+        if (!p) return;
+        this.pendingDmRefs.delete(roomId);
+        this.sendDmRefs(roomId, p);
+      },
+    });
+  }
   private dmRefsSent = new Set<string>();
+  private pendingDmRefs = new Map<string, string>();
   /** The newest `dm_ref` stamp acted on per conversation (in memory), and whether this sign-in's first inbox fold set
    *  them (see `applyLog`). */
   private dmRefHandled = new Map<string, number>();

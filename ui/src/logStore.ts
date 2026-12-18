@@ -133,12 +133,12 @@ export class LogStore {
   }
 
   /** Sign `body` as a new entry of log `name`, store and apply locally, and send or queue for retry. */
-  public append(name: string, body: object, opts?: { flush?: boolean }): Promise<void> {
+  public append(name: string, body: object, opts?: { flush?: boolean; onPushed?: () => void }): Promise<void> {
     return this.appendMany(name, [body], opts);
   }
 
   /** `append` for several bodies at once: signed one by one, but stored, applied and sent once. */
-  public async appendMany(name: string, bodies: object[], opts?: { flush?: boolean }): Promise<void> {
+  public async appendMany(name: string, bodies: object[], opts?: { flush?: boolean; onPushed?: () => void }): Promise<void> {
     const me = this.deps.identity();
     if (!me) throw new Error("No identity to sign with");
     if (bodies.length === 0) return;
@@ -162,25 +162,28 @@ export class LogStore {
     this.save(name, [...this.entries(name), ...added]);
     this.deps.onApplied(name);
     if (this.deps.isConnected()) {
-      if (opts?.flush) await this.push(name, added);
-      else void this.push(name, added);
+      const p = this.push(name, added);
+      if (opts?.onPushed) void p.then((ok) => { if (ok) opts.onPushed!(); });
+      if (opts?.flush) await p;
     } else {
       this.unsentLogs.add(name);
       this.retryUnsent(name);
     }
   }
 
-  private async push(name: string, entries: LogEntry[]): Promise<void> {
+  private async push(name: string, entries: LogEntry[]): Promise<boolean> {
     try {
       await this.deps.net.push(`log:${name}`, {
         entries: Object.fromEntries(entries.map((e) => [`${e.author}:${e.id}`, e])),
       });
       this.unsentLogs.delete(name);
       this.deps.onSynced?.(name);
+      return true;
     } catch (e) {
       this.unsentLogs.add(name);
       console.warn("[Freenet] Could not send to log", name, e);
       this.retryUnsent(name);
+      return false;
     }
   }
 

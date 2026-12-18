@@ -443,4 +443,42 @@ describe("LogStore: a replaced state slot is a change", () => {
     assert.deepEqual(r.changed, []);
     assert.equal(r.pushed[0]?.[KEY]?.sig, "s1", "the verified one is sent back");
   });
+
+  it("append onPushed fires only after net.push resolves and not when push rejects", async () => {
+    const alice = "a".repeat(64);
+    let resolvePush!: () => void;
+    let shouldReject = false;
+    const store = new LogStore({
+      storage: makeMemoryStorage(),
+      net: {
+        get: async () => null,
+        push: () =>
+          shouldReject
+            ? Promise.reject(new Error("push failed"))
+            : new Promise<void>((r) => {
+                resolvePush = r;
+              }),
+        liveAge: () => null,
+      },
+      isConnected: () => true,
+      identity: () => ({ pubkey: alice, sign: async () => "sig" }),
+      onApplied: () => {},
+      onChanged: () => {},
+      grind: () => 0,
+      retryDelayMs: 60_000,
+    });
+
+    let pushedFired = 0;
+    await store.append(`dm/${alice}:bob`, { type: "chat", id: "m1" }, { onPushed: () => { pushedFired++; } });
+    assert.equal(pushedFired, 0, "onPushed must wait for net.push to settle");
+    resolvePush();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(pushedFired, 1, "onPushed fires once net.push resolves");
+
+    shouldReject = true;
+    await store.append(`dm/${alice}:bob`, { type: "chat", id: "m2" }, { onPushed: () => { pushedFired++; } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(pushedFired, 1, "onPushed does not fire when net.push rejects");
+    store.dispose();
+  });
 });

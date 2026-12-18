@@ -102,7 +102,7 @@ const bySubscribe = (api: FreenetWsApi, inst: string, e: unknown): boolean =>
  *  purpose: an Error reply naming the key then settles it instead of rejecting every request in flight. Sent only when
  *  no GET of the same key is outstanding on the socket (an Error reply settles every pending request of a key).
  *  `onSent` runs once it went out (at once if it already had on this socket), never if it could not be sent. */
-function subscribeOnce(api: FreenetWsApi, key: ContractKey, onSent: () => void): void {
+function subscribeOnce(api: FreenetWsApi, key: ContractKey, onSent: () => void, onFailed?: () => void): void {
   const inst = key.encode();
   let mine = subscribed.get(api);
   if (!mine) subscribed.set(api, (mine = new Map()));
@@ -123,7 +123,10 @@ function subscribeOnce(api: FreenetWsApi, key: ContractKey, onSent: () => void):
           if (typeof e === "object" && e !== null) subscribeErrors.add(e);
           pending.delete(inst);
           // no answer is today's normal; anything else may mean no subscription: the next read on this socket sends another
-          if (!/request timeout/i.test(String(e))) forget();
+          if (!/request timeout/i.test(String(e))) {
+            forget();
+            onFailed?.();
+          }
           if (!subscribeLogged) {
             subscribeLogged = true;
             console.debug("[Freenet] Subscribe not confirmed (the node sends no answer today):", e);
@@ -392,9 +395,16 @@ export class FreenetNetwork {
   /** After a read of `id` on `api` returned state: subscribe (once per socket) and count it live once that went out
    *  on the current socket. */
   private subscribe(api: FreenetWsApi, key: ContractKey, id: ContractId): void {
-    subscribeOnce(api, key, () => {
-      if (this.sock === api) this.live.set(id, Date.now());
-    });
+    subscribeOnce(
+      api,
+      key,
+      () => {
+        if (this.sock === api) this.live.set(id, Date.now());
+      },
+      () => {
+        if (this.sock === api) this.live.delete(id);
+      },
+    );
   }
 
   /** The state on the network (and subscribe to its changes), or null when nobody published it yet. */

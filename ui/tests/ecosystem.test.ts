@@ -116,6 +116,17 @@ test("ecosystem: includes all requested projects", () => {
   const atlas = ECOSYSTEM.find((e) => e.name === "Atlas");
   assert.equal(atlas?.key, "771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9");
   assert.equal(hrefOf(atlas!, "http://127.0.0.1:7509"), "http://127.0.0.1:7509/v1/contract/web/771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9/#/");
+
+  const liliput = ECOSYSTEM[ECOSYSTEM.length - 1];
+  assert.equal(liliput.name, "Liliput");
+  assert.equal(liliput.launcherLabel, "Android Launcher");
+  assert.equal(liliput.repo, "https://github.com/scobru/liliput");
+  assert.equal(liliput.author, "by @scobru");
+  assert.equal(liliput.category, "affiliated");
+  assert.equal(liliput.key ?? liliput.web, undefined);
+  assert.equal(hrefOf(liliput, "http://127.0.0.1:7509"), "https://github.com/scobru/liliput");
+  assert.ok(ecosystemCard("http://127.0.0.1:7509").includes(`href="${liliput.repo}"`));
+  assert.ok(ecosystemFooter("http://127.0.0.1:7509").includes(`href="${liliput.repo}"`));
 });
 
 test("ecosystem: links use nodeOrigin for known contracts and repos for others", () => {

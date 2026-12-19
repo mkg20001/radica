@@ -228,7 +228,7 @@ import { draftTranslateHtml, initDraftTranslate } from "./composeTranslate.ts";
 import { yieldToMain } from "./limit.ts";
 import { playPopSound, isSoundEnabled, toggleSoundEnabled } from "./sound.ts";
 import { startVersionCheck } from "./versionCheck.ts";
-import { guestPreferKeys, resolveFeedScope, shouldHideUnjoinedCommunityPost, shouldStartInGuestMode } from "./guestMode.ts";
+import { guestPreferKeys, resolveFeedScope, type FeedScope, shouldHideUnjoinedCommunityPost, shouldStartInGuestMode } from "./guestMode.ts";
 import { reconcileItems, setHtmlIfChanged } from "./domPatch.ts";
 import { initMobileNav, scheduleSyncMobileViewport, syncBackBridge } from "./mobileNav.ts";
 import { initMailGlue, openMailModal, selectMail, updateMailBadges } from "./mailGlue.ts";
@@ -260,7 +260,7 @@ let lastPageKey = "";
 let activeTagFilter: string | null = null;
 let searchQuery: string = "";
 let currentFeedSort: FeedSort = "recent";
-let currentFeedScope: "explore" | "following" | "myposts" | "saved" | "media" = "explore";
+let currentFeedScope: FeedScope = "explore";
 let feedAuthor: string | null = null; // "myposts" showing someone else's posts (opened from their profile)
 let currentMediaNsfw = false;
 let currentMediaNsfwScore = 0;
@@ -329,6 +329,7 @@ const scopeFollowingCount = document.getElementById("scope-following-count") as 
 const scopeMyPostsBtn = document.getElementById("scope-myposts-btn") as HTMLButtonElement;
 const scopeMyPostsCount = document.getElementById("scope-myposts-count") as HTMLElement;
 const scopeSavedBtn = document.getElementById("scope-saved-btn") as HTMLButtonElement;
+const scopeFediverseBtn = document.getElementById("scope-fediverse-btn") as HTMLButtonElement;
 const openMediaBtn = document.getElementById("open-media-btn") as HTMLButtonElement;
 const communitiesModal = document.getElementById("communities-modal") as HTMLElement;
 const openCommunitiesBtn = document.getElementById("open-communities-btn") as HTMLButtonElement | null;
@@ -2776,6 +2777,9 @@ async function reloadPosts(opts?: { background?: boolean }) {
     }
   } else if (scope === "saved" && currentIdentity) {
     timelinePosts = savedPosts(currentIdentity.pubkey);
+  } else if (scope === "fediverse") {
+    // fediverse cards only (TASK-131): they come from the bridge inbox (fediItems), no Radica posts to fetch
+    timelinePosts = [];
   } else if (scope === "media") {
     // Instagram-style explore of only media (images/videos)
     timelinePosts = await freenet.getExploreTimeline(currentIdentity, {
@@ -3750,9 +3754,11 @@ function renderTimeline() {
     return;
   }
 
-  // fediverse cards (TASK-105): followed accounts' notes, merged by time in Explore/Following (All or Thought, Recent);
-  // hidden or blocked remote authors and reported, removed or AI-held notes are dropped by the same policy
-  const timeline: TimelineEntry<Post>[] = mergeTimeline(filtered, visibleFediItems(fediItems(), policy), {
+  // fediverse cards (TASK-105): followed accounts' notes, merged by time in Explore/Following (All or Thought, Recent),
+  // alone in the Fediverse scope (TASK-131); hidden or blocked remote authors and reported, removed or AI-held notes
+  // are dropped by the same policy
+  const fediVisible = visibleFediItems(fediItems(), policy);
+  const timeline: TimelineEntry<Post>[] = mergeTimeline(filtered, fediVisible, {
     scope: currentFeedScope,
     category: currentCategory,
     sort: currentFeedSort,
@@ -3762,7 +3768,31 @@ function renderTimeline() {
   });
 
   if (timeline.length === 0) {
-    if (currentFeedScope === "saved") {
+    if (currentFeedScope === "fediverse" && fediVisible.length === 0) {
+      // nothing to show at all (not signed in, no handle, no follows, or no posts yet): explain the setup
+      postsContainer.innerHTML = `
+        <div class="empty-state fedi-scope-empty">
+          <p style="font-size: 1.1rem; font-weight: 700; margin-bottom: 6px;">No fediverse posts yet</p>
+          <p style="font-size: 0.85rem; color: var(--text-muted);">Follow people on Mastodon and the rest of the fediverse, and their public posts show here:</p>
+          <ol style="font-size: 0.85rem; color: var(--text-muted); text-align: left; display: inline-block; margin: 8px auto; padding-left: 1.4em;">
+            ${signedIn ? "" : "<li>Sign in or create a key in <b>Identity → Access &amp; backup</b>.</li>"}
+            <li>Claim your fediverse handle in <b>Identity → Fediverse</b>.</li>
+            <li>Follow someone there, such as <code>user@mastodon.social</code>.</li>
+            <li>Their public posts then show here, newest first.</li>
+          </ol>
+          <div><button type="button" class="btn-primary" id="feed-fedi-setup-btn">Set up Fediverse</button></div>
+        </div>
+      `;
+    } else if (currentFeedScope === "fediverse") {
+      // cards exist but the search or tag hides them
+      const { title, hint } = feedEmptyText({ online: freenet.isNodeOnline, hasPosts: true, hasFilter: true });
+      postsContainer.innerHTML = `
+        <div class="empty-state">
+          <p style="font-size: 1.1rem; font-weight: 700; margin-bottom: 6px;">${title}</p>
+          <p style="font-size: 0.85rem; color: var(--text-muted);">${hint}</p>
+        </div>
+      `;
+    } else if (currentFeedScope === "saved") {
       postsContainer.innerHTML = `<div class="empty-state"><p>Nothing saved yet. Press Save under a post to keep it here.</p></div>`;
     } else if (currentFeedScope === "myposts" && !feedAuthor) {
       postsContainer.innerHTML = `
@@ -4909,6 +4939,8 @@ function bindPostCardListeners(container: HTMLElement) {
       void toggleDislikeFromCard(el);
     } else if ((el = hit(".like-btn"))) {
       void toggleLikeFromCard(el);
+    } else if ((el = hit("#feed-fedi-setup-btn"))) {
+      openIdentityModal("fediverse");
     } else if ((el = hit(".load-more .btn-secondary, #load-more-btn"))) {
       showMorePosts();
     } else if ((el = hit(".author-clickable"))) {
@@ -8245,6 +8277,7 @@ function updateScopeBtnActive(activeBtn: HTMLButtonElement) {
   scopeFollowingBtn.classList.remove("active");
   scopeMyPostsBtn.classList.remove("active");
   scopeSavedBtn.classList.remove("active");
+  scopeFediverseBtn.classList.remove("active");
   openMediaBtn.classList.remove("active");
   openCommunitiesBtn?.classList.remove("active");
   openArticlesBtn?.classList.remove("active");
@@ -8911,6 +8944,16 @@ scopeSavedBtn.addEventListener("click", async () => {
   if (!requireIdentity("view saved posts")) return;
   currentFeedScope = "saved";
   updateScopeBtnActive(scopeSavedBtn);
+  await reloadPosts();
+});
+
+// Fediverse (TASK-131): only the cards of fediverse accounts followed through the bridge. Open to guests too:
+// the empty state explains the steps (sign in first) and opens Identity → Fediverse.
+scopeFediverseBtn.addEventListener("click", async () => {
+  currentFeedScope = "fediverse";
+  updateScopeBtnActive(scopeFediverseBtn);
+  activeCommunity = null;
+  if (communityHeaderBanner) communityHeaderBanner.style.display = "none";
   await reloadPosts();
 });
 

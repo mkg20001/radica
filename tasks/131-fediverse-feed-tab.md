@@ -76,10 +76,11 @@ CONTEXT.md: new term **Fediverse scope** (added under "Fediverse (TASK-105)").
 ## Tasks
 - [ ] [core] core-1: `ui/src/guestMode.ts`: add `"fediverse"` to `FeedScope`; `resolveFeedScope` keeps `"fediverse"` for guests.
 - [ ] [core] core-2: `ui/src/fediFeed.ts`: `fediInView` true for scope `"fediverse"` (ignores category/sort/community); `mergeTimeline` returns cards only in that scope; update doc comments.
-- [ ] [ui] ui-1: `ui/index.html`: `#scope-fediverse-btn` (`data-scope="fediverse"`, icon + "Fediverse") after Following; one sentence on the Fediverse tab in the `#guide-modal` fediverse `<details>`.
-- [ ] [ui] ui-2: `ui/src/main.ts`: `FeedScope` type, `scopeFediverseBtn` + `updateScopeBtnActive`, click listener (no `requireIdentity`, closes community), explicit `reloadPosts` branch. (after: core-1)
-- [ ] [ui] ui-3: `ui/src/main.ts` `renderTimeline`: hoist `fediVisible`, setup placeholder vs `feedEmptyText(hasFilter)` in scope `fediverse`, delegated `#feed-fedi-setup-btn` → `openIdentityModal("fediverse")`. (after: core-2, ui-2)
-- [ ] [ui] ui-4: `ui/src/updates.ts`: entry dated the ship day (Fediverse tab in the feed: what it shows, the setup button, guests see the steps).
+- [x] [ui] ui-1: `ui/index.html`: `#scope-fediverse-btn` (`data-scope="fediverse"`, icon + "Fediverse") after Following; one sentence on the Fediverse tab in the `#guide-modal` fediverse `<details>`.
+- [x] [ui] ui-2: `ui/src/main.ts`: `FeedScope` type, `scopeFediverseBtn` + `updateScopeBtnActive`, click listener (no `requireIdentity`, closes community), explicit `reloadPosts` branch. (after: core-1)
+- [x] [ui] ui-3: `ui/src/main.ts` `renderTimeline`: hoist `fediVisible`, setup placeholder vs `feedEmptyText(hasFilter)` in scope `fediverse`, delegated `#feed-fedi-setup-btn` → `openIdentityModal("fediverse")`. (after: core-2, ui-2)
+- [x] [ui] ui-4: `ui/src/updates.ts`: entry dated the ship day (Fediverse tab in the feed: what it shows, the setup button, guests see the steps).
+  > ui note: `npm run build` on this branch alone fails with TS2367/TS2322 until core-1 (`"fediverse"` in `FeedScope`) merges; with that type in place the build passes.
 - [ ] [test] test-1: `ui/tests/fediFeed.test.ts`: `fediInView`/`mergeTimeline` with `scope: "fediverse"` (cards only, posts dropped, newest first, true under Top / photo category / community; search and tag still filter). (after: core-2)
 - [ ] [test] test-2: `ui/tests/guestMode.test.ts`: `resolveFeedScope("fediverse", false)` and `(…, true)` stay `"fediverse"`. (after: core-1)
 - [ ] [test] test-3: `npm test`, `npm run build`; check moderation layers above, `updates.ts` + `#guide-modal`; add `CHANGELOG.md` entry and the README Fediverse line; close the spec and its `ISSUES.md` row. (after: ui-3, ui-4, test-1, test-2)

@@ -1865,7 +1865,7 @@
           <p><b>Spore</b> is a desktop app for live peer-to-peer radio: get it from <b>Apps → Radio</b>. Paste a station link (<code>spore:radio:&lt;id&gt;</code>) in a post, chat or community message to show its radio card, or put it in your profile bio to show the card in your profile's <b>Connections</b> tab. <b>Tune In on Spore</b> opens the station in the Spore app.</p>
           <p>The card says <b>LIVE NOW</b>, <b>OFFLINE</b> or, when your node cannot read the station, <b>STATUS UNKNOWN</b>. It refreshes by itself, within about half a minute. With a Spore release that does not yet refresh its station while on air, a live station reads offline after 90 seconds; so does one whose computer clock is far off.</p>
           <p><b>Station text is not verified</b>: anyone who knows the station link can change the name, the track or the on-air status. Offensive words follow your <b>Settings → Offensive Words</b> choice. People you hide or block have no radio card on their profile; use <b>Hide Author</b> there, or <b>Report</b> and <b>Hide author</b> on the post that carries a link.</p>
-          <p><b>Radio</b> in the left rail (behind <b>More</b> on small screens) lists the stations on air in Spore's public lobby, refreshed every 30 seconds while open. Each card has <b>Tune In on Spore</b> and, when the station shares a web invite, <b>Listen in browser</b>, which opens Spore's web listener: the DJ or relay then sees your IP address. <b>Hide station</b> hides it on this device; <b>Report</b> hides it for you and whoever trusts your blocklist and notifies the moderators.</p>
+          <p><b>Radio</b> in the left rail (behind <b>More</b> on small screens) lists clock-synced <b>FreeTunes Radio</b> channels (played directly inside Radica on web, desktop and Android with no IP exposure) and the live stations on air in Spore's public lobby, refreshed every 30 seconds while open. The header also links to <b>SporeFM ↗</b> outside Freenet (your browser connects directly and the site sees your IP). Each Spore card has <b>Tune In on Spore</b> and, when the station shares a web invite, <b>Listen in browser</b>, which opens Spore's web listener: the DJ or relay then sees your IP address. <b>Hide station</b> hides it on this device; <b>Report</b> hides it for you and whoever trusts your blocklist and notifies the moderators.</p>
           <p>In <b>Radica Desktop</b>, turn on <b>Settings → Voice &amp; Video Calls → Listen to Spore radio in Radica</b> and live cards get <b>Listen in Radica</b>: the station plays in the Music player at the bottom, marked <b>LIVE</b> (no seeking). Pause mutes it; ✕, another track, <b>Hide station</b> or <b>Report</b> stop it. It goes through rtc-node, so the DJ and the libp2p relays see your IP address; the first start downloads rtc-node (about 43 MB). If you run your own rtc-node, its approval page may open once more. The web version keeps <b>Listen in browser</b>.</p>
         </details>
 
@@ -2666,23 +2666,27 @@
       </div>
     </div>
 
-    <!-- Radio: live stations from Spore's lobby (TASK-116) -->
+    <!-- Radio: FreeTunes clock-synced channels + live stations from Spore's lobby (TASK-116) -->
     <div id="radio-modal" class="rail-page" style="display: none;" role="region" aria-label="Radio">
       <div class="modal-card music-page-card">
         <div class="communities-page-header">
           <div class="communities-header-title-wrap">
             <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
               <svg viewBox="0 0 24 24" class="svg-icon icon-md"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>
-              <span>Radio · Spore stations</span>
+              <span>Radio</span>
             </h3>
-            <span class="communities-subtitle">Live stations on air in Spore's lobby. Station names are not verified.</span>
+            <span class="communities-subtitle">Clock-synced FreeTunes channels on Freenet and live Spore stations. Station names are not verified.</span>
           </div>
           <div class="communities-header-actions">
             <a class="btn-secondary btn-sm" id="radio-spore-link" style="text-decoration: none;" href="https://github.com/scobru/spore" target="_blank" rel="noopener noreferrer" title="Get the Spore app to listen or broadcast">Get Spore ↗</a>
+            <a class="btn-secondary btn-sm" id="radio-sporefm-link" style="text-decoration: none;" href="https://sporefm.scobrudot.dev/" target="_blank" rel="noopener noreferrer" title="Open SporeFM outside Freenet (connects directly; the site sees your IP)">SporeFM ↗</a>
             <button type="button" class="btn-secondary btn-sm" id="radio-refresh-btn" title="Refresh stations">↻ Refresh</button>
             <button type="button" class="btn-secondary btn-sm" id="radio-close-btn" title="Close Radio" aria-label="Close Radio">✕</button>
           </div>
         </div>
+        <h4 class="radio-section-heading">FreeTunes Radio · Freenet</h4>
+        <div id="radio-freetunes-list" class="music-releases-list"></div>
+        <h4 class="radio-section-heading">Spore Stations · Live</h4>
         <div id="radio-list" class="music-releases-list"></div>
       </div>
     </div>

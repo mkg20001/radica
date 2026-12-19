@@ -20,6 +20,13 @@ import {
   type FtReleaseItem,
   type FtTrack,
 } from "./freetunes.ts";
+import {
+  loadFreeTunesRadioPlaylist,
+  onAirRadioTrack,
+  type FreeTunesChannelId,
+  type FreeTunesRadioChannel,
+  type RadioPlaylistTrack,
+} from "./freetunesRadio.ts";
 import { analyzeTextContent, maskProfanity } from "./moderation.ts";
 import { defaultNodeOrigin } from "./orto.ts";
 import { withBusy } from "./busy.ts";
@@ -169,7 +176,7 @@ export function createMusicPage(deps: MusicPageDeps) {
     if (nextBtn) nextBtn.disabled = nextQueueIndex(state) === -1;
     if (queuePill) queuePill.textContent = `${state.currentIndex + 1}/${state.queue.length}`;
     // a live station has no queue position, no seek and no length
-    const isLive = Boolean(track.live);
+    const isLive = Boolean(track.live || track.isRadio);
     for (const el of [prevBtn, nextBtn, queuePill]) if (el) el.hidden = isLive;
     if (seekInput) seekInput.disabled = isLive;
     if (timeEl) {
@@ -201,6 +208,7 @@ export function createMusicPage(deps: MusicPageDeps) {
     audioEl.load();
     if (seekInput) seekInput.value = "0";
     if (live && track.releaseId !== `spore:${live.room}`) endLive();
+    if (!track.isRadio) clearLiveRadio();
     streamProgressText = "Loading…";
     syncPlayerBar();
     if (timeEl) timeEl.textContent = streamProgressText;
@@ -225,20 +233,34 @@ export function createMusicPage(deps: MusicPageDeps) {
         deps.getRawContract,
         (d, n) => {
           if (gen !== playGen) return;
-          streamProgressText = d < n ? `Loading ${d}/${n}` : "";
+          streamProgressText = track.isRadio
+            ? (d < n ? `Syncing ${d}/${n}` : "")
+            : (d < n ? `Loading ${d}/${n}` : "");
           if (timeEl && d < n && audioEl.paused) {
             timeEl.textContent = streamProgressText;
           }
         },
-        () => gen === playGen
+        () => gen === playGen,
+        track.radioOffsetSec || 0,
       );
       if (gen === playGen) {
+        if (liveRadio) liveRadio.fails = 0;
         streamProgressText = "";
         syncPlayerBar();
       }
     } catch {
       if (gen === playGen) {
         streamProgressText = "";
+        if (track.isRadio && liveRadio && liveRadio.fails < 3) {
+          liveRadio.fails++;
+          if (timeEl) timeEl.textContent = "Skipping…";
+          const active = liveRadio;
+          setTimeout(() => {
+            if (gen === playGen && liveRadio === active) void active.tune(true);
+          }, 1500);
+          return;
+        }
+        if (track.isRadio) clearLiveRadio();
         deps.showToast("Could not load audio stream from Freenet.", true);
         if (timeEl) timeEl.textContent = "Error";
       }
@@ -253,9 +275,97 @@ export function createMusicPage(deps: MusicPageDeps) {
     l?.stop();
   }
 
+  // Clock-synced FreeTunes radio channel playing now.
+  const radioPlaylists = new Map<FreeTunesChannelId, { at: number; tracks: RadioPlaylistTrack[] }>();
+  let liveRadio: {
+    channel: FreeTunesRadioChannel;
+    track: RadioPlaylistTrack;
+    fails: number;
+    tune: (skipCurrent?: boolean) => Promise<void>;
+  } | null = null;
+  let onRadioChange: ((state: { channelId: FreeTunesChannelId; track: RadioPlaylistTrack } | null) => void) | undefined;
+
+  function clearLiveRadio() {
+    if (!liveRadio) return;
+    liveRadio = null;
+    onRadioChange?.(null);
+  }
+
+  /** Plays a FreeTunes clock-synced radio channel in the player bar (Web, Desktop, Android). */
+  async function playRadio(
+    channel: FreeTunesRadioChannel,
+    onChange?: (state: { channelId: FreeTunesChannelId; track: RadioPlaylistTrack } | null) => void,
+  ): Promise<{ ok: true; track: RadioPlaylistTrack } | { ok: false; reason: string }> {
+    if (onChange) onRadioChange = onChange;
+    const cached = radioPlaylists.get(channel.id);
+    const playlist =
+      cached && Date.now() - cached.at < 300_000 && cached.tracks.length
+        ? cached.tracks
+        : await loadFreeTunesRadioPlaylist(channel, {
+            loadDirectory: deps.loadDirectory,
+            loadRelease: (id) => loadCachedRelease(id, deps.getRawContract),
+            following: deps.getFollowing(),
+            hiddenAuthors: deps.getHiddenAuthors(),
+            reportedTargets: deps.getReportedTargets?.(),
+            myPubkey: deps.getMyPubkey(),
+          });
+    if (!playlist.length) {
+      return {
+        ok: false,
+        reason: channel.onlyFollowing
+          ? "No playable FreeTunes tracks from artists you follow yet."
+          : "No playable FreeTunes tracks found on Freenet yet.",
+      };
+    }
+    radioPlaylists.set(channel.id, { at: Date.now(), tracks: playlist });
+
+    const tune = async (skipCurrent = false) => {
+      const slot = onAirRadioTrack(playlist, Date.now());
+      if (!slot) return;
+      const chosen = skipCurrent && playlist.length > 1 ? playlist[(slot.index + 1) % playlist.length] : slot.track;
+      const offsetSec = skipCurrent && playlist.length > 1 ? 0 : slot.offsetSec;
+      const fails = skipCurrent ? (liveRadio?.fails ?? 0) : 0;
+      endLive();
+      liveRadio = { channel, track: chosen, fails, tune };
+      onRadioChange?.({ channelId: channel.id, track: chosen });
+      playTrack({
+        releaseId: chosen.releaseId,
+        params: chosen.params,
+        trackIndex: chosen.trackIndex,
+        title: chosen.title,
+        artist: chosen.artist,
+        releaseTitle: channel.name,
+        owner: chosen.owner,
+        coverId: chosen.coverId,
+        durationMs: chosen.durationMs,
+        chunks: chosen.chunks,
+        isRadio: true,
+        radioOffsetSec: offsetSec,
+      });
+    };
+
+    await tune(false);
+    return { ok: true, track: liveRadio!.track };
+  }
+
+  function stopRadio(channelId?: FreeTunesChannelId) {
+    if (!liveRadio || (channelId && liveRadio.channel.id !== channelId)) return;
+    clearLiveRadio();
+    const cur = state.queue[state.currentIndex];
+    if (cur?.isRadio && audioEl) {
+      playGen++;
+      audioEl.pause();
+      audioEl.removeAttribute("src");
+    }
+    const queue = state.queue.filter((q) => !q.isRadio);
+    state = { ...state, queue, currentIndex: cur && !cur.isRadio ? queue.indexOf(cur) : -1 };
+    syncPlayerBar();
+  }
+
   /** Plays a station from `listenInApp` in the player bar; `title` and `dj` come masked. */
   function playLive(s: { room: string; title: string; dj: string; stream: MediaStream; stop: () => void }) {
     endLive();
+    clearLiveRadio();
     live = { room: s.room, stop: s.stop };
     playTrack({ releaseId: `spore:${s.room}`, trackIndex: 0, params: "", title: s.title, artist: s.dj, releaseTitle: "Spore Radio", durationMs: 0, chunks: [], live: s.stream });
   }
@@ -865,7 +975,7 @@ export function createMusicPage(deps: MusicPageDeps) {
     audioEl.addEventListener("pause", () => syncPlayerBar());
     audioEl.addEventListener("timeupdate", () => {
       syncWave();
-      if (isSeeking || state.queue[state.currentIndex]?.live) return;
+      if (isSeeking || state.queue[state.currentIndex]?.live || state.queue[state.currentIndex]?.isRadio) return;
       const dur = effectiveDuration();
       if (timeEl) {
         const cur = formatAudioTime(audioEl.currentTime);
@@ -877,6 +987,11 @@ export function createMusicPage(deps: MusicPageDeps) {
       }
     });
     audioEl.addEventListener("ended", () => {
+      const cur = state.queue[state.currentIndex];
+      if (cur?.isRadio && liveRadio) {
+        void liveRadio.tune();
+        return;
+      }
       const nextIdx = nextQueueIndex(state);
       if (nextIdx !== -1) {
         state = { ...state, currentIndex: nextIdx };
@@ -933,6 +1048,7 @@ export function createMusicPage(deps: MusicPageDeps) {
   closePlayerBtn?.addEventListener("click", () => {
     playGen++;
     endLive();
+    clearLiveRadio();
     if (audioEl) {
       audioEl.pause();
       audioEl.srcObject = null;
@@ -952,6 +1068,9 @@ export function createMusicPage(deps: MusicPageDeps) {
     queueTrack,
     playLive,
     stopLive,
+    playRadio,
+    stopRadio,
+    getActiveRadio: () => (liveRadio ? { channelId: liveRadio.channel.id, track: liveRadio.track } : null),
   };
 }
 

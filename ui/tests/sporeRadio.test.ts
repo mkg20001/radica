@@ -25,6 +25,7 @@ import {
   setInAppListen,
   getRadioInApp,
   setRadioInApp,
+  SPOREFM_URL,
   SPORE_WEB_LISTEN,
 } from "../src/sporeRadio.ts";
 import { keyOf } from "../src/contractKey.ts";
@@ -371,6 +372,11 @@ test("fillSporeRadio: Listen buttons need online + an invite; Listen in Radica a
   await fillSporeRadio(c.root, read(on({ live: false, ts: NOW }), sig), () => NOW + 30_000);
   assert.deepEqual([c.web.hidden, c.app.hidden, c.app.attrs["data-invite"]], [true, true, undefined]);
   assert.ok(sporeRadioCard("spore:radio:x_room").includes('spore-radio-app-btn" hidden'), "rendered hidden");
+});
+
+test("sporeRadio: SPOREFM_URL and SPORE_WEB_LISTEN share the SporeFM origin", () => {
+  assert.equal(SPORE_WEB_LISTEN, `${SPOREFM_URL}listen/#`);
+  assert.ok(SPOREFM_URL.startsWith("https://"));
 });
 
 test("sporeRadio: the Listen in Radica switch (IP warning accepted) is off by default", () => {

@@ -15,6 +15,9 @@ export interface AudioQueueTrack {
   chunks: string[];
   /** A Spore station playing now (TASK-116): the player sets it as `srcObject` instead of streaming chunks. */
   live?: MediaStream;
+  /** Clock-synced FreeTunes radio channel: plays in the LIVE bar and advances to the next on-air slot when ended. */
+  isRadio?: boolean;
+  radioOffsetSec?: number;
 }
 
 export interface AudioQueueState {
@@ -42,9 +45,9 @@ export const trackKey = (t: Pick<AudioQueueTrack, "releaseId" | "trackIndex">): 
  */
 /** `state` without its live items other than `keep`: a stale stream never stays queued for autoplay to land on. */
 function dropLive(state: AudioQueueState, keep?: AudioQueueTrack): AudioQueueState {
-  if (!state.queue.some((q) => q.live && q !== keep)) return state;
+  if (!state.queue.some((q) => (q.live || q.isRadio) && q !== keep)) return state;
   const current = state.queue[state.currentIndex];
-  const queue = state.queue.filter((q) => !q.live || q === keep);
+  const queue = state.queue.filter((q) => (!q.live && !q.isRadio) || q === keep);
   return { ...state, queue, currentIndex: current ? queue.indexOf(current) : -1 };
 }
 

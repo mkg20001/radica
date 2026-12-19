@@ -23,8 +23,10 @@ function roomInstance(codeHash: string, room: string): string {
   return keyOf(codeHash, new TextEncoder().encode(room)).encode();
 }
 
+/** SporeFM web app (outside Freenet) and its browser listener (`#lp2p:` invite in the fragment). */
+export const SPOREFM_URL = "https://sporefm.scobrudot.dev/";
 /** Spore's web listener: the `lp2p:` invite goes in the fragment, so nothing about it reaches the server. */
-export const SPORE_WEB_LISTEN = "https://sporefm.scobrudot.dev/listen/#";
+export const SPORE_WEB_LISTEN = `${SPOREFM_URL}listen/#`;
 
 /** A station listed in Spore's lobby (unsigned: every string is untrusted). `peer` is its lobby slot, `room` its radio room. */
 export interface PublicStation {

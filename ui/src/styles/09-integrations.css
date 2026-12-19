@@ -832,6 +832,17 @@
 .radio-station-genre {
   margin-right: auto;
 }
+.radio-section-heading {
+  margin: 14px 0 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+#radio-freetunes-list + .radio-section-heading {
+  margin-top: 18px;
+}
 
 .uview-ecosystem-loader {
   display: flex;

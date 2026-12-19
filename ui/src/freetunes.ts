@@ -683,8 +683,10 @@ export async function streamFreetunesTrack(
   chunks: string[],
   get: Fetch,
   progress: (done: number, total: number) => void,
-  stillCurrent: () => boolean = () => true
+  stillCurrent: () => boolean = () => true,
+  seekToSec = 0,
 ) {
+  const targetOffset = Number.isFinite(seekToSec) && seekToSec > 0 ? seekToSec : 0;
   if (!("MediaSource" in window) || !MediaSource.isTypeSupported("audio/mpeg")) {
     const parts: Uint8Array[] = [];
     for (const c of chunks) {
@@ -694,6 +696,12 @@ export async function streamFreetunesTrack(
       progress(parts.length, chunks.length);
     }
     a.src = URL.createObjectURL(new Blob(parts as BlobPart[], { type: "audio/mpeg" }));
+    if (targetOffset > 0) {
+      if (a.readyState < 1) await once(a, "loadedmetadata");
+      if (!stillCurrent()) return;
+      const maxPos = Number.isFinite(a.duration) && a.duration > 0 ? Math.max(0, a.duration - 0.25) : targetOffset;
+      a.currentTime = Math.min(targetOffset, maxPos);
+    }
     return void (await a.play().catch(() => {}));
   }
   const ms = new MediaSource();
@@ -702,6 +710,8 @@ export async function streamFreetunesTrack(
   if (!stillCurrent()) return;
   const sb = ms.addSourceBuffer("audio/mpeg");
   let next = chunk(get, chunks[0]);
+  let started = false;
+  let seeked = targetOffset <= 0;
   for (let i = 0; i < chunks.length; i++) {
     const data = await next;
     if (!stillCurrent()) return;
@@ -710,8 +720,22 @@ export async function streamFreetunesTrack(
     sb.appendBuffer(data as BufferSource);
     await done;
     if (!stillCurrent()) return;
-    if (i === 0) await a.play().catch(() => {});
+    if (!seeked) {
+      const end = a.seekable.length > 0 ? a.seekable.end(a.seekable.length - 1) : 0;
+      if (end >= targetOffset || i === chunks.length - 1) {
+        if (end > 0) a.currentTime = Math.min(targetOffset, Math.max(0, end - 0.25));
+        seeked = true;
+        if (!started) {
+          started = true;
+          await a.play().catch(() => {});
+        }
+      }
+    } else if (i === 0 && !started) {
+      started = true;
+      await a.play().catch(() => {});
+    }
     progress(i + 1, chunks.length);
   }
   if (stillCurrent() && ms.readyState === "open") ms.endOfStream();
+  if (stillCurrent() && !started) await a.play().catch(() => {});
 }

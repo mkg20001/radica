@@ -760,9 +760,12 @@ export interface TimelineFilter {
 
 export type TimelineEntry<P> = { kind: "post"; post: P } | { kind: "fedi"; item: FediItem };
 
-/** Whether fediverse cards belong in this view at all: Explore and Following, category All or Thought, no community,
- *  "Recent" (Top leaves them out: they carry no Radica likes). */
+/** Whether fediverse cards belong in this view at all: always in the Fediverse scope (cards only, whatever the
+ *  category, sort or community: cards have neither a category nor Radica likes, and the scope button closes any open
+ *  community); otherwise Explore and Following, category All or Thought, no community, "Recent" (Top leaves them out:
+ *  they carry no Radica likes). */
 export function fediInView(f: TimelineFilter): boolean {
+  if (f.scope === "fediverse") return true;
   return (f.scope === "explore" || f.scope === "following") && (f.category === "all" || f.category === "thought") && !f.community && f.sort === "recent";
 }
 
@@ -781,9 +784,11 @@ export function filterFediItems(items: readonly FediItem[], f: TimelineFilter): 
 
 /** Merge the filtered, ordered Radica posts with the fediverse cards this view shows, newest first, before paging
  *  (pure). The posts keep their order: each card goes in before the first post older than it. Outside `fediInView`
- *  the result is the posts alone. Run `visibleFediItems` on `items` first. */
+ *  the result is the posts alone; in the Fediverse scope it is the cards alone, newest first (posts are dropped even
+ *  if some are passed). Run `visibleFediItems` on `items` first. */
 export function mergeTimeline<P extends { timestamp: number }>(posts: readonly P[], items: readonly FediItem[], f: TimelineFilter): TimelineEntry<P>[] {
   const cards = filterFediItems(items, f).sort((a, b) => b.ts - a.ts);
+  if (f.scope === "fediverse") return cards.map((item) => ({ kind: "fedi", item }));
   const out: TimelineEntry<P>[] = [];
   let c = 0;
   for (const post of posts) {

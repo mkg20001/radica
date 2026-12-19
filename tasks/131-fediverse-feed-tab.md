@@ -74,8 +74,8 @@ Moderation (AGENTS.md, no new user content, only a new view on fediverse cards):
 CONTEXT.md: new term **Fediverse scope** (added under "Fediverse (TASK-105)").
 
 ## Tasks
-- [ ] [core] core-1: `ui/src/guestMode.ts`: add `"fediverse"` to `FeedScope`; `resolveFeedScope` keeps `"fediverse"` for guests.
-- [ ] [core] core-2: `ui/src/fediFeed.ts`: `fediInView` true for scope `"fediverse"` (ignores category/sort/community); `mergeTimeline` returns cards only in that scope; update doc comments.
+- [x] [core] core-1: `ui/src/guestMode.ts`: add `"fediverse"` to `FeedScope`; `resolveFeedScope` keeps `"fediverse"` for guests.
+- [x] [core] core-2: `ui/src/fediFeed.ts`: `fediInView` true for scope `"fediverse"` (ignores category/sort/community); `mergeTimeline` returns cards only in that scope; update doc comments.
 - [ ] [ui] ui-1: `ui/index.html`: `#scope-fediverse-btn` (`data-scope="fediverse"`, icon + "Fediverse") after Following; one sentence on the Fediverse tab in the `#guide-modal` fediverse `<details>`.
 - [ ] [ui] ui-2: `ui/src/main.ts`: `FeedScope` type, `scopeFediverseBtn` + `updateScopeBtnActive`, click listener (no `requireIdentity`, closes community), explicit `reloadPosts` branch. (after: core-1)
 - [ ] [ui] ui-3: `ui/src/main.ts` `renderTimeline`: hoist `fediVisible`, setup placeholder vs `feedEmptyText(hasFilter)` in scope `fediverse`, delegated `#feed-fedi-setup-btn` → `openIdentityModal("fediverse")`. (after: core-2, ui-2)

@@ -47,6 +47,7 @@ import { fhCard, fillFh, fhProfileCard } from "./fh.ts";
 import { wormholeCard, fillWormhole } from "./wormhole.ts";
 import { freetreeCard, freetreeProfileCard, parseFreetreeInput, setFreetreeNames } from "./freetree.ts";
 import { fillSporeRadio, getRadioInApp, hiddenStations, hideStation, listenInApp, lobbyInstance, parseLobbyStations, setInAppListen, setRadioInApp, sporeRadioCard, stationTarget, visibleStations } from "./sporeRadio.ts";
+import { FREETUNES_RADIO_CHANNELS, type FreeTunesChannelId } from "./freetunesRadio.ts";
 import { hasRadioHost } from "./calls.ts";
 import { opusSupported } from "./opusPlayback.ts";
 import { onRadioEvent } from "./rtcHost.ts";
@@ -336,6 +337,7 @@ const openArticlesBtn = document.getElementById("open-articles-btn") as HTMLButt
 const musicModal = document.getElementById("music-modal") as HTMLElement;
 const openMusicBtn = document.getElementById("open-music-btn") as HTMLButtonElement | null;
 const radioModal = document.getElementById("radio-modal") as HTMLElement;
+const radioFreetunesList = document.getElementById("radio-freetunes-list") as HTMLElement | null;
 const radioList = document.getElementById("radio-list") as HTMLElement;
 const tubeModal = document.getElementById("tube-modal") as HTMLElement;
 const appsModal = document.getElementById("apps-modal") as HTMLElement;
@@ -8483,9 +8485,64 @@ openMusicBtn?.addEventListener("click", () => {
   void loadMusicPage().then((p) => p.open());
 });
 
-// ---- Radio (TASK-116): live stations from Spore's lobby; cards and their status come from sporeRadio.ts ----
+// ---- Radio (TASK-116): FreeTunes clock-synced channels + live stations from Spore's lobby ----
+function renderFreeTunesRadio(): void {
+  if (!radioFreetunesList) return;
+  const active = musicPage?.getActiveRadio() ?? null;
+  radioFreetunesList.innerHTML = FREETUNES_RADIO_CHANNELS.map((ch) => {
+    const playing = active?.channelId === ch.id;
+    const nowText = playing && active
+      ? maskText(`${active.track.title} — ${active.track.artist}`)
+      : "Syncs with FreeTunes catalog on Freenet";
+    return (
+      `<div class="spore-radio-card blog-post-card" data-ft-channel="${escapeHtml(ch.id)}">` +
+      `<div class="blog-embed-card spore-radio-embed">` +
+      `<div class="blog-embed-head">` +
+      `<span class="blog-badge spore-radio-badge">&#x1F3B5; FreeTunes Radio</span>` +
+      `<span class="spore-radio-live-badge"><span class="spore-radio-pulse"></span>${playing ? "&#x1F534; TUNED IN" : "ON FREENET"}</span>` +
+      `<span class="spore-radio-ring-badge">Clock-Synced</span>` +
+      `</div>` +
+      `<div class="spore-radio-body">` +
+      `<div class="spore-radio-station-title">${escapeHtml(ch.name)}</div>` +
+      `<div class="spore-radio-meta">${escapeHtml(ch.description)}</div>` +
+      `<div class="spore-radio-now-playing"><span class="spore-radio-np-icon">&#x1F3B5;</span> <span class="spore-radio-np-text">${escapeHtml(nowText)}</span></div>` +
+      `</div>` +
+      `<div class="spore-radio-footer">` +
+      (playing
+        ? `<button type="button" class="btn-secondary btn-xs" data-ft-radio-stop="${escapeHtml(ch.id)}">&#x23F9; Stop</button>`
+        : `<button type="button" class="btn-primary btn-xs" data-ft-radio-play="${escapeHtml(ch.id)}" title="Plays directly inside Radica from Freenet (no IP leak)">&#x25B6; Listen in Radica</button>`) +
+      `</div>` +
+      `</div>` +
+      `</div>`
+    );
+  }).join("");
+}
+
+radioFreetunesList?.addEventListener("click", async (e) => {
+  const t = e.target as HTMLElement;
+  const stopBtn = t.closest<HTMLButtonElement>("[data-ft-radio-stop]");
+  if (stopBtn) {
+    musicPage?.stopRadio(stopBtn.dataset.ftRadioStop as FreeTunesChannelId);
+    renderFreeTunesRadio();
+    return;
+  }
+  const playBtn = t.closest<HTMLButtonElement>("[data-ft-radio-play]");
+  if (!playBtn || playBtn.getAttribute("aria-busy") === "true") return;
+  const ch = FREETUNES_RADIO_CHANNELS.find((c) => c.id === playBtn.dataset.ftRadioPlay);
+  if (!ch) return;
+  await withBusy(playBtn, "Tuning in…", async () => {
+    const page = await loadMusicPage();
+    const res = await page.playRadio(ch, () => {
+      if (isOpen(radioModal)) renderFreeTunesRadio();
+    });
+    if (!res.ok) showToast(res.reason, "error");
+    renderFreeTunesRadio();
+  });
+});
+
 let radioTimer: ReturnType<typeof setInterval> | undefined;
 async function renderRadio(): Promise<void> {
+  renderFreeTunesRadio();
   const bytes = await freenet.appContract(lobbyInstance()).catch(() => null);
   const list = visibleStations(parseLobbyStations(bytes), { hidden: hiddenStations(), reported: getModerationPolicy().reportedTargets });
   // station text is unsigned and untrusted: masked, escaped, capped

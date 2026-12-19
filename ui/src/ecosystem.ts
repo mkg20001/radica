@@ -88,6 +88,7 @@ export const ECOSYSTEM: EcosystemApp[] = [
   { name: "Fedlink Portal", launcherLabel: "Fediverse Identity", what: "claim an ActivityPub (Mastodon-compatible) identity for your Freenet presence, outside Radica", key: FEDLINK_PORTAL_SITE, repo: "https://github.com/free-network/fedlink", author: "by clover", category: "affiliated", group: "identity", icon: "userCheck" },
   { name: "Fedlink", launcherLabel: "Fediverse Bridge", what: "bridge between Radica and ActivityPub (Mastodon & the Fediverse); a website outside Freenet", web: FEDLINK_WEB, repo: "https://github.com/free-network/fedlink", author: "by clover", category: "affiliated", group: "communication", icon: "share2" },
   { name: "maplesyrup", launcherLabel: "Matrix Bridge", what: "third-party bridge between Matrix and River/Radica; a website outside Freenet that reads bridged messages in clear", web: "https://maplesyrup.space/", repo: "https://github.com/free-network/maplesyrup", category: "affiliated", group: "communication", icon: "share2" },
+  { name: "Liliput", launcherLabel: "Android Launcher", what: "minimalist Android launcher with built-in Freenet node, Radica feed, encrypted DMs/calls and Orto sync, alongside Radica and Radica Messenger on Android", repo: "https://github.com/scobru/liliput", author: "by @scobru", category: "affiliated", group: "tools", icon: "home" },
 ];
 
 export const RADICA_BUILTIN_APPS: EcosystemApp[] = [

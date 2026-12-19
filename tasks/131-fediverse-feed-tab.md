@@ -81,9 +81,10 @@ CONTEXT.md: new term **Fediverse scope** (added under "Fediverse (TASK-105)").
 - [x] [ui] ui-3: `ui/src/main.ts` `renderTimeline`: hoist `fediVisible`, setup placeholder vs `feedEmptyText(hasFilter)` in scope `fediverse`, delegated `#feed-fedi-setup-btn` → `openIdentityModal("fediverse")`. (after: core-2, ui-2)
 - [x] [ui] ui-4: `ui/src/updates.ts`: entry dated the ship day (Fediverse tab in the feed: what it shows, the setup button, guests see the steps).
   > ui note: `npm run build` on this branch alone fails with TS2367/TS2322 until core-1 (`"fediverse"` in `FeedScope`) merges; with that type in place the build passes.
-- [ ] [test] test-1: `ui/tests/fediFeed.test.ts`: `fediInView`/`mergeTimeline` with `scope: "fediverse"` (cards only, posts dropped, newest first, true under Top / photo category / community; search and tag still filter). (after: core-2)
-- [ ] [test] test-2: `ui/tests/guestMode.test.ts`: `resolveFeedScope("fediverse", false)` and `(…, true)` stay `"fediverse"`. (after: core-1)
-- [ ] [test] test-3: `npm test`, `npm run build`; check moderation layers above, `updates.ts` + `#guide-modal`; add `CHANGELOG.md` entry and the README Fediverse line; close the spec and its `ISSUES.md` row. (after: ui-3, ui-4, test-1, test-2)
+- [x] [test] test-1: `ui/tests/fediFeed.test.ts`: `fediInView`/`mergeTimeline` with `scope: "fediverse"` (cards only, posts dropped, newest first, true under Top / photo category / community; search and tag still filter). (after: core-2)
+- [x] [test] test-2: `ui/tests/guestMode.test.ts`: `resolveFeedScope("fediverse", false)` and `(…, true)` stay `"fediverse"`. (after: core-1)
+- [x] [test] test-3: `npm test`, `npm run build`; check moderation layers above, `updates.ts` + `#guide-modal`; add `CHANGELOG.md` entry and the README Fediverse line; close the spec and its `ISSUES.md` row. (after: ui-3, ui-4, test-1, test-2)
+  > tester: `npm test` 1804/1804 pass (5 new tests in `fediFeed.test.ts`/`guestMode.test.ts`); `npm run build` passes. Headless harness (run 20261219-173957): the Fediverse tab hides Alice's 2 posts and shows the setup placeholder (signed in: 3 steps); **Set up Fediverse** opens Identity → Fediverse. Moderation: `visibleFediItems` before `mergeTimeline`, placeholder decided on the filtered list, cards keep Report/Hide author. `updates.ts`, `#guide-modal`, `CHANGELOG.md`, `README.md`, `CONTEXT.md` present.
 
 ## Status
-🟡 IN_PROGRESS
+🟢 DONE (2026-12-19)

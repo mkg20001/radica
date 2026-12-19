@@ -569,6 +569,73 @@ test("mergeTimeline / fediInView: no cards in Top, other categories, communities
   assert.ok(fediInView(F()));
 });
 
+test("fediInView: the Fediverse scope always shows cards, whatever category, sort or community (TASK-131)", () => {
+  for (const f of [
+    F({ scope: "fediverse" }),
+    F({ scope: "fediverse", sort: "top_week" }),
+    F({ scope: "fediverse", sort: "top_all" }),
+    F({ scope: "fediverse", category: "photo" }),
+    F({ scope: "fediverse", category: "poll" }),
+    F({ scope: "fediverse", community: true }),
+    F({ scope: "fediverse", category: "video", sort: "top_day", community: true }),
+  ]) {
+    assert.equal(fediInView(f), true, JSON.stringify(f));
+  }
+  // the scope name is exact: neither case variants nor look-alikes open it
+  assert.equal(fediInView(F({ scope: "Fediverse", sort: "top_week" })), false);
+  assert.equal(fediInView(F({ scope: "fedi", sort: "top_week" })), false);
+});
+
+test("mergeTimeline: the Fediverse scope gives the cards alone, newest first; posts are dropped (TASK-131)", () => {
+  const posts = [{ id: "p3", timestamp: 3000 }, { id: "p2", timestamp: 2000 }, { id: "p1", timestamp: 1000 }];
+  const items = [card("c0", 500), card("c4", 4000), card("c2", 2500), card("same", 2000)];
+  const ids = (out: ReturnType<typeof mergeTimeline>) => out.map((e) => (e.kind === "post" ? "post:" + e.post.id : e.item.entryId));
+  const out = mergeTimeline(posts, items, F({ scope: "fediverse" }));
+  assert.ok(out.every((e) => e.kind === "fedi"));
+  assert.deepEqual(ids(out), ["c4", "c2", "same", "c0"]);
+  // same under Top, another category or an open community (filters that would hide cards elsewhere)
+  for (const f of [F({ scope: "fediverse", sort: "top_week" }), F({ scope: "fediverse", category: "photo" }), F({ scope: "fediverse", community: true })]) {
+    assert.deepEqual(ids(mergeTimeline(posts, items, f)), ["c4", "c2", "same", "c0"], JSON.stringify(f));
+  }
+  // no cards: empty, even with posts passed in (the placeholder decides from this)
+  assert.deepEqual(mergeTimeline(posts, [], F({ scope: "fediverse" })), []);
+  assert.deepEqual(mergeTimeline([], [], F({ scope: "fediverse" })), []);
+  // the input is not reordered in place
+  assert.deepEqual(items.map((i) => i.entryId), ["c0", "c4", "c2", "same"]);
+  // Explore still mixes posts in (unchanged)
+  assert.equal(mergeTimeline(posts, items, F()).length, 7);
+});
+
+test("mergeTimeline: search and tag still filter the Fediverse scope (TASK-131)", () => {
+  const a = card("a", 1000, "Learning #Rust today");
+  const b = { ...card("b", 3000, "nothing", "bob"), summary: "Spoiler alert" };
+  const c = card("c", 2000, "more #rust notes");
+  const posts = [{ id: "p", timestamp: 5000 }];
+  const ids = (f: Partial<TimelineFilter>) => mergeTimeline(posts, [a, b, c], F({ scope: "fediverse", ...f })).map((e) => (e.kind === "fedi" ? e.item.entryId : "post"));
+  assert.deepEqual(ids({ tag: "rust" }), ["c", "a"]);
+  assert.deepEqual(ids({ tag: "RUST", sort: "top_month" }), ["c", "a"]);
+  assert.deepEqual(ids({ search: "spoiler" }), ["b"]);
+  assert.deepEqual(ids({ search: "@bob@", category: "photo" }), ["b"]);
+  assert.deepEqual(ids({ search: "nomatch" }), []);
+  assert.deepEqual(ids({ search: "rust", tag: "rust" }), ["c", "a"]);
+  assert.deepEqual(ids({ search: null, tag: null }), ["b", "c", "a"]);
+});
+
+test("Fediverse scope after visibleFediItems: hidden, reported and AI-held cards never show (TASK-131)", () => {
+  const MOD = "4".repeat(64);
+  const items = [card("hid", 4000, "x", "hidden"), card("rep", 3000), card("held", 2000), card("ok", 1000)];
+  const [hidden, reported, held] = items;
+  const store = memStore();
+  setHiddenUser(store, hidden.authorKey, true);
+  const policy = buildModerationPolicy({ me: ME, store, logs: logs({ mods: [MOD], reported: { [MOD]: [reported.target] }, ai: [held.target] }) });
+  const out = mergeTimeline([], visibleFediItems(items, policy), F({ scope: "fediverse" }));
+  assert.deepEqual(out.map((e) => (e.kind === "fedi" ? e.item.entryId : "")), ["ok"]);
+  // all hidden: nothing left, so the setup placeholder shows instead of hidden cards
+  setHiddenUser(store, items[3].authorKey, true);
+  const policy2 = buildModerationPolicy({ me: ME, store, logs: logs({ mods: [MOD], reported: { [MOD]: [reported.target] }, ai: [held.target] }) });
+  assert.deepEqual(mergeTimeline([], visibleFediItems(items, policy2), F({ scope: "fediverse" })), []);
+});
+
 test("filterFediItems: search over text, content warning, handle and name; tag filter", () => {
   const a = card("a", 1, "Learning #Rust today");
   const b = { ...card("b", 2, "nothing", "bob"), summary: "Spoiler alert" };

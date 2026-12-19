@@ -86,6 +86,17 @@ test("guestMode: resolveFeedScope preserves scopes when signed in and restricts 
   assert.equal(resolveFeedScope("myposts", false, true), "myposts");
 });
 
+test("guestMode: resolveFeedScope keeps the Fediverse scope signed in and for guests (TASK-131)", () => {
+  assert.equal(resolveFeedScope("fediverse", true), "fediverse");
+  assert.equal(resolveFeedScope("fediverse", true, true), "fediverse");
+  assert.equal(resolveFeedScope("fediverse", false), "fediverse");
+  assert.equal(resolveFeedScope("fediverse", false, false), "fediverse");
+  assert.equal(resolveFeedScope("fediverse", false, true), "fediverse");
+  // only the exact scope name passes for guests
+  assert.equal(resolveFeedScope("Fediverse", false), "explore");
+  assert.equal(resolveFeedScope("fedi", false), "explore");
+});
+
 test("guestMode: guestPreferKeys puts maintainer first, deduplicates, and strips blanks/whitespace", () => {
   const keys = guestPreferKeys(
     `  ${RADICA_MAINTAINER}  `,
